@@ -16,6 +16,20 @@ every upload. [Image processing](docs/understand/image-processing.md) has the wh
 
 ---
 
+## This branch: demo-shop
+
+`demo-shop` holds every backend module, the shop included: products, cart, orders, payments and
+the rest. It is a working e-commerce demo, seeded with products, users and orders.
+
+It is for people who want to see the whole shop running, or start a project from all of it.
+
+Two other branches are meant as lighter starting points; each one's README says what it holds today:
+
+- `core`: meant for the base modules, without the shop.
+- `main`: meant as an empty skeleton: the kernel and the `example` module.
+
+---
+
 ## Start here
 
 This stack is **container-first**: the shipped `.env` uses compose service hostnames.
