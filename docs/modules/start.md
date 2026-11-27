@@ -55,10 +55,10 @@ flowchart TD
     audit_logs["audit-logs"]
     cart
     delivery
-    example
     inventory
     invoicing
     locales
+    notes
     notifications
     observability
     orders
@@ -95,13 +95,13 @@ flowchart TD
     delivery --> orders
     delivery --> products
     delivery --> shop
-    example --> users
     inventory --> products
     inventory --> shop
     invoicing --> orders
     invoicing --> payments
     invoicing --> shop
     invoicing --> site
+    notes --> users
     notifications --> access
     notifications --> tasks
     notifications --> users
@@ -160,7 +160,7 @@ flowchart TD
     classDef isolated fill:#f4f4f5,stroke:#a1a1aa,color:#52525b,stroke-dasharray:4 3;
     class cart,orders,products core;
     class addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,wishlist supporting;
-    class access,account,api_keys,audit_logs,example,observability,site,sitemap,tasks,users,webhooks,zammad generic;
+    class access,account,api_keys,audit_logs,notes,observability,site,sitemap,tasks,users,webhooks,zammad generic;
     class analytics,antibot,locales isolated;
 ```
 
@@ -170,7 +170,7 @@ flowchart TD
 | `shop-tasks`    | cart, delivery, inventory, notifications, orders, payments, products, returns, shop, stock-alerts, tasks, wishlist | —                                                                                            |
 | `shop`          | site                                                                                                               | cart, delivery, inventory, invoicing, orders, payments, products, returns, shop-tasks, stats |
 | `cart`          | addresses, delivery, inventory, orders, payments, products, shop, users                                            | shop-tasks, wishlist                                                                         |
-| `users`         | access                                                                                                             | account, api-keys, cart, example, notifications, orders, stock-alerts, tasks, zammad         |
+| `users`         | access                                                                                                             | account, api-keys, cart, notes, notifications, orders, stock-alerts, tasks, zammad           |
 | `products`      | shop                                                                                                               | cart, delivery, inventory, orders, shop-tasks, sitemap, stock-alerts, wishlist               |
 | `inventory`     | products, shop                                                                                                     | cart, delivery, orders, returns, shop-tasks, stock-alerts                                    |
 | `access`        | —                                                                                                                  | account, api-keys, audit-logs, notifications, orders, tasks, users                           |
@@ -189,7 +189,7 @@ flowchart TD
 | `zammad`        | account, tasks, users                                                                                              | —                                                                                            |
 | `audit-logs`    | access                                                                                                             | observability                                                                                |
 | `addresses`     | —                                                                                                                  | cart                                                                                         |
-| `example`       | users                                                                                                              | —                                                                                            |
+| `notes`         | users                                                                                                              | —                                                                                            |
 | `observability` | audit-logs                                                                                                         | —                                                                                            |
 | `sitemap`       | products                                                                                                           | —                                                                                            |
 | `webhooks`      | —                                                                                                                  | notifications                                                                                |
@@ -255,6 +255,7 @@ Ships with every deployment, whatever the project becomes.
 - [`api-keys`](./api-keys.md) — Long-lived programmatic credentials, scoped to the same permission model a session uses.
 - [`audit-logs`](./audit-logs.md) — Owns the audit trail; the read endpoint is its own, the platform operator's view lives in observability.
 - [`locales`](./locales.md) — Language discovery and the API's own message dictionary.
+- [`notes`](./notes.md) — The module to copy when starting a new domain: a small note with a draft, published, archived life. Delete it once you have your own.
 - [`observability`](./observability.md) — Health, metrics, the platform operator's audit read and the SSE stream.
 - [`site`](./site.md) — Who runs the site: the operator identity `GET /config` publishes and invoices and order mails print.
 - [`users`](./users.md) — Admin-side user management; the self-service half is account. Deeper: [Sibling doors and erasure](./users-siblings-and-erasure.md).
@@ -283,12 +284,6 @@ The pet-supply e-commerce domain this boilerplate demos itself with, and the sta
 - [`tasks`](./tasks.md) — Situations someone must take and close: contact messages and system-opened tasks, routed to the staff who hold the matching permission set. Deeper: [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md), [Task notices and the staff badge](./tasks-notices.md).
 - [`wishlist`](./wishlist.md) — Saved products, one list per user. The smallest shop domain.
 - [`zammad`](./zammad.md) — An optional help desk: hands contact-form messages to a self-hosted Zammad, and keeps its copy of a customer inside the shop's erasure, export and profile rules.
-
-### Example
-
-The module to copy when you start a new domain. Nothing depends on it, and it is deleted once you have your own.
-
-- [`example`](../understand/modules.md#the-module-template) — The example to copy when starting a new domain: a small note with a draft, published, archived life. Delete it once you have your own.
 
 <!-- module-list:end -->
 
