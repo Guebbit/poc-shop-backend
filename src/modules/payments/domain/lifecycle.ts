@@ -14,7 +14,12 @@
 
 import { addMoney, subtractMoney, toMinorUnits, type Money } from '@domain-primitives/money';
 import { RefundFailureReason, RefundStatus, type PaymentStatus, type RefundDueRule } from '@types';
-import { hasOpenDispute, type DisputablePayment } from './disputes';
+import {
+    hasOpenChargeback,
+    hasOpenDispute,
+    lostToChargebacks,
+    type DisputablePayment
+} from './disputes';
 import { DAY_MS, MINUTE_MS } from '@domain-primitives/time';
 
 /**
@@ -96,8 +101,65 @@ export const isOpenTransfer = (payment: {
     payment.status === 'requires_action' &&
     payment.transferReference !== undefined;
 
+/**
+ * Whether money arriving now is a late transfer: the cancel closed the order's transfer payment
+ * (`canceled`, reference kept) and the order can no longer be paid. The money is recorded onto
+ * that payment and owed straight back. The domain may not import `orders`, so the caller passes
+ * `orders`' own `isPayable` answer.
+ * @param payment - anything carrying the payment's `status` and `transferReference`
+ * @param orderPayable - `isPayable(order.status)`, asked of `@modules/orders`
+ */
+export const isLateTransfer = (
+    payment: { status: PaymentStatus; transferReference?: string },
+    orderPayable: boolean
+): boolean =>
+    payment.status === 'canceled' && payment.transferReference !== undefined && !orderPayable;
+
 /** The only status money can come back from: it has to have arrived first. */
 export const REFUNDABLE_PAYMENT_STATUS: PaymentStatus = 'succeeded';
+
+/** The slice of a payment the refund-eligibility rules read. */
+export interface RefundEligibleFacts extends DisputablePayment {
+    status: PaymentStatus;
+    amount: string;
+    currency: string;
+    amountRefunded: string;
+}
+
+/**
+ * What is still refundable on a payment, in minor units: what was paid minus what has been asked
+ * back (pending counts — see `PaymentDocument.amountRefunded`) minus what lost chargebacks took,
+ * since the shop cannot return money the bank kept.
+ * @param payment - the payment's money fields and disputes
+ */
+export const remainingOf = (payment: RefundEligibleFacts): Money =>
+    subtractMoney(
+        subtractMoney(
+            toMinorUnits(payment.amount, payment.currency),
+            toMinorUnits(payment.amountRefunded, payment.currency)
+        ),
+        lostToChargebacks(payment, payment.currency)
+    );
+
+/**
+ * Why money cannot be returned on this payment now, or `undefined` when it can. The one rule
+ * behind both the `PaymentActions.refund` flag and the refund door, so the button and the door
+ * cannot drift. The first reason wins, in the order the door answers:
+ * - `disputed`: a chargeback is open, the bank took the money back already, and refunding it too
+ *   pays it twice;
+ * - `not_settled`: the money has not arrived (the status is not {@link REFUNDABLE_PAYMENT_STATUS});
+ * - `nothing_left`: it arrived and all of it is spoken for. A refund still open counts against
+ *   what is left, so a second partial refund beside an open one is allowed.
+ * @param payment - the payment's status, money fields and disputes
+ */
+export const refundRefusalOf = (
+    payment: RefundEligibleFacts
+): 'disputed' | 'not_settled' | 'nothing_left' | undefined => {
+    if (hasOpenChargeback(payment)) return 'disputed';
+    if (payment.status !== REFUNDABLE_PAYMENT_STATUS) return 'not_settled';
+    if (remainingOf(payment) <= 0) return 'nothing_left';
+    return undefined;
+};
 
 /**
  * The refund statuses that are still open: `pending` while the provider is being asked, `failed`

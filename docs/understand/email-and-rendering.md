@@ -69,7 +69,6 @@ One row per template (`src/modules/<name>/templates/*.ejs`, collected by `regist
 | `tasks.contact`                  | [tasks](../modules/tasks.md#who-is-told)                            | a contact message arrives, once more three days before a privacy request is due, and once more when it is overdue: the full message, the order number, `[#ref]` (and `[privacy]`) in the subject, a link to the item, a plain-text part, `Reply-To` the visitor | the main mailbox (`NODE_SUPPORT_EMAIL`)                                      |
 | `tasks.contact-waiting`          | [tasks](../modules/tasks.md#who-is-told)                            | the same moments as `tasks.contact`, but only while the support mailbox is a help desk ([zammad](../modules/zammad.md#the-hand-over)) and a message fell back to a to-do: `[#ref]` and a link to the item, no address, name or text, no `Reply-To`              | the main mailbox (`NODE_SUPPORT_EMAIL`)                                      |
 | `tasks.erasure-notice`           | [tasks](../modules/tasks.md#who-is-told)                            | an erasure deleted contact messages: their `[#ref]`s only, never an address, name or text, so staff can delete the mailbox copies (not sent while the support mailbox is a help desk) ([the guide](../use-the-shop/support.md#mailbox-after-erasure))           | the main mailbox (`NODE_SUPPORT_EMAIL`)                                      |
-| `note.published`                 | notes                                                               | a note is published (the template to copy)                                                                                                                                                                                                                      | the record's owner                                                           |
 
 Kept by hand: a change that adds, removes or re-times a mail updates this table in the same change.
 
@@ -140,7 +139,7 @@ All three set `NODE_E2E_RUN=1`, and boot then refuses `smtp` unless `NODE_SMTP_H
 `127.0.0.1`, `::1` or `mailpit`. `log` and `outbox` open no socket and always pass.
 
 For a readable inbox, run Mailpit and point the app at it (`NODE_SMTP_HOST=127.0.0.1`,
-`NODE_SMTP_PORT=1025`, any user and password):
+`NODE_SMTP_PORT=1025`, `NODE_SMTP_REQUIRE_TLS=false`, any user and password):
 
 ```sh
 npm run compose -- --profile integrations up -d mailpit   # inbox at http://localhost:8025
@@ -150,15 +149,16 @@ npm run compose -- --profile integrations up -d mailpit   # inbox at http://loca
 
 ### SMTP configuration
 
-| Env var              | Meaning                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_SMTP_HOST`     | SMTP server hostname.                                                                                                                           |
-| `NODE_SMTP_PORT`     | Defaults to `587` (STARTTLS). `465` enables implicit TLS.                                                                                       |
-| `NODE_SMTP_USER`     | SMTP username.                                                                                                                                  |
-| `NODE_SMTP_PASS`     | SMTP password / app password.                                                                                                                   |
-| `NODE_SMTP_NAME`     | EHLO/HELO name (optional).                                                                                                                      |
-| `NODE_SMTP_SENDER`   | The `From` address (and display name) of every mail; required with the user and password.                                                       |
-| `NODE_SUPPORT_EMAIL` | The one customer-facing address (required): the contact form's mail goes there, and it is the default `Reply-To` of every mail that names none. |
+| Env var                 | Meaning                                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_SMTP_HOST`        | SMTP server hostname.                                                                                                                                   |
+| `NODE_SMTP_PORT`        | Defaults to `587` (STARTTLS). `465` enables implicit TLS.                                                                                               |
+| `NODE_SMTP_REQUIRE_TLS` | Defaults to `true`: on every port but `465`, the send is refused unless the server upgrades to TLS. `false` only for a plain-SMTP sink such as Mailpit. |
+| `NODE_SMTP_USER`        | SMTP username.                                                                                                                                          |
+| `NODE_SMTP_PASS`        | SMTP password / app password.                                                                                                                           |
+| `NODE_SMTP_NAME`        | EHLO/HELO name (optional).                                                                                                                              |
+| `NODE_SMTP_SENDER`      | The `From` address (and display name) of every mail; required with the user and password.                                                               |
+| `NODE_SUPPORT_EMAIL`    | The one customer-facing address (required): the contact form's mail goes there, and it is the default `Reply-To` of every mail that names none.         |
 
 The `From` is usually a `noreply@` address, so the mailer sets `Reply-To: <NODE_SUPPORT_EMAIL>` on any
 mail whose producer gave none (a contact mail gives the visitor's own address): a customer's reply
@@ -208,7 +208,7 @@ flowchart LR
     PDF --> Response[HTTP response]
 ```
 
-`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both answer `500` — see [Hosting](../operate/hosting.md) and the `INSTALL_CHROMIUM` note on the `runtime` stage of `docker/Dockerfile`. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
+`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both answer `500` — see [Hosting](../operate/hosting.md) and the `runtime` stage of `docker/Dockerfile`, which installs Chromium where the [`browser`](../modules/browser.md) module is. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
 
 **The invoice's look and its logo.** The page may fetch nothing from the network, so the invoice logo is an inline `data:` URI and its styles live in the module's own template; see [How the PDF looks](../modules/invoicing.md#the-pdf).
 
@@ -220,7 +220,7 @@ directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](../modules/i
 
 **The browser inside the hardened container.** Production's `app` runs on a read-only filesystem with a
 256 MB `noexec` tmpfs at `/tmp`, and Chromium needs three things from that shape. Two are set in
-`launchOptions` (`pdf.ts`): a writable `HOME` (its crash handler aborts the launch without one, so
+`launchOptions` (`browser/services/pdf.ts`): a writable `HOME` (its crash handler aborts the launch without one, so
 HOME points at a directory made for that render and deleted after it, so crash data never outlives
 the render or reaches another), and `--disable-dev-shm-usage` (shared memory lands in `/tmp` instead
 of a 64 MB `/dev/shm`). The third is Puppeteer's own default: a profile directory under `/tmp`. Measured with two concurrent renders:
@@ -231,8 +231,8 @@ unreleased): under podman-compose the container may still swap.
 
 **Shutdown waits for a render in flight.** A caller downloading an invoice or credit note can have
 a process reach its exit mid-render. Exiting there orphans the Chromium it launched, and its
-temporary profile stays on disk. `shutdownInfra` therefore calls `settleRenders`, which
-waits for every render already started — bounded by a quarter of the graceful-shutdown timeout, so
+temporary profile stays on disk. `shutdownInfra` therefore runs every module's `settle` hook, and
+`browser`'s waits for every render already started — bounded by a quarter of the graceful-shutdown timeout, so
 a hung browser cannot hold the exit hostage and the stores behind it still get their turn to close.
 
 Neither document is ever re-rendered from live config: `invoicing`'s own `Invoice`/`CreditNote`

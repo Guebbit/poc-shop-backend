@@ -53,6 +53,7 @@ flowchart TD
     antibot
     api_keys["api-keys"]
     audit_logs["audit-logs"]
+    browser
     cart
     delivery
     inventory
@@ -97,17 +98,16 @@ flowchart TD
     delivery --> shop
     inventory --> products
     inventory --> shop
+    invoicing --> browser
     invoicing --> orders
     invoicing --> payments
     invoicing --> shop
     invoicing --> site
-    notes --> users
     notifications --> access
     notifications --> tasks
     notifications --> users
     notifications --> webhooks
     observability --> audit_logs
-    orders --> access
     orders --> account
     orders --> inventory
     orders --> products
@@ -160,26 +160,26 @@ flowchart TD
     classDef isolated fill:#f4f4f5,stroke:#a1a1aa,color:#52525b,stroke-dasharray:4 3;
     class cart,orders,products core;
     class addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,wishlist supporting;
-    class access,account,api_keys,audit_logs,notes,observability,site,sitemap,tasks,users,webhooks,zammad generic;
-    class analytics,antibot,locales isolated;
+    class access,account,api_keys,audit_logs,browser,observability,site,sitemap,tasks,users,webhooks,zammad generic;
+    class analytics,antibot,locales,notes isolated;
 ```
 
 |                 | Reaches                                                                                                            | Reached by                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `orders`        | access, account, inventory, products, shop, site, users                                                            | cart, delivery, invoicing, payments, returns, shop-tasks, stats                              |
+| `orders`        | account, inventory, products, shop, site, users                                                                    | cart, delivery, invoicing, payments, returns, shop-tasks, stats                              |
 | `shop-tasks`    | cart, delivery, inventory, notifications, orders, payments, products, returns, shop, stock-alerts, tasks, wishlist | —                                                                                            |
 | `shop`          | site                                                                                                               | cart, delivery, inventory, invoicing, orders, payments, products, returns, shop-tasks, stats |
 | `cart`          | addresses, delivery, inventory, orders, payments, products, shop, users                                            | shop-tasks, wishlist                                                                         |
-| `users`         | access                                                                                                             | account, api-keys, cart, notes, notifications, orders, stock-alerts, tasks, zammad           |
 | `products`      | shop                                                                                                               | cart, delivery, inventory, orders, shop-tasks, sitemap, stock-alerts, wishlist               |
+| `users`         | access                                                                                                             | account, api-keys, cart, notifications, orders, stock-alerts, tasks, zammad                  |
 | `inventory`     | products, shop                                                                                                     | cart, delivery, orders, returns, shop-tasks, stock-alerts                                    |
-| `access`        | —                                                                                                                  | account, api-keys, audit-logs, notifications, orders, tasks, users                           |
 | `delivery`      | inventory, orders, products, shop                                                                                  | cart, returns, shop-tasks                                                                    |
 | `payments`      | orders, shop                                                                                                       | cart, invoicing, returns, shop-tasks, stats                                                  |
 | `returns`       | delivery, inventory, orders, payments, shop                                                                        | shop-tasks, stats                                                                            |
+| `access`        | —                                                                                                                  | account, api-keys, audit-logs, notifications, tasks, users                                   |
 | `account`       | access, users                                                                                                      | api-keys, orders, tasks, zammad                                                              |
+| `invoicing`     | browser, orders, payments, shop, site                                                                              | stats                                                                                        |
 | `tasks`         | access, account, users                                                                                             | notifications, shop-tasks, zammad                                                            |
-| `invoicing`     | orders, payments, shop, site                                                                                       | stats                                                                                        |
 | `notifications` | access, tasks, users, webhooks                                                                                     | shop-tasks                                                                                   |
 | `stats`         | invoicing, orders, payments, returns, shop                                                                         | —                                                                                            |
 | `stock-alerts`  | inventory, products, users                                                                                         | shop-tasks                                                                                   |
@@ -189,13 +189,14 @@ flowchart TD
 | `zammad`        | account, tasks, users                                                                                              | —                                                                                            |
 | `audit-logs`    | access                                                                                                             | observability                                                                                |
 | `addresses`     | —                                                                                                                  | cart                                                                                         |
-| `notes`         | users                                                                                                              | —                                                                                            |
+| `browser`       | —                                                                                                                  | invoicing                                                                                    |
 | `observability` | audit-logs                                                                                                         | —                                                                                            |
 | `sitemap`       | products                                                                                                           | —                                                                                            |
 | `webhooks`      | —                                                                                                                  | notifications                                                                                |
 | `analytics`     | —                                                                                                                  | —                                                                                            |
 | `antibot`       | —                                                                                                                  | —                                                                                            |
 | `locales`       | —                                                                                                                  | —                                                                                            |
+| `notes`         | —                                                                                                                  | —                                                                                            |
 
 <!-- module-graph:end -->
 
@@ -230,7 +231,7 @@ three: an edge no import backed would be rejected as stale.
 
 ## Every module
 
-Grouped by `group` (declared in each module's own `module.yaml`): the **core** every
+Grouped by tier (the `tier:` tag in each module's own `module.yaml`): the **core** every
 deployment keeps, then the **demo shop** that `npm run demo:remove` deletes. Which of the two a
 module is, is an enforced fact rather than a label —
 [Core and shop](../understand/strategic-ddd.md#4a-core-and-shop). The subdomain each one
@@ -239,7 +240,7 @@ belongs to (core, supporting, generic) is the colouring of the map above, and is
 
 ::: tip Generated, not listed
 The list below is produced by `npm run regenerate` from each module's `module.yaml`
-(`group`, `summary`) and the pages beside this one, the same way the sidebar is. A new module
+(its tier tag, `summary`) and the pages beside this one, the same way the sidebar is. A new module
 appears here by declaring them.
 :::
 
@@ -255,7 +256,7 @@ Ships with every deployment, whatever the project becomes.
 - [`api-keys`](./api-keys.md) — Long-lived programmatic credentials, scoped to the same permission model a session uses.
 - [`audit-logs`](./audit-logs.md) — Owns the audit trail; the read endpoint is its own, the platform operator's view lives in observability.
 - [`locales`](./locales.md) — Language discovery and the API's own message dictionary.
-- [`notes`](./notes.md) — The module to copy when starting a new domain: a small note with a draft, published, archived life. Delete it once you have your own.
+- [`notes`](./notes.md) — The module to copy when starting a new domain, and the anchor of the core tests: a small note with a draft, published, archived life. It SHOULD stay standalone (no dependency either way) and SHOULD NOT change shape lightly.
 - [`observability`](./observability.md) — Health, metrics, the platform operator's audit read and the SSE stream.
 - [`site`](./site.md) — Who runs the site: the operator identity `GET /config` publishes and invoices and order mails print.
 - [`users`](./users.md) — Admin-side user management; the self-service half is account. Deeper: [Sibling doors and erasure](./users-siblings-and-erasure.md).
@@ -267,6 +268,7 @@ The pet-supply e-commerce domain this boilerplate demos itself with, and the sta
 
 - [`addresses`](./addresses.md) — The address book, its own module so the cart's checkout can reach it without importing account.
 - [`analytics`](./analytics.md) — The relay a browser uses to report browsing events (a product viewed, a search made) once the visitor has agreed to be measured.
+- [`browser`](./browser.md) — The one headless Chromium the app owns: it turns our own HTML into a PDF for the modules that print.
 - [`cart`](./cart.md) — One document per user, and checkout, the transaction the whole shop turns on. Deeper: [Checkout](./cart-checkout.md).
 - [`delivery`](./delivery.md) — Shipping rates as pure rules, fulfillment orders, the staff doors that cut a shipment, record its arrival, report it lost and hold or release a fulfillment order, and what a late preorder owes its buyer. Deeper: [Cutting, shipping and delivering](./delivery-acts.md), [Lost shipments and replacements](./delivery-lost-and-replaced.md), [Fulfillment orders and shipments](./delivery-records.md).
 - [`inventory`](./inventory.md) — The only writer of stock in the application. Deeper: [Reservations](./inventory-reservations.md), [Orphaned holds and the ledger](./inventory-reservations-orphaned-holds.md), [Preorders and backorders](./inventory-reservations-preorders-and-backorders.md).
