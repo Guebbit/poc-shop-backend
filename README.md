@@ -16,17 +16,16 @@ every upload. [Image processing](docs/understand/image-processing.md) has the wh
 
 ---
 
-## This branch: demo-shop
+## This repository: the shop
 
-`demo-shop` holds every backend module, the shop included: products, cart, orders, payments and
-the rest. It is a working e-commerce demo, seeded with products, users and orders.
+This is the shop tier, `poc-shop-backend` (the name stays open until the move to its own repos).
+It holds every backend module, the shop included: products, cart, orders, payments and the rest.
+It is a working e-commerce demo, seeded with products, users and orders.
 
-It is for people who want to see the whole shop running, or start a project from all of it.
+The tiers become repos, not branches; their names stay open until that move. Today:
 
-Two other branches are meant as lighter starting points; each one's README says what it holds today:
-
-- `core`: meant for the base modules, without the shop.
-- `main`: meant as an empty skeleton: the kernel and the `example` module.
+- core: the base modules, without the shop (today the `core` branch of this repository).
+- empty: the kernel and the `notes` module (planned).
 
 ---
 
