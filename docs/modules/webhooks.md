@@ -174,6 +174,10 @@ the url and events fields on such a subscription.
 - **No re-check at delivery against the creator.** The subscription belongs to the shop, not to its
   creator: a demoted creator's subscriptions keep running. GitHub only hides events you cannot read
   at subscribe time; its revocation behaviour is undocumented.
+- **A revoked key's subscriptions keep running too.** A webhook an API key created belongs to the
+  shop, not to the key, so a rotation does not break the integrations it set up. Nothing is stopped
+  for the revoker: `GET /audit?credential=sk_…` lists what the key did, its `admin.webhook_subscription.created`
+  rows included, and staff delete the ones they do not want.
 - **A channel added later joins an existing `*` unchecked.** Only a holder of every read rule can write `*`
   (today: admin, or a key an admin mints), so the stream was the writer's to hand over.
 
@@ -214,6 +218,8 @@ Subscriptions, the secret ring and the delivery log all have an admin screen in 
 `boilerplate-vue-frontend` — `webhooks` there, its own five routes over this module's
 endpoints. "Usable via any HTTP client" is true too (nothing here requires the UI). See that repo's `docs/modules/webhooks.md` for the client side, including why
 `createSecret`'s response never gets cached client-side.
+
+The log names the record each event is about: a delivery carries an optional `subjectId`, the record the event is ordered by (the note or the user itself; the order for an order, payment, return or shipment event), so the screen can open it. It is shown only to a caller who may read the event, as replay is, and it is absent on rows made before the field and on a plain in-process emit.
 
 Delivery payloads carry ids, amounts (decimal strings at the currency's own places, `"19.90"` EUR, `"1000"` JPY, like every API amount) and the return `reason` code, never a return's free text
 (`note`, `declineMessage`). Delivery rows are kept `NODE_WEBHOOK_DELIVERY_RETENTION_DAYS` (30) days.

@@ -36,6 +36,8 @@ import { fulfillmentOrderModel, shipmentModel } from '@modules/delivery/model';
 import { returnModel } from '@modules/returns/model';
 import { userModel } from '@modules/users/model';
 import { userService } from '@modules/users';
+import { accessService } from '@modules/access';
+import { DEPLOYMENT_TENANT_ID } from '@kernel/access/tenant';
 import { auditLogModel } from '@modules/audit-logs/model';
 import { addressBookModel } from '@modules/addresses/model';
 import { decryptAddressItem } from '@modules/addresses/pii';
@@ -51,7 +53,7 @@ import {
     SEED_SECOND_USER_ID,
     SEED_PENDING_EMAIL_TARGET,
     SEED_SUPPORT_ID,
-    SEED_WAREHOUSE_ID,
+    SEED_IDS,
     SEED_TWO_FACTOR_BACKUP_CODES,
     SEED_USER_ID,
     seedCredentials
@@ -243,12 +245,35 @@ describe('each subject names a row that really has the property', () => {
         expect(pending?.email).toBe(seedCredentials.pendingEmail.email);
     });
 
+    it('no authenticator code is left spent', async () => {
+        // A restore replays the copy: a spent step in it would refuse the next admin login in that step.
+        const spent = await userModel.find({ 'twoFactorMethods.lastUsedStep': { $exists: true } });
+        expect(spent).toHaveLength(0);
+
+        // The mark went, the method stayed: otherwise the first half passes on a row that lost its 2FA.
+        const admin = await userModel
+            .findOne({ email: seedCredentials.admin.email })
+            .select('+twoFactorMethods');
+        const totp = admin?.twoFactorMethods.find(({ method }) => method === 'totp');
+        expect(totp?.secret).toBeTruthy();
+    });
+
     it('the staff accounts are active, verified logins', async () => {
         for (const staff of ['manager', 'warehouse', 'support', 'operator'] as const) {
             const user = await userModel.findOne({ email: seedCredentials[staff].email });
             expect(user?.active).toBe(true);
             expect(user?.verifiedAt).toBeTruthy();
         }
+    });
+
+    it('the warehouse account, which the shop module declares, holds the warehouse role', async () => {
+        const membership = await accessService.membershipIn(
+            SEED_IDS.warehouse,
+            DEPLOYMENT_TENANT_ID,
+            'tenant'
+        );
+
+        expect(membership?.role).toBe('warehouse');
     });
 
     it('the customer persona has recorded an analytics consent the gate will honour', async () => {
@@ -290,7 +315,7 @@ describe('each subject names a row that really has the property', () => {
         const staff = [
             SEED_ADMIN_ID,
             SEED_MANAGER_ID,
-            SEED_WAREHOUSE_ID,
+            SEED_IDS.warehouse,
             SEED_SUPPORT_ID,
             SEED_EDITOR_ID,
             SEED_MODERATOR_ID

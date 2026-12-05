@@ -57,15 +57,15 @@ evaluator — [Authorization](../understand/authorization.md) explains the model
 
 ## Routes
 
-| Route                                          | What it does                                                     |
-| ---------------------------------------------- | ---------------------------------------------------------------- |
-| `GET /notes/{id}`                              | Read one note. Open: a published note is anyone's.               |
-| `GET /notes`, `POST /notes/search`             | The caller's notes, filtered. Staff with `display` see them all. |
-| `POST /notes`                                  | Create a note. Rate-limited, and takes an `Idempotency-Key`.     |
-| `PUT /notes/{id}`, `PATCH /notes/{id}`         | Replace a note, or change the fields sent.                       |
-| `POST /notes/{id}/publish\|archive\|unarchive` | One door per lifecycle event.                                    |
-| `PUT /notes/{id}/cover`                        | Set the cover image.                                             |
-| `DELETE /notes/{id}`                           | Remove a note.                                                   |
+| Route                                          | What it does                                                                                                           |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /notes/{id}`                              | Read one note. Open: a published note is anyone's.                                                                     |
+| `GET /notes`, `POST /notes/search`             | The caller's notes, filtered; `text` also finds the title in the caller's language. Staff with `display` see them all. |
+| `POST /notes`                                  | Create a note. Rate-limited, and takes an `Idempotency-Key`.                                                           |
+| `PUT /notes/{id}`, `PATCH /notes/{id}`         | Replace a note, or change the fields sent.                                                                             |
+| `POST /notes/{id}/publish\|archive\|unarchive` | One door per lifecycle event.                                                                                          |
+| `PUT /notes/{id}/cover`                        | Set the cover image.                                                                                                   |
+| `DELETE /notes/{id}`                           | Remove a note.                                                                                                         |
 
 The contract is `src/modules/notes/openapi.yaml`; the response carries an `actions` object saying
 which of the three lifecycle doors the caller may use on that note right now.
@@ -75,6 +75,15 @@ which of the three lifecycle doors the caller may use on that note right now.
 Publishing a note emits `note.published`. `webhooks` forwards it to subscribers as a public event,
 through the module's `publicEvents` entry; the payload there is `{ noteId, title }`. Nothing else in
 the app listens.
+
+## Personal data
+
+- **An export** lists the person's own notes, drafts and archived included. As a courtesy, each note also carries its title in the other languages the site is served in; a language switched off is not in it, nor is who translated.
+- **A delete** (`DELETE /notes/{id}`) takes the note and its translated titles in one transaction: both go or neither does. The
+  cover image is a file, so it goes after the commit, then the audit row.
+- **An erasure** (the account's hard delete) takes every note of the person and their translated titles in the erasure's transaction,
+  through `@kernel/translation`. The covers go after the commit, only for the notes that had one.
+- Without `locales` there are no translated titles: the note is exported, deleted and erased the same.
 
 ## Mails {#mails}
 
