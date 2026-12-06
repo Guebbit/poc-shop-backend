@@ -175,14 +175,14 @@ flowchart LR
   security); every other code is the bell alone. There are no per-person mail preferences: the
   choice is made once, in the table. A `now` mail is short: what happened and a link, in the
   recipient's own language, with ids and dates only (no buyer address, no name).
-- **Links are shared data.** The staff screens a notice points at are the `staffPages:` block of
-  `shared/rules/frontend-links.yaml`, which the frontend's router spec walks; the code-to-screen
+- **Links are shared data.** The staff screens a notice points at are `staffPages:` rows of
+  `shared/rules/frontend-links.yaml`, each declared by the module that sends the notice (this module's own is `webhookSubscription`, in its `frontend-links.yaml`), which the frontend's router spec walks; the code-to-screen
   mapping stays in `staff-routing.ts`. A dead event carries no link from the backend: the frontend maps the event's first segment to a screen itself.
 - **Once per situation.** Each row carries a `dedupeKey` (`<kind>:<entity>`) under a unique
   `{ userId, dedupeKey }` index, so a redelivered event writes nothing, pushes nothing and mails
   nothing a second time.
 - **Read at read time.** The row stores the sets that earned it; `GET /notifications` shows it only
-  to a member of the same shop who holds one of them _now_. A role taken away hides the notices
+  to a member of the same site who holds one of them _now_. A role taken away hides the notices
   without a write; a promotion shows only what was written after it. `read-all` and delete cover
   both kinds.
 - **Retention.** Work notices have their own cap (`NODE_NOTIFICATIONS_STAFF_MAX_PER_USER`) and a TTL

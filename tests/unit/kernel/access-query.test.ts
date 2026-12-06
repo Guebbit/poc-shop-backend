@@ -52,7 +52,7 @@ describe('accessibleFilter', () => {
         expect(accessibleFilter(asOperator(), 'Shipment')).toEqual({ $expr: { $eq: [0, 1] } });
     });
 
-    it('narrows the platform operator to their own orders: a customer like any other, never the shop’s', () => {
+    it('narrows the platform operator to their own orders: a customer like any other, never the tenant’s', () => {
         expect(accessibleFilter(asOperator('507f1f77bcf86cd799439011'), 'Order')).toEqual({
             userId: new Types.ObjectId('507f1f77bcf86cd799439011'),
             deletedAt: null
@@ -70,7 +70,7 @@ describe('accessibleFilter', () => {
     it('drops the tenant discriminator, which this deployment does not store', () => {
         /**
          * The model is tenant-aware and its conformance cases prove it; these collections are not
-         * partitioned, because the boilerplate ships one shop. Compiling `tenantId` into a query
+         * partitioned, because the boilerplate ships one site. Compiling `tenantId` into a query
          * over a collection with no such field would match nothing and lock everybody out.
          */
         expect(JSON.stringify(accessibleFilter(asManager(), 'Product'))).not.toContain('tenantId');

@@ -12,7 +12,7 @@ import { TaskCategory } from '@types';
 import type { CreateContactTaskRequest } from '@types';
 import { logger } from '@infrastructure/adapters/logger';
 import { getDefaultLocale } from '@infrastructure/i18n';
-import { FRONTEND_LINK_RULES, frontendLink } from '@infrastructure/http/frontend-link';
+import { frontendLink, linkTemplate, ownLinkRows } from '@infrastructure/http/frontend-link';
 import { normalizeEmail } from '@infrastructure/persistence/normalize-email';
 import { outboxBackoffMs } from '@kernel/outbox';
 import { outboxConfig } from '@kernel/config';
@@ -39,6 +39,9 @@ import {
     tombstoneContact,
     upsertCustomer
 } from '../repository';
+
+/** The account screen a ticket links to: the `user` row of `tasks`' `frontend-links.yaml`. */
+const STAFF_PAGES = ownLinkRows('staffPages', { user: linkTemplate });
 
 /** The most rows one pass hands over, so a backlog cannot hold a minute-long job for an hour. */
 const PASS_LIMIT = 100;
@@ -98,17 +101,15 @@ const sendTicket = (row: ZammadContactDocument, sender: Sender): Promise<Created
             subject: row.subject ?? '',
             message: row.message ?? '',
             ...(row.category ? { category: row.category } : {}),
-            ...(row.orderNumber ? { orderNumber: row.orderNumber } : {}),
+            ...(row.reference ? { reference: row.reference } : {}),
             senderVerified: sender.userId !== undefined,
             requestRef,
             ...(row.suspectedSpam ? { suspectedSpam: true } : {}),
             ...(sender.userId
                 ? {
-                      accountLink: frontendLink(
-                          FRONTEND_LINK_RULES.staffPages.user,
-                          getDefaultLocale(),
-                          { id: sender.userId }
-                      )
+                      accountLink: frontendLink(STAFF_PAGES.user, getDefaultLocale(), {
+                          id: sender.userId
+                      })
                   }
                 : {})
         });
@@ -296,7 +297,7 @@ const fallBack = (row: ZammadContactDocument): Promise<void> => {
                               subject: row.subject ?? '',
                               message: row.message ?? '',
                               ...(category ? { category } : {}),
-                              ...(row.orderNumber ? { orderNumber: row.orderNumber } : {})
+                              ...(row.reference ? { reference: row.reference } : {})
                           },
                           row.subjectId ? String(row.subjectId) : undefined
                       )
