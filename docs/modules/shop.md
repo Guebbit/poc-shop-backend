@@ -117,6 +117,10 @@ These settings are deploy-time env on purpose: a correction is a restart, not an
 | `NODE_SHIP_TO_COUNTRIES`                             | Countries a physical order ships to, ISO 3166-1 alpha-2 in any case, upper-cased at boot (default: the operator's country)                                                                             |
 | `NODE_DEFAULT_CURRENCY`                              | The one ISO-4217 currency, `EUR` by default; an unknown code is refused                                                                                                                                |
 
+## Why `GET /shop` is not in `GET /config` {#not-in-config}
+
+`GET /shop` is **not** in the public config answer. The shop is removable, and a core answer may not reach it, so the client asks for both in parallel. That is why the operator's legal identity is in `GET /config` and not on `/shop`: a project without the shop still prints it.
+
 ## Read next
 
 - [Modules overview](./start.md) — the whole context map

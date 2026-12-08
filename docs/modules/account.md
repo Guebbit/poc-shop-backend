@@ -241,6 +241,130 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 | `RefreshTokenReuse`          | a refresh token was replayed after rotation                                                                                                                      |
 | `AccountExportFailing`       | any personal-data export failed in 15 min (the GDPR deadline is running)                                                                                         |
 
+## Restoring a backup {#restoring-a-backup}
+
+The shared [Restoring](../operate/backups-restoring.md) page names the erasure step; this module's `erasureledgers` is what it re-applies. The steps below slot in at its step 3 and 4, and the "Erasures after a restore" text follows.
+
+3. **Put the newest erasure ledger back.** The restored copy only knows erasures from before the snapshot.
+    - **The live database still answers:** copy its `erasureledgers` collection over the restored one
+      (`mongodump --collection erasureledgers`, then `mongorestore --nsInclude="<db>.erasureledgers" --drop`).
+    - **The host is gone:** restore the **newest** snapshot's `erasureledgers` the same way
+      (`--nsInclude` cannot be combined with `--oplogReplay`, so this is its own `mongorestore` run after the
+      full restore of step 2).
+4. **Re-apply the erasures, before anything starts:**
+
+5. **Start the stack** and look: log in, fetch an image. Mail, the purge job
+   and webhooks only ever see the already-erased state.
+
+#### Erasures after a restore
+
+A backup kept for six months holds accounts erased since. GDPR's accepted standard (the ICO's guidance) lets a
+backup keep them until it ages out, **if** they stay "beyond use". The duty to **re-apply every erasure after a
+restore, before use** is the EDPB's: its 2025 coordinated enforcement report (p. 20) asks controllers to keep track
+of erasure requests and comply with them on restored systems. SDM Baustein 60 (M60.S10) says the same. This repo's
+promise is exactly that: [Data retention](../understand/data-retention.md#backups-and-erasure).
+
+```mermaid
+flowchart TD
+    Silence["0. silence ApiDown, WorkerDown"] --> Stop["1. stop app, worker, worker-heavy, cron, backup"]
+    Stop --> Restore["2. restore database and files"]
+    Restore --> Ledger["3. put the newest ledger back<br/><i>live DB, or newest snapshot</i>"]
+    Ledger --> Reapply["4. ops:reapply-erasures --since<br/><i>accounts, then their held jobs</i>"]
+    Reapply -->|failed greater than 0| Reapply
+    Reapply --> Queues["4b. empty worker.* queues<br/><i>and the mail .dead queues</i>"]
+    Queues --> Logout["4c. delete sessions and tokens,<br/>staff re-revoke from the list"]
+    Logout --> Cache["4d. clear the response cache"]
+    Cache --> Start["5. start the stack"]
+```
+
+The list is the **erasure ledger** (`erasureledgers`): `{ userId, at, kind }`, written inside the erasure's own
+transaction (an owner's schedule and cancel too; a staff cancel reaches it a moment later, through the outbox), kept `NODE_ERASURE_LEDGER_RETENTION_DAYS` (220 by default, above the oldest backup with the default
+keep knobs; raise it with them). Raise `BACKUP_KEEP_MONTHLY` and the ledger must outlive it, or a restore of the
+oldest snapshot brings back an account the ledger has forgotten.
+
+**Deletion locks follow the ledger too.** Besides `erased`, the ledger records `scheduled` (with the
+`purgeAt` the owner was promised, stored and never recomputed) and `canceled`. For each account the command
+applies the latest event since `--since`: `erased` always wins; otherwise a later `scheduled` locks the account
+at the stored date (and ends its sessions), a later `canceled` clears the lock even if `purgeAt` has passed,
+and cancel-then-ask-again stays scheduled. The log prints the counts and then the ids of every account in each outcome (`erased`, `alreadyGone`, `rescheduled`, `unscheduled`, `unchanged`, `failed`): the restored audit log lost the rows written after the snapshot, so these ids are the record.
+No manual check is needed before starting the stack.
+
+**Only if the ledger is lost** (the host, and the newest snapshot's copy): fall back to the audit events, which
+are shorter-lived (`auditlogs` keeps 180 days, `NODE_AUDIT_RETENTION_DAYS`; Loki 7 by default).
+
+- **The database still answers:**
+
+    ```js
+    db.auditlogs.find(
+        {
+            action: {
+                $in: ['admin.user.erased', 'system.user.erased', 'auth.account_delete.completed']
+            },
+            outcome: 'success',
+            timestamp: { $gt: ISODate('<the snapshot time>') }
+        },
+        { action: 1, targetId: 1, actorUserId: 1, timestamp: 1 }
+    );
+    ```
+
+    The erased user is `targetId` for the admin and system events, `actorUserId` for a self-deletion.
+
+- **The database is gone:** the same events were logged as Winston lines in Loki
+  (`{service="api"} |= "user.erased"`), if the logs survived off the host.
+
+Then erase each listed user again (admin `DELETE /users/{id}?hardDelete=true`) **before step 5**. If no source
+survives, write it in the incident log, as the
+[Art. 33 runbook](../understand/data-protection.md#breach-runbook-art-33-—-72-hours) already asks: the erasures that
+could not be re-applied, and why.
+
+## Rotating its keys {#rotating-its-keys}
+
+The shared [Key rotation](../operate/key-rotation.md) page has the mechanism and the database credentials; these are this module's keys.
+
+### Signing keys
+
+1. Prepend the new secret to `NODE_TOKEN_ACCESS` and `NODE_TOKEN_REFRESH` (`new-secret,old-secret`), then deploy.
+2. Wait out the longest refresh window in play (`NODE_SESSION_TIME_LONG`, 30 days by default), or force
+   `logout-all` for every account instead of waiting.
+3. Drop the old secret and deploy again. Skipping the wait logs out every session still signed with the entry you remove.
+
+### The TOTP encryption key
+
+Each of the three keys rotates the same way (`NODE_TOTP_ENCRYPTION_KEY` shown). How the ring works: [Encryption-key rings](../understand/security-rotation.md#encryption-key-rings).
+
+1. Prepend the new secret, keep the old one, newest first: `NODE_TOTP_ENCRYPTION_KEY=<new>,<old>`. No
+   labels to write: each key's label is derived from the key itself, so two keys can never share
+   one. Deploy — every new TOTP enrollment and every delivered-code HMAC now uses `<new>`; every row
+   still stamped with `<old>`'s label keeps decrypting against the entry that wrote it.
+2. Re-encrypt existing rows onto the new key: `npm run tool -- reencrypt`. In a deployed container, which
+   has no npm, run it from `/app` as `node --import tsx scripts/ops/reencrypt.ts` (same flags). Nothing re-encrypts a row lazily:
+   only a fresh write of that same field or this script moves it, so skipping it leaves rows
+   on the old key that the next step would strand. `npm run tool -- reencrypt --dry-run` writes nothing but DECRYPTS every
+   value: it prints, per field, how many sit on each key label (`unknown` when the ring has none of that
+   label), then lists the values no ring key opens (field and document id, never the value) and exits 1.
+   Run it after every [restore](../operate/backups-restoring.md) too (step 4e). Batched, and safe to repeat: a value already on
+   the newest key is not touched, so a second run writes nothing. Each owning module declares its own walk
+   on its manifest (`reencrypt` in `module.ts`: user phones, TOTP secrets, webhook secrets); `scripts/ops/reencrypt.ts` runs every
+   enabled module's, so it names none. Not scheduled: a rotation is an event, not a cadence.
+   Until it finishes, both entries must stay in the ring.
+3. Once `npm run tool -- reencrypt --dry-run` reports nothing on the old key's label, drop it from the ring and deploy
+   again. A row still stamped with a dropped key's label fails loudly (`Unknown TOTP key version: <label>`)
+   rather than reading as garbage. The exception is a user's phone: the account pages leave an
+   unreadable one out (logged, counted, `UserPhoneUnreadable`), and a personal-data export of that account fails.
+
+## What a backup holds of it {#in-a-backup}
+
+The shared [Backups](../operate/backups.md) page covers the mechanism. For this module: `app-secrets` holds the encryption keys of every stored 2FA secret, phone and webhook secret, which is why the keys are kept apart from the backups; and `mongodump --oplog` captures a user and the sessions and audit rows about it together or not at all. The count check logs `api.users` and `api.sessions`. Token expiry and TOTP windows assume the host clock is right; the TOTP verifier tolerates small drift by design (`account/two-factor/totp.ts`), and the same `versioned-secret` primitive encrypts its secrets.
+
+## Choosing the session mode at first deploy {#first-deploy}
+
+One early choice in a client's `.env`: `NODE_SESSION_MODE`, how people stay signed in (`jwt`, the default, or `cookie`), which decides whether the two signing secrets are needed at all. Changing it later signs everyone out. See [Choosing the session mode](./account-sessions.md#choosing-the-session-mode).
+
+## What it adds to the shared reference {#reference-notes}
+
+- **Errors:** the 2FA wrong-code lock answers `RATE_LIMITED` on the tenth wrong code of a window. The stop at 100 wrong codes in a row is a `422` `TWO_FACTOR_FACTORS_OFF` with its own sentence, not a 429: waiting does not help, only a backup code does.
+- **Responses:** the session list is an unpaged `{ sessions }`, and logout answers `204` with no body.
+
 ## Read next
 
 - [Proving an address, deletion and data export](./account-proof-and-export.md) — a deeper page of this module

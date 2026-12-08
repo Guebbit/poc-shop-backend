@@ -151,9 +151,9 @@ them and `check` verifies them. The list is in [Reference: Scripts](scripts.md).
 
 ## Database & seed scripts
 
-`db:sync` owns **schema** (the indexes, reconciled against the schemas that declare them); the
-seeder owns **demo data**. `db:bootstrap` chains them — it is what the compose `app` service runs
-before starting the server.
+`db:sync` owns **schema** (the indexes, reconciled against the schemas that declare them);
+`db:sync-media` owns the media bucket. `db:bootstrap` chains them — it is what the compose `app`
+service runs before starting the server. `scenario:apply` owns **data**: it fills a database on purpose, and nothing else does.
 
 `db:sync` is idempotent. The seeder is not, and cannot be: it seeds the catalogue and then builds
 the order book by driving the real checkout, payment and shipping endpoints, so a second run over

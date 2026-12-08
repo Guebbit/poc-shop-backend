@@ -126,7 +126,7 @@ Your proxy must **overwrite** `X-Forwarded-For` with `$remote_addr`
 choose the address Zammad records for it.
 
 The fixed subnet is why `helpdesk-edge` exists apart from `helpdesk`: a network every stack creates cannot
-carry one, or a second client stack on the host fails to come up ([Two Client Stacks](./two-client-stacks.md#the-helpdesk-profile)).
+carry one, or a second client stack on the host fails to come up ([the helpdesk profile beside a second stack](#the-helpdesk-profile)).
 Two stacks that **both** run the profile set different `ZAMMAD_EDGE_*` values, all four.
 
 ### 4 · Turning search on {#turning-search-on}
@@ -253,6 +253,46 @@ Run it on the engine you deploy with (`CONTAINER_ENGINE=docker` or `podman`); a 
 profile says which engines ran. The throwaway proxy is the Zammad image's own nginx on the host network.
 Every container it starts is named `boilerplate-helpdesk-drill*`, labelled `crew=boilerplate` and removed,
 with its volumes and networks, at the end.
+
+## Network, hardening and secrets {#hardening-and-secrets}
+
+The shared [Deployment hardening](./deployment-hardening.md) and [Getting Started](./first-deploy.md) pages cover the general rules; these are the help desk's.
+
+- **Network:** The one split the file ships is the [`helpdesk` profile's](./zammad.md#the-design): Zammad
+  makes outbound calls of its own (mail, webhooks), so it never joins `default` and cannot reach Mongo, either
+  Redis or RabbitMQ; only the services that call it or dump its database join its network. On Kubernetes the same
+- **Containers:** The Zammad containers also keep a writable root (Zammad writes its own `tmp`, `log` and nginx configuration),
+  unlike the five that run this repository's code. They drop every capability, gain no privilege and run as the
+  image's non-root user, `zammad-init` included.
+- **Secrets:** `zammad_postgres_password` is the login of the role Zammad connects to its own database as, and
+  `zammad_postgres_superuser_password` the bootstrap superuser's (the `helpdesk` profile, [Zammad](zammad.md));
+  compose needs both files whether or not the profile runs, and generated values are right either way. `zammad_api_token` is the integration user's token the API sends to Zammad; leave it empty
+  until Zammad is running and the integration user exists.
+- **Modes:** the files are `0644` inside a `0700` directory. Compose ignores `uid`/`mode` for a file
+  secret, and Redis (uid 999) and node (uid 1000) must both read it; the directory is what keeps
+  other host users out.
+- **How the app reads them:** `NODE_TOKEN_ACCESS_FILE=/run/secrets/token_access` and its siblings,
+  set by the compose file. The URLs carry no password; each password file is merged into its URL
+  ([Secrets as files](configuration.md#secrets-as-files)).
+- **Managed Mongo, Redis or RabbitMQ:** compose refuses to start a service whose secret file is
+  missing. Put the managed password **in the file** and leave it out of the URL: a password left
+  inside the URL sits in `.env`, and so in `docker inspect`. Leaving the file **empty** reads as
+  unset, and the password in your `NODE_DB_URI` / `NODE_REDIS_URL` / `NODE_RABBITMQ_URL` stands.
+
+## The helpdesk profile beside a second stack {#the-helpdesk-profile}
+
+Two stacks share nothing, not even a Docker network, and that has to stay true when one of them runs the
+`helpdesk` profile ([Zammad](#turn-it-on)). The one thing Zammad needs that clashes is a **fixed subnet**: it
+trusts its proxy tier by address ([why](#client-address)), so those addresses cannot float.
+
+- The fixed subnet lives on `helpdesk-edge`, which only Zammad's proxy tier joins. A stack without the
+  profile never creates it, so it cannot collide with anything.
+- `helpdesk`, the network the API and the backup join, has **no** fixed subnet, so every stack can create it.
+- Two stacks that **both** run the profile set different `ZAMMAD_EDGE_SUBNET`, `_GATEWAY`, `_NGINX_IP` and
+  `_RANGE`, and different `ZAMMAD_PORT`s. The defaults suit exactly one.
+
+`npm run helpdesk:drill` brings up a second stack beside a profile-on stack and checks that each has its own
+`helpdesk` network and that only the profile-on stack has `helpdesk-edge`.
 
 ## Read next
 

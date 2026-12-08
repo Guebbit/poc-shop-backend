@@ -37,7 +37,7 @@ contract names for it. A create answers `201`, the resource, and a `Location` he
 
 A list is always an object, never a top-level array: a field can be added later without breaking a
 reader. A paginated list is `{ items, meta }`; a list that is not paged is `{ items }` or names its
-resource (`{ methods }`, `{ sessions }`), and its description names the bound that excuses it
+resource (`{ methods }`), and its description names the bound that excuses it
 ([`bounded-list-unpaged`](../understand/api-standards.md#where-we-differ-and-why)).
 
 ```json
@@ -55,20 +55,19 @@ A staff list carries what its table renders, not the whole record: `OrderListIte
 phone, a customer's note, the whole message), comes only from `GET /{id}`, which writes the
 `admin.<resource>.viewed` audit row naming the person. Without that split, paging through the list
 is a way round the read trail (OWASP API3:2023); Google AIP-157 calls the small form the basic view.
-Customers get the same item on their own orders and returns. The client caches a row with
+The client caches a row with
 `partial: true`, so it merges over a full record it already holds instead of replacing it.
 
 ```mermaid
 flowchart LR
-    L["GET /orders<br/><i>list item: number, status, total, dates, actions</i>"] --> T["the table"]
-    T -->|"open one"| D["GET /orders/{id}<br/><i>the whole record, audited</i>"]
+    L["GET /users<br/><i>list item: name, email, role, dates, actions</i>"] --> T["the table"]
+    T -->|"open one"| D["GET /users/{id}<br/><i>the whole record, audited</i>"]
 ```
 
 ### Pagination
 
 `page` and `pageSize` in the query, `meta` beside `items`. Offset paging with totals on purpose:
-the admin tables jump to page N and show "of 37". `GET /api-keys` adds `maxExpiresAt` next to
-`meta`.
+the admin tables jump to page N and show "of 37".
 
 ## Money
 
@@ -82,8 +81,8 @@ input that starts empty.
 
 ## No content
 
-An answer with nothing to say is `204`, with no body and no `Content-Type`: logout, the delete
-routes (a soft delete too: [`soft-delete-204`](../understand/api-standards.md#where-we-differ-and-why)), reset and confirm steps, mark-all-read. The client reads the status.
+An answer with nothing to say is `204`, with no body and no `Content-Type`: the delete
+routes (a soft delete too: [`soft-delete-204`](../understand/api-standards.md#where-we-differ-and-why)) and confirm steps. The client reads the status.
 
 A route behind `idempotencyKey` may answer `204` or `202` with no body: the ledger records a
 body-less answer through `end` and replays it body-less. See
