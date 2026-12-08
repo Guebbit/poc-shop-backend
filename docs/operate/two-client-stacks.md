@@ -64,17 +64,12 @@ replica set's keyFile, `mongo-rs-init` initiates the set, `setup` runs `db:sync`
 **A fresh stack has no admin until the technician makes one**: nobody holds admin rights before then (the steps are under
 [The first admin](first-deploy-after-launch.md#the-first-admin)).
 
-Verified end to end on this exact sequence: signup, the verification email arriving (a local
-Mailpit stood in for real SMTP), the hand-written admin grant, login, and a real checkout — all against a stack
-that started from nothing. The checkout needs a customer account: an administrator cannot shop
-(`checkout:Cart` is a shopper's key), so it ran as a customer, not as the promoted admin.
-
 ## Why the database is a replica set of one
 
 A replica set is what the app needs, not a luxury:
 
 - **The app uses transactions.** `withTransaction` (`src/infrastructure/runtime/database.ts`) wraps
-  the outbox write, stock holds, product writes and the erasure cascade, and MongoDB refuses a
+  the outbox write, note writes and the erasure cascade, and MongoDB refuses a
   transaction on a standalone `mongod`.
 - **`mongodump --oplog` is not point-in-time recovery.** It gives one dump that is consistent
   ACROSS collections while writes keep arriving; a restore lands on the moment the dump ended, not on any
@@ -83,7 +78,7 @@ A replica set is what the app needs, not a luxury:
   needs a real replica set, not one node: [When you outgrow this](./backups.md#when-you-outgrow-this).
 
 It is also MongoDB's own documented production topology, and a `mongodump --oplog` that cannot
-capture an order without its payment mid-checkout. Converting a live standalone to a set later is
+capture a user without its sessions mid-write. Converting a live standalone to a set later is
 a data-bearing migration; starting as a set of one is a handful of compose lines.
 
 **The mechanics, verified against this exact compose file:**
@@ -106,43 +101,28 @@ start anything that transitively requires an already-exited container. Generatin
 
 ## The two demonstrations
 
-**1. An order in `acme` is invisible to `brava`.** With `acme` running and an order placed:
+**1. A note in `acme` is invisible to `brava`.** With `acme` running and a note created (`$ACME_TOKEN` and `$BRAVA_TOKEN` are each stack's own admin credential):
 
 ```bash
 export COMPOSE_PROJECT_NAME=brava
 docker compose --env-file "clients/brava/.env" -f compose.yaml -f compose.production.yaml up -d
-curl http://127.0.0.1:3102/products   # {"items":[],...} — brava has never heard of acme
+curl -H "Authorization: Bearer $BRAVA_TOKEN" http://127.0.0.1:3102/notes   # {"items":[],...} — brava has never heard of acme
 ```
 
-Verified directly against both databases, not just the API: `acme`'s `users`/`orders` collections
-hold the signed-up admin and their order; `brava`'s hold nothing. Two stacks, two databases, zero
+Check it against both databases, not just the API: `acme`'s `users` collection holds the
+signed-up admin; `brava`'s holds nothing. Two stacks, two databases, zero
 shared state.
 
 **2. Deleting `brava` never touches `acme`.**
 
 ```bash
 docker compose -p brava -f compose.yaml -f compose.production.yaml down -v
-curl http://127.0.0.1:3101/products   # acme's product and order are still there
+curl -H "Authorization: Bearer $ACME_TOKEN" http://127.0.0.1:3101/notes   # acme's note is still there
 ```
 
 Every one of `brava`'s containers and named volumes is gone; `acme` never noticed. This is also the
 GDPR-erasure story for a client relationship ending, demonstrated rather than asserted — silo means
 "delete a client's data" is one `down -v`, not a query someone has to get right.
-
-## The helpdesk profile {#the-helpdesk-profile}
-
-Two stacks share nothing, not even a Docker network, and that has to stay true when one of them runs the
-`helpdesk` profile ([Zammad](./zammad.md)). The one thing Zammad needs that clashes is a **fixed subnet**: it
-trusts its proxy tier by address ([why](./zammad.md#client-address)), so those addresses cannot float.
-
-- The fixed subnet lives on `helpdesk-edge`, which only Zammad's proxy tier joins. A stack without the
-  profile never creates it, so it cannot collide with anything.
-- `helpdesk`, the network the API and the backup join, has **no** fixed subnet, so every stack can create it.
-- Two stacks that **both** run the profile set different `ZAMMAD_EDGE_SUBNET`, `_GATEWAY`, `_NGINX_IP` and
-  `_RANGE`, and different `ZAMMAD_PORT`s. The defaults suit exactly one.
-
-`npm run helpdesk:drill` brings up a second stack beside a profile-on stack and checks that each has its own
-`helpdesk` network and that only the profile-on stack has `helpdesk-edge`.
 
 ## When Compose stops being the answer
 

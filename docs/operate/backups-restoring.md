@@ -76,7 +76,7 @@ The Database Tools spell TLS `--ssl --sslCAFile`, and the bundled `database` req
     their addresses back.
 
     **4b · Empty the work queues.** The broker still holds messages from before the restore: mails and
-    exports for accounts and orders the restored database may not know, and for people just erased. With
+    exports for accounts the restored database may not know, and for people just erased. With
     `app`, `worker`, `worker-heavy` and `cron` still stopped:
 
     ```sh
@@ -134,7 +134,7 @@ The Database Tools spell TLS `--ssl --sslCAFile`, and the bundled `database` req
 
     **4e · Prove every secret opens.** Still with the stack stopped, and the
     same `--env-file` and `APP_IMAGE` as step 4. The dry run writes nothing, but decrypts every stored
-    secret (TOTP and the replace waiting to arm, phones, addresses, notes, webhook secrets):
+    secret (TOTP and the replace waiting to arm, phones, notes, webhook secrets):
 
     ```sh
     docker compose --env-file "clients/$COMPOSE_PROJECT_NAME/.env" -f compose.yaml -f compose.production.yaml \
@@ -161,9 +161,6 @@ backup container mirrors the bucket with `rclone sync` into its own
 `backup-media` volume before each files snapshot; restic backs it up as plain files. The mirror is
 incremental, so a run copies only what changed. The bucket is only read, never written.
 
-**`storage/documents/` is deliberately left out.** It holds rendered invoice and credit-note PDFs, a
-regenerable copy of the frozen rows: losing it costs a re-render, never data.
-
 **Putting the images back.** Copying files into `media-data` does nothing: that volume is Garage's own data
 directory, not a folder of images. Restore the mirror and load it into the bucket through S3, with the app's key,
 from the `backup` image (the bucket, `media`, must be running):
@@ -182,12 +179,6 @@ host the bucket starts empty and `setup` (the next deploy) switches its website 
 **Moving to a new host:** bring the stack up, put the images back as above before the new
 stack serves traffic.
 Skipping this looks fine until a customer clicks a broken image.
-
-### 3 · Zammad on its own {#zammad-on-its-own}
-
-Restoring only the help desk's database (a bad Zammad upgrade, say) while the shop stays as it is brings back
-the customers erased since the dump. That has its own order, ending in `npm run tool -- zammad:replay-erasures`:
-[Zammad: Restore](./zammad.md#restore).
 
 ## Read next
 

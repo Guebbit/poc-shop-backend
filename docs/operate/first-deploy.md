@@ -55,8 +55,7 @@ export COMPOSE_PROJECT_NAME=acme
 `COMPOSE_PROJECT_NAME` does two jobs at once: it prefixes every container, network and volume, and
 it selects `clients/acme/.env` below. Unset, the stack refuses to start rather than guessing. To
 run a second client on the same host, repeat with a different name and a different `NODE_PORT` —
-nothing is shared between them. (Two stacks that both run the `helpdesk` profile also need their own
-`ZAMMAD_PORT` and `ZAMMAD_EDGE_*`: [Two Client Stacks](two-client-stacks.md#the-helpdesk-profile).)
+nothing is shared between them.
 
 Then edit `clients/acme/.env` and set real values. The credentials and keys are **not** in this file
 (see [Secrets](#secrets)); delete their lines from your copy. Delete the `NODE_SEED_*` demo
@@ -156,10 +155,6 @@ done
   backup read it as a file. Garage reads its own copy from the environment only, so put the same content in the
   client's `.env` as `MEDIA_SECRET_KEY=` (`.env-example`); a missing value stops compose before anything starts.
   `media_rpc_secret` is Garage's cluster-internal handshake key, any random string ([Garage](garage.md)).
-- **Helpdesk:** `zammad_postgres_password` is the login of the role Zammad connects to its own database as, and
-  `zammad_postgres_superuser_password` the bootstrap superuser's (the `helpdesk` profile, [Zammad](zammad.md));
-  compose needs both files whether or not the profile runs, and generated values are right either way. `zammad_api_token` is the integration user's token the API sends to Zammad; leave it empty
-  until Zammad is running and the integration user exists.
 - **Modes:** the files are `0644` inside a `0700` directory. Compose ignores `uid`/`mode` for a file
   secret, and Redis (uid 999) and node (uid 1000) must both read it; the directory is what keeps
   other host users out.

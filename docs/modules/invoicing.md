@@ -456,6 +456,11 @@ since there is no numeric form for a reason code to become.
 
 The rendered invoice PDFs are left out of the backup: regenerable.
 
+**`storage/documents/` is deliberately left out.** It holds rendered invoice and credit-note PDFs, a
+regenerable copy of the frozen rows: losing it costs a re-render, never data.
+
+(That is `storage/documents/` on the backup's side too: the restore does not bring it back.)
+
 ## Read next
 
 - [`orders`](./orders.md) — the order this module reads, and the `paidAt`/`actions.invoice` proxy it keeps instead of a live dependency
