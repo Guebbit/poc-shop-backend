@@ -12,6 +12,7 @@
  */
 import { assertModuleConfig } from '@kernel/module-config';
 import shopModule from '../../module';
+import siteModule from '@modules/site/module';
 import { withoutEnvironmentInThisFile, setEnvironment } from '@tests/environment';
 import {
     returnAddress,
@@ -168,11 +169,11 @@ describe('the shop phone boot gate', () => {
         expect(() => assertModuleConfig([shopModule], [])).not.toThrow();
     });
 
-    it('is not asked of a deployment without the shop module', () => {
+    it('is not asked of a deployment that has `site` but not the shop module', () => {
         configure();
         setEnvironment({ NODE_LEGAL_PHONE: undefined });
 
-        expect(() => assertModuleConfig([], [])).not.toThrow();
+        expect(() => assertModuleConfig([siteModule], [])).not.toThrow();
     });
 });
 
