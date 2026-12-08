@@ -151,6 +151,16 @@ embedded a product still has to render months later. An admin can still ask for 
 means for the rest of the shop. The `active: 1, deletedAt: 1` index is what makes the public list
 cheap while the admin list can still see everything.
 
+## What is cached, and what clears it
+
+The product details (`GET /products/{id}`, the list and search) are the one hot, public entry set
+that staff edit: Redis keeps them for the hour, any staff edit clears the whole `products` tag, and
+the browser is sent `public, no-cache` so it re-checks and gets a `304` instead of holding a copy no
+clear can reach. They carry no stock, so a stock move leaves them alone. Stock is
+[`inventory`'s availability read](../modules/inventory.md#the-availability-reads), with its own
+per-product entry that is deleted on every change and expires after 60 seconds. The rule that
+decides which fields may ride in which kind of answer is in [API standards](../understand/api-standards.md#what-a-cached-answer-may-carry).
+
 ## Product states {#product-states}
 
 Three independent questions, three fields. Stock is the third axis and is unchanged.
