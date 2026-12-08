@@ -7,6 +7,8 @@ audience: [operator]
 
 How the app writes its two log streams, and where each one ends up.
 
+The links to Loki, Tempo and Grafana belong to the `monitoring` and `logs` profiles; a tier without them has no such pages.
+
 ## Two log streams
 
 | Stream        | Purpose                                                               | Format                                                                                                |
@@ -23,12 +25,12 @@ One slim line per request, only the fields that actually help:
 ```json
 {
     "level": "info",
-    "message": "GET /products 200 12.4ms",
+    "message": "GET /notes 200 12.4ms",
     "service.name": "api",
     "app.request.id": "1b2c3d…",
     "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
     "http.request.method": "GET",
-    "http.route": "/products",
+    "http.route": "/notes",
     "http.response.status_code": 200,
     "app.request.duration_ms": 12.4
 }
@@ -103,7 +105,7 @@ into an underscore: read `user.id` as `user_id`. Alloy extracts the `service` la
 
 ## Audit events
 
-An auditable action writes one JSON line on `auditLogger` (`log_type: "audit"`, an `event.name`, an `app.audit.outcome`) and, for most, a row in Mongo. The line goes to stdout and on to [Loki](./loki.md) like every other log.
+An auditable action writes one JSON line on `auditLogger` (`log_type: "audit"`, an `event.name`, an `app.audit.outcome`). The line goes to stdout and on to Loki like every other log; a module that also stores a row says so on its own page.
 
 The actions, the line-or-row rule, where an entry ends up and its retention live with the module that stores them: [audit-logs](../modules/audit-logs.md#audit-events).
 

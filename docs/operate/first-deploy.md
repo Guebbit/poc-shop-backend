@@ -6,7 +6,7 @@ audience: [operator]
 # Getting Started — Production
 
 The deployment shape of this stack, not the development one. `compose.override.yaml` (loaded with `compose.yaml` when you run no `-f`) bind-mounts the
-working tree and brings up the whole observability estate because seeing everything is the point
+working tree and brings up the dev services (the optional ones sit behind profiles) because seeing everything is the point
 of a dev box. `compose.production.yaml` is the other half, always run as `-f compose.yaml -f compose.production.yaml`: it runs the **built** image, binds
 the API port to loopback only, and keeps to what a host needs: `app`, `worker`, `worker-heavy`, `cron`, the one-shot `setup`, the datastores (`database`, `cache`, `limits`, `queue`), with `database`, `cache`, `limits` and `queue` in the `bundled` profile, on by default (`COMPOSE_PROFILES=bundled` in `.env-example`), and four opt-in profiles: `backup` (the backup job), `restore-drill` (the restore drill), `monitoring` (`prometheus`, `alertmanager`, `node-exporter`) and `logs` (`loki`, `alloy`, which needs `monitoring`) — see [Monitoring and alerts](./first-deploy-monitoring.md#monitoring-and-alerts).
 
@@ -34,7 +34,7 @@ flowchart TD
     Dir["mkdir clients/acme,\ncp .env-example clients/acme/.env"] --> Name["export COMPOSE_PROJECT_NAME=acme"]
     Name --> Secrets["fill in every MUST SET value —\nboot refuses and names the first missing one"]
     Secrets --> Up["docker/deploy.sh acme\n(build, start, check, undo on failure)"]
-    Up --> Setup["setup runs once:\nindexes + the tenant's row"]
+    Up --> Setup["setup runs once:\nindexes + the media bucket"]
     Setup --> Running(["app, cron, database, cache, limits, queue\npublished to 127.0.0.1 only"])
     Running --> Proxy["reverse proxy terminates TLS\nin front — the app does not"]
 
@@ -58,9 +58,9 @@ run a second client on the same host, repeat with a different name and a differe
 nothing is shared between them. (Two stacks that both run the `helpdesk` profile also need their own
 `ZAMMAD_PORT` and `ZAMMAD_EDGE_*`: [Two Client Stacks](two-client-stacks.md#the-helpdesk-profile).)
 
-Then edit `clients/acme/.env` and set real values. One early choice: `NODE_SESSION_MODE`, how people stay signed in (`jwt`, the default, or `cookie`), which decides whether the two signing secrets are needed at all — see [Choosing the session mode](../modules/account-sessions.md#choosing-the-session-mode). Changing it later signs everyone out. The credentials and keys are **not** in this file
+Then edit `clients/acme/.env` and set real values. The credentials and keys are **not** in this file
 (see [Secrets](#secrets)); delete their lines from your copy. Delete the `NODE_SEED_*` demo
-passwords too: production never seeds, and they would sit in the app's environment for nothing. Rather than a hand-copied list here —
+passwords too: they only feed a generated API client collection, and would sit in the app's environment for nothing. Rather than a hand-copied list here —
 which goes stale the moment a new setting is added — boot itself tells you what it needs: start the
 stack with the shipped placeholders still in place and it refuses, naming the first one it hit.
 
@@ -221,7 +221,7 @@ substitutions in the compose file itself; `env_file:` is what the container rece
 one of them silently gives every client the same application config.
 
 That builds the `runtime` stage of `docker/Dockerfile` (multi-stage: type-checks in a build stage, ships only
-production dependencies in the runtime stage), runs `setup` once — indexes and the tenant's row, see
+production dependencies in the runtime stage), runs `setup` once — indexes and what each module seeds, see
 [the first admin](./first-deploy-after-launch.md#the-first-admin) — then starts the API, `cron`, and (bundled profile) `database`, `cache`,
 `limits` and `queue` — the production names for Mongo, the cache Redis, the rate-limit Redis and RabbitMQ. No bind mount, no hot reload:
 what's running is exactly what was built.
@@ -260,7 +260,7 @@ images survive too: they are in the `media` bucket, on a named volume. Docker ne
 
 ## The first admin
 
-Create the first administrator once the stack is healthy: [After the first deploy](./first-deploy-after-launch.md#the-first-admin).
+Make the first admin once the stack is healthy: [After the first deploy](./first-deploy-after-launch.md#the-first-admin).
 
 ## Publish a disclosure contact
 
@@ -268,7 +268,7 @@ Point the app at a security contact: [After the first deploy](./first-deploy-aft
 
 ## The first third-party integration
 
-Wire SMTP, payments or OAuth: [After the first deploy](./first-deploy-after-launch.md#the-first-third-party-integration).
+Wire the first integration: [After the first deploy](./first-deploy-after-launch.md#the-first-third-party-integration).
 
 ## What's different from dev
 
@@ -298,7 +298,7 @@ Rehearse on a second stack named `staging`: [A staging copy](./first-deploy-stag
 
 | You want to                                      | Read                                                              |
 | ------------------------------------------------ | ----------------------------------------------------------------- |
-| Create the first admin                           | [After the first deploy](./first-deploy-after-launch.md)          |
+| Make the first admin                             | [After the first deploy](./first-deploy-after-launch.md)          |
 | Put TLS in front, keep uploads, back up          | [Proxy, uploads and backups](./first-deploy-proxy-and-storage.md) |
 | Watch it                                         | [Monitoring and alerts](./first-deploy-monitoring.md)             |
 | Rehearse first                                   | [A staging copy](./first-deploy-staging.md)                       |

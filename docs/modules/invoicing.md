@@ -452,6 +452,10 @@ since there is no numeric form for a reason code to become.
 - **A render cache.** The PDF store above already keeps the rendered file. The document is
   immutable once issued, so there is no correctness reason for a shorter-lived cache on top.
 
+## In a backup {#in-a-backup}
+
+The rendered invoice PDFs are left out of the backup: regenerable.
+
 ## Read next
 
 - [`orders`](./orders.md) — the order this module reads, and the `paidAt`/`actions.invoice` proxy it keeps instead of a live dependency

@@ -64,19 +64,13 @@ in every process there.
    else sets it (npm, a script).
 
 ```ts
-// src/modules/products/config.ts
-export const productsConfig = defineConfig({
-    name: 'products',
+// src/modules/notes/config.ts
+export const notesConfig = defineConfig({
+    name: 'notes',
     shape: {
-        NODE_VAT_RATE_DEFAULT: decimal({
-            default: 0.22,
-            min: 0,
-            lessThan: 1,
-            required: { minLength: 1 }
-        })
+        NODE_NOTE_BODY_MAX_LENGTH: int({ default: 5000, min: 1, max: 20_000 })
     }
 });
-export const vatRateDefault = (): number => productsConfig().NODE_VAT_RATE_DEFAULT;
 ```
 
 | Builder                        | Reads                                                                 |
@@ -141,14 +135,14 @@ straight from `.env-example`.
 Presence is not a shape rule because an unset secret is a correct state on a developer machine.
 `isRelaxedEnvironment()` (development or test, nothing else) decides who is a developer.
 
-Cross-field rules (`NODE_TOKEN_REUSE_WINDOW_MS` must exceed `NODE_TOKEN_ROTATION_GRACE_MS`; an SMTP
+Cross-field rules (an SMTP
 host needs its credentials) are a slice's `check`, and run at boot with the parsed values.
 
 A check that needs ANOTHER slice's variable reads it through that slice's `readIn(environment)`
 (`mailConfig.readIn(environment)`), never through the raw variables: one variable, one parser. It
 answers `undefined` for a value its own slice refuses, and that slice reports the refusal.
 
-A **provider selector** (`NODE_PAYMENT_PROVIDER`, `NODE_ANTIBOT_PROVIDER`, …) is plain text in its
+A **provider selector** (`NODE_ANTIBOT_PROVIDER`, `NODE_ANALYTICS_PROVIDER`, …) is plain text in its
 slice, because the valid names live in a registry that imports the slice. A shape-less
 `…ProviderProbe` slice, next to the registry, runs the resolver once at boot instead.
 

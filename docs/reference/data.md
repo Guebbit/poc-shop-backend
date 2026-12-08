@@ -9,10 +9,8 @@ audience: [anyone]
 **`db:sync` owns SCHEMA, `scenario:apply` owns DATA.** `db:sync` adds the indexes the schemas
 declare; `scenario:apply` fills a collection. Neither does the other's job.
 
-Neither half is authored here. A module owns its indexes the same way it owns its `openapi.yaml`
-fragment; its demo records live in `scenarios/<name>.ts` instead, outside the module folder — see
-[The demo records](#the-demo-records) for why. `scripts/db/` is only where the schema runner lives; the
-seed runner is `scenarios/apply.ts`.
+A module owns its indexes the same way it owns its `openapi.yaml` fragment. `scripts/db/` is only
+where the schema runner lives.
 
 There is no migration TOOL — no `migrate-mongo`, no `umzug` — and no ledger of what ran where. The
 one thing a schema reconciliation cannot cover is a change to data that already exists, and that is
@@ -30,13 +28,13 @@ flowchart LR
     Sync --> Mongo[("MongoDB")]
     Seeds["scenarios/*.ts<br/><i>factories</i>"] --> Index["scenarios/apply.ts<br/><i>the seeder</i>"]
     Index --> Mongo
-    Mongo --> Shop["tests/integration/scenarios/shop.test.ts<br/><i>subjects + conformance</i>"]
+    Mongo --> Furnished["tests/integration/scenarios/furnished.test.ts<br/><i>subjects + conformance</i>"]
 
     classDef schema fill:#fef3c7,stroke:#d97706,color:#111827;
     classDef data fill:#dbeafe,stroke:#2563eb,color:#111827;
     classDef store fill:#dcfce7,stroke:#16a34a,color:#111827;
     class Models,Sync schema;
-    class Seeds,Index,Shop data;
+    class Seeds,Index,Furnished data;
     class Mongo store;
 ```
 

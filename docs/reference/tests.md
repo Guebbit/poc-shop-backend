@@ -192,8 +192,8 @@ green and checked nothing.
 - A race with two legal outcomes: read every value first, then one `toEqual` against the whole
   outcome each order allows. A hybrid then matches neither.
 - A check that only holds when a module is deployed: `expect(found > 0).toBe(isDeployed('x'))`.
-- A branch with no honest unconditional form takes a described `eslint-disable`. There are two
-  (`malformed-ids.test.ts`, `spec-identity.test.ts`); a third is a sign to rewrite, not to disable.
+- A branch with no honest unconditional form takes a described `eslint-disable`. There is one
+  (`spec-identity.test.ts`); a second is a sign to rewrite, not to disable.
 
 ---
 
@@ -345,7 +345,7 @@ flowchart LR
 ```
 
 A seed or a boot logs enough for this to happen within seconds. Spawn asynchronously and `await`
-the result: `tests/integration/scenarios/apply.test.ts` is the worked example.
+the result.
 
 ### A test leaves no files behind
 
@@ -365,8 +365,8 @@ Two rules, both enforced:
 - **Redirected.** `tests/support/setup-file-sandbox.ts` assigns every one before a test file loads,
   overriding `.env` and the shell. Without `globalSetup` it refuses to run rather than fall back.
 - **Removed.** A test that writes a file for real deletes it — `afterEach(emptyFileSandbox)` is
-  the whole idiom. Code that builds exports in the background (`settleInlineExports()`) waits for
-  the build first: `afterEach(() => settleInlineExports().then(emptyFileSandbox))`. Teardown lists what is left, deletes the sandbox anyway, then fails the run
+  the whole idiom. Code that builds files in the background waits for
+  the build first, then empties the sandbox. Teardown lists what is left, deletes the sandbox anyway, then fails the run
   naming each offending test file.
 
 ```mermaid
