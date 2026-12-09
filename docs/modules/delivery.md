@@ -300,7 +300,7 @@ date this order was expecting, not the product's previous date.
 The key each route asks is in `src/modules/delivery/routes.ts`: the shipment doors take `update:Shipment` (`fulfill` also `start:Shipment` from `paid`), `process` takes `start:Shipment`, the reads are `display:Order`, the order's owner, or public for the methods.
 
 Every button a client draws comes from the record's own `actions` (or `GET /returns/options`): the
-frontend never re-derives a rule. Every staff door asks the key and nothing else: [no rank](shop.md#protecting-people).
+frontend never re-derives a rule. Every staff door asks the key and nothing else: [no rank](../understand/authorization-people.md#protecting-people).
 
 `FulfillmentOrderActions.ship` and `fulfill` are true on a `paid` order only for a caller who also holds
 `start:Shipment`. `ShipmentActions.update` is the tracking-code edit
@@ -339,7 +339,7 @@ carries a `shipments` section (lines, number, tracking, dates, and for a loss it
 (lines, dates, hold reason, **staff's hold note**): a note a person typed about a person is that
 person's data, and the record holds no staff id, so none is exported. The note is also **reaped** — `npm run job reap:delivery` unsets it once the fulfillment order has not
 changed for `NODE_HOLD_NOTE_RETENTION_DAYS` (default 365), and a lost parcel's `lostNote` with it (`lostMessage` stays: it was sent to the buyer), exactly as `reap:returns` does for a return's
-text ([why](orders.md#free-text-on-holds)). Lines, status and dates stay: they are the
+text ([why](../understand/data-retention-holds.md#free-text-on-holds)). Lines, status and dates stay: they are the
 trail.
 
 ## Configuration
@@ -365,10 +365,6 @@ delivery — never counts, which `requiresAddress: false` already says.
 ## Moved here from the shared pages
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `understand/security.md`
-
-#### Why search text is escaped before it reaches `$regex`
 
 ### From `understand/data-retention.md`
 
@@ -533,10 +529,6 @@ does not fail the emitter — a listener must not roll back an operation that wa
 
 **In this repo.** Used for email delivery (`worker.email.send`), image digests, webhook delivery and account exports. Services publish through `enqueueEmail()` / `publishToQueue()`; consumers are registered at boot by `src/app/workers.ts` and by each module. Invoice PDFs are rendered synchronously, not queued. When RabbitMQ is not configured the queue calls fall back inline or no-op.
 
-### From `understand/modules-tiers.md`
-
-#### Where everything else sits
-
 ### From `understand/rabbitmq.md`
 
 #### RabbitMQ
@@ -573,14 +565,6 @@ flowchart LR
     class SMTP,Hook outbound;
 ```
 
-#### When the broker is down
-
-### From `understand/defences/denial-of-service.md`
-
-#### Making the server do the work outward
-
-### From `understand/security-rotation.md`
-
 ### From `understand/defences/ssrf.md`
 
 #### What the guard deliberately does not do
@@ -604,10 +588,6 @@ Teredo — are a class of bug a hand-rolled range test gets wrong. See
 | Not here                                                        | Why                                                                                  |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `checkShipLines` (delivery) and `checkRequestedLines` (returns) | Same shape, different knowledge: each module owns its "what remains". A coincidence. |
-
-### From `understand/image-processing.md`
-
-#### Why the writeback is conditional
 
 ### From `build/property-testing.md`
 
@@ -646,10 +626,6 @@ from the same queues; see [RabbitMQ](../understand/rabbitmq.md#two-processes-one
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NODE_WORKER_ROLE` | `standard` (default) takes mail and webhook deliveries, `heavy` takes image digests and account exports. One `worker` and one `worker-heavy` service run side by side. |
 
-### From `understand/rabbitmq-usage.md`
-
-#### Publishing a message
-
 ## Read next
 
 - [Cutting, shipping and delivering](./delivery-acts.md) — a deeper page of this module
@@ -657,7 +633,7 @@ from the same queues; see [RabbitMQ](../understand/rabbitmq.md#two-processes-one
 - [Fulfillment orders and shipments](./delivery-records.md) — a deeper page of this module
 - [`orders`](./orders.md) — what a fulfillment order is about, and the summary it reads
 - [`returns`](./returns.md) — what comes back, and what is cancelled before it leaves
-- [Data Retention](orders.md#free-text-on-holds) — why a hold note is wiped
+- [Data Retention](../understand/data-retention-holds.md#free-text-on-holds) — why a hold note is wiped
 - [`cart`](./cart.md) — the checkout that prices a method
 - [Domain Layer](../understand/domain-layer.md) — why the rates are pure functions
 - [Email & PDF Rendering](../understand/email-and-rendering.md) — the shipped notification

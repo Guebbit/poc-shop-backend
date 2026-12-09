@@ -144,10 +144,6 @@ A deployment runs one of two session modes, picked by `NODE_SESSION_MODE` and ex
 
 Full detail: [Auth architecture (current backend pattern)](../understand/security-auth.md).
 
-#### Where token verification happens
-
-#### A bad bearer on a public page
-
 #### What a refused credential leaves behind
 
 Full detail: [Where token verification happens](../understand/security-auth.md).
@@ -169,10 +165,6 @@ Full detail: [Login → auth → refresh request flow](../understand/security-au
 The attacker's side of the second factor. The registry's shape, the enrollment state machine and
 what a user document carries are on
 [Two-factor authentication](account-two-factor.md).
-
-#### The challenge is a claim check, not a code
-
-#### The controls, and which attack each one answers
 
 #### OAuth and the second factor
 
@@ -215,7 +207,7 @@ Full detail: [Why the SSE endpoints authenticate by cookie](../understand/securi
 
 #### Start the frontend
 
-A demo on another port (`NODE_PORT=3101`) needs `VITE_API_URL` changed to match. The sign-in accounts are in [The named accounts](#the-named-accounts).
+A demo on another port (`NODE_PORT=3101`) needs `VITE_API_URL` changed to match. The sign-in accounts are in [The named accounts](users.md#the-named-accounts).
 
 #### Who it is for
 
@@ -244,8 +236,6 @@ Two things it needs from the SSRF guard and the mailer live next to it as [test 
 ← 200 { "emails": [] }                          // nothing sent since the last restore
 ← 200 { "emails": [{ "to": "...", "subject": "...", "...": "..." }] }
 ```
-
-#### The named accounts
 
 #### The persona accounts
 
@@ -302,11 +292,7 @@ Full detail: [Free text on holds](../understand/data-retention-holds.md#free-tex
 
 Full detail: [The purchase hold](../understand/data-retention-holds.md#the-purchase-hold).
 
-#### Backups and erasure
-
 ### From `understand/outbox.md`
-
-#### Where the code is
 
 #### Customer mail
 
@@ -388,8 +374,6 @@ Every send is wrapped in an OTel span (`withSpan`) so failures show up in [Tempo
 account has no authenticator app armed, so an account that holds `admin` and no app is a customer
 that can enrol. See
 [Staff need an authenticator app](account-two-factor.md#staff-need-an-authenticator-app).
-
-#### Protecting people
 
 #### Read next
 
@@ -501,8 +485,6 @@ An [api-key](../understand/security.md#machine-to-machine-credentials) follows t
 a credential, so a route it holds no permission for is 403 like any other refusal — including a
 route that asks a platform-scope rule, which it is refused outright rather than merely never granted, since a
 tenant-scoped credential can never reach one by construction.
-
-#### Why the SSE endpoints authenticate by cookie
 
 ### From `understand/analytics.md`
 
@@ -626,7 +608,7 @@ Import it into Bruno and start clicking; `POST /account/login` already carries c
 
 #### Which database am I looking at?
 
-This repo ships **one** dataset — the `shop` scenario. What changes between the commands below is
+The repo ships **one** dataset — the `shop` scenario. What changes between the commands below is
 not the data, it is which mongod receives it and who put it there.
 
 #### "I destroyed the volumes, and the data was back"
@@ -679,7 +661,7 @@ valid input to the contract's own generated response schema for that entity.
 
 #### What gets seeded
 
-The accounts each scenario creates are listed in [Demo profile](#the-named-accounts).
+The accounts each scenario creates are listed in [Demo profile](users.md#the-named-accounts).
 
 Fixed `ObjectId` values are used so the data is repeatable and predictable across resets — and so
 each record can date itself, since an ObjectId's leading bytes are a timestamp.
@@ -707,8 +689,6 @@ from the API, with no log backend wired up. It carries a TTL index
 request continues and the log line has already gone out.
 
 ### From `build/contract-fragmentation-other-bundles.md`
-
-#### `asyncapi.yaml` — one whole document per section, merged
 
 #### The demo dataset — not a bundle
 
@@ -770,8 +750,6 @@ A third case beside `scopeKey`'s `true` and `false`: the draft-preview flag. A s
 first `Accept-Language` choice is a switched-off language is answered in it ([previewing a draft](locales.md#previewing-a-draft)), and that answer must never meet a
 visitor.
 
-#### Read next
-
 ### From `understand/observability-layer.md`
 
 #### The Observability Layer
@@ -798,33 +776,25 @@ Prometheus, Loki, Tempo, Grafana, the OTel collector — and its config. This pa
     with `/observability/health` means either a load balancer paying the detailed snapshot's cost on
     every poll, or an operator losing the detail a bare boolean can't carry.
 
-#### Two routes that are not contract-tested from the request side
-
 ### From `understand/defences/crypto-and-secrets.md`
 
 The rule this codebase follows, and the reason most rows below are one line: **never implement a
 primitive.** `node:crypto`, `jose` — and where a choice exists, the boring one.
 
-#### Hashing passwords
-
 #### Randomness and keys
 
-| Attack                   | How it works                                                  | This boilerplate                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Hard-coded / shared keys | the same secret across environments, in source, never rotated | Each secret is its own environment variable with its own boot check. Signing-key rotation is documented at [Security](orders.md#signing-key-rotation). |
+| Attack                   | How it works                                                  | This boilerplate                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hard-coded / shared keys | the same secret across environments, in source, never rotated | Each secret is its own environment variable with its own boot check. Signing-key rotation is documented at [Security](../understand/security-auth.md#signing-key-rotation). |
 
 #### Read next
 
 - [Authentication](../understand/defences/authentication.md) — what these primitives are holding up
 - [Data layer](../understand/defences/data-layer.md#secrets-stored-with-the-data) — the same secrets, from the storage side
 - [Infrastructure](../understand/defences/infrastructure.md) — where the keys come from at boot
-- [Security](orders.md#signing-key-rotation) — the rotation procedure
+- [Security](../understand/security-auth.md#signing-key-rotation) — the rotation procedure
 
 ### From `understand/defences/client-side.md`
-
-#### Cross-origin reading and navigation
-
-#### Data the browser holds
 
 #### Read next
 
@@ -892,12 +862,6 @@ attack is worth.** Phishing is not preventable from a codebase, but "phished cre
 full account takeover" versus "phished credential equals one factor of two, and still cannot
 change the email" is entirely a design decision.
 
-#### Getting the credential from the person
-
-#### Getting it from the staff
-
-#### What a boilerplate can honestly claim here
-
 #### Read next
 
 - [Authentication](../understand/defences/authentication.md) — the factors and the step-up gate
@@ -906,8 +870,6 @@ change the email" is entirely a design decision.
 - [Infrastructure](../understand/defences/infrastructure.md#seeing-it-happen) — the audit trail
 
 ### From `understand/defences/disclosure.md`
-
-#### Identifiers and URLs
 
 #### Read next
 
@@ -926,8 +888,6 @@ change the email" is entirely a design decision.
 - [Redis Cache](../understand/redis-cache.md) — similar optional-infrastructure pattern
 
 ### From `understand/defences/automation-and-abuse.md`
-
-#### Login's conditional challenge
 
 #### Read next
 
@@ -956,8 +916,6 @@ which `notes` declares). Deleting `notes` by hand leaves that line behind and th
 unknown set; clear it from the surviving files too.
 
 ### From `understand/i18n.md`
-
-#### Which languages exist
 
 #### Two tiers, and they never merge
 
@@ -1059,8 +1017,6 @@ Who is refused is not a module file's job. The authorization sweep (`tests/contr
 
 Every file still drives the 404 and 422 branches through the real route: the automatic check judges those against their OWN documented schema (`GetUsers404Response`, not the success one), so a `Problem` body that drifts from what's declared is exactly as much a contract break as a success response would be.
 
-#### Both session modes
-
 ### From `build/load-testing.md`
 
 #### k6 runs in a container, not on the host
@@ -1092,8 +1048,6 @@ audience: [staff]
 
 ### From `understand/tools-explained.md`
 
-#### JWT (jose) and password hashing (argon2id)
-
 #### Nodemailer + EJS (email)
 
 → [Email & PDF Rendering](../understand/email-and-rendering.md)
@@ -1118,7 +1072,7 @@ Full detail: [Observability stack](../understand/tools-explained-observability.m
 
 #### Server-side request forgery
 
-This backend has two paths where that is true — outbound [webhooks](webhooks.md),
+The backend has two paths where that is true — outbound [webhooks](webhooks.md),
 which POST to a URL the subscriber registered, and the one-off download of an OAuth provider's
 avatar at signup (`adapters/remote-image.ts`) — and one guard built for both,
 `infrastructure/adapters/ssrf-guard.ts`. Both reach it through one request function,
@@ -1167,8 +1121,6 @@ re-derive. The non-negotiables, all of which it already implements:
 | --------- | ---------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------- |
 | `queue`   | `rabbitmq:4-management-alpine` (digest-pinned) | `5672` (AMQP), `15672` (management UI) | Message broker for async jobs (email, PDF generation). Management UI available in browser. | [RabbitMQ](../understand/rabbitmq.md) |
 
-#### The `integrations` profile is where a real consumer would go
-
 ### From `build/module-removal.md`
 
 A rule that holds for every module but is easiest to prove on a shop sample has two homes, so
@@ -1178,8 +1130,6 @@ the shop module's own `tests/`. Examples: `conditional-writes.test.ts` / `condit
 `etag-on-every-answer.test.ts` / `etag-on-every-answer-core.test.ts` (their shared doors and census are
 `tests/support/etag-answers.ts`), `step-up-auth-routes-shop.test.ts`, `staff-reads-shop.test.ts`,
 `mailer-templates-shop.test.ts`.
-
-#### Why this is a procedure and not a test
 
 ### From `understand/write-methods-errors.md`
 
@@ -1305,8 +1255,6 @@ do not control, and every module here is a sibling in this repo. Where a module 
 outside system it does it that way: `account` keeps the OAuth identity providers behind
 `oauth/providers/`, so the rest of the module never sees GitHub's or Google's own shapes.
 
-#### Where the map lives
-
 ### From `build/testing-and-docs.md`
 
 Reading it as a shape: the demo records, checked against the API's own serializers by
@@ -1324,10 +1272,6 @@ from "the demo data".
 #### Seed credentials are published, not copied
 
 See [Demo profile](../build/demo-profile.md#how-a-scenario-is-built).
-
-### From `understand/defences/files-and-uploads.md`
-
-#### Where it gets stored, and where it is read from
 
 ### From `understand/request-flow-errors.md`
 
@@ -1363,8 +1307,6 @@ until something proves otherwise.
 it does everywhere. That is how the walk found `PUT`/`PATCH /locales/{locale}` answering an
 undeclared 409.
 
-#### Endpoint-specific glue
-
 ### From `understand/reading-path.md`
 
 #### 3 · `src/kernel/registry.ts` — what a module _is_
@@ -1384,10 +1326,6 @@ it declares.
 | `src/infrastructure/adapters/*` (cache, queue, storage, mailer, pdf) | You need that specific capability. Each is self-contained.                                                   |
 | `src/modules/account/*`                                              | It is the biggest and least typical module (JWT, cookies, sessions, tokens, 2FA, OAuth). Read `notes` first. |
 
-### From `understand/defences/data-layer.md`
-
-#### Secrets stored with the data
-
 ### From `understand/start.md`
 
 Every module publishes one, whether a sibling imports it or not — see
@@ -1406,9 +1344,9 @@ surely as no barrel would, since there is nothing in it to reach for.
 
 #### What is implemented
 
-| Area      | Current implementation                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App image | `docker/Dockerfile` two app targets (plus the internal `build` and the `docs` site): `dev` (Debian, glibc, a baked `mongod`, and Chromium where `src/modules/browser` is; the gate runs here — see [Running the gate in a container](products.md#running-the-gate-in-a-container)) and `runtime` (`node:26.13.1-alpine`, the only one that ships; Chromium for the `browser` module's PDF rendering, only where `src/modules/browser` is) |
+| Area      | Current implementation                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App image | `docker/Dockerfile` two app targets (plus the internal `build` and the `docs` site): `dev` (Debian, glibc, a baked `mongod`, and Chromium where `src/modules/browser` is; the gate runs here — see [Running the gate in a container](../build/docker-and-podman.md#running-the-gate-in-a-container)) and `runtime` (`node:26.13.1-alpine`, the only one that ships; Chromium for the `browser` module's PDF rendering, only where `src/modules/browser` is) |
 
 #### The `integrations` profile is where a real consumer would go
 
@@ -1423,8 +1361,6 @@ Moved: [The `integrations` profile is where a real consumer would go](#the-integ
 
 ### From `understand/request-flow.md`
 
-#### Observability signals
-
 #### Fire-and-forget work
 
 A promise nobody awaits (the verification mail after a signup, a cache write) has no caller left to
@@ -1436,23 +1372,17 @@ like `p`.
 
 [Winston](../operate/winston.md), [Prometheus](../operate/prometheus.md), [OpenTelemetry](../operate/opentelemetry.md), and [Grafana](../operate/grafana.md) make it easier to debug the same request from multiple angles. Each log line carries a `trace_id` that links back to the full trace in Grafana → Tempo.
 
-#### The database branch is a safety net, not a substitute
-
 ### From `understand/tactical-ddd.md`
 
 #### 2. Capabilities: the server answers what a client may do
 
-So the server sends the answer. `Note.actions` and `User.actions` are computed per REQUEST, not
+The server sends the answer. `Note.actions` and `User.actions` are computed per REQUEST, not
 stored. `notes` is the minimal worked case: `Note.actions` is flags `{ publish, archive, unarchive, update, delete }` (one door per lifecycle event, like `User.actions`),
 the events from the domain's table and the two keys asked of the kernel per row (`permitsOnRows`), so
 the own-rows condition in `authorization.yaml` stays its only encoding. `User.actions` is the
 account-side case: one flag per endpoint (`restore`, `activate`, `deactivate`…), assembled in
 `users/services/actions.ts` from the caller's keys, `access`'s pure `mayChangeAccount` and the row's
 own state, and only mapped by the presenter ([users](users.md#actions)):
-
-### From `understand/defences/infrastructure.md`
-
-#### Seeing it happen
 
 ### From `build/weak-machines.md`
 
@@ -1488,10 +1418,6 @@ TEST_FUZZ_RUNS=3 TEST_PROPERTY_RUNS_DB=10 npm run test:fuzz
 `backup-drill` and `deploy-drill` read no module, so they run in every repository. Add an output when another
 job starts to need a module. Chromium is not an output: both image stages (`dev` and `runtime`) copy `src/modules/browser/module.yaml` when it exists and install Chromium only then, so every builder gets the same answer with no flag.
 
-### From `understand/tactical-ddd-money.md`
-
-#### Currency is an argument, not part of the type
-
 ### From `build/module-registry.md`
 
 #### The one registry, and everything that reads from the folder
@@ -1503,8 +1429,6 @@ file removes its entry. A `moduleFixtures` key naming a module `enabledModules` 
 compile error (`ModuleFixturesAreMounted` in `scenarios/check.ts`). What the API
 actually answers for a seeded row is not published anywhere; it is checked directly, against a
 real database, by `tests/integration/scenarios/shop.test.ts`.
-
-### From `build/kubernetes-testing.md`
 
 ### From `build/unit-testing.md`
 

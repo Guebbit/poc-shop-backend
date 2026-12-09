@@ -342,10 +342,6 @@ cart's lines wins ([the race](./cart-checkout.md#the-race-and-why-it-is-a-409)).
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
 
-### From `understand/data-protection.md`
-
-#### Before consent: what the browser stores and sends
-
 ### From `understand/layers-quick-map.md`
 
 Split by **what the operations do**, never by size alone. `cart` is the worked example:
@@ -373,10 +369,6 @@ a reorder and a wishlist's move into the cart ask only for a signed-in session. 
 and the card steps ask `checkout:Cart`, which answers an unproven address with `EMAIL_NOT_VERIFIED` ("confirm your email") instead of a bare
 permissions error. An order's `actions.pay` is offered only to a caller who holds the checkout rule.
 
-### From `understand/idempotency.md`
-
-#### Why Mongo, not Redis
-
 ### From `understand/write-methods-post.md`
 
 #### A line is written through its parent
@@ -400,16 +392,9 @@ the line.
 
 ### From `understand/write-methods.md`
 
-#### A line is written through its parent
-
-A **line** is a part of a parent with no life of its own: a cart line, a saved product, a
-back-in-stock request, an OAuth link, a task's note, a webhook subscription's secret. It is written through the
-parent. It has no read of its own: where a line has a URL, that URL only adds, changes or removes
-the line.
-
 #### DELETE — remove
 
-A `DELETE` has no body; one is refused with 415 (see [Content-Type: 415](products.md#content-type-415)).
+A `DELETE` has no body; one is refused with 415 (see [Content-Type: 415](../understand/write-methods-errors.md#content-type-415)).
 Success is 204; 200 when the answer is the parent (a cart or wishlist line) or the list left; 202
 when the removal is scheduled (`DELETE /account`). A webhook secret's removal is a 204 too: the
 subscription is one read away. A `DELETE` answer is never tagged.
@@ -429,10 +414,6 @@ Not versioned: a resource with one owner or one field (an address in its book), 
 tag from (the cart), or its own concurrency rule (cart lines, stock, a task's status doors). A `PUT` or
 `DELETE` with `If-Match` on one of those is simply not declared; the reasons are in
 [`unversioned-writes`](../understand/api-standards.md#where-we-differ-and-why).
-
-### From `understand/defences/business-logic.md`
-
-#### Concurrency
 
 ### From `understand/analytics.md`
 
@@ -461,8 +442,6 @@ call site can get wrong, a name is not. The same shape applies to `addItem`/
 dedicated caller-specific function (`getOwnProfile` beside the admin-shared `userService.getById`)
 rather than an emit added to the shared function itself.
 
-#### An outcome is a different event, not a property
-
 ### From `understand/external-services.md`
 
 A provider that cannot be configured must behave as if the route did not exist — loud (a 404 or a
@@ -481,15 +460,9 @@ rather than a checkout that quietly succeeds.
 
 #### The bus is not transactional, and must not be made so
 
-That last sentence has a consequence worth stating outright, because it looks like a bug the first
+One consequence is worth stating outright, because it looks like a bug the first
 time you meet it: if cart cleanup throws while a product is being hard-deleted, **the product is
 still deleted and the orphaned cart lines stay**.
-
-### From `understand/mongodb-mongoose.md`
-
-#### A time limit on every query
-
-### From `build/contract-fragmentation-other-bundles.md`
 
 ### From `understand/modules-graph.md`
 
@@ -516,16 +489,6 @@ sequenceDiagram
     B-->>P: all handlers settled
     Note over P: a handler that threw is retried by the relay
 ```
-
-#### The bus is not transactional, and must not be made so
-
-That last sentence has a consequence worth stating outright, because it looks like a bug the first
-time you meet it: if cart cleanup throws while a product is being hard-deleted, **the product is
-still deleted and the orphaned cart lines stay**.
-
-### From `build/concurrency-testing.md`
-
-#### File map
 
 ### From `build/openapi-workflow.md`
 
@@ -591,8 +554,6 @@ the worked example.
 | `customer-supplier`  | asks the upstream to _do_ something; its surface answers the demand | medium — the call survives, the payload may not  | `cart → orders`   |
 | `published-language` | receives vocabulary, not records: pure functions over plain data    | **low** — neither side knows the other's storage | `cart → delivery` |
 | `shared-kernel`      | both read and write the same model                                  | **highest** — every change agreed twice          | `account → users` |
-
-### From `understand/request-flow-errors.md`
 
 ### From `build/testing-quickstart.md`
 

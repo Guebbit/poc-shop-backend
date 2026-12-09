@@ -70,6 +70,8 @@ or a refund opens it before anything is asked of a provider. An amount mismatch 
 audit row `payment.amount_mismatch`, a counter, a log), so the page links to the audit log instead.
 Each source is capped at 100 rows.
 
+`GET /payments` and `POST /payments/search` filter by `createdFrom`/`createdTo` ([Write methods: date filters](../understand/write-methods.md#date-filters)).
+
 ## The two mails {#the-two-mails}
 
 Payments sends the buyer's money mails itself, from listeners on its own events, so every path

@@ -424,7 +424,7 @@ sequenceDiagram
 
 #### Where token verification happens
 
-If access-token verification fails, the route returns `401` — a protected one and a public one alike (see [A bad bearer on a public page](shop.md#a-bad-bearer-on-a-public-page)). The client can then call refresh and retry with the new access token.
+If access-token verification fails, the route returns `401` — a protected one and a public one alike (see [A bad bearer on a public page](../understand/security-auth.md#a-bad-bearer-on-a-public-page)). The client can then call refresh and retry with the new access token.
 
 ### From `understand/email-and-rendering.md`
 
@@ -581,10 +581,6 @@ flowchart LR
 | Core  | **[Security](../understand/security.md)**                         | Helmet, CORS, rate limiting, JWT split-token auth, argon2id: every guardrail between the internet and your controllers. |
 | Async | **[Email & PDF Rendering](../understand/email-and-rendering.md)** | Nodemailer + EJS for transactional email; Puppeteer for async PDF generation (invoices).                                |
 
-### From `understand/redis-cache-keys.md`
-
-#### Entry size is bounded
-
 ### From `build/run-locally.md`
 
 #### Check it worked {#check-it-worked}
@@ -660,8 +656,6 @@ flowchart LR
     S --> B["asyncapi.yaml +<br/>asyncapi.public.yaml"]
 ```
 
-#### Extending another module's contract (`x-extends`) {#extending-another-modules-contract}
-
 ### From `understand/modules-template.md`
 
 ```mermaid
@@ -675,10 +669,6 @@ flowchart LR
     classDef t fill:#dbeafe,stroke:#2563eb,color:#111827;
     class IAM,R,H t;
 ```
-
-### From `understand/redis-cache.md`
-
-#### Entry size is bounded
 
 ### From `understand/observability-layer.md`
 
@@ -697,8 +687,6 @@ flowchart LR
     class R infra;
     class E out;
 ```
-
-#### What this layer does NOT have, and probably should not
 
 #### Read next
 
@@ -859,8 +847,6 @@ audience: [developer]
 ```mermaid
 <the shape of it>
 ```
-
-#### Why it is built this way
 
 #### Read next
 
@@ -1024,14 +1010,6 @@ flowchart TB
     class Tight,Lax bad;
 ```
 
-### From `understand/image-processing.md`
-
-#### The residual race, and why it's awaited
-
-#### Clearing an image, and records with none
-
-#### Maintenance
-
 ### From `understand/start.md`
 
 #### A **domain** is one area of the business
@@ -1137,10 +1115,6 @@ flowchart LR
     classDef pure fill:#dcfce7,stroke:#16a34a,color:#111827;
     class L pure;
 ```
-
-### From `understand/tactical-ddd-money.md`
-
-#### At rest: Decimal128
 
 ### From `build/mutation-testing-oom-case-study.md`
 

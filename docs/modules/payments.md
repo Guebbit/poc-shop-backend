@@ -408,7 +408,7 @@ What the shop said in the shared pages that is about this module. Each part name
 | Gift-card / wallet enumeration          | [Business logic, money and payments](../understand/defences/business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Inconsistent validation across channels | [Business logic, money and payments](../understand/defences/business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Insufficient anti-automation            | [Business logic, money and payments](../understand/defences/business-logic.md#abuse-of-a-legitimate-feature)                      |
-| Insufficient work factor                | [Cryptography, secrets and transport](shop.md#hashing-passwords)                                                                  |
+| Insufficient work factor                | [Cryptography, secrets and transport](account.md#hashing-passwords)                                                               |
 | Integer overflow / precision loss       | [Business logic, money and payments](../understand/defences/business-logic.md#arithmetic-and-money)                               |
 | Inventory reservation abuse             | [Business logic, money and payments](../understand/defences/business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Negative or zero quantities             | [Business logic, money and payments](../understand/defences/business-logic.md#arithmetic-and-money)                               |
@@ -425,11 +425,11 @@ What the shop said in the shared pages that is about this module. Each part name
 | Spam via forms (honeypot)               | [Client-side](../understand/defences/client-side.md#rows-that-need-both-halves)                                                   |
 | State-machine violations                | [Business logic, money and payments](../understand/defences/business-logic.md#order-of-operations)                                |
 | Stored card data                        | [Business logic, money and payments](#the-payment-provider)                                                                       |
-| Timing side channel                     | [Cryptography, secrets and transport](shop.md#hashing-passwords)                                                                  |
+| Timing side channel                     | [Cryptography, secrets and transport](account.md#hashing-passwords)                                                               |
 | Trusting client-side validation         | [Business logic, money and payments](../understand/defences/business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Trusting user-supplied identifiers      | [Business logic, money and payments](../understand/defences/business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Unit / measurement confusion            | [Business logic, money and payments](../understand/defences/business-logic.md#arithmetic-and-money)                               |
-| Weak password hashing                   | [Cryptography, secrets and transport](shop.md#hashing-passwords)                                                                  |
+| Weak password hashing                   | [Cryptography, secrets and transport](account.md#hashing-passwords)                                                               |
 | Webhook forgery                         | [The API surface](../understand/defences/api-surface.md#consuming-and-being-consumed)                                             |
 | Webhook replay                          | [The API surface](../understand/defences/api-surface.md#consuming-and-being-consumed)                                             |
 | Workflow step skipping                  | [Business logic, money and payments](../understand/defences/business-logic.md#order-of-operations)                                |
@@ -454,6 +454,8 @@ signature-failure alert (`PaymentWebhookSignatureFailures`) still fire.
 Default `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX=60` per window.
 
 #### When the limits Redis is down
+
+The payment decline gate reads the same per-worker fallback when the limits Redis is down, so it keeps working.
 
 ### From `build/demo-profile.md`
 
@@ -683,11 +685,9 @@ a module's `authorization-roles.yaml` (for example, take `PaymentRecording` from
 
 ### From `understand/idempotency.md`
 
-So two programs that each create the same record under one counter-made id end up with one record, not two. A random id does not collide. Stripe
+Two programs that each create the same record under one counter-made id end up with one record, not two. A random id does not collide. Stripe
 and Adyen scope by account and advise random ids too; the IETF draft leaves the scope to the server. What the account scope buys: a retry that
 switches to another API key of the same person still replays, instead of running the write twice.
-
-#### Where it is mounted
 
 #### Named exceptions
 
@@ -696,7 +696,7 @@ switches to another API key of the same person still replays, instead of running
 
 #### What a failure stores
 
-This is Stripe's v1 rule. The alternative, dropping the record on a 5xx so the same key retries
+The rule is Stripe's v1 rule. The alternative, dropping the record on a 5xx so the same key retries
 for real, is safe only when every handler is atomic. They are not: a stock receipt commits and
 then a read fails with a 500, so a rerun counts the delivery twice; a partial refund refused
 after the provider moved the money would pay twice. The client therefore:
@@ -745,8 +745,6 @@ after the provider moved the money would pay twice. The client therefore:
 
 ### From `understand/defences/business-logic.md`
 
-#### Arithmetic and money
-
 #### Order of operations
 
 | Attack                     | How it works                                                    | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -785,10 +783,6 @@ throws at the first event rather than recording nothing quietly.
 | Concern         | Registry                           | Ships with | What a vendor adds                                                                                                                                              |
 | --------------- | ---------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **E-invoicing** | `src/modules/invoicing/providers/` | `pdf`      | Rendering the buyer's PDF. Transmitting to a tax authority is a separate one-time step at issue, not built — see [Invoicing](invoicing.md#the-e-invoicing-port) |
-
-#### Where to shop, per port
-
-#### GAP — no seam yet
 
 #### 3 · What you actually give up by choosing nothing
 
@@ -846,8 +840,6 @@ When the window is too narrow to hit over HTTP, force it instead. The cancel-vs-
 | **A create on a child collection** (AIP-133)     | `POST /<parents>/{id}/<children>`                                                | `create<Child>`              | the child noun                                             | `POST /payments/{id}/refunds`, `createRefund`, flag `refund`; `POST /tasks/{id}/notes`, `createTaskNote`, flag `note` |
 | **A login step**                                 | `/login/<step>`                                                                  | `login<Step>`                | none                                                       | `/account/login/restore`, `loginRestore`                                                                              |
 
-### From `understand/defences/crypto-and-secrets.md`
-
 ### From `build/contract-fragmentation.md`
 
 #### The permission on an operation
@@ -877,8 +869,6 @@ Turnstile ships as the worked example, and so does ALTCHA, a self-hosted proof-o
 | Family                                                                         | What lands there                            | Where this repo stands                     |
 | ------------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------ |
 | [Business logic, money and payments](../understand/defences/business-logic.md) | price manipulation, races, refunds, the PSP | closed, except what needs a real processor |
-
-### From `understand/strategic-ddd-barrel.md`
 
 ### From `understand/api-standards.md`
 
@@ -952,8 +942,6 @@ not copy. A process booted with `NODE_ENV=development` loads them at boot.
 payment adapter, so production offers no card payment: `GET /payments/methods` lists no `card`,
 checkout refuses it with `409 CART_PAYMENT_METHOD_NOT_AVAILABLE`. A deployment with a bank transfer configured still checks out, by transfer.
 
-#### Why the registration is light
-
 #### What the `fake` payment provider does and does not model
 
 | Behaviour              | The fake                                                                                                                                                                                                              |
@@ -962,8 +950,6 @@ checkout refuses it with `409 CART_PAYMENT_METHOD_NOT_AVAILABLE`. A deployment w
 | A refund               | Leaves the intent `succeeded`, as a real provider does; the refund is its own record                                                                                                                                  |
 | A refund ledger        | **None.** The service refuses an over-refund with 422 `PAYMENT_REFUND_EXCEEDS_REMAINING` before the provider is called, so a ledger here would guard a path no journey can reach                                      |
 | Wrong amount, refusals | `setFakeReceipt`, `setFakeOutcome`, `setFakeRefundFailure`, keyed by `fake_pi_<paymentId>`                                                                                                                            |
-
-#### Add a double
 
 #### Read next
 
@@ -984,7 +970,7 @@ Both tables are checked to name only operations that exist.
 
 ### From `understand/redis-cache-workers.md`
 
-That is fine for every shipped worker but one — sending mail, delivering a webhook and building
+Invalidation by the worker is fine for every shipped worker but one — sending mail, delivering a webhook and building
 an export change no cached resource. The image digest worker is the exception, and it is one of the
 [writes that bypass the API](../understand/redis-cache.md#writes-that-bypass-the-api) described above: the write that enqueues
 its job already cleared the target's cache tag, before the digest ran, so the response that write
@@ -992,10 +978,6 @@ re-warmed still carries the pre-digest placeholder. The worker clears the same t
 once its writeback actually matches a document — never passing through the `invalidateCache`
 middleware, so it calls `invalidateCacheTagsLogged` itself, same as that middleware does. See
 `settleWriteback` in `infrastructure/adapters/image.worker.ts`.
-
-### From `understand/scaling.md`
-
-#### Graceful shutdown
 
 ### From `understand/defences/api-surface.md`
 
@@ -1005,14 +987,6 @@ middleware, so it calls `invalidateCacheTagsLogged` itself, same as that middlew
 | --------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Webhook forgery | no signature, no timestamp, no replay protection         | An HMAC over `<timestamp>.<raw body>` compared in constant time, with a 300-second freshness window — and the RAW bytes preserved for that path alone, because `JSON.stringify(request.body)` is not what the sender signed — `payments/providers/webhook-signature.ts`, `payments/module.ts`'s `rawBodyPaths` |
 | Webhook replay  | a real event resent, with no idempotency on the receiver | No ledger: a delivery names an intent and the provider is re-read, so a replay settles what is true now, and every write of the settlement is conditional — one transaction behind the payment's own `succeeded` write. See [The payment provider](#the-payment-provider).                                     |
-
-### From `understand/architecture.md`
-
-#### Design rules used here
-
-### From `build/coverage-and-confidence.md`
-
-#### 2. Why the coverage floors were deleted
 
 ## Read next
 

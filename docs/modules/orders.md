@@ -455,10 +455,6 @@ correction takes effect on restart.
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
 
-### From `understand/security.md`
-
-#### Signing-key rotation
-
 ### From `build/demo-profile.md`
 
 | Route                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -558,8 +554,6 @@ reason a staff member gave for an override. Everything else on a row is an id, a
 
 Full detail: [Free text on the order timeline](../understand/data-retention-holds.md#free-text-on-the-order-timeline).
 
-#### Free text on holds
-
 #### The purchase hold
 
 A hold is a protective pause on one account's checkout after repeated cancellations, or by hand. It
@@ -623,7 +617,7 @@ shows the two counts and acts on none.
 | `users`                                               | email, username, phone, website, profile image, `analyticsConsent` and the date it was answered, the date and text version (`NODE_TERMS_VERSION`; `GET /config` shows it as `termsVersion`) of the terms the holder accepted at signup, provider sign-in or the first password set on a staff-created account (the holder's own act, kept as contract proof under Art. 6(1)(b); not consent under Art. 7), the previous email for the 7-day undo window of an email change, the identity providers linked (provider and the provider's own subject id, an online identifier under Art. 4(1)) and the second factors armed (method and date; the secret is kept encrypted and never exported), a purchase hold while one is in force, and after it ends until the nightly sweep reduces it to the one date that restarts the count (reason, end date and any note staff wrote for the buyer; which staff member set it stays in the audit log and is never exported) | account identity and authentication; pausing checkout after repeated cancellations                                          | Contract (6.1.b); legitimate interest (6.1.f) for the purchase hold, with the Art. 22 safeguards           | until deletion, or `NODE_INACTIVE_ACCOUNT_DAYS` of no activity (disabled by default); activity = any signed-in session use (a login, a refresh, a request that is not marked passive) or an API-key use                                                                                                                                                                                                                                                                                                                                    | `DELETE /account` (self), admin `?hardDelete=true`, `npm run job reap:inactive-accounts`, and `npm run job reap:previous-emails` drops a previous email once its undo link lapses; after `NODE_INACTIVE_MINIMISE_DAYS` (1095d) of no activity the same job [minimises](#inactive-accounts-minimise-don-t-delete) the account instead of deleting it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `orders`                                              | email, `shippingAddress` and `billingAddress` (name, street, phone), `notes`, and `termsVersion` (the terms text version in force at checkout, none on a staff-placed order); the addresses and notes are AES-256-GCM at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | fulfilling and evidencing a sale                                                                                            | Contract (6.1.b); tax records (6.1.c)                                                                      | row kept indefinitely (invoice); personal fields kept while the account is alive and active; once erasure or inactivity minimisation has started the clock, the buyer goes when the order's claim window closes ([rule](#orders-after-the-account)): `conformityUntil` + `NODE_ORDER_PII_DAYS_AFTER_GUARANTEE` (0d) when delivered, `paidAt` (or `moneyReceivedAt`, when money landed after the cancel) + `NODE_ORDER_PII_DAYS_UNDELIVERED` (540d) when cancelled undelivered; a never-paid order that never received money is due at once | `userId` detached immediately on erasure (kept on minimisation), and a never-paid order is cancelled (stock released); `npm run job reap:orders` replaces the email and unsets both addresses and the notes once due                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `invoices`, `creditnotes`                             | the buyer's billing address (name, street, city, zip, country) frozen at issue, encrypted at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | the legal record of a sale and of each refund                                                                               | Legal obligation (6.1.c)                                                                                   | the buyer block is blanked `NODE_INVOICE_BUYER_RETENTION_YEARS` (10) years after the end of the issue year ([the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock)); the numbered document stays; no link to the account, only to the order                                                                                                                                                                                                                                                                        | not erased with the account, by design; `npm run job reap:invoices` blanks the buyer block when the tax clock ends; the rendered PDF cache is cleared by `npm run job reap:invoice-pdfs` after `NODE_INVOICE_PDF_RETENTION_DAYS` (30d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `fulfillmentorders`                                   | none directly — `orderId`, lines, status, dates, hold reason; staff's hold **note** is free text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | deciding what leaves together, and when                                                                                     | Contract (6.1.b)                                                                                           | row tied to the owning order; the hold note unset by `npm run job reap:delivery` once the fulfillment order has not changed for `NODE_HOLD_NOTE_RETENTION_DAYS` (365d) — [why](#free-text-on-holds)                                                                                                                                                                                                                                                                                                                                        | reachable only through its order; exported through the order's `fulfillmentOrders` section with the hold note (staff's assessment of a person is that person's data; who wrote it is not exported); nothing else to scrub                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `fulfillmentorders`                                   | none directly — `orderId`, lines, status, dates, hold reason; staff's hold **note** is free text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | deciding what leaves together, and when                                                                                     | Contract (6.1.b)                                                                                           | row tied to the owning order; the hold note unset by `npm run job reap:delivery` once the fulfillment order has not changed for `NODE_HOLD_NOTE_RETENTION_DAYS` (365d) — [why](../understand/data-retention-holds.md#free-text-on-holds)                                                                                                                                                                                                                                                                                                   | reachable only through its order; exported through the order's `fulfillmentOrders` section with the hold note (staff's assessment of a person is that person's data; who wrote it is not exported); nothing else to scrub                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `purchaseholds`                                       | `userId`, the end date, a reason code, `setAt`, the review flag's date and the count's restart mark; a hold's `note` is free text the staff member wrote for the buyer, `setBy` the staff account (forgotten when that account is erased)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | pausing a buyer's checkout after repeated cancellations or by a person's decision, and flagging an account for staff review | Legitimate interest (6.1.f), see [the assessment](../understand/data-retention-holds.md#the-purchase-hold) | while the hold is in force; then only the count's restart mark (`resetAt`): `npm run job reap:purchase-holds` drops the note and `setBy`. The review flag until staff act                                                                                                                                                                                                                                                                                                                                                                  | the account's own row is deleted in its erasure; `setBy` is unset on every hold an erased staff member placed; exported through `POST /account/export`'s `purchaseHold` section (the hold in force and the flag, never `setBy`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `tasks`                                               | name, email, message                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | responding to a contact/support request                                                                                     | Legitimate interest (6.1.f) — often pre-account, so consent is not the basis                               | `NODE_TASKS_RETENTION_DAYS` (730d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Mongo TTL indexes: on `closedAt` (an open system to-do never expires) and, for a visitor's message, on `createdAt`, so a forgotten one is deleted too. Notes are staff-written assessments of the person and are exported without their author. **Erased with the account** by the `tasks` hook: what it sent signed in (`subjectId`), plus what was sent under its verified address; a system task about its `user`/`export` is deleted, one about an order or payment is detached, and an erased staff member leaves assignee and note author — at the purge only, never at the lock (`tasks/module.ts`). The support mailbox (`NODE_SUPPORT_EMAIL`) holds a copy of every contact message (the mail staff reply to), outside the TTL and the delete: cleaning the mailbox is a manual step. The erasure mails the mailbox one notice with the deleted messages' `[#ref]`s, and staff follow [the support step](../use-the-shop/support.md#mailbox-after-erasure) ([retention](tasks.md#the-support-mailbox)); the privacy notice says so. An old or other address is a manual staff step |
 | `returns`                                             | none directly — keyed by `orderId`, never by `userId`; the customer's own `note`, staff's `declineMessage` (the decline code is not free text), and the line snapshot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | evidencing a consumer-rights act and its refund                                                                             | Legal obligation (6.1.c); legal claims (17.3.e)                                                            | row kept indefinitely; `note` and `declineReason` unset by `npm run job reap:returns` once the return has not changed for `NODE_RETURN_TEXT_RETENTION_DAYS` (1095d) — [why](returns.md#free-text-on-returns)                                                                                                                                                                                                                                                                                                                               | not unlinked from an account because it holds no `userId`; exported by `POST /account/export` through the order, `declineReason` included (`returns/services/personal-data.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -735,8 +729,6 @@ flowchart TD
   answers the thing acted on, it may create records on the side (refunds, credit notes, override
   shipments, stock movements) and stays 200.
 
-#### Action or field
-
 ### From `understand/write-methods.md`
 
 #### Action → 200
@@ -830,8 +822,6 @@ admin-order route, and a customer completing checkout — a second path to the s
 now exists" — created one and reported nothing. Two different routes producing the same
 operation is common enough (checkout and the admin order form, a wishlist move-to-cart and a
 plain add) that a controller-level emit is a coverage bet the controller cannot see itself making.
-
-#### Consent
 
 #### Naming
 
@@ -988,7 +978,7 @@ flowchart TD
 
 #### Steps {#first-run}
 
-That is the whole setup. The `app` container runs `npm run db:bootstrap` before starting the
+The setup is short: the `app` container runs `npm run db:bootstrap` before starting the
 server, so the database is indexed and seeded on first boot — you get demo products, users and
 orders rather than empty lists, without asking for them. Which mongod that lands in, and what
 happens on the second boot, is [Which database am I looking at?](shop.md#which-database-am-i-looking-at)
@@ -1003,14 +993,6 @@ rebuilds on purpose.
 
 What the dataset actually contains, and how the orders inside it are produced rather than written,
 is [The demo profile](../build/demo-profile.md#how-a-scenario-is-built).
-
-### From `understand/mongodb-mongoose.md`
-
-#### TTL windows
-
-### From `understand/events-and-logging.md`
-
-#### The three properties that matter
 
 ### From `build/contract-fragmentation-other-bundles.md`
 
@@ -1027,8 +1009,6 @@ fail the bundle.
 Why: removing `orders` removes its events from the contract with no hand edit, and removing `webhooks`
 leaves the fragments unmerged. The fragments are not documents (they ref the shared server), so
 `lint:asyncapi:modules` skips them and `lint:asyncapi` lints the merged result.
-
-#### The analytics names — owned by the module, published to no one
 
 ### From `understand/modules-template.md`
 
@@ -1252,8 +1232,6 @@ the staff door of the inbox.
 
 ### From `understand/i18n.md`
 
-#### Language tags
-
 #### One language per request
 
 The language a request is answered in is picked **once**, and everything follows that pick: the
@@ -1269,13 +1247,11 @@ and the database records agree on it, by construction.
   explicitly with `runWithLocale` (the snapshot resolver in `src/modules/orders/services/`) rather than reading
   the ambient one. Once frozen onto the order line, it is never re-resolved.
 
-### From `understand/security-rotation.md`
-
 ### From `build/fuzz-testing.md`
 
 #### Spec-valid, but hostile
 
-It also drives **one request at a time**. `create order → pay → cancel → pay again` is a real class of bug — a status check that only runs on the happy path, a reservation released twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
+The suite also drives **one request at a time**. `create order → pay → cancel → pay again` is a real class of bug — a status check that only runs on the happy path, a reservation released twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
 
 #### Sequences and cross-user access
 
@@ -1424,8 +1400,6 @@ all declared edges.
 `wishlist`, measured at its addition, with the section-order entries and docs registrations since
 made optional or automatic:
 
-### From `understand/strategic-ddd-subdomains.md`
-
 ### From `build/dependency-graph.md`
 
 #### Reachability
@@ -1465,8 +1439,6 @@ The fix for a real cycle is always the same: the sibling that has to reach back 
 the domain event bus (`kernel/events.ts`) instead — see `webhooks`, which reacts to
 `orders`' and `payments`' events without importing either.
 
-#### Three settings that decide whether the rules mean anything
-
 ### From `build/contract-fragmentation-state.md`
 
 #### Current state
@@ -1487,10 +1459,6 @@ file (`../orders/openapi.yaml#/components/schemas/Order`). Only what has no sing
 The root file is the authority for the exact set. Everything else is owned: `Product` and its tax
 fields by `products`, the order schemas by `orders`, `CartItem` by `cart`, the password fields by
 `account`, the abilities schemas by `access`.
-
-### From `understand/layers.md`
-
-#### Why persistence stays behind the repository {#persistence-behind-the-repository}
 
 ### From `understand/strategic-ddd.md`
 
@@ -1514,10 +1482,6 @@ load-bearing there.
   orders               12    121       0    18.3s
   (cross-cutting)      20    177       0     4.1s
 ```
-
-### From `build/test-doubles.md`
-
-#### The door: `NODE_ENV=development`
 
 ### From `build/testing-quickstart.md`
 
@@ -1628,8 +1592,6 @@ flowchart LR
     class F1,F2,F3 good;
 ```
 
-#### 5. Should you go further?
-
 ### From `understand/security-m2m.md`
 
 #### Machine-to-machine credentials
@@ -1640,7 +1602,7 @@ flowchart LR
 
 ### From `build/mutation-testing-ratchet.md`
 
-So the order is by **blast radius**, not by percentage. the account login service (`src/modules/account/services/login.ts` since the split) at 53% mattered more
+The order is by **blast radius**, not by percentage. the account login service (`src/modules/account/services/login.ts` since the split) at 53% mattered more
 than a lower-scoring model of an order line, because every application has logins and only this one
 has orders.
 

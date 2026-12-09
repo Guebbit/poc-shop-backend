@@ -357,8 +357,6 @@ and deleted by `inventory` through `getCacheValues`, `setCacheValue` and `delete
 adapter, not by `setCache`. It is not cleared by `invalidateCache(['products'])`: a stock move or a
 `product.terms_changed` clears it ([why](inventory.md#the-availability-reads)).
 
-### From `understand/modules-template.md`
-
 ### From `understand/modules-graph.md`
 
 `inventory` is worth reading as a shape rather than a node. It sits one level above `products`, and
@@ -406,14 +404,6 @@ the counter, so it cannot be forgotten.
 | ----------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Spam via forms                | contact or invite features relay attacker text | A honeypot field (`website`) the contract declares and nothing persists: a non-empty value writes the row as `spam` and skips the notification — and the bot still gets its 202, so it learns nothing. The frontend builds the field itself, `aria-hidden` and `tabindex="-1"`, invisible to a sighted visitor — `tasks/services/contact.ts#create` |
 | Scalping / inventory hoarding | stock reserved and never bought                | See [Abuse of a legitimate feature](../understand/defences/business-logic.md#abuse-of-a-legitimate-feature) — reservations expire.                                                                                                                                                                                                                  |
-
-### From `understand/strategic-ddd-barrel.md`
-
-#### 5. Published language — the barrel
-
-### From `understand/api-standards.md`
-
-#### What a cached answer may carry
 
 ## Read next
 

@@ -336,12 +336,6 @@ correctness one.
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
 
-### From `understand/security.md`
-
-#### Security properties provided
-
-#### The rate-limit budgets
-
 ### From `build/demo-profile.md`
 
 `blank` is the third named scenario, beside `shop` and `furnished` (see below) — harness
@@ -535,8 +529,6 @@ answers 404 for an entity that does not exist.
   failure when the row moved), so the plugin sets Mongoose's own `VERSION_INC` bit. A Mongoose
   upgrade that moves it fails `tests/integration/persistence/revision.test.ts` loudly.
 
-#### What the server does with `If-Match`
-
 ### From `understand/security-decisions.md`
 
 #### Why search text is escaped before it reaches `$regex`
@@ -559,12 +551,6 @@ switch that must differ gets its own explicit variable, never a relaxed `NODE_EN
 [Node.js: run with `NODE_ENV=production`](https://nodejs.org/en/learn/getting-started/nodejs-the-difference-between-development-and-production),
 [Twelve-Factor config](https://12factor.net/config).
 
-### From `understand/analytics.md`
-
-#### Where a name lives
-
-#### One namespace, two repositories
-
 ### From `build/asyncapi-workflow.md`
 
 #### Naming convention
@@ -577,7 +563,7 @@ Channels use dot-separated topic-style naming (for example `observability.metric
 
 | Attack                                  | How it works                                                                                                                         | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Peer or lower role acts on a higher one | support edits, bans or erases the administrator; a moderator demotes them                                                            | A staff account is protected by ONE rule, not a rank: an account that holds a staff role is changed only by a holder of `assign:Role`, else `403 ROLE_MANAGEMENT_REQUIRED` — `access/services/protection.ts#canChangeAccount`, [the rule](shop.md#protecting-people)                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Peer or lower role acts on a higher one | support edits, bans or erases the administrator; a moderator demotes them                                                            | A staff account is protected by ONE rule, not a rank: an account that holds a staff role is changed only by a holder of `assign:Role`, else `403 ROLE_MANAGEMENT_REQUIRED` — `access/services/protection.ts#canChangeAccount`, [the rule](../understand/authorization-people.md#protecting-people)                                                                                                                                                                                                                                                                                                                                                                                                   |
 | A write scoped by the read scope        | warehouse can read every order, so it can cancel every order                                                                         | A write is scoped by its OWN action: the buyer's cancel and pay are owner-scoped, an operator's door needs the key — `orders/services/scope.ts`, `payments/services/scope.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Handling one's own money                | a customer promoted to staff, or an administrator who ordered for themselves, records the cash, refunds or receives the return alone | Trusted and recorded, not refused: the audit row of a payment recorded by hand, of a refund (its request too, written when the record opens) and of a cancel, an approval or a receipt carries `ownOrder: true` when the caller is the buyer — `orders/domain/own-order.ts#ownOrderFlag`, [the rule](orders.md#your-own-money)                                                                                                                                                                                                                                                                                                                                                                       |
 | Reading the shelf                       | exact stock counters tell a competitor how fast a line sells                                                                         | `onHand` and `reserved` go only to `read:StockLevel`, through `GET /inventory/levels/{productId}`; the product answer carries no stock at all. What a shopper may read is how many they can buy: `quantityAvailable` on `GET /products/{id}/availability` and on every cart line, the same number in a checkout refusal (`cart/services/checkout.ts`) and in an admin-created order's (`orders/services/crud.ts`), for every caller — [Cart: line availability](cart.md#line-availability). Who reads a hidden product: `display:Product` (`manager`, `warehouse`, `editor`, `admin`); an off-sale product (`purchasable: false`) is public — [Products: product states](products.md#product-states) |
@@ -683,8 +669,6 @@ whose relationship is genuinely mutual talk without importing each other. Deleti
 empty it out of every cart, while the cart needs the catalogue to price a line. As imports that is a
 cycle; as an event it is `products` emitting and `cart` listening, and the dependency arrow points
 one way only.
-
-#### Read next
 
 ### From `build/contract-fragmentation-other-bundles.md`
 
@@ -848,7 +832,7 @@ doing it once is available to one script doing it a million times.
 
 #### Tier 3: user-authored content
 
-Both walk the locale chain. A note owner's data export also calls `resolveTranslations`, directly and
+Translation reads walk the locale chain. A note owner's data export also calls `resolveTranslations`, directly and
 with one tag per call, so each answer is that language's own row and nothing falls back (see
 [Notes: personal data](notes.md#personal-data)).
 
@@ -861,8 +845,6 @@ with one tag per call, so each answer is that language's own row and nothing fal
 - [Modules](../understand/modules.md) — how a module registers its `locales/` directory
 
 ### From `build/fuzz-testing.md`
-
-#### `allOf` is folded, not flattened
 
 #### Commands
 
@@ -884,8 +866,6 @@ with an organisation.
 
 ### From `understand/request-input.md`
 
-#### Request Input
-
 #### The table
 
 | Surface  | Sources (highest first) | Used by                                                                                                          |
@@ -902,12 +882,6 @@ declaration instead of growing a second entry point. Being a param, it does **no
 outrank a query entry that contradicts it: `hardDelete` is declared `anyTrue`, so
 `/products/:id/hard?hardDelete=false` hard-deletes because one source said `true` — not because
 the path won a ranking.
-
-#### What is deliberately not done yet
-
-### From `understand/defences/injection.md`
-
-#### Into a path or a model
 
 ### From `build/load-testing.md`
 
@@ -944,16 +918,6 @@ In production `app` also carries the ceilings Chromium needs (`mem_limit: 1g`, `
 Nothing under `src/` imports either of them, names it, or fails when it is absent — it receives, and that is
 all. It is demo furniture in the same sense as the seeded catalogue, which is why it is gated
 rather than always-on.
-
-### From `understand/api-standards.md`
-
-### From `understand/write-methods-errors.md`
-
-#### Content-Type: 415
-
-#### A known path with the wrong method
-
-#### `OPTIONS` says what a path accepts
 
 ### From `understand/strategic-ddd-subdomains.md`
 
@@ -1082,8 +1046,6 @@ what fails when one is missed.
 It also makes `db.products.find({ pendingImageKey: { $exists: true } })` the answer to "which
 records are stuck on the placeholder", with the dead-letter queue explaining why.
 
-#### Who owns an upload
-
 ### From `understand/start.md`
 
 #### Main strategies already present in the code
@@ -1095,10 +1057,6 @@ records are stuck on the placeholder", with the dead-letter queue explaining why
 - **Fail-open optional infrastructure**: [Redis](../understand/redis-cache.md), [Winston](../operate/winston.md), [Tempo](../operate/tempo.md), and [product analytics](../understand/analytics.md) improve behavior when configured, but the app keeps running when they are disabled.
 - **Promise-oriented style**: the codebase often prefers promise chaining over large `async` / `await` + `try/catch` blocks.
 - **Boilerplate over product detail**: examples are intentionally generic so the same shape can be reused in other variants.
-
-### From `build/docker-and-podman.md`
-
-#### Running the gate in a container
 
 ### From `understand/redis-cache-workers.md`
 
@@ -1125,16 +1083,6 @@ sequenceDiagram
     W2-->>C2: fresh response
 ```
 
-#### When invalidation cannot reach Redis
-
-### From `understand/tactical-ddd.md`
-
-#### Totality is checked at every step, not at the end
-
-### From `understand/defences/infrastructure.md`
-
-#### A boot that refuses
-
 ### From `understand/tactical-ddd-money.md`
 
 #### The boundary, which is the whole design
@@ -1150,18 +1098,12 @@ flowchart LR
     class M exact;
 ```
 
-#### Totality is checked at every step, not at the end
-
 ### From `build/testing-and-docs-not-done.md`
 
 **Why it is not here.** A budget is only meaningful against a workload, and this repository's
 workload is a demo shop with a few dozen seeded rows. A p95 measured against that says nothing about
 a fork's catalogue of two hundred thousand products, so any number committed here would be inherited
 as authoritative while being meaningless — worse than no number.
-
-### From `build/mutation-testing-ratchet.md`
-
-#### Agnostic before applicable
 
 ### From `understand/redis-cache-refresh.md`
 
@@ -1190,10 +1132,6 @@ Redis and has no crowd to be part of.
 - Reuse shared schemas, parameters, and responses inside [`openapi.yaml`](../build/openapi-workflow.md#openapi-is-the-source-of-truth).
 - Keep response handling consistent so auth, caching, metrics, and tracing can plug into the same request path.
 - Treat the sample entities (`users`, `products`, `orders`, `cart`, `observability`) as examples of API patterns, not product law.
-
-### From `understand/sessions.md`
-
-#### The countdowns a session answer carries
 
 ### From `build/mutation-testing-sweeps.md`
 

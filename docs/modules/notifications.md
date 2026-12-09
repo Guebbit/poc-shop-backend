@@ -294,8 +294,6 @@ flowchart TD
     class R,R2 out;
 ```
 
-### From `understand/idempotency.md`
-
 ### From `understand/security-decisions.md`
 
 A stream of the caller's own data (`GET /notifications/stream`) asks no rule, only a signed-in
@@ -381,10 +379,6 @@ The one pub/sub that exists today carries something else: live notification fram
 ([Live messages between copies](#live-messages-between-copies)). There the state
 really is process-local, a socket held by one worker, so only a message can reach it.
 
-### From `understand/scaling.md`
-
-#### What changes with more than one copy
-
 ### From `build/kubernetes-testing.md`
 
 #### Kubernetes testing
@@ -406,6 +400,8 @@ GitHub runs the same rig weekly ([In CI](../build/kubernetes-testing.md#in-ci)).
 | Check                                                          | How                                                                                                                                                                                                   |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A frame caused on one new pod reaches a stream held on another | Stream via `port-forward pod/C`, `POST /notifications/read-all` via `port-forward pod/D`. Skipped (printed `SKIP`, not `PASS`) when `/notifications/stream` answers 404: the app has no notifications |
+
+The two pods are picked by name because the frame names no pod: only a port-forward guarantees "another pod".
 
 ### From `build/replicas-testing.md`
 
