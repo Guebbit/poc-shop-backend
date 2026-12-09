@@ -459,9 +459,6 @@ What the shop said in the shared pages that is about this module. Each part name
 
 #### Signing-key rotation
 
-`NODE_TOKEN_ACCESS` and `NODE_TOKEN_REFRESH` are each an ordered, comma-separated **ring** of
-secrets, newest first — `account/session/config.ts`'s `getAccessTokenRing`/`getRefreshTokenRing`.
-
 ### From `build/demo-profile.md`
 
 | Route                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -563,11 +560,6 @@ Full detail: [Free text on the order timeline](../understand/data-retention-hold
 
 #### Free text on holds
 
-Staff can put a fulfillment order on hold, with a reason from a closed set and an optional **note**
-(`holdNote`, up to 1000 characters). The reason is a vocabulary; the note is a person typing about a
-person: "customer rang twice, sounded drunk", "address looks like a reseller". That is the same shape
-of risk as a return's `declineMessage`, so it gets the same treatment: an end date of its own.
-
 #### The purchase hold
 
 A hold is a protective pause on one account's checkout after repeated cancellations, or by hand. It
@@ -630,7 +622,7 @@ shows the two counts and acts on none.
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `users`                                               | email, username, phone, website, profile image, `analyticsConsent` and the date it was answered, the date and text version (`NODE_TERMS_VERSION`; `GET /config` shows it as `termsVersion`) of the terms the holder accepted at signup, provider sign-in or the first password set on a staff-created account (the holder's own act, kept as contract proof under Art. 6(1)(b); not consent under Art. 7), the previous email for the 7-day undo window of an email change, the identity providers linked (provider and the provider's own subject id, an online identifier under Art. 4(1)) and the second factors armed (method and date; the secret is kept encrypted and never exported), a purchase hold while one is in force, and after it ends until the nightly sweep reduces it to the one date that restarts the count (reason, end date and any note staff wrote for the buyer; which staff member set it stays in the audit log and is never exported) | account identity and authentication; pausing checkout after repeated cancellations                                          | Contract (6.1.b); legitimate interest (6.1.f) for the purchase hold, with the Art. 22 safeguards           | until deletion, or `NODE_INACTIVE_ACCOUNT_DAYS` of no activity (disabled by default); activity = any signed-in session use (a login, a refresh, a request that is not marked passive) or an API-key use                                                                                                                                                                                                                                                                                                                                    | `DELETE /account` (self), admin `?hardDelete=true`, `npm run job reap:inactive-accounts`, and `npm run job reap:previous-emails` drops a previous email once its undo link lapses; after `NODE_INACTIVE_MINIMISE_DAYS` (1095d) of no activity the same job [minimises](#inactive-accounts-minimise-don-t-delete) the account instead of deleting it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `orders`                                              | email, `shippingAddress` and `billingAddress` (name, street, phone), `notes`, and `termsVersion` (the terms text version in force at checkout, none on a staff-placed order); the addresses and notes are AES-256-GCM at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | fulfilling and evidencing a sale                                                                                            | Contract (6.1.b); tax records (6.1.c)                                                                      | row kept indefinitely (invoice); personal fields kept while the account is alive and active; once erasure or inactivity minimisation has started the clock, the buyer goes when the order's claim window closes ([rule](#orders-after-the-account)): `conformityUntil` + `NODE_ORDER_PII_DAYS_AFTER_GUARANTEE` (0d) when delivered, `paidAt` (or `moneyReceivedAt`, when money landed after the cancel) + `NODE_ORDER_PII_DAYS_UNDELIVERED` (540d) when cancelled undelivered; a never-paid order that never received money is due at once | `userId` detached immediately on erasure (kept on minimisation), and a never-paid order is cancelled (stock released); `npm run job reap:orders` replaces the email and unsets both addresses and the notes once due                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `invoices`, `creditnotes`                             | the buyer's billing address (name, street, city, zip, country) frozen at issue, encrypted at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | the legal record of a sale and of each refund                                                                               | Legal obligation (6.1.c)                                                                                   | the buyer block is blanked `NODE_INVOICE_BUYER_RETENTION_YEARS` (10) years after the end of the issue year ([the tax clock](invoicing.md#invoices-the-tax-clock)); the numbered document stays; no link to the account, only to the order                                                                                                                                                                                                                                                                                                  | not erased with the account, by design; `npm run job reap:invoices` blanks the buyer block when the tax clock ends; the rendered PDF cache is cleared by `npm run job reap:invoice-pdfs` after `NODE_INVOICE_PDF_RETENTION_DAYS` (30d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `invoices`, `creditnotes`                             | the buyer's billing address (name, street, city, zip, country) frozen at issue, encrypted at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | the legal record of a sale and of each refund                                                                               | Legal obligation (6.1.c)                                                                                   | the buyer block is blanked `NODE_INVOICE_BUYER_RETENTION_YEARS` (10) years after the end of the issue year ([the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock)); the numbered document stays; no link to the account, only to the order                                                                                                                                                                                                                                                                        | not erased with the account, by design; `npm run job reap:invoices` blanks the buyer block when the tax clock ends; the rendered PDF cache is cleared by `npm run job reap:invoice-pdfs` after `NODE_INVOICE_PDF_RETENTION_DAYS` (30d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fulfillmentorders`                                   | none directly — `orderId`, lines, status, dates, hold reason; staff's hold **note** is free text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | deciding what leaves together, and when                                                                                     | Contract (6.1.b)                                                                                           | row tied to the owning order; the hold note unset by `npm run job reap:delivery` once the fulfillment order has not changed for `NODE_HOLD_NOTE_RETENTION_DAYS` (365d) — [why](#free-text-on-holds)                                                                                                                                                                                                                                                                                                                                        | reachable only through its order; exported through the order's `fulfillmentOrders` section with the hold note (staff's assessment of a person is that person's data; who wrote it is not exported); nothing else to scrub                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `purchaseholds`                                       | `userId`, the end date, a reason code, `setAt`, the review flag's date and the count's restart mark; a hold's `note` is free text the staff member wrote for the buyer, `setBy` the staff account (forgotten when that account is erased)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | pausing a buyer's checkout after repeated cancellations or by a person's decision, and flagging an account for staff review | Legitimate interest (6.1.f), see [the assessment](../understand/data-retention-holds.md#the-purchase-hold) | while the hold is in force; then only the count's restart mark (`resetAt`): `npm run job reap:purchase-holds` drops the note and `setBy`. The review flag until staff act                                                                                                                                                                                                                                                                                                                                                                  | the account's own row is deleted in its erasure; `setBy` is unset on every hold an erased staff member placed; exported through `POST /account/export`'s `purchaseHold` section (the hold in force and the flag, never `setBy`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `tasks`                                               | name, email, message                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | responding to a contact/support request                                                                                     | Legitimate interest (6.1.f) — often pre-account, so consent is not the basis                               | `NODE_TASKS_RETENTION_DAYS` (730d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Mongo TTL indexes: on `closedAt` (an open system to-do never expires) and, for a visitor's message, on `createdAt`, so a forgotten one is deleted too. Notes are staff-written assessments of the person and are exported without their author. **Erased with the account** by the `tasks` hook: what it sent signed in (`subjectId`), plus what was sent under its verified address; a system task about its `user`/`export` is deleted, one about an order or payment is detached, and an erased staff member leaves assignee and note author — at the purge only, never at the lock (`tasks/module.ts`). The support mailbox (`NODE_SUPPORT_EMAIL`) holds a copy of every contact message (the mail staff reply to), outside the TTL and the delete: cleaning the mailbox is a manual step. The erasure mails the mailbox one notice with the deleted messages' `[#ref]`s, and staff follow [the support step](../use-the-shop/support.md#mailbox-after-erasure) ([retention](tasks.md#the-support-mailbox)); the privacy notice says so. An old or other address is a manual staff step |
@@ -793,13 +785,13 @@ A `DELETE` is never the "already done" 409 of an action (see
 
 #### Inactive accounts: minimise, don't delete
 
-| Data on an inactive account | Its purpose               | On inactivity                                                             |
-| --------------------------- | ------------------------- | ------------------------------------------------------------------------- |
-| profile, wishlist           | the account's own content | kept                                                                      |
-| saved address book          | a faster next checkout    | deleted — re-entered on the next order                                    |
-| orders' addresses and notes | showing order history     | the [claim-window clock](#orders-after-the-account) starts, as on erasure |
-| invoices                    | the tax record            | untouched ([own clock](invoicing.md#invoices-the-tax-clock))              |
-| return free text            | the legal-claims window   | its own clock, below                                                      |
+| Data on an inactive account | Its purpose               | On inactivity                                                                          |
+| --------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| profile, wishlist           | the account's own content | kept                                                                                   |
+| saved address book          | a faster next checkout    | deleted — re-entered on the next order                                                 |
+| orders' addresses and notes | showing order history     | the [claim-window clock](#orders-after-the-account) starts, as on erasure              |
+| invoices                    | the tax record            | untouched ([own clock](../understand/data-retention-orders.md#invoices-the-tax-clock)) |
+| return free text            | the legal-claims window   | its own clock, below                                                                   |
 
 #### Self-deletion: a grace under one month
 
@@ -840,17 +832,6 @@ operation is common enough (checkout and the admin order form, a wishlist move-t
 plain add) that a controller-level emit is a coverage bet the controller cannot see itself making.
 
 #### Consent
-
-An explicit no (`false`) never captures, whatever the setting. With the setting on, the gate is
-**opt-in**: only `true` captures, and a caller who was never asked (`undefined`) does not. With it off,
-the setting lets through only who was never asked. There is deliberately no partial,
-"anonymised" capture in between — an event's `properties` carry keys like `order_id` and
-`product_id`, and its `traceId` joins to a trace whose audit event names the actor, so dropping
-`clientIp` and forcing `distinctId` to `anonymous` would remove the labels while leaving every
-join back to the person intact. It would also break the default provider: Umami keys visitors on
-an IP + user-agent hash, and an event sent without `X-Forwarded-For` is attributed to the API's
-own address, collapsing all such traffic onto one "visitor". If you want counts that do not
-depend on consent, add a Prometheus counter next to the emit — see `docs/operate/prometheus.md`.
 
 #### Naming
 
@@ -894,12 +875,6 @@ shared/contracts/asyncapi.root.yaml            version, id, info, tags — no ch
 | What        | Where                                                                  |
 | ----------- | ---------------------------------------------------------------------- |
 | Channel key | `domain.<event>`; `address` is the event's own name (`order.canceled`) |
-
-- **It stays out of `asyncapi.public.yaml`.** The section is in `ASYNC_SECTION_ORDER` and never in `SHARED_SECTIONS`, so the frontend never receives it. A domain event is not a promise to an API client; a webhook event is, and those are `asyncapi.webhooks.yaml`.
-- **The reader is tolerant.** A payload's Zod schema drops a field it does not know (an `additionalProperties: false` becomes no `.strict()` for `outbox` and `in-process` channels, as for the queues): a row written by the newer build during a rolling deploy is still read by the older one.
-- **A bad row fails like a consumer would.** An unknown name, or a payload that fails its schema, makes the dispatch fail: the row is retried with backoff, then parked `dead` (an alert and an administrators' notice). Retried, not dead at once, because the retry may land on the newer build that knows the event. See [the outbox](../understand/outbox.md#using-it).
-- **A closed set is declared once.** A payload field with a closed set of values `$ref`s the owning module's `openapi.yaml` schema when there is one (`OrderStatus`). Where the set is the module's own rule table, the code derives its type from the table and a compile-time check proves it against the generated enum (`REASONS_MATCH_CONTRACT` in `account/domain/revocation.ts`); `CancelCause` is simply the generated `OrderCancelCause`.
-- **Adding an event** is a channel, an operation, a message and a payload in the module's fragment, a name constant in `events.ts`, then `npm run regenerate`. The compiler then knows the name and the payload everywhere.
 
 #### Internal event names
 
@@ -958,11 +933,6 @@ barrel line and a hop.
 
 #### A 3+-state stored status almost always earns the folder
 
-A 3+-state **stored** status almost always clears the floor, because its allowed moves are a rule: a
-transition table catches real bugs a status literal scattered across services cannot.
-`orders/domain/lifecycle.ts` below is the worked example. "Stored" keeps a derived status, such as
-observability's `DependencyStatus`, out of it.
-
 **`orders/domain/lifecycle.ts` is the case where the folder holds a rule that has no other home.** It is
 one table saying which status may follow which, and who may make each move. The _set_ of statuses is
 not its business — `OrderStatus` is generated from `openapi.yaml`, so the values stay contract-first
@@ -1014,15 +984,6 @@ flowchart TD
     class CN,EX,TS side;
 ```
 
-**`module-subscriptions.test.ts` is the least obvious of these**, because the thing it catches never
-fails on its own. `subscribe` is the one part of a manifest that is pure behaviour: `routes` and
-`locales` are values a test can read, but a subscription only exists as the side effect
-of calling a function at boot. Nothing else in the suite calls these hooks — `app.ts` does, once —
-so an emptied `subscribe` body is invisible. The module still registers, still serves its routes,
-still passes every other check, and simply stops reacting to the rest of the system: deleting a
-product would stop emptying it out of carts and wishlists, a reservation timing out would stop
-cancelling its order.
-
 ### From `build/run-locally.md`
 
 #### Steps {#first-run}
@@ -1047,29 +1008,9 @@ is [The demo profile](../build/demo-profile.md#how-a-scenario-is-built).
 
 #### TTL windows
 
-Several collections expire rows with a TTL index: `auditlogs`, `carts`, `tasks`, the
-outbox, the `jobs` fallback queue, the idempotency ledger, and collections in `account`, `orders` and `webhooks`. The
-`expireAfterSeconds` of those is computed from an env var. Mongo will not modify an existing window in place: after changing one,
-`npm run db:sync` replaces the index: it drops it and rebuilds it. In development and test, where `autoIndex` is on,
-skipping that and just restarting **fails to boot** — Mongo refuses the conflicting options.
-Production's `autoIndex` is off precisely so a restart never asks Mongo to rebuild anything; `setup`
-running `db:sync` on deploy is what applies a changed window there. See
-[Ops](../reference/ops.md).
-
 ### From `understand/events-and-logging.md`
 
 #### The three properties that matter
-
-- **Handlers run sequentially and awaited.** An emitter that depends on the effect having happened
-  gets it: `emitDomainEvent` resolves once every handler has settled. Fire-and-forget would turn
-  an ordering guarantee into a race. (An event on the [outbox](../understand/outbox.md), like `product.deleted`,
-  is emitted by the relay after the write commits, so its emitter's response does not wait for it.)
-- **A throwing handler is logged and skipped.** It stops neither the remaining handlers nor the
-  emitter: a listener must not roll back an operation that was already authorised, and the emitting
-  module cannot decide failure modes for code it has never heard of.
-- **The payload map is generated, and each module owns its part.** A module declares its events in
-  its own `asyncapi.domain-events.yaml`, so adding a domain edits no shared file; `DomainEventMap`
-  is generated from all of them.
 
 ### From `build/contract-fragmentation-other-bundles.md`
 
@@ -1083,46 +1024,11 @@ and the headers schema every event shares; each event is declared by the module 
 `asyncapi-bundles.ts`. The same collision refusal applies, so two modules claiming one event name
 fail the bundle.
 
-A payload field with a closed set of values `$ref`s the owning module's own REST schema
-(`./openapi.yaml#/components/schemas/ReturnReason`) rather than copying its enum. The bundle has to
-stand alone, so `withSectionFragments` copies each referenced schema into the fragment's
-`components.schemas`, just before the first schema that uses it (the Zod emitter declares in order),
-and points the ref at the copy. A text written next to such a `$ref` is ignored by AsyncAPI, so the
-enum's own description is the one that shows.
-
 Why: removing `orders` removes its events from the contract with no hand edit, and removing `webhooks`
 leaves the fragments unmerged. The fragments are not documents (they ref the shared server), so
 `lint:asyncapi:modules` skips them and `lint:asyncapi` lints the merged result.
 
-- **Enum**: values. The owner keeps its written `enum` and adds `x-enum-from: <its own name>`; the
-  appended values follow the written ones. The bundle fails on a duplicate value, and on a target
-  that does not declare `x-enum-from`.
-- **Enum with no written values** (`AuditFlag`): the owner writes `x-enum-from: <its own name>` and no
-  `enum`, so the set is open and starts empty. With no extender the bundler drops the schema and every
-  parameter that is only a `$ref` to it (`GET /audit` has no `flag` parameter), and fails the bundle on
-  any other reference to it.
-- **Union**: schema names the fragment declares under `components.schemas`. Each is added to the
-  `oneOf`, and to the discriminator `mapping` under the value its `<propertyName>.enum` holds
-  (`propertyName` is the union's own `discriminator.propertyName`). The fragment is staged into
-  redocly's tree, so its refs (`../notifications/openapi.yaml#/components/schemas/X`) resolve like any
-  module's and a ref that answers nothing fails the bundle; a schema name the bundle already holds is
-  a collision and fails.
-- **Object**: the owner declares `x-properties-from: <its own name>`; each named schema in the fragment
-  is a part (`properties`, optional `required`) whose members are added to it, and the part is then
-  dropped from the bundle. The bundle fails on a property two parts, or a part and the owner, both
-  declare. Parts are added in module-name order after the owner's own properties, so that is the
-  order a bundled object lists them in.
-- AsyncAPI payload enums use the existing way to share an enum: a `$ref` into a REST contract, copied
-  in and stamped `x-openapi-schema`. A `../<module>/openapi.yaml#/...` ref reaches a sibling module's file.
-  A ref to an OPEN enum (one a module extends, marked `x-enum-from`) fails the bundle: the copy would be
-  the owner's raw file without the extenders' values. Write the payload's values out, or `$ref` a closed enum.
-
 #### The analytics names — owned by the module, published to no one
-
-`ORDER_CREATED` is a fact about orders and `CART_ITEM_ADDED` one about the cart, so each
-module owns its names as **ordinary TypeScript**, in `src/modules/<name>/analytics.ts`, exported as a
-normal `as const` its own controllers import and augmenting the analytics port's `AnalyticsEventMap`
-exactly as `audit.ts` augments `AuditActionMap`. `src/infrastructure/` stays free of domain names.
 
 ### From `understand/modules-template.md`
 
@@ -1219,12 +1125,6 @@ flowchart TD
 
 #### The `infrastructure` / `kernel` line
 
-It also may not hold a **business rule**, even one that two modules share. That is the trap this
-tier invites, because "two modules need it" feels like a reason to push something down. It is not:
-the substrate is what the application runs ON, and none of it knows what an order or a price is. A
-shared rule belongs to whichever domain OWNS it, exported through that module's barrel — see
-`src/modules/orders/domain/totals.ts`.
-
 The seed accounts' ids and credentials — the two demo identities `users`, `orders`, `cart` and
 `wishlist` each point at — are NOT here: they are pure scenario data, owned by none of the modules
 that need them, so `scenarios/accounts.ts` holds them outside `src/` entirely rather than in the
@@ -1278,10 +1178,9 @@ flowchart TD
 
 #### The response saying more than the UI shows
 
-| Attack                    | How it works                                               | This boilerplate                                                                                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Excessive data exposure   | the whole document serialised; hidden fields still present | Each module serialises through its own shape rather than returning the document, and a caller's own resource is fetched already scoped to their id — `orders/repository.ts#findByIdScoped`                                               |
-| Enumeration via responses | status codes, messages or timing reveal existence          | Login and reset answer the same shape whether or not the account exists; signup deliberately does not (`409` for a taken address) — see [Knowing an account exists](../understand/defences/authentication.md#knowing-an-account-exists). |
+| Attack                  | How it works                                               | This boilerplate                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Excessive data exposure | the whole document serialised; hidden fields still present | Each module serialises through its own shape rather than returning the document, and a caller's own resource is fetched already scoped to their id — `orders/repository.ts#findByIdScoped` |
 
 ### From `understand/rabbitmq.md`
 
@@ -1355,15 +1254,6 @@ the staff door of the inbox.
 
 #### Language tags
 
-- **Stored.** The user's `locale`, an order line's frozen `locale`, and a registered language's
-  `tag` and its entries' and translations' `locale` go through the setter. A tag it cannot parse is
-  stored as written; the request validation is what answers 422, not the setter.
-- **Asked.** Every "is it served?" question canonicalises its argument first (`isServedLocale`,
-  `servedLocaleFor`, `hasServedDictionary`, `draftLocaleFor`), as does the resolver's locale chain.
-- **Files.** A dictionary is read as `<canonical tag>.json`, so name it with the canonical casing (`pt-BR`, not `pt-br`). A mis-cased name is still found; two files that name one language refuse boot.
-- **Settings.** `NODE_DEFAULT_LOCALE`, `NODE_FALLBACK_LOCALE` and `NODE_SUPPORTED_LOCALES` are read
-  through the `locale` / `locales` config fields: canonicalised, and a malformed tag refuses boot.
-
 #### One language per request
 
 The language a request is answered in is picked **once**, and everything follows that pick: the
@@ -1381,25 +1271,9 @@ and the database records agree on it, by construction.
 
 ### From `understand/security-rotation.md`
 
-`NODE_TOKEN_ACCESS` and `NODE_TOKEN_REFRESH` are each an ordered, comma-separated **ring** of
-secrets, newest first — `account/session/config.ts`'s `getAccessTokenRing`/`getRefreshTokenRing`.
-`account/session/jwt.ts` signs every new token with `ring[0]` and stamps a `kid` header
-(`account/session/key-ring.ts#keyId`, a truncated SHA-256 of the secret itself, never its index —
-reordering the ring on rotation must not silently repoint an old `kid` at a different key).
-Verifying looks the claimed `kid` up in the ring and checks the signature against that one member;
-a `kid` naming no current member rejects as an ordinary bad token (401), not a 500 — it is a
-session signed by a key this deployment has since retired, which is exactly "log in again". A ring
-of one — no comma — behaves precisely as an unrotated deployment always has.
-
 ### From `build/fuzz-testing.md`
 
 #### Spec-valid, but hostile
-
-The same generator fills **query parameters** from each operation's `in: query` declarations —
-required ones always, optional ones sometimes, an array as a repeated key. **Path parameters**
-name real rows where the path says which kind: each installed module seeds its own rows (today
-users, products, orders) before each operation, so `/orders/{id}/cancel` reaches the cancel rather than stopping at a 404.
-A path whose resource is not seeded still gets a well-formed id nothing holds.
 
 It also drives **one request at a time**. `create order → pay → cancel → pay again` is a real class of bug — a status check that only runs on the happy path, a reservation released twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
 
@@ -1411,11 +1285,6 @@ It also drives **one request at a time**. `create order → pay → cancel → p
 ### From `understand/tenancy.md`
 
 #### 10 · What we deliberately did not build
-
-**Pooled multi-tenancy** — one process, one database, every row tagged `tenantId`, a CASL filter on
-every read. It is real work: only a few modules compile a scoped read filter today
-(`products`, `orders`, `payments`, `locales`, `notes`) — every other one would need one added — and only
-a few Mongoose models carry an organisation column.
 
 **A concrete example of what "declined, not merely undone" means:** the webhooks fan-out matches
 every enabled subscription against an event, unconditionally. That is correct in silo — there is
@@ -1439,24 +1308,6 @@ one, not just the ones with an obvious column already sitting unused.
     another module. Tests may reach any friend file. Not caught, on purpose: `import * as users`,
     `export *` and a dynamic `import()`.
 
-- **The model's runtime** — the mongoose schema, its `toJSON` transform, the model object itself.
-  `export type * from './model'` still publishes every type the model declares; only the values
-  that touch storage stay inside.
-- **The presenter FUNCTION.** `presenter.ts` (or `presenters.ts`, for a module presenting more than
-  one resource shape) is the one place a Mongoose document becomes a wire shape — see
-  [Modules](../understand/modules.md#the-module-template). Its RETURN TYPE leaves the barrel the same way
-  the model's does, `export type * from './presenter'`; the function itself never does, in any
-  form. A sibling that needs the transform asks the service for it, the same door it already goes
-  through for a repository read — `orderService.withActions` is `orders/presenter.ts`'s
-  `presentOrder` plus the caller's `actions` (`orders/services/actions.ts`), reached this way by `cart`, `delivery` and `payments` alike.
-- **Wiring** — `routes.ts`, `controllers/`, `module.ts`, `probes.ts`, `metrics.ts`, `analytics.ts`,
-  `audit.ts`. The app registers these; a sibling never calls them.
-- **`factories.ts`.** A builder writes past the domain rules a service enforces — the same
-  shortcut a repository export would be, offered from the test side instead. It stays reachable at
-  `@modules/<name>/factories`, directly, for tests, `scenarios/`, and a module's own
-  `tests/factories.ts`; the barrel is a production door, and a production import has no legitimate
-  reason to reach for a test builder.
-
 A repository export deserves more thought than a type export even so, and the asymmetry above is
 worth restating in code, not just here: `OrderDocument` leaving the barrel promises a shape will not
 move; a repository leaving it is a bypass of everything the owning service enforces.
@@ -1465,11 +1316,10 @@ move; a repository leaving it is a bypass of everything the owning service enfor
 
 #### Into a database query
 
-| Attack                           | How it works                                                               | This boilerplate                                                                                                                                                                                                                                                                                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| NoSQL injection                  | a JSON body carrying `$gt`, `$ne`, `$where`, `$regex` into a filter object | An operator object fails `z.string()` before it can reach a filter. `POST /account/login` reads `email` raw and the SERVICE parses it against `LoginBody` before querying — `infrastructure/http/controller.ts#parseBody`, `account/services/login.ts#login`                                                                                              |
-| Aggregation / pipeline injection | user-controlled field names or stages reach an aggregation                 | No stage, field name or `$expr` operand is ever built from request input; the `$expr` uses (at least eight) compare stored fields to each other or to a validated number or date — `inventory/repository.ts`, `users/repository.ts`, and the `orders` and `payments` domain filters (`orders/domain/fulfillment.ts`, `payments/domain/display-status.ts`) |
-| ORM / query-builder injection    | raw fragments, unsafe `where` strings, dynamic sort/order fields           | A client sort exists (`?sort=-price,title` on products, orders, users, tasks), but only through a per-repository whitelist: a field absent from `sortable` is unsortable however it is spelled, and the default is the repository's own `DEFAULT_SORT` — `infrastructure/persistence/create-repository.ts`                                                |
+| Attack                           | How it works                                                     | This boilerplate                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aggregation / pipeline injection | user-controlled field names or stages reach an aggregation       | No stage, field name or `$expr` operand is ever built from request input; the `$expr` uses (at least eight) compare stored fields to each other or to a validated number or date — `inventory/repository.ts`, `users/repository.ts`, and the `orders` and `payments` domain filters (`orders/domain/fulfillment.ts`, `payments/domain/display-status.ts`) |
+| ORM / query-builder injection    | raw fragments, unsafe `where` strings, dynamic sort/order fields | A client sort exists (`?sort=-price,title` on products, orders, users, tasks), but only through a per-repository whitelist: a field absent from `sortable` is unsortable however it is spelled, and the default is the repository's own `DEFAULT_SORT` — `infrastructure/persistence/create-repository.ts`                                                |
 
 #### Into a protocol or a document
 
@@ -1495,10 +1345,9 @@ Whose rows a caller is shown is not a module file's job either. The ownership sw
 
 #### Caches
 
-| Attack                                      | How it works                                                                     | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web cache deception                         | `/account/me.css` confuses the cache into storing a private page                 | No route whose answer depends on who is asking (`orders`, `users`' directory, `tasks`) is ever Redis-cached at all — RFC 9111 §3.5, `cache.ts#privateNoCache`. A route that IS cached (`products`, `locales`) declares a `scopeKey` that bypasses Redis outright for a caller who sees more than the shared answer — `cache.ts#CacheOptions.scopeKey`, `kernel/access/query.ts#hasAnonymousReadScope` |
-| Cache serves the wrong caller (cookie mode) | the session cookie picks the answer, but the cache keys on neither it nor `Vary` | `getAuth` adds `Vary: Cookie` in cookie mode (`authorizations.ts#getAuth`); `Authorization` and `Accept-Language` are named by `setCache`                                                                                                                                                                                                                                                             |
+| Attack              | How it works                                                     | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web cache deception | `/account/me.css` confuses the cache into storing a private page | No route whose answer depends on who is asking (`orders`, `users`' directory, `tasks`) is ever Redis-cached at all — RFC 9111 §3.5, `cache.ts#privateNoCache`. A route that IS cached (`products`, `locales`) declares a `scopeKey` that bypasses Redis outright for a caller who sees more than the shared answer — `cache.ts#CacheOptions.scopeKey`, `kernel/access/query.ts#hasAnonymousReadScope` |
 
 ### From `build/load-testing.md`
 
@@ -1538,7 +1387,6 @@ VUS=50 DURATION=60s npm run bench hit /products/<id>
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `oauth-callback-get` | RFC 9110 §9.2.1: a GET is safe, it changes nothing | `GET /account/oauth/{provider}/callback` sets a session | the identity provider redirects the browser, and a redirect is a GET; the method is not ours to choose. The `state` cookie is the CSRF guard: [OAuth](account-oauth.md#the-endpoint-surface-and-how-failure-travels) | from memory (RFC 6749 §3.1.2) |
 | `line-answers-parent` | RFC 9110 §15.3.2: a 201 names a new resource at `Location`. AIP-133: a Create MUST return the resource itself; AIP-135: a Delete SHOULD return `Empty` | RFC 9110 §9.3.3: a POST that creates a resource SHOULD answer 201 with a `Location` naming it (§15.3.2: a 201 names a new resource there). AIP-133: a Create MUST return the resource itself; AIP-135: a Delete SHOULD return `Empty` | a line write (cart item, saved product, stock alert, webhook secret) answers 200 with the whole parent; an order timeline note, a record with its own `DELETE`, answers 201 | a line has no read of its own, and the parent is what the client re-renders: [A line is written through its parent](../understand/write-methods.md#a-line-is-written-through-its-parent) | RFC: verified 2026-11-10, https://www.rfc-editor.org/rfc/rfc9110.html (§9.3.3); AIP: verified 2026-11-08, https://google.aip.dev/133, https://google.aip.dev/135 |
-| `signup-refusal-201` | RFC 9110 §15.3.2: a 201 means created | when antibot rung 2 (`NODE_ANTIBOT_EMAIL_POLICY`) refuses an address, `POST /account/signup` still answers 201 with the account body and `Location: /account`; nothing is stored and no session cookie is set | a bot must not learn its address was refused. Only the missing `Set-Cookie` tells the two apart; rung 2 is off by default: [Deliberate exceptions](../understand/write-methods.md#deliberate-exceptions) | verified: https://www.rfc-editor.org/rfc/rfc9110#section-15.3.2 |
 | `hard-delete-path` | AIP-135: Delete at the resource name | `DELETE /x/{id}/hard` is an alias of `?hardDelete=true` | the destructive variant has its own URL so it is asked for on purpose; a client or gateway that drops a query or body can't turn it into a soft delete: [Endpoints](../reference/endpoints.md#users-staff), [Content-Type](../understand/write-methods.md#content-type-415) | verified: https://google.aip.dev/135 |
 | `collection-delete` | AIP-135: a Delete names one resource. Deleting many is a custom POST: `:batchDelete` with the names (AIP-235, "POST (not DELETE)"), or `:purge` with a filter and a `force` dry run (AIP-165) | `DELETE` on the collection empties the caller's own rows: `DELETE /cart/items` (200, the empty cart), `DELETE /notifications` (204, `audience` narrows it), `DELETE /account/sessions` (204, every session ends) | RFC 9110 §9.3.5 lets a DELETE target any resource, a collection included, and RFC ranks above AIP. The caller removes all of its own rows, not a named set or a filter over thousands, so neither batch nor purge fits. GitHub's remove-all-labels is the same shape. Shopify (`POST /cart/clear.js`) and Solidus (`PUT …/empty`) use an action instead: [DELETE — remove](../understand/write-methods.md#delete-—-remove) | verified 2026-11-08: https://google.aip.dev/135, https://google.aip.dev/165, https://google.aip.dev/235, GitHub labels API, Shopify ajax cart; Solidus from memory |
 | `unversioned-writes` | RFC 9110 §13.1.1: an origin that receives `If-Match` MUST evaluate it before performing the method | a write takes `If-Match` only on a path the contract marks `x-versioned`; every other write ignores the header, and which resources are versioned is argued in the link below | two staff overwriting each other is a real loss on a subscription, a language and an entity's translations, so those are versioned. The rest have one owner or one field (an address in its book, a shipment's tracking code, a backorder limit), no GET on their URL to read a tag from (the cart, the default address, a cover upload), or their own state rule with a 409. A delete on such a path skips it too: a security action (log out, revoke a key) must never be refusable by a stale tag, and a language delete removes its rows first. A delete on a versioned path evaluates `If-Match` when one is sent (optional, RFC 9110 §13.1.1); our frontend sends none, so a delete from its screens is never refused for a stale version. GitHub, Stripe and Shopify check nothing; Google AIP-154 offers the check "where it is important": [Which resources are versioned](../understand/write-methods.md#which-resources-are-versioned) | verified: https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1, https://google.aip.dev/154 |
@@ -1577,25 +1425,6 @@ all declared edges.
 made optional or automatic:
 
 ### From `understand/strategic-ddd-subdomains.md`
-
-::: warning These values are an example, not a finding
-A boilerplate has no core domain. It cannot know what the next project's will be, and what it ships
-— products, orders, cart — is the textbook case of a _generic_ subdomain dressed as a core one. The
-mechanism is the deliverable; the first thing a real project should do is re-decide every row of
-that table.
-:::
-
-Unlike `subdomain`, this line is enforced for **imports** only: `tsc` checks them, and
-`.dependency-cruiser.cjs`'s `core-cannot-reach-shop` rule, keyed on the `tier:` tags, fails closed on a
-`core` module importing a `shop` one, the same way `module-coupling-<name>` fails closed on an
-undeclared sibling import. Shop words in a core module are kept out by review and the DDD audit's
-tier-words class (D9), not by a tool. `webhooks` is labelled `core`: delivery, retries and signing are
-generic, and each module declares its own public events on its manifest (`publicEvents`,
-`kernel/registry.ts`'s `resolvePublicEvents`), so `webhooks` subscribes to whatever is registered
-instead of importing `orders`/`payments` event constants directly. `notes` is `core` too: a real
-feature, and the module to copy ([the module template](../understand/modules.md#the-module-template)). Its one
-rule is its draft, published, archived lifecycle. The core tiers carry no `shop` tier; `notes` stays in every tier until you
-delete it, so a deployment copies it first and then removes it.
 
 ### From `build/dependency-graph.md`
 
@@ -1638,14 +1467,6 @@ the domain event bus (`kernel/events.ts`) instead — see `webhooks`, which reac
 
 #### Three settings that decide whether the rules mean anything
 
-`tsPreCompilationDeps` is deliberately **off**, so the graph is the one that exists at runtime.
-Turned on it also carries `import type` edges, which TypeScript erases: it reported eight "cycles"
-across `cache.ts`, `queue.ts`, `dependency-health.ts` and the payments provider port, every one closed by a
-type-only import. None can produce the boot-order failure the rule is for, and none can be fixed
-except by deleting a type import that is doing its job. Nothing is lost — a direct
-`import mongoose` from the domain layer, type-only or not, is already refused by
-`no-restricted-imports`.
-
 ### From `build/contract-fragmentation-state.md`
 
 #### Current state
@@ -1670,12 +1491,6 @@ fields by `products`, the order schemas by `orders`, `CartItem` by `cart`, the p
 ### From `understand/layers.md`
 
 #### Why persistence stays behind the repository {#persistence-behind-the-repository}
-
-`local/no-persistence-imports` enforces it at the import, because that is where it stops being
-true. A collection has exactly one door, `repository.ts`, which owns the query shapes and the
-mapping from documents to plain data. A second door is why a field rename in `model.ts` turns into
-a hunt through callers, why a lean/hydrated mix-up survives review, and why `orderModel.updateOne`
-ends up running from a service with none of the repository's guards around it.
 
 ### From `understand/strategic-ddd.md`
 
@@ -1703,14 +1518,6 @@ load-bearing there.
 ### From `build/test-doubles.md`
 
 #### The door: `NODE_ENV=development`
-
-The file does four things, in order: reads `.env`, gives `NODE_PAYMENT_PROVIDER`,
-`NODE_MAIL_TRANSPORT` and `NODE_PSEUDONYM_KEY` a development default **when unset**, registers
-the doubles jest also gets (`registerDoubles()`), then the ones only a development process gets
-(`registerModuleDevelopmentDoubles()`: the `account` module's `<module>/development.ts` registers the OAuth
-`fake`). The file imports no module itself, and jest's `register.ts` never calls the second list.
-Loading it twice (`scenario:apply` in development does) is harmless: a registration replaces its
-own entry, and a default only fills what is unset.
 
 ### From `build/testing-quickstart.md`
 
@@ -1823,11 +1630,6 @@ flowchart LR
 
 #### 5. Should you go further?
 
-The expensive option is an aggregate root, a repository returning domain objects instead of
-`OrderDocument`, and invariants enforced at construction rather than by a Mongoose schema
-validator — worth the redesign only once a real core domain argues, by hand, about rules the
-`domain/` folder's plain functions can no longer keep straight.
-
 ### From `understand/security-m2m.md`
 
 #### Machine-to-machine credentials
@@ -1843,11 +1645,6 @@ than a lower-scoring model of an order line, because every application has login
 has orders.
 
 ### From `build/ai-auditing.md`
-
-All of them take one argument — a module (`orders`), a path, or `--diff` for whatever the working
-tree touched. The two compliance prompts, `ddd-drift` and the two `api-*` audits default an empty argument to the
-**whole repo** (for `api-*`, the whole contract) rather than the touched modules — a compliance gap, a DDD drift or
-a difference from an API standard is rarely introduced by the change that happens to surface it.
 
 #### Naming the scope
 

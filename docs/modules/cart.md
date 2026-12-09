@@ -377,13 +377,6 @@ permissions error. An order's `actions.pay` is offered only to a caller who hold
 
 #### Why Mongo, not Redis
 
-`compose.override.yaml` runs the cache with `--maxmemory-policy allkeys-lru`: under memory
-pressure Redis evicts **any** key, including one written seconds ago with hours left on its TTL.
-An evicted idempotency record does not fail loudly — it silently becomes a duplicate write, at
-exactly the moment the system is under load and least able to notice. An idempotency ledger is a
-source of truth, so — like every other durable, TTL-bound collection in this repo
-(`auditlogs`, `carts`, `tasks`) — it lives in Mongo.
-
 ### From `understand/write-methods-post.md`
 
 #### A line is written through its parent
@@ -404,15 +397,6 @@ the line.
   add appends one, and a retry is made safe by `Idempotency-Key` alone.
 - Names: a line add is `create*` (`add*` for a cart line, which may grow instead), its removal
   `delete*` or `remove*`, its change `update*`.
-
-Why: a 201 says a resource was created at a URL, and a line has no read of its own to name (RFC 9110
-§9.3.3: a POST that creates SHOULD answer 201 with a `Location`, a SHOULD this API sets aside for a
-line, with the reason here; §9.3.4 makes a PUT that creates a MUST-201). The parent is what the
-client re-renders, so the parent is the answer (§15.3.1: a 200 carries "the result of the
-action"). Medusa v2 (`POST`/`DELETE /store/carts/{id}/line-items[/{line_id}]`), BigCommerce
-(`POST /carts/{id}/items`, `POST`/`DELETE /wishlists/{id}/items[/{item_id}]`), Shopify's
-`cartLinesAdd`/`Update`/`Remove`, commercetools' cart update actions and Auth0's identity unlink
-all answer the parent.
 
 ### From `understand/write-methods.md`
 
@@ -479,14 +463,6 @@ rather than an emit added to the shared function itself.
 
 #### An outcome is a different event, not a property
 
-`checkout_completed`/`checkout_failed` and `payment_succeeded`/`payment_declined` are pairs on
-purpose, and must not be collapsed into one name plus an `outcome` property. The
-[audit trail](../understand/events-and-logging.md) does the opposite — there `outcome` is a mandatory field and
-never appears in the action name — because the two systems are asked different questions. Audit is
-sliced **across** actions (_"show me everything that failed"_); analytics is counted **per name**
-(_"how many reached this step"_), and Umami keys on the name. In audit the outcome is a _dimension_
-of one action; in analytics it is a _different event_.
-
 ### From `understand/external-services.md`
 
 A provider that cannot be configured must behave as if the route did not exist — loud (a 404 or a
@@ -513,30 +489,7 @@ still deleted and the orphaned cart lines stay**.
 
 #### A time limit on every query
 
-- **Global and late.** It is a Mongoose option read when a query runs, not a plugin applied when a
-  schema compiles, so there is no load order to get wrong.
-- **Opting into more.** A query that names its own limit keeps it, `0` meaning none:
-  `.maxTimeMS(60_000)`. The scheduled jobs go through `startJob()`, which sets the longer
-  `JOB_MAX_TIME_MS` (10 min) for every query they run.
-- **What it cannot reach.** `save`, `insertMany`, `bulkWrite`, `updateOne`/`updateMany`/
-  `deleteMany` and raw `collection.*` calls. The writes are accepted, with a comment at each site;
-  the raw reads (`db:sync`'s duplicate scan, the demo snapshot) set a limit by hand. A
-  multi-document write is out of reach on purpose: a kill mid-way would leave the rows already
-  visited changed and the rest not. Do not name a `maxTimeMS` on one.
-- **What a kill answers.** `503` with the code `QUERY_TIMEOUT` and a `Retry-After` hint (the
-  server is busy, not broken), one `error` log line (`<operation> - Query timed out`) and
-  `query_timeouts_total`. A keyed write stores that 503, so the checkout screen treats it like a
-  500 and re-reads the cart.
-- **Tests** run with a ceiling a busy host cannot trip (`tests/support/setup-environment.ts`);
-  `tests/integration/persistence/query-time-limit.test.ts` proves the server really kills a slow
-  find and a slow aggregate.
-
 ### From `build/contract-fragmentation-other-bundles.md`
-
-Nothing is published across the repos: the paired frontend sends only its own browser events, straight to Umami, and lists them in its `boilerplate-vue-frontend/docs/operate/umami.md`;
-it sends none of the backend's names. Every backend name in the shared Umami website is written in exactly one
-place — a module's `analytics.ts`. A single catalogue shared by both sides would say which names
-EXIST and never which side EMITS them, which is how one add-to-cart once counted twice.
 
 ### From `understand/modules-graph.md`
 
@@ -594,12 +547,6 @@ narrows its declaration to `['params']` to say so.
 | ------------------------ | ------------- | ------------------------------------------------------------------- |
 | `npm run bench checkout` | `checkout.js` | the write path: log in, fill a cart, check out (throwaway database) |
 
-`BASE_URL` is passed into k6, so `BASE_URL=https://staging.example npm run bench browse` aims it
-elsewhere. Unset, it is `http://localhost:` plus `NODE_PORT` (3000 when that is unset too). The second
-argument becomes `TARGET_PATH`, which only `hit` reads. `TOKEN` and `VUS`/`DURATION` are passed through
-when set, and `VUS`/`DURATION` apply to `hit` only: the other two set their own stages. `checkout`
-also reads `K6_EMAIL` and `K6_PASSWORD`.
-
 ### From `understand/tools-explained.md`
 
 **In this repo.** Example events (login, product view, checkout) are emitted from controllers through one helper, and `NODE_ANALYTICS_PROVIDER` decides which backend receives them: Umami (the default, self-hosted next to the app), PostHog, or none.
@@ -607,38 +554,6 @@ also reads `K6_EMAIL` and `K6_PASSWORD`.
 ### From `build/module-removal.md`
 
 #### What to clean up by hand
-
-- **A test that imports the removed module is deleted**, and so is every test that imports one of
-  those — `tests/support` helpers included. A test may also say `// requires-module: a, b` on a line
-  of its own when it drives the kernel through a module's subjects without importing it
-  (`tests/support/checkout-as.ts` does this for `cart`: it posts to the route without importing it).
-  `git grep "requires-module:.*\bcart\b"` finds them. The backend has no checker for that header,
-  and none is added: it is the grep target, nothing more. The seed harness (`scenarios/`) and the
-  operator scripts (`scripts/ops`, `scripts/db`) need the same pass.
-- **The shared authorization files lose the module's keys.** The module's own
-  `authorization-roles.yaml` goes with its folder, with its grants and roles. Clear the removed sets,
-  and the comment above each, from `shared/rules/authorization-roles.root.yaml` and from the other
-  modules' files (`shop`'s `warehouse` lists sets of other modules), and drop every case in
-  `shared/cases/authorization.cases.yaml` about a subject only that module declared.
-  `npm run regenerate` then rebuilds `shared/rules/authorization-roles.yaml`.
-- **The shared link rows go with the module's folder.** Its `frontend-links.yaml` holds the mail
-  links, staff pages and static pages it owns, and `npm run regenerate` rebuilds
-  `shared/rules/frontend-links.yaml` without them. A surviving module that reads one of those rows
-  (`ownLinkRows` in its config) fails at boot naming the row, so it is found by starting the app.
-- **The module's cookie rows go with its folder.** Its `cookies.yaml` holds the cookies it sets, and
-  `npm run regenerate` rebuilds `shared/rules/cookies.yaml` (and so the frontend's privacy table, after
-  `sync:frontend`) without them. Code that still reads one of those names stops compiling.
-- **The alert rules on the module's own metrics go**, with their `promtool` cases. A module's own
-  `alerts.yaml` and `alerts.test.yaml` go with its folder; clear what the root files still read
-  (`docker/observability/prometheus.alert-rules*.root.yaml`), and `npm run regenerate` rebuilds the
-  two alert files from them. A metric is the module's when only its folder registers it.
-- **The shared validation labels only its fields used go** (`validation.attributes` in
-  `shared/locales/*.json`): a field its contract names that no surviving request carries.
-- **The scenario files go with it**: `scenarios/<name>.ts` (its fixtures),
-  `scenarios/values/<name>.ts` (its example values for the generated client collections) and
-  `scenarios/support/doubles/<name>/`. Nothing is edited to unlist them — the registries that
-  collected them are generated from the files on disk, see
-  [the scenario registries](../build/demo-profile.md#the-scenario-registries-are-generated).
 
 Writing a test that survives this is one rule: **a test that needs a module to say something says so
 in its imports, and a core test never borrows one as sample data.** A test about a core
@@ -678,25 +593,6 @@ the worked example.
 | `shared-kernel`      | both read and write the same model                                  | **highest** — every change agreed twice          | `account → users` |
 
 ### From `understand/request-flow-errors.md`
-
-- **Path → 404.** The URL _is_ the resource asked for, so a broken one points at nothing, and the
-  answer cannot tell a caller which ids this API issues. `requireId`
-  (`src/infrastructure/http/ids.ts`) is the one check, called by every shared controller factory and
-  by every hand-written controller with an id in its path, before the database is asked. It takes
-  the module's own not-found copy, which is what makes the two answers byte-identical.
-  A well-formed id comes back in its stored, lower-case spelling, so `/users/65DC…` and `/users/65dc…` are
-  one record to every check after it.
-- **Field → 422 naming the field.** A body or query value is an argument, and a bad argument is a
-  validation error that says which one. `parseBody` walks the request schema for the contract's `Id`
-  fields (found by the shared pattern) and refuses each that is not an ObjectId, in the same list
-  as every other bad field — so a body with a bad `quantity` and a bad `items.1.productId` reports
-  both. A well-formed id comes back from `parseBody` in its stored, lower-case spelling.
-- **The contract's `Id`** is `minLength: 1`, `maxLength: 64`, `pattern: '^[0-9A-Za-z_-]+$'`: a
-  storage-neutral bound (OWASP API4:2023, bound every string input) that fits an ObjectId, a ULID
-  and a UUID, so the paired twin and the frontend's response validation keep working. The ObjectId
-  rule is this backend's alone and never reaches the contract.
-- **Why not 404 everywhere.** A 404 on `POST /cart/items` reads like a mistyped path, it cannot name the
-  field (one body can carry several ids), and `quantity: -1` is already a 422 naming its field.
 
 ### From `build/testing-quickstart.md`
 

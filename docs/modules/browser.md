@@ -83,6 +83,30 @@ pass their modules to `createStop`.
 | `puppeteer`               | active, same project      | downloads about 150 MB of Chromium at install time, into every image and every CI run                             |
 | a PDF library             | varies                    | lays out boxes itself: the invoice's HTML and CSS would be written twice, once for the page and once for print    |
 
+## Chromium and its renders
+
+`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both answer `500` — see [Hosting](../operate/hosting.md) and the `runtime` stage of `docker/Dockerfile`, which installs Chromium where the `browser` module is. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
+
+**In this repo.** Owned by the `browser` module and used for invoice and credit-note PDFs (`GET /orders/:id/invoice`), rendered on first download. The image builders install Chromium where the `browser` module is present, so the container has a browser available. Without `PUPPETEER_EXECUTABLE_PATH` pointing at a browser binary the invoice endpoint will error at request time; the rest of the API keeps running.
+
+**Renders are bounded, and a finished PDF is kept.** At most two Chromium processes run at once, up
+to 10 more renders wait, and the next is refused with `503` + `Retry-After` instead of queueing
+without limit; one render gets 30 seconds in all, after which its browser is closed and its slot
+freed. An invoice or credit note is rendered on its first download and then read from a private
+directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](invoicing.md#downloading-a-document).
+
+**Shutdown waits for a render in flight.** A caller downloading an invoice or credit note can have
+a process reach its exit mid-render. Exiting there orphans the Chromium it launched, and its
+temporary profile stays on disk. `shutdownInfra` therefore runs every module's `settle` hook, and
+`browser`'s waits for every render already started — bounded by a quarter of the graceful-shutdown timeout, so
+a hung browser cannot hold the exit hostage and the stores behind it still get their turn to close.
+
+Chromium receives HTML through `setContent`, **never a URL**, and every value the invoice template
+prints goes through `<%= %>` — `src/modules/browser/services/pdf.ts`,
+`src/modules/invoicing/templates/documents/invoicing.document.ejs`.
+
+**The invoice's look and its logo.** The page may fetch nothing from the network, so the invoice logo is an inline `data:` URI and its styles live in the module's own template; see [How the PDF looks](invoicing.md#the-pdf).
+
 ## Read next
 
 - [Email and rendering](returns.md#pdf-pipeline) — where the PDF pipeline sits

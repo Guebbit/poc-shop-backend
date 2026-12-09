@@ -368,18 +368,7 @@ What the shop said in the shared pages that is about this module. Each part name
 
 ### From `understand/security.md`
 
-Neither is the whole story, because a delivered code lives on the user document and outlives the
-challenge it was sent for. Its own attempt ceiling is what closes that, and a ceiling only counts
-if a miss is WRITTEN: every path that checks a code — the login challenge, the enrollment confirm,
-and both removal routes — persists the spent attempt before answering, or the ceiling silently
-becomes no ceiling at all.
-
 #### Why search text is escaped before it reaches `$regex`
-
-`$regex` with unescaped input is a remote denial of service, not a correctness nit. MongoDB
-evaluates the pattern **server-side against every candidate document**, and a catastrophic
-backtracking pattern costs seconds of CPU per document from a handful of characters — `(a+)+$`
-against a 31-character subject takes ~45s in one engine. `POST /products/search` and
 
 ### From `understand/data-retention.md`
 
@@ -449,11 +438,6 @@ you reach a person?" The email second factor reads it through `mailDelivers`.
 bigger record is a PATCH alone (`PATCH /delivery/shipments/{id}` changes only the tracking code),
 never a PUT that clears the rest.
 
-The same spelling is the house query rule for a soft delete: `deletedAt: null`, never
-`deletedAt: { $exists: false }`, so a permission rule and a repository filter read alike
-(`products`' `PUBLIC_SCOPE` follows it). The rule is limited to `deletedAt` and permission
-conditions: other fields legitimately ask `$exists` (`lockedUntil`, `supersededAt`, `trackingCode`).
-
 ### From `understand/write-methods-conditional.md`
 
 A webhook subscription's delivery bookkeeping (the failure streak, the auto-disable) writes with
@@ -477,16 +461,6 @@ automatically — `observability`, `webhooks` and `notifications` qualify today.
 queue, by contrast, lives in `asyncapi.internal.yaml` and never joins `SHARED_SECTIONS`, the same
 way `workers` does; `webhooks-internal` (`worker.webhook.deliver`) and `account-internal`
 (`worker.account.export`) are the examples today.
-
-Most worker queues are shared rather than owned by a module because the email and image workers
-are substrate — `src/app/workers.ts` over `src/infrastructure/adapters/queue.ts` — enqueued by
-whichever domain needs one. It is the async twin of filing `GET /` under `system` in the REST
-contract. A queue a single module owns outright gets its own PRIVATE section instead:
-`webhooks`' `worker.webhook.deliver` and `account`'s `worker.account.export`
-(`src/modules/<module>/asyncapi.internal.yaml`) are the examples today. It declares no `servers` of
-its own (its channel binds to `shared/contracts/asyncapi.workers.yaml`'s `rabbitmqLocal`, so a
-second declaration here would collide when the two sections merge) and is left out of
-`lint:asyncapi:modules`'s glob for the same reason: it is valid only once bundled.
 
 The INPUT differs too: only this repo's output carries the queue payload
 types (`EmailJobPayload`, `ImageDigestJobPayload`, each module's own like
@@ -563,15 +537,6 @@ does not fail the emitter — a listener must not roll back an operation that wa
 
 #### Where everything else sits
 
-- **`infrastructure/runtime`** starts the _process's_ resources — database connection, env validation, the
-  OTel SDK, signal handlers. No Express anywhere, and not a twin of the app tier's assembly steps.
-- **a substrate queue consumer is `infrastructure`, not `kernel`.** Sending an email is a verb, not
-  a domain, and does not stop making sense in an app with no modules — so its consumer sits beside
-  the adapter it is the other half of. Only `registerWorkers()` is app-tier, because naming which
-  queues this build drains is an assembly fact. A domain-owned worker belongs to its module
-  instead: `webhooks`' delivery worker does, declared on its own module's manifest rather than
-  `app/workers.ts`.
-
 ### From `understand/rabbitmq.md`
 
 #### RabbitMQ
@@ -610,51 +575,15 @@ flowchart LR
 
 #### When the broker is down
 
-- **Held.** The broker is configured but unreachable: the job is written to the `jobs` collection
-  (`persistence/job-store.ts`) and the worker that serves its kind drains it (`job-drain.ts`) through
-  the same handler and schema the broker's consumer uses. One atomic claim with a lease, a retry
-  after `NODE_QUEUE_RETRY_DELAY_SECONDS`, parked as `dead` after `NODE_QUEUE_MAX_ATTEMPTS` (counted in
-  `queue_jobs_dead_lettered_total`, so the same alert fires). A held job has no TTL, because "never
-  dropped" would be false the day an outage outlasted one: it stays until drained, then its row is
-  deleted at once, so a reset token or a two-factor code sits in the database only while undelivered.
-  A dead row expires after seven days. What says nobody is draining is `HeldJobsStuck`, an alert on
-  the oldest held job per channel (`queue_held_jobs`, `queue_held_jobs_oldest_age_seconds`) older than
-  15 minutes. The claim's 60 s lease is renewed while a handler runs, so a long export build is not
-  taken over by a second `worker-heavy` copy. The urgent mail channel has its own drain loop.
-- **Inline.** No broker is configured at all (a development box, an integration test): there is no
-  queue to wait on, so the caller does the work as it always did.
-- **Webhooks and the work that has its own row** do not write a `jobs` row. A webhook delivery
-  already is a durable row; while the broker is down the worker runs the module's `fallbackSweep`
-  (`sendDueWebhookDeliveries`) and sends what is due, and the cron sweep leaves those rows alone so
-  nothing is sent twice. An image digest and an account export are the exception to that rule: they
-  are held like any other job, because their pending marker only says "not done", not "queued".
-
 ### From `understand/defences/denial-of-service.md`
 
 #### Making the server do the work outward
 
-| Attack                        | How it works                                         | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email / SMS bombing           | unlimited resend endpoints; SMS pumping (toll fraud) | `resetRequestLimiters` on `/reset`, `credentialLimiters` on the 2FA send route (the two account resends take no secret, so they carry only a cooldown and the mailbox budget); `mfaSendLimiter` bounds outbound codes separately from guesses — `account/rate-limits.ts`. A limiter alone is not enough where a SUCCESS is the expensive call, since `skipSuccessfulRequests` means only failures spend the budget — so the re-send endpoints carry their own cooldown, and every mail to one mailbox spends a long-window budget on its canonical address; see [Email](../understand/defences/email.md#how-much-mail). SMS pumping has no surface: there is no SMS factor. |
-| Notification / webhook floods | user-triggered fan-out with no quota                 | Three paths send to a user-supplied destination: webhook delivery (a subscriber's URL, behind the SSRF guard — see [SSRF](../understand/defences/ssrf.md#making-the-server-fetch)), and signup and email change (a mailbox the caller names). The mail paths are bounded per recipient by `mailRecipientLimiter` (a per-mailbox daily budget, `account/mail-budget.ts`) on top of the caller budgets.                                                                                                                                                                                                                                                                       |
-
 ### From `understand/security-rotation.md`
-
-A delivered code (`account/two-factor/delivered-codes.ts`) is the one exception: it is never
-persisted across a rotation (`DELIVERED_CODE_TTL_MS` is ten minutes), so it always signs and
-verifies against `ring[0]`. A rotation mid-flight invalidates a code in transit, the same trade the
-JWT rotation makes for a session mid-refresh.
 
 ### From `understand/defences/ssrf.md`
 
 #### What the guard deliberately does not do
-
-- **No redirect handling.** A 3xx must not be followed without re-running this same check on the
-  `Location` header — the simplest correct answer, refuse every redirect outright, is the caller's
-  job. `webhook-delivery.ts` does exactly that (see the "SSRF — via redirect" row above).
-- **No timeout math.** The caller wraps the whole outbound attempt — this resolution included — in
-  one `AbortSignal.timeout`, rather than this module owning a second timer that would need to stay
-  in sync with the first.
 
 Reuse the guard rather than writing a fresh check: the IPv6 embedding forms alone — mapped, 6to4,
 Teredo — are a class of bug a hand-rolled range test gets wrong. See
@@ -664,11 +593,9 @@ Teredo — are a class of bug a hand-rolled range test gets wrong. See
 
 #### Mail this app sends
 
-| Attack                       | How it works                                                   | This boilerplate                                                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Header injection             | a newline in `subject` or `from` adds `Bcc:` or new recipients | The contact form's `subject` IS user text, and it IS concatenated into the mail's Subject — nodemailer's `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's, not this codebase's — `tasks/emails.ts#contactRequestEmail`                                                                                                                         |
-| Link poisoning               | links built from the `Host` header point at the attacker       | Every link in an email is `NODE_FRONTEND_URL` plus a route and a token in the URL fragment (`#token=`) — the `Host` header is never used to build a link; analytics (`analytics/index.ts`) and OTel (`otel-sdk.ts`) read it for their own records — `account/emails.ts`. Same answer as [Host header injection](../understand/defences/injection.md#into-a-path-or-a-model). |
-| Notification content leakage | order details or codes in a plaintext preview                  | The secrets an email carries are a delivered 2FA code and the token in a reset, setup, verify or restore link; each is single-use, time-boxed and spent or deleted the moment it is used — `account/two-factor/delivered-codes.ts`, `account/services/tokens.ts#spendLiveToken`                                                                                              |
+| Attack           | How it works                                                   | This boilerplate                                                                                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header injection | a newline in `subject` or `from` adds `Bcc:` or new recipients | The contact form's `subject` IS user text, and it IS concatenated into the mail's Subject — nodemailer's `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's, not this codebase's — `tasks/emails.ts#contactRequestEmail` |
 
 ### From `understand/layers.md`
 
@@ -681,19 +608,6 @@ Teredo — are a class of bug a hand-rolled range test gets wrong. See
 ### From `understand/image-processing.md`
 
 #### Why the writeback is conditional
-
-- **A second upload racing the first job.** The writeback only applies when `pendingImageKey`
-  still equals the job's key. A stale/duplicate delivery therefore matches nothing, and the worker
-  unlinks the files it just promoted — safely, now that `promote`/`putDerivative` name a file from
-  the RE-ENCODED bytes' own content hash rather than the quarantine key: a second upload is
-  different content, lands under a different name, and this cleanup cannot touch it.
-- **Two documents sharing byte-identical images.** The content hash alone is not enough: two
-  different products uploading the exact same picture would land on the same filename, and one
-  document's delete or replace would silently remove the other's still-live file. `contentStem`
-  salts the hash with the owning document's id (`<ownerId>-<hash>`, or the quarantine key itself
-  before the document exists yet), so identical bytes still get distinct files per owner.
-- **The document being deleted mid-flight.** Same mechanism — no match, no orphaned write, files
-  cleaned up.
 
 ### From `build/property-testing.md`
 
@@ -735,13 +649,6 @@ from the same queues; see [RabbitMQ](../understand/rabbitmq.md#two-processes-one
 ### From `understand/rabbitmq-usage.md`
 
 #### Publishing a message
-
-Never a string literal. `EMAIL_QUEUE` and `IMAGE_QUEUE` are aliases of `WORKER_CHANNELS.EMAIL_SEND`
-and `WORKER_CHANNELS.IMAGE_DIGEST`; a module-owned queue reads its own entry off `WORKER_CHANNELS`
-directly (`webhooks`' `WORKER_CHANNELS.WEBHOOK_DELIVER`) — all generated out of `asyncapi.yaml`, so
-the name a producer publishes to, the name the consumer drains and the name the contract declares
-are one string. A typo in a literal is not an error anywhere; it is a message on a queue nobody
-reads.
 
 ## Read next
 

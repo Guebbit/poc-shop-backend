@@ -371,13 +371,6 @@ What the shop said in the shared pages that is about this module. Each part name
 
 #### The clock
 
-`Date` alone is faked (`@sinonjs/fake-timers`, `toFake: ['Date']`, `shouldAdvanceTime`), installed by
-`scenarios/run-server.ts` before the app loads. Timers, the Mongo driver's heartbeats and
-`performance` stay real, so nothing freezes. The interface and the slot the routes read it from are in
-`scenarios/support/demo-clock.ts`, with the fake; the package is a dev dependency and a production
-image never loads it. Why not short env windows: they cannot reach the 21-day withdrawal minimum or the
-constants that are hard-coded, and they are process-wide.
-
 ```mermaid
 flowchart LR
     Boot["boot"] --> Build["build the shop<br/>(HTTP flows)"] --> Quiet["wait: queues + outbox empty"] --> Snap["snapshot"] --> Listen["listen"]
@@ -387,9 +380,6 @@ flowchart LR
 ### From `understand/data-retention.md`
 
 #### Free text on returns
-
-A return carries a required `reason` (`withdrawal`, `defective`, `wrong_item`, `other`) and two
-free-text fields.
 
 Full detail: [Free text on returns](../understand/data-retention-holds.md#free-text-on-returns).
 
@@ -491,9 +481,6 @@ sequenceDiagram
 
 ### From `understand/security-decisions.md`
 
-The comparison is `timingSafeEqual`, not `===`: a byte-by-byte comparison that returns early leaks
-the token's prefix to anyone willing to measure, and the whole token to anyone patient.
-
 #### 401 or 403, and why the guards agree
 
 - **401** — "authenticate and try again". The frontend redirects to login and returns the visitor
@@ -589,32 +576,14 @@ flowchart LR
 
 #### Read by intent
 
-| Group         | Page                                                                 | What you'll find                                                                                                               |
-| ------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Core          | **[Security](../understand/security.md)**                            | Helmet, CORS, rate limiting, JWT split-token auth, argon2id: every guardrail between the internet and your controllers.        |
-| Async         | **[Email & PDF Rendering](../understand/email-and-rendering.md)**    | Nodemailer + EJS for transactional email; Puppeteer for async PDF generation (invoices).                                       |
-| Observability | **[Observability Reference](../operate/observability-reference.md)** | Full picture of logs, metrics, traces, and dashboards as one system — start here.                                              |
-| Observability | **[Winston & Audit Logs](../operate/winston.md)**                    | Structured request/app logs to Loki, and the audit trail — logged for compliance, stored in Mongo for the admin endpoint.      |
-| Observability | **[Prometheus](../operate/prometheus.md)**                           | Numeric time-series: request rates, latency histograms, business counters, alert rules.                                        |
-| Observability | **[Gatus](../operate/gatus.md)**                                     | The off-host heartbeat: raises the alarm when Alertmanager's `Watchdog` pings stop, and checks `/livez` and TLS from outside.  |
-| Observability | **[Tempo](../operate/tempo.md)**                                     | Stores and queries distributed traces; correlates with Loki logs via shared `trace_id`.                                        |
-| Observability | **[Loki](../operate/loki.md)**                                       | Stores and queries log streams; links forward to Tempo traces via injected `trace_id`.                                         |
-| Observability | **[Grafana](../operate/grafana.md)**                                 | Dashboard UI reading Prometheus, Tempo, and Loki in one place — the normal entry point for all observability work.             |
-| Observability | **[Frontend Observability](../operate/frontend-observability.md)**   | How the paired frontend reuses this stack (Faro + Alloy, Umami) instead of Sentry/PostHog cloud — plus the heavy upgrade path. |
+| Group | Page                                                              | What you'll find                                                                                                        |
+| ----- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Core  | **[Security](../understand/security.md)**                         | Helmet, CORS, rate limiting, JWT split-token auth, argon2id: every guardrail between the internet and your controllers. |
+| Async | **[Email & PDF Rendering](../understand/email-and-rendering.md)** | Nodemailer + EJS for transactional email; Puppeteer for async PDF generation (invoices).                                |
 
 ### From `understand/redis-cache-keys.md`
 
 #### Entry size is bounded
-
-Caching turns a cheap request into long-lived server state, and that is a different risk from
-simply answering it: `GET /products` is public and `setCache(3600, …)` keeps its answers for an
-hour. The declared-parameter key above bounds how many entries a caller can mint; this bounds how
-large any one of them may be, at whatever size the endpoint happens to return.
-
-This is deliberately independent of the request layer's own bounds. `PageSize.maximum` is `100`
-in `openapi.yaml` and a full page of products serializes to roughly 50 KB, so the guard never
-fires in normal traffic; it exists so the property holds regardless of which endpoint is writing,
-and regardless of whether that endpoint's page size is ever raised.
 
 ### From `build/run-locally.md`
 
@@ -693,13 +662,6 @@ flowchart LR
 
 #### Extending another module's contract (`x-extends`) {#extending-another-modules-contract}
 
-The fragment's `x-extends` maps a schema name to what it appends. Both formats read the map with
-`scripts/contracts/extends-map.ts`, so a map that is not string lists, an empty list, a repeated
-entry or an undeclared variant fails the bundle the same way on either side. In OpenAPI the owner
-(`<owner>` in the file name) must be a module with an `openapi.yaml` that declares every extended schema,
-or `root`: `openapi.root.yaml` extends `shared/contracts/openapi.root.yaml`, for an answer the kernel serves
-and modules add to (`Config`, `AccountView`):
-
 ### From `understand/modules-template.md`
 
 ```mermaid
@@ -717,11 +679,6 @@ flowchart LR
 ### From `understand/redis-cache.md`
 
 #### Entry size is bounded
-
-Caching turns a cheap request into long-lived server state, and that is a different risk from
-simply answering it: `GET /products` is public and `setCache(3600, …)` keeps its answers for an
-hour. The declared-parameter key above bounds how many entries a caller can mint; this bounds how
-large any one of them may be, at whatever size the endpoint happens to return.
 
 ### From `understand/observability-layer.md`
 
@@ -742,17 +699,6 @@ flowchart LR
 ```
 
 #### What this layer does NOT have, and probably should not
-
-- **No log→trace correlation beyond `trace_id`.** The logger lifts `trace_id` into every line, which
-  is what Grafana needs to jump from a log to a span. Nothing more elaborate is warranted.
-- **No RED/USE dashboards in-repo.** They live in the Grafana provisioning, not in application code.
-- **No per-domain latency histograms.** One HTTP histogram labelled by normalized route covers it; a
-  histogram per module would multiply cardinality for a question the route label already answers.
-- **No sampling.** Traffic in a boilerplate does not need it, and adding it changes what every
-  percentile means.
-- **No reachability probes in the health endpoint.** See property 4 above — the connection state is
-  what the adapters act on anyway, so reporting it is the truth the application runs on rather than a
-  second opinion obtained by opening a socket.
 
 #### Read next
 
@@ -798,11 +744,10 @@ refuses a declared rule the list omits. See the file's own header note for why.
 
 #### Holding a resource
 
-| Attack              | How it works                                                                                                            | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Held live streams   | one account opens `GET /notifications/stream` again and again; the request limiter counts opens, never held connections | `NODE_SSE_MAX_STREAMS_PER_USER` (default 12) and `NODE_SSE_MAX_STREAMS` (default 2000), counted per process in `infrastructure/http/sse.ts`: the extra open answers 429 (per account) or 503 (process full), both with `Retry-After`, and the slot returns when the stream ends. With several replicas (an orchestrator), the caps apply per replica.                                                                                                             |
-| Storage exhaustion  | unlimited uploads or log flooding fill the disk                                                                         | Per-file byte ceiling plus the dedicated `uploadLimiter` budget — `rate-limit.ts#uploadLimiter`. Image LIFETIME follows its document — a replaced avatar/product image deletes the old one, a hard delete deletes the row's own — which bounds one account to its one current image rather than every image it ever uploaded; see [Files](../understand/defences/files-and-uploads.md#stored-file-lifetime). A global quota across all uploads is 🚧 coming soon. |
-| Account lockout DoS | the attacker locks victims out by guessing                                                                              | The per-account budget can be spent by a stranger, so the owner keeps a way around it (a familiar-device cookie) and the throttle lifts by itself — see [Account lockout as DoS](../understand/defences/authentication.md#guessing-the-credential).                                                                                                                                                                                                               |
+| Attack             | How it works                                                                                                            | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Held live streams  | one account opens `GET /notifications/stream` again and again; the request limiter counts opens, never held connections | `NODE_SSE_MAX_STREAMS_PER_USER` (default 12) and `NODE_SSE_MAX_STREAMS` (default 2000), counted per process in `infrastructure/http/sse.ts`: the extra open answers 429 (per account) or 503 (process full), both with `Retry-After`, and the slot returns when the stream ends. With several replicas (an orchestrator), the caps apply per replica.                                                                                                             |
+| Storage exhaustion | unlimited uploads or log flooding fill the disk                                                                         | Per-file byte ceiling plus the dedicated `uploadLimiter` budget — `rate-limit.ts#uploadLimiter`. Image LIFETIME follows its document — a replaced avatar/product image deletes the old one, a hard delete deletes the row's own — which bounds one account to its one current image rather than every image it ever uploaded; see [Files](../understand/defences/files-and-uploads.md#stored-file-lifetime). A global quota across all uploads is 🚧 coming soon. |
 
 ### From `understand/i18n.md`
 
@@ -827,44 +772,6 @@ flowchart TD
     class W,F2 fallback;
     class D step;
 ```
-
-- **A language with no file is served, with fallback wording.** Registered as a row and switched
-  on, Spanish gets its own translated text and its own `Content-Language`; a message the API has no
-  Spanish for falls back to the fallback language, one key at a time. The label names the audience
-  the answer is written for, not every word inside it
-  ([RFC 9110 §8.5](https://www.rfc-editor.org/rfc/rfc9110#section-8.5)). `t` is bound to the
-  fallback for such a language, so `i18next` is never asked for a code it was not given (it logs a
-  rejection for every call otherwise, with `supportedLngs` set).
-- **A language switched off is never picked** — except for a staff preview. A caller allowed to
-  read drafts whose first `Accept-Language` choice is a draft is answered in it by the catalogue
-  reads, uncached ([previewing a draft](locales.md#previewing-a-draft)). The request,
-  the emails and the snapshots all use
-  the fallback language instead, also when it was switched off after a user saved it. A tag nobody
-  registered still falls back the same way. A mail's link opens the language its words are in:
-  the tag, then its base language (`it-CH` opens `/it/`), then the fallback, whichever is served
-  first.
-- **One known edge.** A mail formats its dates and amounts with `Intl` in the recipient's saved
-  tag as written, so for a language switched off since the recipient saved it the words are in the
-  fallback language and the dates and amounts keep that language's format. It is cosmetic and
-  limited to those recipients; the words, the links and the order snapshot all follow the fallback.
-- **The manifest tells the frontend.** A deployed language that is switched off is listed in
-  `GET /locales` with `active: false`, so a client that bundles its own copy of the language knows to
-  stop offering it.
-
-1. **The files still stand alone.** Nothing in the overlay is awaited on the request path, and an
-   empty overlay is indistinguishable from no overlay. Mongo down, provider unregistered, refresh
-   never called — `t()` resolves from the deployed files exactly as it did before overrides
-   existed. This is the property the whole locales module was arranged around, and the one the
-   addition was most at risk of quietly spending.
-2. **Overrides never accumulate.** A refresh restores the file baseline **before** re-applying, so
-   deleting a row actually removes its effect. Merging onto whatever the last refresh left would
-   make a deleted override permanent until a restart — the failure nobody reports, because it looks
-   like the delete simply did not save. Every supported language is restored, not just the ones the
-   refresh carries overrides for.
-3. **Only a language with a file can have its API wording overridden.** i18next holds resources
-   only for the deployed files, so an override row for a language with none has nothing to land on.
-   Such a language is still served (translated text, screens) with the fallback's wording, and its API
-   override rows are skipped and logged.
 
 ### From `understand/security-rotation.md`
 
@@ -1121,43 +1028,9 @@ flowchart TB
 
 #### The residual race, and why it's awaited
 
-`pendingImageKey` can still end up set even though the broker is down: `queueState()` is a cached
-signal, not a probe on every request, so the very first request after a broker dies (before
-anything has failed against it yet) still takes the queue path. When `enqueueImageDigest`'s
-`dispatchJob` call then finds the broker down, the job is held in the durable fallback queue and the
-heavy worker digests it (`worker-heavy`; see [When the broker is down](../understand/rabbitmq.md#when-the-broker-is-down)).
-Only with no broker configured at all does it run the digest inline — same code, but reached from the shared `enqueueIfImagePending` helper that `users`'/`products`'
-`enqueueIfPending` both call, instead of the middleware. That fallback is **awaited**, not
-fire-and-forget: without it, the response can return
-before the file is on disk, and if the document changes before the inline run's writeback
-resolves, the conditional writeback described below "corrects" it by deleting the file the inline
-run just promoted.
-
 #### Clearing an image, and records with none
 
-- **`imageUrl: null` unsets the field.** `imageUrl`, `thumbnailUrl` and `pendingImageKey` are
-  removed from the document; nothing is written in their place. The old file and its thumbnail
-  are deleted only after the save has landed (`applyImageWriteback` returns the old url, the
-  service hands it to `imageStore.remove`).
-- **A record with no image has no `imageUrl` at all** — on create as much as after a clear. Reads
-  omit the field, and the frontend draws its own placeholder.
-- **A provider avatar is re-hosted once, at OAuth signup** (`adapters/remote-image.ts`): downloaded
-  through the SSRF guard (https only, pinned DNS, no redirect, 5 s, size-capped), digested like an
-  upload, and stored locally. The provider's url is never kept, so no render sends a viewer's IP to
-  that host. `rehostRemoteImage` rejects on any failure; the signup (`account/services/oauth.ts`)
-  catches it, logs a warning and creates the account without an image.
-
 #### Maintenance
-
-- **`npm run job reap:quarantine`** — deletes quarantine files older than
-  `NODE_QUARANTINE_RETENTION_HOURS`. Meant to run periodically (cron, a scheduled container task);
-  a normal run of the pipeline never leaves a file behind for it to find.
-- **`npm run job reap:orphaned-images`** — deletes a promoted image or thumbnail no current document
-  references and that is over an hour old. Scheduled nightly. Two things leave orphans: a refused
-  upload whose request died before the close hook ran (a refused one is deleted by that hook, see
-  below), and a repeated `npm run demo`/e2e cycle that reseeds an EPHEMERAL Mongo under files on a
-  persistent `public/images/`. Reference-based rather than age-based — see the script's own
-  docblock for why a promoted image cannot be swept the way quarantine is.
 
 ### From `understand/start.md`
 
@@ -1268,16 +1141,6 @@ flowchart LR
 ### From `understand/tactical-ddd-money.md`
 
 #### At rest: Decimal128
-
-- **One definition.** `moneyPath()` in `src/infrastructure/persistence/money-field.ts` is how a
-  model declares a money field, and `moneyPlugin` is what a lean read needs. Decimal128 has no `min`,
-  so `nonNegative` is a validator.
-- **Reading a sum.** `toMinorUnits` takes the `Decimal128` of a `$sum` as text and moves the digits;
-  it never multiplies a float. A `number` is still multiplied and rounded, for the callers that hold one.
-- **On the wire.** Every amount is a decimal string padded to its currency's ISO 4217 places (`"19.90"` EUR, `"1000"` JPY, `"1.500"` KWD), so two equal amounts are equal strings. `Decimal128` drops trailing zeros and `$inc`/`$sum` lose the scale, so `applySerialization` pads every money path last, from the schema's `moneyPath` list, with the document's own currency (products use the live shop currency). `toDecimalString` moves digits, never divides. A JSON number is refused with 422; more places than the currency has is refused with 422; rates (`taxRate`) stay numbers.
-- **Not every aggregation is revived.** A lean read and `toJSON` hand back decimal text. An aggregation's
-  output is whatever its pipeline shaped, so a pipeline that returns stored money row by row
-  revives it with `stringifyDecimals`; the serializer pads it on the way out.
 
 ### From `build/mutation-testing-oom-case-study.md`
 

@@ -325,6 +325,13 @@ snapshot resolver does the resolving, bound explicitly to the buyer's locale wit
 rather than read off the ambient request context, since the order being created is not always the
 buyer's own request.
 
+## Why its search id is parsed before the database
+
+Every branch above exists so that something describing the CALLER is not reported as a server
+fault. `POST /products/search` is public and takes an `id` filter, so `{"id": ""}` must not become
+an **unauthenticated** request producing a server error — an availability signal as much as a
+correctness one.
+
 ## Moved here from the shared pages
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
@@ -333,44 +340,7 @@ What the shop said in the shared pages that is about this module. Each part name
 
 #### Security properties provided
 
-- **JWT signing (HS256 + secret, key ring)**: prevents token tampering and enforces expiry
-  validation; the ring above is what makes rotating the secret not a mass logout.
-- **Bearer transport**: token is not auto-attached by browsers; requests must include it explicitly.
-- **Refresh cookie flags** (`httpOnly`, `sameSite=lax`, `secure` in production):
-    - `httpOnly` blocks JavaScript reads of the refresh token.
-    - `sameSite=lax` reduces cross-site cookie sending in common CSRF scenarios.
-    - `secure` (production) limits cookie transport to HTTPS.
-- **Server-side refresh-token check**: refresh is accepted only if the signed token still has a live `sessions` row, enabling revocation/logout-all behavior.
-- **Single-use token entropy**: every value stored in `sessions` or `verificationtokens` — refresh sessions, password reset, email verification, account restore — carries at least 128 bits, from `randomBytes(16)` or a signed JWT. Storage is a plain sha256 digest, never the raw value, so a database dump yields nothing usable. Deliberately **not** bcrypt: there is no low-entropy secret to stretch, and a KDF would tax the refresh path every authenticated client hits on a timer.
-- **Single-use tokens are spent atomically**: a token is consumed by one `deleteOne`, never by load-then-`save()`. The operation is idempotent — deleting an already-spent token matches nothing and reports `deletedCount: 0` — and that count is the _only_ thing that distinguishes the winner when the same reset link is followed twice at once. Both callers pass the earlier "does this token exist" read; exactly one sees a non-zero count and proceeds.
-
 #### The rate-limit budgets
-
-**Credential endpoints get their own, much smaller budget.** Applied to `POST /account/login`, the
-global generosity is a hundred password guesses a minute from one address. Worse, a shared bucket
-means an attacker's guesses and a real user's page views spend the same allowance, so raising the
-global limit for legitimate traffic silently raises the guessing rate too. The separate limiter is
-mounted per route, so browsing never consumes it and a locked-out guesser can still read the
-catalogue.
-
-- The name is the budget's `namespace`, the Namespace column of the table above; `q` is the limit, `w` the window in
-  seconds, `r` what is left, `t` seconds to the reset.
-- A refusal (`429`) carries the same two headers plus `Retry-After`, the same number as
-  `details.retryAfter` (at least one second). The refusing budget is always listed in `RateLimit`
-  with `r=0` and `t` equal to `Retry-After`, and named in `details.policy`, even a mailbox budget
-  charged by hand that has no `RateLimit-Policy` item. Cooldowns and the 2FA lock send
-  `Retry-After` only.
-- After a lockout, this account's later windows double (up to 7200 s), so `t` and `Retry-After`
-  can exceed `w`. `t` / `Retry-After` is the real wait; `w` is the base window. The doubling is in
-  [authentication](../understand/defences/authentication.md).
-- We write them ourselves instead of using express-rate-limit's `draft-8` writer: that one always
-  adds `pk`, a truncated unsalted hash of the caller's key (an IPv4 address for the global brake).
-  `pk` identifies the caller, so no identifier of the caller is sent.
-- A public cached read (catalogue, locales, `/config`, sitemaps) may carry another visitor's
-  `"global"` numbers if a shared cache stores it. They name no one, but a client must ignore
-  `RateLimit` on a response served from a cache (`Age` > 0, draft §7.3).
-- The `RateLimit` / `RateLimit-Policy` fields are declared in the contract under
-  `components/headers` and exposed to browsers through CORS.
 
 ### From `build/demo-profile.md`
 
@@ -477,11 +447,6 @@ the same language, the same `translations` and stock counters for the same grant
 | ------ | ----------------------------------- | ---------------- | ---------------- |
 | Target | `/products` · `/orders/{id}/cancel` | `/products/{id}` | `/products/{id}` |
 
-**A keyed map is part of the representation.** A product's `translations` on a PUT is the whole
-set of the OTHER languages: a stored locale it leaves out is deleted (`{}` deletes them all), the
-default language is never a key (it is the top-level `title`/`description`), and a locale it states
-is stated whole (its omitted `description` is cleared).
-
 #### Conditional writes: ETag and If-Match
 
 Two admins open the same product. Both save. Without a check, the second save silently overwrites
@@ -572,34 +537,6 @@ answers 404 for an entity that does not exist.
 
 #### What the server does with `If-Match`
 
-- **The check and the write are one atomic step for `PUT`/`PATCH`/`DELETE`, hard or soft.** The version the
-  service loaded is compared with the header, and the same version becomes part of the update's
-  filter (Mongoose `$where`, on `editRevision`) — two editors holding the same tag cannot both win. A hard `DELETE`
-  is fenced the same way: Mongoose 9 applies `$where` to a document delete, and a delete that
-  removed nothing is a 412.
-- **It lives in the repository, not in each module.** `createUpdateController` and
-  `createDeleteController` open the precondition for the request; `repository.save` and
-  `repository.deleteOne` meet it. A module's service never sees a header.
-- **The body is validated first.** A 422 for a body the schema refuses wins over a 412.
-- **The whole tag validates reads; the edit part validates writes.** A versioned item read
-  (`products`, `users`, `orders`, `notes`) answers `If-None-Match` with `304` when the whole tag
-  matches, on a Redis miss and a hit alike. The digest moves with price, language and the caller's `actions`, so a
-  `304` is never stale; the edit part is the only thing a write checks.
-- **The cached reads are a separate case.** Two families answer `If-None-Match` with `304` on no
-  change, through Express's own ETag check: the `privateNoCache` reads (`orders`, `users`,
-  `tasks`, `payments`, `returns`, `stats`, `notes`: a private copy the browser revalidates) and every
-  `setCache` read (`locales`, `products` `/facets` and `/:id`: the shared copy, revalidated once
-  `max-age` runs out or at once under `browserRevalidate`). Each such `GET` carries
-  `x-cache` in its fragment, and the bundler declares the answer (the shared `NotModified`: no
-  body, an `ETag` header) on every operation that does, so no fragment repeats it.
-  `tests/cross-cutting/cache-policy-declared.test.ts` walks the mounted routers and holds them
-  equal to the `x-cache` operations, both ways.
-  The sitemap streams its XML and carries no `ETag`, so it is not one of them.
-- **`no-store` reads get no declared `304`**: a compliant cache never revalidates them. A client that
-  sends `If-None-Match` anyway is still answered per RFC 9110 §13.1.2, undeclared.
-- **Browsers** may send `If-Match` and read `ETag` cross-origin: both are in the CORS allow and
-  expose lists.
-
 ### From `understand/security-decisions.md`
 
 #### Why search text is escaped before it reaches `$regex`
@@ -626,20 +563,7 @@ switch that must differ gets its own explicit variable, never a relaxed `NODE_EN
 
 #### Where a name lives
 
-With the code that emits it: `src/modules/<name>/analytics.ts`, one module, one owner.
-The paired frontend names its own browser events (`products_searched`; a fork adds its own) in its
-`boilerplate-vue-frontend/docs/operate/umami.md`, and a name here must not reuse one. Nothing checks this across
-repositories. `tests/cross-cutting/analytics-events.test.ts` sweeps the module folders and fails
-when two of them claim one name or one value.
-
 #### One namespace, two repositories
-
-**The frontend sends browsing events only.** Its pageviews, including SPA route changes, are written
-by the Umami tag itself, and a product view is that pageview. A search is sent by the page, straight
-to Umami, after consent. Everything with an API request behind it that is a business fact is emitted
-here, from the handler that decided it: where it cannot be blocked by an extension, lost with the
-tab, or forged from a console. So every custom name has exactly one sender, and no fact can be
-counted twice.
 
 ### From `build/asyncapi-workflow.md`
 
@@ -734,8 +658,6 @@ no-cache` and `Vary: Authorization`, and no Redis entry from this middleware. It
 | Local                                           | Production                                      |
 | ----------------------------------------------- | ----------------------------------------------- |
 | `db:bootstrap` — indexes **plus** the demo data | `deploy:setup` — indexes plus an empty site row |
-| Demo accounts with published passwords          | No seeded accounts at all                       |
-| Wiped and rebuilt freely                        | Real rows; `scenario:apply` is refused          |
 
 ### From `understand/mongodb-mongoose.md`
 
@@ -763,13 +685,6 @@ cycle; as an event it is `products` emitting and `cart` listening, and the depen
 one way only.
 
 #### Read next
-
-- [Winston & Audit Logs](../operate/winston.md)
-- [Observability Stack Reference](../operate/observability-reference.md) — the infrastructure the signals land in
-- [Observability Endpoints](../reference/observability.md)
-- [Product Analytics](../understand/analytics.md)
-- [Prometheus](../operate/prometheus.md)
-- [RabbitMQ](../understand/rabbitmq.md)
 
 ### From `build/contract-fragmentation-other-bundles.md`
 
@@ -933,14 +848,6 @@ doing it once is available to one script doing it a million times.
 
 #### Tier 3: user-authored content
 
-- **Which languages exist, and which are `active`** — the same `locales` collection tier 2's
-  override rows key off, read through `localeRepository`, not a second list.
-- **The fallback locale** — `getFallbackLocale()` (`NODE_FALLBACK_LOCALE`, defaulting to `en`,
-  `src/infrastructure/i18n/catalog.ts`), the same constant tier 1 falls back to on a missing key.
-  The entity's own text IS the fallback language, its source: it has no translation row, and there is
-  no separate `sourceLocale` field. Changing `NODE_FALLBACK_LOCALE` relabels that text as the new
-  language and ignores the old rows in it (no swap script). A sort by title uses that language only.
-
 Both walk the locale chain. A note owner's data export also calls `resolveTranslations`, directly and
 with one tag per call, so each answer is that language's own row and nothing falls back (see
 [Notes: personal data](notes.md#personal-data)).
@@ -956,16 +863,6 @@ with one tag per call, so each answer is that language's own row and nothing fal
 ### From `build/fuzz-testing.md`
 
 #### `allOf` is folded, not flattened
-
-The contract wraps a shared schema in `allOf: [$ref]` wherever a field needs a sibling keyword
-(`default`), because the generator needs the wrapper. `resolveSchema()` folds the parts and the
-siblings into one node: keywords merge, `properties` union, `required` unions, the node's own
-siblings win. A nullable `$ref` is `oneOf: [{ $ref }, { type: 'null' }]` (OpenAPI 3.1), which
-`resolveSchema()` folds into the referenced node with `'null'` added to its `type`. An earlier
-version rebuilt every `allOf` as an empty object, so a nullable string like `locale` was drawn as `{}` and the operation was refused at the edge on every
-run, 11 of them (the `PUT`/`PATCH` of `/account`, `/users/{id}`, `/products/{id}`, translations,
-`POST /products`, `POST /cart/checkout`, `POST /orders/{id}/override-status`). Green, and testing
-the validator. `tests/unit/support/spec-walk.test.ts` pins the fold.
 
 #### Commands
 
@@ -989,15 +886,6 @@ with an organisation.
 
 #### Request Input
 
-- **Operation aliases** — the contract practice. One canonical operation, plus alternate forms of
-  it: `POST /products/search {"text":"x"}` beside `GET /products?text=x`, or `DELETE /products/{id}/hard`
-  beside `DELETE /products/{id}?hardDelete=true`. An alias carries `x-alias-of: <canonical
-operationId>` in its module's `openapi.yaml`.
-- **Multi-source input binding** — the mechanism behind them. One entry point, `readInput`, reads
-  a value from the route params, the query string or the body, in a fixed precedence order. One
-  controller then serves every alias of an operation without duplicating the handler, which is
-  what keeps long filter sets out of URLs.
-
 #### The table
 
 | Surface  | Sources (highest first) | Used by                                                                                                          |
@@ -1017,29 +905,9 @@ the path won a ranking.
 
 #### What is deliberately not done yet
 
-It is not done, and the order matters. Four things stand in the way, none fatal: one controller
-can serve several operations with different declared bodies, so a generated per-operation declaration would have to be wired per route rather
-than per controller; `booleans`/`stringArrays` derive from the `multipart` schema variant, not the
-JSON one; `GET /products` and `POST /products/search` are two operations deliberately sharing one
-controller, so their declarations would need unioning; and orval generates clients and schemas,
-not server-side input declarations, so this would be new machinery to own.
-
-The comparison is per **controller**, against the union of every route it serves, and that is the
-concession the first obstacle above forces. `getProducts` serves `GET /products` (query) and
-`POST /products/search` (body) from one `surface: 'search'`; asserting that declaration
-against either route alone would report the other's source as undeclared. What survives the union
-is the real defect — a controller reading a source **no** route it serves declares, which is the
-shape of all five closed discrepancies below. Splitting the declaration per operation is what
-would let it tighten to per-route, and is the remaining work.
-
 ### From `understand/defences/injection.md`
 
 #### Into a path or a model
-
-| Attack                             | How it works                                                                     | This boilerplate                                                                                                                                                                                                                                                                                  |
-| ---------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Mass assignment / autobinding      | a request body bound straight to a model; `role`, `price`, `ownerId` overwritten | Two layers. Every body schema is `.strict()` (`orval.config.ts#override.zod.strict.body`), so an unknown key answers 422 instead of being silently stripped — and even a declared-but-unwanted key has no assignment to reach, because `users/services/update.ts#update` assigns field by field.  |
-| Mass assignment — privilege fields | `role=admin` in a profile update                                                 | the request schema of `PUT /account`, parsed at the edge in `update-account.ts`, is strict and scoped to named fields; `role`, `active` and `password` are not among them, so a user cannot promote themselves — refused with 422, not silently ignored — `account/controllers/update-account.ts` |
 
 ### From `build/load-testing.md`
 
@@ -1083,44 +951,9 @@ rather than always-on.
 
 #### Content-Type: 415
 
-Any write (`POST`, `PUT`, `PATCH`, `DELETE`) that declares no body is listed with no types at all
-(`types: []`), and the guard refuses ANY body on it, `{}` included, `details.accepted` empty. An
-action button (`POST /users/{id}/deactivate`) therefore never drops a `{"reason": …}` with a 200:
-the sender is told the field was not read. The contract declares the 415 on every such operation.
-For a `DELETE` that is also why `DELETE /products/{id}` takes no `{hardDelete}`
-body: a client or gateway that drops it would turn a hard delete into a soft one, so the flag lives
-in the query or the `/hard` path and a body is refused instead of ignored.
-
 #### A known path with the wrong method
 
-- **`Allow` is sorted**, with HEAD beside GET and `OPTIONS` on every path: every served path
-  answers it, and a 405 must list what the resource supports (RFC 9110 §15.5.6). The 405 and the
-  `OPTIONS` answer (below) take it from one function, so they never disagree. The guard never
-  judges `OPTIONS` itself: that answer runs before any router.
-- **A trailing slash is the same path.** `/things/` reads as `/things`.
-- **A literal path wins over a templated one.** `DELETE /products/facets` would otherwise
-  read `facets` as the `{id}` of `/products/{id}` and answer 404, so the guard runs a second
-  time before the routers, for any path a more specific route shadows (not only paths with no
-  `{param}`).
-- **A module this build does not serve stays a 404**: its paths are in the table, but nothing is
-  mounted to ask.
-- **Not declared per operation.** The 405 belongs to a request that matched no operation, so no
-  operation's `responses` could carry it; its code, `METHOD_NOT_ALLOWED`, is in the contract's
-  `x-error-codes`.
-- **Swept over the whole spec.** `tests/integration/method-not-allowed.test.ts` asks every path of
-  `openapi.yaml` with every verb it does not declare and expects 405 plus the exact `Allow`. It
-  asks as an admin. The early 405 guard runs before a module's own auth, so an undeclared method
-  on a no-parameter path, or one a more specific template shadows, answers 405 whoever asks; `OPTIONS` already gives `Allow` to anyone.
-
 #### `OPTIONS` says what a path accepts
-
-- **No `Content-Length` on the 204** (RFC 9110 §8.6).
-- **Same `Allow` for an allowed, a refused and an absent Origin.** A refused Origin gets no
-  `Access-Control-*` headers, so the browser still fails the call.
-- **`Allow` lists `OPTIONS`**, the same as the 405.
-- **A literal path wins**: `/products/facets` answers `GET, HEAD, OPTIONS`, not the `/products/{id}` set.
-- **`Accept-Patch`** is the media types the contract declares for that path's `PATCH` body.
-- **A module this build does not serve** is a 404 for a plain `OPTIONS`, like any other method.
 
 ### From `understand/strategic-ddd-subdomains.md`
 
@@ -1180,21 +1013,6 @@ Its `openapi.yaml` holds every operation under `/products`:
   `PUT /cart/shipping-method`, `PUT /account/addresses/{id}/default` —
   have no PATCH.
 
-- **The factory reads the clearable fields off the schema itself** (`clearableFields`: every field
-  that accepts `null`), so nobody keeps the list by hand. A field that cannot be `null` is
-  required by the PUT schema instead.
-- **`keptWhenOmitted`** names fields outside the PUT representation that are nullable yet must
-  survive an omission — `imageUrl`, whose only writer is an upload. An explicit `null` still
-  clears it: the field is unset and the old file and thumbnail are deleted after the save.
-- **`completeReplace`** is the PUT-only hook for a keyed map the schema alone cannot name: a
-  product's `translations` sets every stored locale the body left out to `null`, the signal a
-  PATCH uses to delete one.
-- **A cleared field is unset on disk, never a stored `null`.** `clearedOrValue`
-  (`@infrastructure/persistence/changes`) turns the change-set's `null` into `undefined`, which
-  `.save()` writes as `$unset`.
-- **The module's `update()` audits itself.** The factory never records an audit entry, so no
-  update is logged twice.
-
 ### From `build/testing-and-docs.md`
 
 #### Where test data comes from
@@ -1225,11 +1043,9 @@ counter: three rules, applied identically to a product's `imageUrl` and a user's
 
 #### A client never names a path
 
-| Attack (OWASP API1, BOLA)                                | How it works                                                                                                                                      | This boilerplate                                                                                                  |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Point your avatar at a product's file, then clear it     | the next replace deletes "the old image", now someone else's; two requests per image                                                              | a string `imageUrl` is a `422` before any service runs; `readUploadedImage` drops a body string it is ever handed |
-| The same through a multipart `imageUrl` text part        | multipart bodies validate against the same JSON schema, so the text part reached the same fallback                                                | same schema, same `422`; `tests/integration/image-acl.test.ts` drives every door in both encodings                |
-| A stranger fills the disk through `POST /account/signup` | the one upload route with no account behind it: 20 uploads of 5 MB a minute per IP (`NODE_UPLOAD_RATE_LIMIT_MAX`) with the default `none` antibot | signup is JSON-only and mounts no upload middleware; the avatar is a follow-up `PATCH /account`                   |
+| Attack (OWASP API1, BOLA)                            | How it works                                                                         | This boilerplate                                                                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Point your avatar at a product's file, then clear it | the next replace deletes "the old image", now someone else's; two requests per image | a string `imageUrl` is a `422` before any service runs; `readUploadedImage` drops a body string it is ever handed |
 
 An order line does not participate in any of this: it never stored an image to begin with. It
 keeps the catalogue product's id and resolves the picture LIVE, `null` once that product is gone —
@@ -1268,13 +1084,6 @@ records are stuck on the placeholder", with the dead-letter queue explaining why
 
 #### Who owns an upload
 
-A refused write must not leave its image behind, and no controller should have to remember that.
-The upload middleware installs a close hook: when the response ends 4xx/5xx and no write has
-claimed the upload (`claimUpload`, `@infrastructure/http/uploads`), the hook deletes it. A write
-that succeeds claims it. `writeWithUploadedImage` claims for the update controllers; the three
-controllers that read the upload by hand (create product, create user, replace a note cover)
-claim themselves. The hour of grace in the reaper covers an upload promoted but not yet saved.
-
 ### From `understand/start.md`
 
 #### Main strategies already present in the code
@@ -1290,13 +1099,6 @@ claim themselves. The hour of grace in the reaper covers an upload promoted but 
 ### From `build/docker-and-podman.md`
 
 #### Running the gate in a container
-
-**What the production image leaves out**: every `src/**/tests/` directory and every
-`src/**/factories.ts`. The build stage deletes them after the type-check gate and before the runtime
-`COPY`, so the image carries no test, no builder that writes past a service's domain rules and no
-fixture. Lint refuses a production import of any `factories` file, which is what makes the deletion
-safe. The test doubles (a fake payment provider, a mail log) are not deleted: they were never in
-`src/` — they live in `scenarios/`, which the image does not copy.
 
 ### From `understand/redis-cache-workers.md`
 
@@ -1325,30 +1127,13 @@ sequenceDiagram
 
 #### When invalidation cannot reach Redis
 
-`reachable: false` means the pre-write response is still cached and will be served until its TTL
-expires: a customer edits a product, gets a 200, and the catalogue shows the old one for up to an
-hour. The response has already been sent by then, so observability is the only move left —
-`invalidateCacheTagsLogged` logs at `error` and increments `cache_invalidation_failures_total{tag}`.
-A non-zero rate on that counter means some endpoint is serving a stale answer to somebody.
-
 ### From `understand/tactical-ddd.md`
 
 #### Totality is checked at every step, not at the end
 
-`Number.MAX_VALUE` is a finite price whose product with a quantity is not. Once one term is
-`Infinity`, a later negative term makes the running total `NaN` — which reaches the customer as a
-blank price. So every construction point funnels through one private `asMoney`, which answers
-"nothing owed" for anything non-finite, and normalises `-0` away as a second spelling of an amount
-
 ### From `understand/defences/infrastructure.md`
 
 #### A boot that refuses
-
-| Attack                          | How it works                                       | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Security misconfiguration       | debug on, sample apps, permissive ACLs left as-is  | The app refuses to start if `NODE_TOKEN_ACCESS` / `NODE_TOKEN_REFRESH` (only in `jwt` session mode: a `cookie` deployment signs nothing) / `NODE_TOTP_ENCRYPTION_KEY` / `NODE_METRICS_TOKEN` (and, in production only, `NODE_DEVICE_COOKIE_SECRET`) are unset, still the shipped placeholder, or not 32+ bytes of hex or base64 (`NODE_METRICS_TOKEN` may stay unset — the app boots and the metrics route answers 503 — but not be weak); also on a missing `NODE_URL`, a production `NODE_CORS_ORIGIN` or `NODE_FRONTEND_URL` that is unset or empty (an explicit localhost value is accepted), and an SMTP host configured without its credentials — `infrastructure/config/define.ts` owns the mechanism, each module's `config` slice owns its own variables, `app/config.ts` lists the app's own and SMTP's                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Secrets in environment / images | `.env` in the repo, `ENV` in a Dockerfile, CI logs | In production every credential and key is a file mounted into only the services that need it, not an environment variable — `docker inspect` shows none (`OTEL_EXPORTER_OTLP_HEADERS`, which the trace exporter reads from the environment itself, has a file form too: `NODE_OTEL_EXPORTER_OTLP_HEADERS_FILE`, [OpenTelemetry](../operate/opentelemetry.md#configuration)), and the Mongo root password is not in the app at all ([Secrets](../operate/first-deploy.md#secrets)). One exception: the bundled Garage's key (`media` service) is a plain environment variable (`MEDIA_SECRET_KEY`, also in `docker inspect`), because Garage reads its default key only from the environment and its image has no shell to read a file with; the app and the workers still read the same key as a file. Starting Garage without that default key, and creating the bucket and key through its admin API from `setup`, is the hardening path if it matters ([Garage](../operate/garage.md)). `.dockerignore` keeps `.git`, `.env`, coverage and reports out of the image. The seed interlock refuses production outright, and refuses everywhere else too when any seed account is still logging in with its committed, public fallback password — `scenarios/apply.ts`, `scenarios/accounts.ts` |
-| Time / clock drift              | token expiry and log ordering become unreliable    | The TOTP window tolerance absorbs small drift — `account/two-factor/totp.ts`. NTP on the host is the deployment's: [Clock](../operate/deployment-hardening.md#clock).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ### From `understand/tactical-ddd-money.md`
 
@@ -1367,12 +1152,6 @@ flowchart LR
 
 #### Totality is checked at every step, not at the end
 
-`Number.MAX_VALUE` is a finite price whose product with a quantity is not. Once one term is
-`Infinity`, a later negative term makes the running total `NaN` — which reaches the customer as a
-blank price. So every construction point funnels through one private `asMoney`, which answers
-"nothing owed" for anything non-finite, and normalises `-0` away as a second spelling of an amount
-with one meaning.
-
 ### From `build/testing-and-docs-not-done.md`
 
 **Why it is not here.** A budget is only meaningful against a workload, and this repository's
@@ -1383,11 +1162,6 @@ as authoritative while being meaningless — worse than no number.
 ### From `build/mutation-testing-ratchet.md`
 
 #### Agnostic before applicable
-
-This repository is a boilerplate. The demo is a small shop, and a real shop built from it will have
-far more product code than this — but that code is written once, by whoever forks it. What every
-fork inherits _unchanged_ is the core: the cache adapter, the queue adapter, the upload pipeline,
-the auth service, the error interpreter. A bug there ships to every project that ever started here.
 
 ### From `understand/redis-cache-refresh.md`
 
@@ -1420,12 +1194,6 @@ Redis and has no crowd to be part of.
 ### From `understand/sessions.md`
 
 #### The countdowns a session answer carries
-
-The idle answer is not kept for private pages. A public page (a product, a search) refuses an idle
-bearer with the same `401 SESSION_IDLE` instead of serving the person as a guest, so the client
-learns why the session ended and an editor who only browses is not silently logged out by the
-clock. The same holds for an expired or revoked bearer (`401 invalid_token`); see
-[A bad bearer on a public page](shop.md#a-bad-bearer-on-a-public-page).
 
 ### From `build/mutation-testing-sweeps.md`
 

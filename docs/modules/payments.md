@@ -453,37 +453,7 @@ in `security.rate_limit_hit` rows, and the refusal metric (`RateLimitRefusals`) 
 signature-failure alert (`PaymentWebhookSignatureFailures`) still fire.
 Default `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX=60` per window.
 
-| Budget                                     | Namespace                         | Owner       | Env var                                     | Default | Window                      | Keyed by                                                                                                | Audited |
-| ------------------------------------------ | --------------------------------- | ----------- | ------------------------------------------- | ------- | --------------------------- | ------------------------------------------------------------------------------------------------------- | ------- |
-| Checkouts attempted                        | `checkout`                        | `cart`      | `NODE_CHECKOUT_RATE_LIMIT_MAX`              | 10      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Cart merges                                | `cart-merge`                      | `cart`      | `NODE_CART_MERGE_RATE_LIMIT_MAX`            | 10      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Invoice / credit-note renders              | `invoicing-render`                | `invoicing` | `NODE_INVOICING_RATE_LIMIT_MAX`             | 20      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Order CSV exports                          | `orders-export`                   | `orders`    | `NODE_ORDER_EXPORT_RATE_LIMIT_MAX`          | 10      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Order staff notes                          | `orders-note`                     | `orders`    | `NODE_ORDER_NOTE_RATE_LIMIT_MAX`            | 30      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Payment webhook deliveries                 | `payment-webhook`                 | `payments`  | `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX`       | 60      | `NODE_RATE_LIMIT_WINDOW_MS` | address block (IPv4 /24, IPv6 /48)                                                                      | no      |
-| Payment confirm attempts                   | `payments-confirm-attempts`       | `payments`  | `NODE_PAYMENT_CONFIRM_RATE_LIMIT_MAX`       | 5       | 3600000ms                   | the authenticated account                                                                               | yes     |
-| Payment confirm declines                   | `payments-confirm-declines`       | `payments`  | `NODE_PAYMENT_DECLINE_RATE_LIMIT_MAX`       | 3       | 3600000ms                   | the authenticated account                                                                               | yes     |
-| Payment confirm declines per address block | `payments-confirm-declines-block` | `payments`  | `NODE_PAYMENT_DECLINE_BLOCK_RATE_LIMIT_MAX` | 10      | 3600000ms                   | address block (IPv4 /24, IPv6 /48)                                                                      | yes     |
-| Payment intents and syncs                  | `payments-intent-sync`            | `payments`  | `NODE_PAYMENT_INTENT_RATE_LIMIT_MAX`        | 30      | 3600000ms                   | the authenticated account                                                                               | yes     |
-| Returns and withdrawals opened             | `returns-write`                   | `returns`   | `NODE_RETURNS_RATE_LIMIT_MAX`               | 20      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                               | yes     |
-| Contact submissions — per address          | `submissions`                     | `tasks`     | `NODE_SUBMISSION_RATE_LIMIT_MAX`            | 5       | `NODE_RATE_LIMIT_WINDOW_MS` | address (IPv6 /56)                                                                                      | yes     |
-| Contact submissions — per email            | `submission-identity`             | `tasks`     | `NODE_SUBMISSION_RATE_LIMIT_EMAIL_MAX`      | 5       | `NODE_RATE_LIMIT_WINDOW_MS` | the submitted email or username, normalised and pseudonymised (falls back to address block when absent) | yes     |
-| Contact submissions — per address block    | `submission-block`                | `tasks`     | `NODE_SUBMISSION_RATE_LIMIT_BLOCK_MAX`      | 20      | `NODE_RATE_LIMIT_WINDOW_MS` | address block (IPv4 /24, IPv6 /48)                                                                      | yes     |
-
 #### When the limits Redis is down
-
-- **The limit holds per worker** rather than per deployment for the length of the outage. Login's
-  challenge gate and the payment decline gate read the same fallback, so they keep working.
-- **Memory:** while Redis is down the global limit keeps every address it sees in the process's
-  memory, for up to two windows (the `MemoryStore` moves an entry from `current` to `previous`, then
-  drops it), with no cap on entries: the same as a deployment with no `limits` Redis at all.
-- **The breaker** (`store-breaker.ts`) is one per process. Without it an outage adds the 1 s connect
-  timeout to every request on every budget. After 30 s one request probes Redis; the rest keep
-  using the fallback until it answers.
-- **Signal:** `rate_limit_store_fallback_total{namespace}` counts every operation served without
-  Redis; an alert on it belongs to the monitoring stack. The connection logs one `error` line per
-  outage (`limits-redis.ts`); each probe that finds Redis still down can add one more from the
-  store's own initialisation (`rate-limit-store.ts`), so about one every 30 s while it stays down.
 
 ### From `build/demo-profile.md`
 
@@ -617,13 +587,6 @@ further along: `github.ts` and `google.ts` are both real; the `fake` used in dev
 `infrastructure` for the reason the table above gives: a substrate that knew what a charge or an
 OAuth handshake was would be holding a business rule.
 
-Which tier a port belongs to is the same question as everything else on this page: `image-store`
-survives an application with no modules, and `payments/providers` becomes meaningless without the
-domain that charges the card. The pattern is already being copied in the other direction —
-`infrastructure/observability/analytics/index.ts` builds its own `NODE_ANALYTICS_PROVIDER` seam from
-`createProviderRegistry` in `infrastructure/runtime/provider-registry.ts`, the same name-in, implementation-out
-shape `payments/providers` uses.
-
 ### From `understand/email-and-rendering.md`
 
 | Template                              | Module                                                   | Sent when                                                                                                                                                                                                                                                    | Who gets it                                                                  |
@@ -725,11 +688,6 @@ and Adyen scope by account and advise random ids too; the IETF draft leaves the 
 switches to another API key of the same person still replays, instead of running the write twice.
 
 #### Where it is mounted
-
-The done-mark is written after the answer has gone out, so a process stopped right then would strand
-the key in flight, and a client's retry would read a false "unknown". `settleIdempotencyMarks` waits
-for pending marks in `shutdownInfra` (beside the PDF renders) for that reason; the MongoDB driver
-cuts in-use connections on `close()`, so without it a deploy loses a mark now and then.
 
 #### Named exceptions
 
@@ -890,11 +848,6 @@ When the window is too narrow to hit over HTTP, force it instead. The cancel-vs-
 
 ### From `understand/defences/crypto-and-secrets.md`
 
-**Why sha256 and not argon2id for tokens.** A refresh token is an HS256 JWT whose UUID `jti` carries 122 random bits —
-high-entropy and one-time. There is no low-entropy secret to stretch, and argon2id would add a real per-request cost
-to every token check for no gain against an offline attacker who cannot guess those bits anyway. The
-reasoning is written at `src/infrastructure/security/hash-token.ts` rather than left to be re-derived.
-
 ### From `build/contract-fragmentation.md`
 
 #### The permission on an operation
@@ -926,16 +879,6 @@ Turnstile ships as the worked example, and so does ALTCHA, a self-hosted proof-o
 | [Business logic, money and payments](../understand/defences/business-logic.md) | price manipulation, races, refunds, the PSP | closed, except what needs a real processor |
 
 ### From `understand/strategic-ddd-barrel.md`
-
-- **A step beneath a guarded door.** The work a service does once another function has checked
-  scope, ownership or state (`payments`' `settlePayment`, `inventory`'s `applyTransition`).
-  Publishing it is a repository export one level up: the write goes through, the checks don't. A
-  judgement call, not a file name, so a person marks the step `@internal` (TSDoc's own tag, with
-  the one-line reason). `tests/cross-cutting/guarded-steps-stay-unpublished.test.ts` then refuses
-  any tagged step a barrel reaches (also when a service object bundles it as `{ x: ns.fn }`, as a
-  forwarding wrapper `{ x: (a) => step(a) }`, or with `...ns`), and the
-  `scripts/audit/reachability/SKILL.md` audit (see [AI Auditing](../build/ai-auditing.md))
-  hunts the ones nobody has tagged.
 
 ### From `understand/api-standards.md`
 
@@ -978,14 +921,6 @@ scenarios/<name>.ts                its demo records — outside src/, see build/
 
 #### 4. Subdomain distillation — where to spend effort
 
-- The **expensive** tactical patterns — entities, aggregates, domain repositories, invariants at
-  construction — are what `core` would earn. Outside `core` they are a signal to re-check the label or
-  the build-vs-buy call, not a ban: how much logic a module has picks the pattern, the label only
-  predicts it (Khononov, _Learning Domain-Driven Design_, ch. 10).
-- The **cheap** two this repo already uses, `Money` and a transition table, go wherever the rule lives:
-  `tasks` and `notes` (`generic`) and `payments`, `delivery` and `returns` (`supporting`) all carry tables.
-  No `core` module has an aggregate today.
-
 The two axes are independent: `access` is `generic` (§4) AND `core` (this section);
 `payments` is `supporting` AND `shop`. Neither implies the other.
 
@@ -1019,11 +954,6 @@ checkout refuses it with `409 CART_PAYMENT_METHOD_NOT_AVAILABLE`. A deployment w
 
 #### Why the registration is light
 
-The development doubles and `setup.ts` both run **before** the application is built. A double that
-imported the payments module there would load a module before a test's `jest.mock` is hoisted, and
-before the config gate has judged the environment. So `scenarios/support/doubles/register.ts` loads
-only the registries, and each double loads what it needs on its first call.
-
 #### What the `fake` payment provider does and does not model
 
 | Behaviour              | The fake                                                                                                                                                                                                              |
@@ -1034,14 +964,6 @@ only the registries, and each double loads what it needs on its first call.
 | Wrong amount, refusals | `setFakeReceipt`, `setFakeOutcome`, `setFakeRefundFailure`, keyed by `fake_pi_<paymentId>`                                                                                                                            |
 
 #### Add a double
-
-1. Put the file in `scenarios/support/doubles/`. A double that belongs to a module goes in a folder
-   named for it (`payments/`), with a `register.ts` exporting `registerDouble`. A double only a
-   development process may register (not jest) goes in that folder as `<module>/development.ts`, exporting
-   `registerDevelopmentDouble` (`account/`).
-2. `npm run regenerate` collects them: `modules.generated.ts` for `register.ts` (called by
-   `register.ts`), `development.generated.ts` for `<module>/development.ts` (called by `development-doubles.ts`).
-3. Test it under `tests/unit/scenarios/`.
 
 #### Read next
 
@@ -1075,15 +997,6 @@ middleware, so it calls `invalidateCacheTagsLogged` itself, same as that middlew
 
 #### Graceful shutdown
 
-1. `GET /readyz` is marked draining (503) the moment the signal arrives, by `registerSignalHandlers` (`src/infrastructure/runtime/server-lifecycle.ts`) before `stop` runs. Every response now says `Connection: close`, queue consumers are cancelled, and the copy waits `NODE_SHUTDOWN_DELAY_MS` (see [Health checks](../operate/health-checks.md#shutting-down-behind-a-load-balancer)). A second signal is ignored.
-2. End the SSE streams (each told when to reconnect), then close the HTTP server: no new connections, idle keep-alive sockets dropped, in-flight requests drain. Anything still open at its share of the budget is cut.
-3. Stop the locale-override refresh timer, then let started PDF renders and event deliveries
-   finish (each module's `settle` hook, such as `browser`'s render wait, and `settleInFlight`).
-4. `stopQueue()` before `stopCache()`: a running job would otherwise reopen the cache connection. It waits for running handlers, up to their share of the budget.
-5. `stopLimitsRedis()`, then `stopDatabase()` — disconnect the stores.
-6. `shutdownAnalytics()` — flush PostHog if configured.
-7. `shutdownTracing()` — flush remaining OTel spans to Tempo.
-
 ### From `understand/defences/api-surface.md`
 
 #### Consuming, and being consumed
@@ -1097,28 +1010,9 @@ middleware, so it calls `invalidateCacheTagsLogged` itself, same as that middlew
 
 #### Design rules used here
 
-- **SOLID**: each layer should have one main reason to change.
-- **DRY**: shared logic belongs to whichever **domain owns it**, exported through that module's
-  barrel — never to a shared `utils/`. Two modules needing a rule is not a reason to push it
-  downward; see the `infrastructure` / `kernel` line in [Modules](../understand/modules.md).
-- **KISS**: keep flows boring and predictable.
-- **Future proof**: prefer seams where a database or framework could be swapped later — and note
-  that a seam does not have to be substrate-tier: `payments/providers/` is a port owned by the
-  domain whose business it is.
-
 ### From `build/coverage-and-confidence.md`
 
 #### 2. Why the coverage floors were deleted
-
-- **They told nothing mutation testing does not.** The one argument for them was speed. It stopped
-  being true: the run took about 12 minutes locally and 18 on CI, and the job was report-only and
-  had been red since it was created.
-- **They misled.** They measured only the unit and cross-cutting run, so a repository or service
-  that the integration suites test well still read as low.
-- **Under v8 they even fall when a test is added.** v8 counts a branch only inside a function that
-  ran, so a file whose functions all go uncalled reads 0/0 = 100%. Once a test calls one of them,
-  the paths that test skips appear as misses: `payments/services/settlement.ts` went from 100% to
-  28.6% when one of its 16 functions got called.
 
 ## Read next
 

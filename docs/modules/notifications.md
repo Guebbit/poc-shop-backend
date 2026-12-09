@@ -273,10 +273,6 @@ What the shop said in the shared pages that is about this module. Each part name
 
 ### From `understand/data-protection.md`
 
-A staff-created account's first mail, the setup link, links the Terms and the privacy notice: that
-mail is the first communication with a person whose data came from someone else (Art. 14(3)(b)).
-The privacy notice is information, not something to accept; only the Terms carry a tick.
-
 #### Breach runbook (Art. 33 — 72 hours)
 
 ```mermaid
@@ -299,24 +295,6 @@ flowchart TD
 ```
 
 ### From `understand/idempotency.md`
-
-- **The key is required.** No header is a 400 `IDEMPOTENCY_KEY_REQUIRED`. The contract parameter is
-  `RequiredIdempotencyKeyHeader`; the IETF draft makes a missing key on a non-idempotent write a
-  client error. A request-contract case walks every operation the spec marks with it and sends none.
-- **A takeover never runs the handler.** Past the five-minute lease the first attempt may have
-  committed (a crash after the commit, a process killed before the done-mark was written). The retry
-  that wins the takeover answers a stored `409 IDEMPOTENCY_OUTCOME_UNKNOWN`: every later retry
-  replays it, and nothing runs again. The client re-reads the subject and, only if a human decides
-  to, sends the operation again with a NEW key. If the record vanishes twice under TTL reclaim, a
-  do-not-retry key answers `409 IDEMPOTENCY_IN_FLIGHT` instead of running uncaptured.
-- **Staff are told once.** The ledger calls a registered sink (`registerOutcomeUnknownSink`, the way
-  `registerAuditSink` works: `infrastructure` cannot import the module that writes the notice).
-  `shop-tasks` installs it. It names the subject in words (the order's number for a refund or a
-  ship, the product's name for stock), writes the work notice
-  `shop-tasks.staff.outcome-unknown` to the holders of the route's permission set and mails them
-  now. The notice is raised in-process, never through the outbox, so the mail does not wait for the
-  relay. One notice per stuck ledger record (`dedupeKey` = caller + key), however often it is
-  retried. A failed done-mark on such a key is logged at `error`, not `warn`.
 
 ### From `understand/security-decisions.md`
 
@@ -392,12 +370,10 @@ decision most of this page rests on.
 
 #### What travels on it
 
-| Attack                         | How it works                                               | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Broadcast leakage              | room or topic scoping errors fan a message too widely      | The observability stream carries PROCESS metrics only: request volumes, error rates, latency, uptime, heap — no user data — `modules/observability/services/stream.ts`. The notifications stream does carry user data, so it never broadcasts: connections are held in a map keyed by user id and a frame is written only to the connections of the user it is about — `modules/notifications/services/stream.ts#publishToUser`. Across processes the same frame travels over Redis pub/sub carrying its user id, and a receiving process delivers it only to that user's own connections                                                                                                                                 |
-| Message injection              | the server trusts message payloads with no per-type schema | One-way by construction: the server writes, the client never sends — `stream.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Message flood                  | DoS through the socket, with no per-connection limit       | Same answer for inbound. Outbound volume is bounded by the metrics sampling interval, not by the client. The number of held streams is capped per account and per process (`NODE_SSE_MAX_STREAMS_PER_USER`, `NODE_SSE_MAX_STREAMS`): the extra open answers 429 or 503 with `Retry-After`.                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Stale connection authorization | rights revoked, but the socket lives on                    | Re-checked every 30 seconds by `stillHoldsRuleViaCookie` (observability) or `stillSignedInViaCookie` (notifications, which asks no rule), both in `kernel/middlewares/authorizations.ts`; the stream closes on the first failed check. The check follows the session's family, not the cookie that opened the stream, so a refresh rotation keeps the stream open and a logout closes it. The recheck timer lives once, in `infrastructure/http/sse.ts#openSseStream`. Same verdict as connecting — `kernel/middlewares/authorizations.ts#stillHoldsRuleViaCookie`, called from `modules/observability/services/stream.ts#streamObservabilityMetrics` and `modules/notifications/controllers/get-notifications-stream.ts` |
+| Attack                         | How it works                                          | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Broadcast leakage              | room or topic scoping errors fan a message too widely | The observability stream carries PROCESS metrics only: request volumes, error rates, latency, uptime, heap — no user data — `modules/observability/services/stream.ts`. The notifications stream does carry user data, so it never broadcasts: connections are held in a map keyed by user id and a frame is written only to the connections of the user it is about — `modules/notifications/services/stream.ts#publishToUser`. Across processes the same frame travels over Redis pub/sub carrying its user id, and a receiving process delivers it only to that user's own connections                                                                                                                                 |
+| Stale connection authorization | rights revoked, but the socket lives on               | Re-checked every 30 seconds by `stillHoldsRuleViaCookie` (observability) or `stillSignedInViaCookie` (notifications, which asks no rule), both in `kernel/middlewares/authorizations.ts`; the stream closes on the first failed check. The check follows the session's family, not the cookie that opened the stream, so a refresh rotation keeps the stream open and a logout closes it. The recheck timer lives once, in `infrastructure/http/sse.ts#openSseStream`. Same verdict as connecting — `kernel/middlewares/authorizations.ts#stillHoldsRuleViaCookie`, called from `modules/observability/services/stream.ts#streamObservabilityMetrics` and `modules/notifications/controllers/get-notifications-stream.ts` |
 
 ### From `understand/redis-cache-workers.md`
 
@@ -408,15 +384,6 @@ really is process-local, a socket held by one worker, so only a message can reac
 ### From `understand/scaling.md`
 
 #### What changes with more than one copy
-
-- `/metrics` is per copy: a scrape through a balancer hits a different copy each time, so scrape every copy as its own target.
-- The `ApiRestarting` alert is unreliable behind a balancer: `process_start_time_seconds` jumps between copies.
-- SSE caps (per-user and global stream limits) are counted per copy, so the real ceiling is cap × copies.
-- Rate-limit budgets are per process without a `limits` Redis, so a budget of 100 a minute becomes `100 × copies`. Nothing refuses to boot without it, because a copy cannot see its siblings: set `NODE_RATE_LIMIT_REDIS_URL` yourself.
-- Without that Redis a solved ALTCHA challenge can be replayed across copies too: each copy remembers only its own spent challenges.
-- A notification stream opened while Redis is down gets no cross-copy messages until a later stream on that copy (its own reconnect included) subscribes again.
-- Queue backlog is a worker question: with a broker and no worker running, jobs wait in their queues until one starts.
-- Copies are stateless: anything kept in memory is invisible to the others and dies on the next deploy or crash. State lives in Mongo or Redis.
 
 ### From `build/kubernetes-testing.md`
 

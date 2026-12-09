@@ -300,13 +300,6 @@ provider callback keyed on its own reference — but none of it helps a client r
 the server has never seen before, because the client's own "this is the same attempt" fact is
 one only the client holds. `Idempotency-Key` is how it hands that fact to the server.
 
-`src/infrastructure/http/middlewares/idempotency.ts` is the middleware; the schema lives beside
-it in `idempotency-model.ts`. Mounted per route — never globally, the same way
-`src/infrastructure/http/middlewares/cache.ts`'s `setCache` is — and a no-op when the caller
-sends no header at all: on most routes the feature is a courtesy the client opts into. Where a
-repeat would move money or stock twice (a [do-not-retry operation](#do-not-retry-operations)) the
-key is required, and no header is a 400.
-
 #### Do-not-retry operations
 
 A do-not-retry operation is a write that creates a new real thing every time it runs: a refund
@@ -366,51 +359,6 @@ adapter, not by `setCache`. It is not cleared by `invalidateCache(['products'])`
 
 ### From `understand/modules-template.md`
 
-1. **Effects live in the service.** A controller reads input and calls one service method; a
-   repository issues one query. Neither may decide to send an email, emit an event or record audit
-   (bar the few handlers that argue an exception in place, listed in [Request Flow](../understand/request-flow.md)) — a rule enforced at both ends would drift the moment one side changed alone, and a controller
-   or repository is exactly the layer a future edit reaches for first because it is where the
-   request or the query already is. The service is the one place that has BOTH the business
-   decision and the authority to act on it, so it is the only place a side effect is written down
-   once.
-2. **Every multi-document write sequence names how it survives failure.** A write that touches two
-   collections (or a collection and a queue) can be interrupted between them by nothing more exotic
-   than a process restart — and "it usually finishes" is not a survival strategy, it is an untested
-   one. Name which of the three this sequence uses: one atomic write (a single `updateOne`, or a
-   Mongo transaction across the two), OR a durable marker plus a **scheduled** sweep that finishes
-   what the request started (`inventory`'s reservation-expiry sweep is this shape). A retry loop
-   inside the request is not a fourth option — it still leaves the marker-less gap if the process
-   dies mid-loop.
-3. **A version guard moves on every write.** `updateOne({ _id, version }, { $set: ..., $inc: {
-version: 1 } })`, never a plain `findByIdAndUpdate` — a version that does not move on every write
-   is a version field that only decorates the document, since two concurrent writers reading the
-   same version and racing to save would otherwise both "succeed", the second silently discarding
-   the first's write with no error either side can see. Moving it inside the SAME filtered write
-   (not a separate check-then-write) is what makes the race impossible rather than merely unlikely.
-4. **One presenter per module.** Without it, a controller reaching for its own
-   `document.toJSON() as SomeResponse` cast, ad hoc, once per call site, would still have the
-   compiler enforce the OUTPUT type — but nothing would enforce that two call sites for the same
-   resource agree on how they got there, and a sibling wanting the same shape would find it cheaper
-   to copy the cast than to ask. `presenter.ts` is the fix: one pure function per resource
-   (`presentProduct(document): Product`), the single place a Mongoose document becomes the wire
-   shape, replacing every ad hoc cast in that module's own controllers. The cast is a narrowing,
-   not a claim: `toJSON` (`persistence/serialize.ts`) turns every date and ObjectId into text after
-   the model's own step, so a presenter's output already holds the text the API type says. The
-   lean/list path keeps its date objects. A sibling reaches the
-   transform through the owning module's SERVICE, the same door it already uses for a repository
-   read — never the presenter file directly, never the wire-shape cast, and never the repository,
-   which the [barrel rule](../understand/strategic-ddd.md#_5-published-language-—-the-barrel) already refuses.
-   A type import from a sibling's barrel (`export type * from './model'`) is not a leak: it is
-   compile-time only, carries no runtime value and writes nothing. What a sibling may not do with
-   that type is write through it — no `.save()`, no mutation of another module's document; the
-   service is the door for a write. That half is held by this rule, not by the compiler. Only the
-   presenter's OUTPUT TYPE may leave the barrel, as
-   `export type *`, the same treatment `model.ts` already gets — `barrel-allowed-sources` checks
-   both. A module presenting more than one resource shape (webhooks: subscriptions AND deliveries;
-   locales: a language AND its entries) uses `presenters.ts`, plural, one function per resource
-   inside it; a module whose only shaping is a handful of identical call sites still gets the file
-   — the point is one canonical transform, not a line-count minimum.
-
 ### From `understand/modules-graph.md`
 
 `inventory` is worth reading as a shape rather than a node. It sits one level above `products`, and
@@ -463,22 +411,9 @@ the counter, so it cannot be forgotten.
 
 #### 5. Published language — the barrel
 
-- **A repository.** `productRepository` leaving the barrel is a handle on a collection: whoever
-  holds it can create, update and delete rows of a module it does not own, with that module's
-  service — and every rule, event, counter and audit line the service carries — bypassed. A sibling
-  read moves to a service function instead. `modules/inventory/index.ts` states the case by
-  refusing outright:
-
 ### From `understand/api-standards.md`
 
 #### What a cached answer may carry
-
-An answer kept without asking the server (`x-cache: max-age`, or an FE store with `staleTime > 0`)
-carries only fields that change when the record's `editRevision` moves, or by a staff configuration
-write that clears that entry itself (a language publish). A system write (stock, jobs, the clock,
-another module) never counts, even if it clears the entry. Such fields get their own read. An answer
-re-checked every time (`revalidate`, `private-no-cache`, `no-store`, FE `staleTime` 0 or a forced
-read) may carry derived fields.
 
 ## Read next
 

@@ -340,6 +340,10 @@ In [Modules and tiers](../understand/modules-tiers.md) this is the row it owns:
 
 - Prometheus scrape guard — `src/modules/observability/metrics-scraper.ts` — guards one module's own route, not shared — see [observability](../modules/observability.md)
 
+## Which analytics provider is active
+
+`GET /observability/health` reports the active one as `telemetry.analytics` — `{ provider, configured }`, so a provider selected without its credentials is visible rather than indistinguishable from a working one.
+
 ## Read next
 
 - [`audit-logs`](./audit-logs.md) — the collection behind the audit route

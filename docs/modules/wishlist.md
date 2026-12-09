@@ -125,15 +125,9 @@ flowchart LR
     class C,P,U peer;
 ```
 
-## Moved here from the shared pages
+## Measured
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `understand/modules.md`
-
-#### Adding and removing a domain
-
-**And it is measured, in both directions.** `wishlist` was added under it with its folder and its registration, and no edit to another module.
+`wishlist` was added to the shop with its folder and its registration and no edit to another module: the proof of [Adding and removing a domain](../understand/modules.md#adding-and-removing-a-domain).
 
 ## Read next
 
