@@ -76,7 +76,16 @@ the line.
 ### A child created under its parent
 
 A **child** with a life of its own (an id, a status, actions of its own) may be created at
-`POST /parent/{id}/children` with no `GET` on that path (it answers 405 with `Allow: OPTIONS, POST`), when.
+`POST /parent/{id}/children` with no `GET` on that path (it answers 405 with `Allow: OPTIONS, POST`), when:
+
+1. each child has its own `GET` by id;
+2. all of a parent's children come back from one **named read**;
+3. the POST's `description` names that read.
+
+Why: Solidus (the reference for API shape) creates under the parent with no index, and Shopify's
+current API reads children through the parent. AIP-121 says a resource "must support List"; a list
+here is a small additive change the day a real caller asks for one. A **line** (above) differs: it
+has no id or read of its own.
 
 ### Repeating an action (409)
 
@@ -301,6 +310,8 @@ The edit counter is a **version number**, the pattern called _optimistic locking
   parse it. Two parts, one for each job.
 
 ### What the server does with `If-Match`
+
+A stale tag is refused with 412 and nothing is written; with no `If-Match` the write runs unconditionally: [What the server does with `If-Match`](./write-methods-conditional.md#what-the-server-does-with-if-match).
 
 ### For a client
 

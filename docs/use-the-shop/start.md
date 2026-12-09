@@ -123,7 +123,7 @@ screens have more than one shopper's activity to look at. Nobody signs in as the
 A role is a bundle of permissions, and nothing ranks above another. Staff work on customers: only
 an administrator changes an account that holds a role, or hands one out. Every signed-in account is
 a customer too, staff included, so a staff member shops like anyone else. The rules behind this are
-in [Authorization](../modules/shop.md#protecting-people).
+in [Authorization](../understand/authorization-people.md#protecting-people).
 
 ### What that actually grants
 

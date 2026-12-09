@@ -86,6 +86,18 @@ purpose before it is a finding.
 `scripts/audit/**` is not searched: `npm run check` already refuses a path those files cite that this
 tier lacks, and a name worded "on a tier that has …" there is the house form.
 
+### The parity of the shared files
+
+Words are one half of "a shared file reads the same on each tier". The other half is a script:
+`npm run audit:tier-parity` compares `src/` outside the modules, `scripts/`, `shared/` and the root
+files across the tier branches (`hand/fork-empty`, `core`, `main`), minus what
+`scripts/audit/tier-parity/tier-parity.yaml` allows with a reason. It needs those three branches in
+this checkout; a missing one stops it, and the report says `not run` and why.
+
+Paste its output as a _Tier parity_ section of the report. Every unexplained difference is a
+candidate for step 3: judge it against `docs/understand/branches-and-forks.md`. A stale allow-list
+entry is a finding too. The script reports, it never edits a branch.
+
 ## The drift classes
 
 Severity: **HIGH** a state, money or stock owner can be bypassed · **MED** a rule is known outside
@@ -115,7 +127,7 @@ modelling a module earns, the complexity of its logic picks the pattern, and a p
 
 ### 1 — claims first, with the code closed
 
-Read `docs/understand/{strategic-ddd,tactical-ddd,domain-layer,modules,module-lifecycle}.md`, the
+Read `docs/understand/{strategic-ddd,tactical-ddd,domain-layer,modules}.md`, the
 in-scope `docs/modules/<module>.md`, the `module.ts` docblocks and the `module.yaml` comments.
 **A `whole-repo` run.** The module pages do not fit one reader. Before you read a page, name the
 slices at the top of `whole-repo.claims.md`: clusters of related modules (sub-pages go with their

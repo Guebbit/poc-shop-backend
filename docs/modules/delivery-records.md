@@ -338,6 +338,10 @@ an order staff deleted (hidden from its buyer). The buyer and
 | Safety net | `ensureFulfillmentOrders` runs the same idempotent create on every `process` of a paid order, and an operator reviving a dead `paid` event makes them too. A read never does: a just-paid order may answer `[]` for a moment |
 | Not paid   | `GET /orders/{id}/fulfillment-orders` and `/shipments` answer `200` with `items: []`                                                                                                                                         |
 
+## Per-role fields {#per-role-fields}
+
+A private answer may hide fields per role. Delivery's style is `staffView` (`delivery/presenter.ts`); payments' is `staffFieldsOf`.
+
 ## Read next
 
 - [delivery](./delivery.md) — the module's own page

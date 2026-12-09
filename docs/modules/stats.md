@@ -180,96 +180,9 @@ production follow-up if a query turns out slow.
 One key, `read:Stats`, held by `admin` (and `system` through the YAML alias) and `manager`. A
 session, not an API key.
 
-## Moved here from the shared pages
+## Its report period
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `build/demo-profile.md`
-
-#### The demo profile
-
-One process, no Docker by default: `scenarios/run-server.ts` resolves a Mongo through `startEphemeralMongo()` — the same resolver the test suites use — points `NODE_DB_URI` at the `demo` database on it, force-disables Redis and RabbitMQ — a supported deployment shape that `/observability/health` reports as `disabled` rather than as an error — raises the rate limits to the test allowance, and calls `createApp().start()` exactly as any other profile's `src/serve.ts` would. Unset `NODE_TEST_MONGO_URI`, kill the process, and nothing survives it; set it, and the shop is still there on the next boot.
-
-### From `understand/write-methods.md`
-
-#### Date filters
-
-| Spelling                    | Meaning                                            | Where                                                                                     |
-| --------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `<field>From` / `<field>To` | Inclusive, date-time, optional; filters that field | orders `createdFrom`/`createdTo`, `paidFrom`/`paidTo`; payments `createdFrom`/`createdTo` |
-| `from` / `to`               | A report period in calendar days, required         | `stats`                                                                                   |
-
-### From `understand/analytics.md`
-
-#### Configuration
-
-`GET /observability/health` reports the active one as `telemetry.analytics` — `{ provider, configured }`, so a provider selected without its credentials is visible rather than indistinguishable from a working one.
-
-#### Read next
-
-- [Events & Logging](../understand/events-and-logging.md) — analytics vs audit vs logs, and when to use which
-- [Frontend Observability](../operate/frontend-observability.md) — the browser half, which reports to the same Umami
-
-### From `understand/redis-cache.md`
-
-`clearCache()` never throws, but it does report whether it got through: it resolves
-`{ deleted, reachable }`, where `reachable: false` means caching is switched on and Redis could
-not be reached, so stale entries survived. Its two callers then differ on purpose — `scenario:apply`
-ignores the flag and keeps seeding (an unreachable Redis must not block a seed), while
-`db:cache:clear` exits `1`, since a recovery tool that announces `0 keys removed` and exits `0`
-having done nothing is indistinguishable from a genuinely empty cache.
-
-### From `understand/observability-layer.md`
-
-#### The four properties any change has to preserve
-
-2. **The dashboard reads counters by NAME, never by import.**
-   `get-observability-metrics-overview.ts` calls `metricsRegistry.getSingleMetric('auth_login_total')`
-   and reports zero when the metric is absent. That is the single most important line in the module:
-   it is why the one component whose job is to report on every domain imports **none** of them.
-   The totals that are not counters reach it the other way round: each module declares its own
-   (`AppModule.figures`) and the overview collects them at boot, so neither direction imports a
-   domain. See [What other modules add to the overview](observability.md#overview-figures).
-
-### From `build/fuzz-testing.md`
-
-#### Why the endpoint list is derived, never written
-
-A hand-maintained list rots. Somebody adds `PATCH /products/{id}`, nobody adds it to the fuzz list, and the suite reports green over a shrinking fraction of the API — the worst possible outcome, because it _looks_ like coverage.
-
-### From `understand/request-flow-errors.md`
-
-#### The database error interpreter
-
-Every branch above exists so that something describing the CALLER is not reported as a server
-fault. `POST /products/search` is public and takes an `id` filter, so `{"id": ""}` must not become
-an **unauthenticated** request producing a server error — an availability signal as much as a
-correctness one.
-
-### From `build/testing-quickstart.md`
-
-#### Steps {#the-30-second-version}
-
-```bash
-npx jest --runInBand -- src/modules/products   # one module, every layer it owns, seconds
-npm run test:unit                             # every unit test
-npm run test:report                           # WHERE the time and the failures are, per module
-npm run complete                              # the whole gate, exactly as CI runs it (about 10 minutes)
-```
-
-### From `understand/image-processing.md`
-
-Under the `local` driver, the orphan sweep and every account erasure (which deletes the avatar and its
-thumbnail) need the images folder mounted in the container that runs them, the same one `app` writes; without it both walk
-an empty folder and report success. Under `s3` there is no such folder: they reach the bucket by `NODE_MEDIA_S3_*`.
-
-### From `build/ai-auditing.md`
-
-#### The prompts
-
-| File                                   | Asks                                                                                                                                  | Writes to                                |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `scripts/audit/staff-control/SKILL.md` | Which money and outside-world flows fail silently, strand a record, automate a per-case guess, or alert staff who have no instrument? | `tmp/reports/audit-<run>/staff-control/` |
+`GET /stats/*` takes `from` / `to`: a report period in calendar days, both required. It is the one pair of date filters that is not a per-field `<field>From` / `<field>To` ([Write methods: date filters](../understand/write-methods.md#date-filters)).
 
 ## Read next
 

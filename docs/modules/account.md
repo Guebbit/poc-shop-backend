@@ -158,11 +158,21 @@ The auth resolver gives a token whose user no longer exists `undefined`, not a r
 
 One payload field has a closed set of values that is the module's own rule table, the revocation reasons. The code derives its type from that table, and a compile-time check proves it against the generated enum (`REASONS_MATCH_CONTRACT` in `account/domain/revocation.ts`), so the contract and the rules cannot drift apart. See [AsyncAPI workflow](../build/asyncapi-workflow.md).
 
-The Prism contract run for this module sends `POST /account/login` credentials that work, a bogus token for the 401, a duplicate signup for the 409, and repeated requests for the rate limiter. See [Contract fragmentation, other bundles](../build/contract-fragmentation-other-bundles.md).
+## Its client-collection probes
+
+The client-collection bundler's probes for this module send `POST /account/login` credentials that work, a bogus token for the 401, a duplicate signup for the 409, and repeated requests for the rate limiter. See [Contract fragmentation, other bundles](../build/contract-fragmentation-other-bundles.md).
 
 ## Audit and analytics events
 
 `USER_SIGNED_UP` (analytics) and `auth.signup` (audit) describe the same instant, and both should exist: one answers "how many signups this week", the other "who created this account, from which IP". Logins and account deletion are audited as well. Revoking an account's sessions is announced as the domain event `account.sessions_revoked`, which `api-keys` listens to in order to revoke the keys that account minted: as imports that would be a cycle, as an event the dependency arrow points one way only.
+
+### Controllers that emit their own audit row
+
+An audit row is recorded from the service, beside the write. Three account handlers argue in place why they emit themselves:
+
+- `post-login` keeps the failure and success emits at the handler, because the success row may only fire once the refresh token, the cookies and the access token all exist, a step later than `login()` proving the credentials matched.
+- `post-reset-request` emits **unconditionally**, whether or not the address belongs to an account. An emit reachable only after a user is found would make the audit trail leak the existence the identical response hides: the same user-enumeration guarantee, one layer down.
+- `get-oauth-callback` emits only on a genuine login, which is known once the callback has finished.
 
 ## What `PUT /account` stores
 
@@ -549,35 +559,58 @@ Its concurrency suite is `src/modules/account/tests/integration/auth-races.test.
 
 **Patterns it holds.**
 
-| Shape                                                   | What went wrong                          | Fix                                                                       |
-| ------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
-| Check-then-insert against a non-unique index            | Two accounts on one address              | Unique index, after the error interpreter answers 409 for a duplicate key |
-| Read-modify-write of `oauthAccounts` (`push`, `save()`) | Concurrent logins silently lose sessions | Atomic `$push` / `$pull`, evaluated by the database at write time         |
+| Shape                                                   | What went wrong                                                     | Fix                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Check-then-insert against a non-unique index            | Two accounts on one address                                         | Unique index, after the error interpreter answers 409 for a duplicate key |
+| Read-modify-write of `oauthAccounts` (`push`, `save()`) | Concurrent link and unlink silently lose or restore a provider link | Atomic `$push` / `$pull`, evaluated by the database at write time         |
 
 Mongoose records the **change**, not the resulting value. `doc.oauthAccounts.push(entry)` then `save()` sends `$push`, so two writers keep both entries. `doc.oauthAccounts = doc.oauthAccounts.filter(…)` or `= [...doc.oauthAccounts, entry]` sends `$set` of the whole array, so an unlink silently restores a provider link, or a fresh link goes missing. Sessions and one-time tokens are their own rows, one per session, so there is nothing to rebuild.
 
 A closing order matters: adding a unique index **before** the error interpreter knows a duplicate-key error converts a data bug into an availability bug, a 500 on an ordinary signup.
 
-See [Concurrency Testing](../build/concurrency-testing.md).
+Its race file is `tests/integration/auth-races.test.ts` (signup, login, session revocation, one-time reset tokens, the limiter proof), with `tests/support/race.ts`. See [Concurrency Testing](../build/concurrency-testing.md).
 
 ## Naming its operations {#operation-names}
 
 A login step is `POST /account/login/<step>` with the operationId `login<Step>` and no flag: `/account/login/restore`, `loginRestore`. The two writes that make a named thing keep the domain verb on the noun: `POST /account/2fa/backup-codes` is `regenerateBackupCodes`, and `POST /account/password/reset` is `requestPasswordReset`.
 
-The same page says how the session credential is declared: `[{cookieAuth: []}]` names the `__Host-session` cookie (the refresh token in `jwt` mode, the session id in `cookie` mode), required on the two SSE streams, since `EventSource` cannot set a header.
+[OpenAPI Workflow](../build/openapi-workflow.md) also says how the session credential is declared: `[{cookieAuth: []}]` names the `__Host-session` cookie (the refresh token in `jwt` mode, the session id in `cookie` mode), required on the two SSE streams, since `EventSource` cannot set a header.
 
 See [OpenAPI Workflow](../build/openapi-workflow.md).
 
-## What the request-contract walk needs from it
+## Its request bodies in the contract walk
 
 The walk ([Contract request data](../build/contract-request-data.md)) cannot reach a 2xx on `signup`, `changePassword` or `confirmPasswordReset` with generated bodies alone:
 
 - `SignupBody.passwordConfirm` has its own `.min(8)` and no `.refine()` tying it to `password`; the "must match" rule lives in application code. `FIELD_OVERRIDES` relinks `passwordConfirm = payload.password` for those three operations, except in the one case where the confirmation is the field under test.
 - A legal body can still meet a wrong password; those operations are named in `NEEDS_STATE_OR_SIGNATURE`.
 
+## Its export schema and the schemas it owns
+
+- `AccountExportResponse` lives in `account/openapi.yaml` as a stub (`exportedAt`, `profile`); each contributing module adds its part, and the bundler assembles the response ([Contract fragmentation: state](../build/contract-fragmentation-state.md)). The password fields are `account`'s own.
+- It declares two tags, `Auth` and `Account`, over one base path.
+- `access` and `account` both extend `AccountView` (`GET /account`): `access` adds the abilities, `account` the profile.
+- The `x-redirect-query` example is the OAuth callback's `error` (`account/openapi.yaml`, the redirect's `?error=` codes), read by both repos' generated `REDIRECT_QUERY_ENUMS`.
+
+## Its OAuth port and development double
+
+`account/oauth/` is the worked example of a `providers/` folder ([Module lifecycle](../build/module-lifecycle.md)), and the OAuth provider port is one of the ports that closes an import ([Dependency graph](../build/dependency-graph.md)). `account/development.ts` registers the OAuth `fake`, which says "signed in"; it is the one development double the build ships ([Test doubles](../build/test-doubles.md)).
+
+## Removing it
+
+`rm -rf src/modules/{access,account,users}` is the set the removal drill uses, because `account → users`, `account → access` and `users → access` are declared edges ([Module removal](../build/module-removal.md)).
+
 ## Its idempotency
 
 `POST /account/signup` takes the `Idempotency-Key`: a retried signup must not create two accounts, and the memory is keyed by the caller's address while there is no account yet. A refresh, 2FA setup and its backup codes answer a one-time secret, so they take no key (a refresh retried past the rotation grace is read as theft, by design). A password reset, an email change and `DELETE /account` are harmless to repeat, and a mail resend answers its second call 429. See [Idempotency: named exceptions](../understand/idempotency.md#named-exceptions).
+
+## Its manifest and the `account ↔ users` cycle
+
+`account/module.yaml` is the worked example of `dependsOn`: `access` (`rolesOf`, `assignRole`, `assignDefaultRole`) and `users` (the User document, the repo's one shared kernel). `account ↔ users` is the example of a two-module cycle one function creates ([Dependency graph](../build/dependency-graph.md)).
+
+## Its module header
+
+Its header docblock is the worked `@module` example: "Authentication and the account lifecycle", owning the address book, sharing the User document with `users`, reaching far through `POST /account/export` ([Code comments](../build/code-comments.md)).
 
 ## Its rows in the attack tables
 
@@ -599,11 +632,11 @@ The rows of [Client-side](../understand/defences/client-side.md) and [Data layer
 
 Rows of [Denial of service](../understand/defences/denial-of-service.md) that only a tier with sign-in has, or where this module words the answer itself.
 
-| Attack              | How it works                                                                                                            | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Held live streams   | one account opens `GET /observability/events` again and again; the request limiter counts opens, never held connections | `NODE_SSE_MAX_STREAMS_PER_USER` (default 12) and `NODE_SSE_MAX_STREAMS` (default 2000), counted per process in `infrastructure/http/sse.ts`: the extra open answers 429 (per account) or 503 (process full), both with `Retry-After`, and the slot returns when the stream ends. With several replicas (an orchestrator), the caps apply per replica.                                                                                                                                                                                                                                                                                                                       |
-| Account lockout DoS | the attacker locks victims out by guessing                                                                              | The per-account budget can be spent by a stranger, so the owner keeps a way around it (a familiar-device cookie) and the throttle lifts by itself — see [Account lockout as DoS](../understand/defences/authentication.md#guessing-the-credential).                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Email / SMS bombing | unlimited resend endpoints; SMS pumping (toll fraud)                                                                    | `resetRequestLimiters` on `/reset`, `credentialLimiters` on the 2FA send route (the two account resends take no secret, so they carry only a cooldown and the mailbox budget); `mfaSendLimiter` bounds outbound codes separately from guesses — `account/rate-limits.ts`. A limiter alone is not enough where a SUCCESS is the expensive call, since `skipSuccessfulRequests` means only failures spend the budget — so the re-send endpoints carry their own cooldown, and every mail to one mailbox spends a long-window budget on its canonical address; see [Email](../understand/defences/email.md#how-much-mail). SMS pumping has no surface: there is no SMS factor. |
+| Attack              | How it works                                                                                                            | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Held live streams   | one account opens `GET /observability/events` again and again; the request limiter counts opens, never held connections | `NODE_SSE_MAX_STREAMS_PER_USER` (default 12) and `NODE_SSE_MAX_STREAMS` (default 2000), counted per process in `infrastructure/http/sse.ts`: the extra open answers 429 (per account) or 503 (process full), both with `Retry-After`, and the slot returns when the stream ends. With several replicas (an orchestrator), the caps apply per replica.                                                                                                                                                                                                                                                                                                                                                                |
+| Account lockout DoS | the attacker locks victims out by guessing                                                                              | The per-account budget can be spent by a stranger, so the owner keeps a way around it (a familiar-device cookie) and the throttle lifts by itself — see [Account lockout as DoS](../understand/defences/authentication.md#guessing-the-credential).                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Email / SMS bombing | unlimited resend endpoints; SMS pumping (toll fraud)                                                                    | `resetRequestLimiters` on `/reset`, `credentialLimiters` on the 2FA send route (the two account resends take no secret, so they carry only a cooldown and the mailbox budget); `mfaSendLimiter` bounds outbound codes separately from guesses — `account/rate-limits.ts`. A limiter alone is not enough where a SUCCESS is the expensive call, since `skipSuccessfulRequests` means only failures spend the budget — so the re-send endpoints carry their own cooldown, and every mail to one mailbox spends a long-window budget on its canonical address; see [Mail to one mailbox](../understand/security-auth.md#mail-to-one-mailbox-—-the-victim-s-budget). SMS pumping has no surface: there is no SMS factor. |
 
 ### Disclosure
 
@@ -672,20 +705,35 @@ Where sign-in is a password, a phished credential is not a full takeover: two fa
 
 Rows of [Email](../understand/defences/email.md) that only a tier with sign-in has.
 
-| Attack                       | How it works                                             | This boilerplate                                                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Link poisoning               | links built from the `Host` header point at the attacker | Every link in an email is `NODE_FRONTEND_URL` plus a route and a token in the URL fragment (`#token=`) — the `Host` header is never used to build a link; analytics (`analytics/index.ts`) and OTel (`otel-sdk.ts`) read it for their own records — `account/emails.ts`. Same answer as [Host header injection](../understand/defences/injection.md#into-a-path-or-a-model). |
-| Notification content leakage | order details or codes in a plaintext preview            | The secrets an email carries are a delivered 2FA code and the token in a reset, setup, verify or restore link; each is single-use, time-boxed and spent or deleted the moment it is used — `account/two-factor/delivered-codes.ts`, `account/services/tokens.ts#spendLiveToken`                                                                                              |
+| Attack                       | How it works                                                   | This boilerplate                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unverified email at signup   | an address typed at signup is not yet proof the person owns it | An unproven address holds no more than a guest does. It is proven by `POST /account/email-verification/confirm`, or by spending a password-reset token, which proves the mailbox too (`completePasswordReset` calls `markVerified`) — `account/services/`                                                                                                                    |
+| Link poisoning               | links built from the `Host` header point at the attacker       | Every link in an email is `NODE_FRONTEND_URL` plus a route and a token in the URL fragment (`#token=`) — the `Host` header is never used to build a link; analytics (`analytics/index.ts`) and OTel (`otel-sdk.ts`) read it for their own records — `account/emails.ts`. Same answer as [Host header injection](../understand/defences/injection.md#into-a-path-or-a-model). |
+| Notification content leakage | order details or codes in a plaintext preview                  | The secrets an email carries are a delivered 2FA code and the token in a reset, setup, verify or restore link; each is single-use, time-boxed and spent or deleted the moment it is used — `account/two-factor/delivered-codes.ts`, `account/services/tokens.ts#spendLiveToken`                                                                                              |
 
 ## Its API-standard exceptions
 
 Rows of the exceptions table in [API standards](../understand/api-standards.md), with the columns the table has: id, the rule, what the endpoint does, why, source.
 
-| `oauth-callback-get` | RFC 9110 §9.2.1: a GET is safe, it changes nothing | `GET /account/oauth/{provider}/callback` sets a session | the identity provider redirects the browser, and a redirect is a GET; the method is not ours to choose. The `state` cookie is the CSRF guard: [OAuth](../modules/account-oauth.md#the-endpoint-surface-and-how-failure-travels) | from memory (RFC 6749 §3.1.2) |
-| `signup-refusal-201` | RFC 9110 §15.3.2: a 201 means created | when antibot rung 2 (`NODE_ANTIBOT_EMAIL_POLICY`) refuses an address, `POST /account/signup` still answers 201 with the account body and `Location: /account`; nothing is stored and no session cookie is set | a bot must not learn its address was refused. Only the missing `Set-Cookie` tells the two apart; rung 2 is off by default: [Deliberate exceptions](../understand/write-methods.md#deliberate-exceptions) | verified: https://www.rfc-editor.org/rfc/rfc9110#section-15.3.2 |
-| `collection-delete` | AIP-135: a Delete names one resource. Deleting many is a custom POST: `:batchDelete` with the names (AIP-235, "POST (not DELETE)"), or `:purge` with a filter and a `force` dry run (AIP-165) | `DELETE` on the collection empties the caller's own rows: `DELETE /account/sessions` (204, every session ends) | RFC 9110 §9.3.5 lets a DELETE target any resource, a collection included, and RFC ranks above AIP. The caller removes all of its own rows, not a named set or a filter over thousands, so neither batch nor purge fits. GitHub's remove-all-labels is the same shape. use an action instead: [DELETE — remove](../understand/write-methods.md#delete-—-remove) | verified 2026-11-08: https://google.aip.dev/135, https://google.aip.dev/165, https://google.aip.dev/235, GitHub labels API, Shopify ajax cart; Solidus from memory |
+| id                   | Standard says                                                                                                                                                                                 | We do                                                                                                                                                                                                         | Why                                                                                                                                                                                                                                                                                                                                                            | Source                                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oauth-callback-get` | RFC 9110 §9.2.1: a GET is safe, it changes nothing                                                                                                                                            | `GET /account/oauth/{provider}/callback` sets a session                                                                                                                                                       | the identity provider redirects the browser, and a redirect is a GET; the method is not ours to choose. The `state` cookie is the CSRF guard: [OAuth](../modules/account-oauth.md#the-endpoint-surface-and-how-failure-travels)                                                                                                                                | from memory (RFC 6749 §3.1.2)                                                                                                                                      |
+| `signup-refusal-201` | RFC 9110 §15.3.2: a 201 means created                                                                                                                                                         | when antibot rung 2 (`NODE_ANTIBOT_EMAIL_POLICY`) refuses an address, `POST /account/signup` still answers 201 with the account body and `Location: /account`; nothing is stored and no session cookie is set | a bot must not learn its address was refused. Only the missing `Set-Cookie` tells the two apart; rung 2 is off by default: [Deliberate exceptions](../understand/write-methods.md#deliberate-exceptions)                                                                                                                                                       | verified: https://www.rfc-editor.org/rfc/rfc9110#section-15.3.2                                                                                                    |
+| `collection-delete`  | AIP-135: a Delete names one resource. Deleting many is a custom POST: `:batchDelete` with the names (AIP-235, "POST (not DELETE)"), or `:purge` with a filter and a `force` dry run (AIP-165) | `DELETE` on the collection empties the caller's own rows: `DELETE /account/sessions` (204, every session ends)                                                                                                | RFC 9110 §9.3.5 lets a DELETE target any resource, a collection included, and RFC ranks above AIP. The caller removes all of its own rows, not a named set or a filter over thousands, so neither batch nor purge fits. GitHub's remove-all-labels is the same shape. use an action instead: [DELETE — remove](../understand/write-methods.md#delete-—-remove) | verified 2026-11-08: https://google.aip.dev/135, https://google.aip.dev/165, https://google.aip.dev/235, GitHub labels API, Shopify ajax cart; Solidus from memory |
 
 `GET /account` changes `lastActiveAt` on every read, so its ETag changes on every read: `no-store`, forced read, and nobody polls it.
+
+## Mutation testing its login service
+
+`services/login.ts` is the worked example of blast-radius ordering (a login service at 53% mattered more than a lower-scoring model) and of a fast mutant run ([Mutation testing ratchet](../build/mutation-testing-ratchet.md), [Running mutation tests](../build/mutation-testing-running.md)).
+
+## Its signup-consent checkbox
+
+The mandatory signup-consent checkbox is the example of a rule spanning both repos with one home ([AI auditing](../build/ai-auditing.md)).
+
+## Its dynamic import in tests
+
+`tests/integration/` holds the dynamic `await import(...)` that the `isolatedModules` note protects ([Unit testing](../build/unit-testing.md)).
 
 ## What it adds to the shared extension points and pages
 
@@ -711,6 +759,10 @@ Rows of [Injection](../understand/defences/injection.md) that only a tier with s
 ## Its kernel file in Modules and tiers
 
 - `authentication.ts` — the socket `account` plugs into, so guards need no module import. See [Modules and tiers](../understand/modules-tiers.md).
+
+## Where untrusted values reach a query {#where-untrusted-values-reach-a-query}
+
+The lookups keyed by a value an outsider supplied carry a per-query `sanitizeFilter` (`infrastructure/persistence/external-key-query.ts`), which wraps an operator object in `$eq` so `{ "$ne": null }` fails the cast instead of matching every row. Here that is the login and reset email lookups, the signup and email-change duplicate checks and the federated-identity lookup; the payment provider reference is the same sink in [Payments](payments.md). No `$expr` operand anywhere is built from request input: the uses compare stored fields to each other or to a validated number or date (`inventory/repository.ts`, `users/repository.ts`, `orders/domain/fulfillment.ts`, `payments/domain/display-status.ts`).
 
 ## Read next
 

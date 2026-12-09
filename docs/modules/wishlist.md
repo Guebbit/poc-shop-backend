@@ -125,15 +125,20 @@ flowchart LR
     class C,P,U peer;
 ```
 
-## Moved here from the shared pages
+## Measured
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
+`wishlist` was added to the shop with its folder and its registration and no edit to another module: the proof of [Adding and removing a domain](../understand/modules.md#adding-and-removing-a-domain).
 
-### From `understand/modules.md`
+## Probes {#probes}
 
-#### Adding and removing a domain
+Four requests a contract cannot ask (`src/modules/wishlist/probes.ts`):
 
-**And it is measured, in both directions.** `wishlist` was added under it with its folder and its registration, and no edit to another module.
+| Probe                                       | Why                                                                                                                               |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| save a product the storefront will not show | the visibility gate on the way in: a hidden product's id is well-formed, and saving it would plant a line that renders as a hole  |
+| move a product that was never saved         | answers 404, not a quiet success: a client moving a line it cannot see has a stale view                                           |
+| unsave a product that was never saved       | the same contract from the delete side; removal decides from the filter matching nothing, the move from reading the list first    |
+| an id no ObjectId can be built from         | 404, the same answer as an absent id: the id is a plain string in the contract, so the Mongo-shaped check lives in the controller |
 
 ## Read next
 

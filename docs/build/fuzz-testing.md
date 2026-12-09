@@ -71,8 +71,8 @@ These are weighted rather than uniform. Uniform random strings essentially never
 
 The same generator fills **query parameters** from each operation's `in: query` declarations —
 required ones always, optional ones sometimes, an array as a repeated key. **Path parameters**
-name real rows where the path says which kind: each installed module seeds its own rows (today
-notes) before each operation, so `/notes/{id}/publish` reaches the publish rather than stopping at a 404.
+name real rows where the path says which kind: each installed module seeds its own rows (the notes,
+whatever else the tier carries) before each operation, so `/notes/{id}/publish` reaches the publish rather than stopping at a 404.
 A path whose resource is not seeded still gets a well-formed id nothing holds.
 
 ### `allOf` is folded, not flattened
@@ -147,7 +147,7 @@ One table, two readers: `tests/support/contract-data.ts` reads it too, so a tric
 
 ## What it does not cover
 
-`multipart/form-data` operations are skipped. Their bodies are files, and `fast-check` has nothing useful to say about a PNG; the upload path is covered by its own integration test, which drives real magic-byte checks. A test asserts that the skipped set stays small, so "skipped" cannot quietly become "skipped everything".
+`multipart/form-data` operations are skipped. Their bodies are files, and `fast-check` has nothing useful to say about a PNG; the upload path is covered by `tests/integration/upload-security.test.ts`, which drives real magic-byte checks. A test asserts that the skipped set stays small, so "skipped" cannot quietly become "skipped everything".
 
 It also drives **one request at a time**. `create note → publish → archive → publish again` is a real class of bug — a status check that only runs on the happy path, a transition applied twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
 

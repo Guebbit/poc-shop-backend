@@ -31,7 +31,7 @@ recording an intentional change (§[The per-file ratchet](./mutation-testing-rat
 ### Why the full sweep is sharded {#why-the-full-sweep-is-sharded}
 
 The mutate scope is measured, not estimated: `scopeWithLines()` in `scripts/mutation/mutate-scope.ts`
-reports **918 files, 93,921 mutable lines** on 2026-10-22 (`stryker.json`'s `mutate`), and `observability` — its cheapest module — took 49m35s for 421
+reports **918 files, 93,921 mutable lines** on 2026-10-22 (`stryker.json`'s `mutate`), and the cheapest module measured took 49m35s for 421
 mutants, ~7.1 seconds each at `--concurrency 2`. Applied to the whole scope that is on the
 order of **a hundred and more runner-hours** (it grows with the line total): no per-shard timeout GitHub allows, and no number of module-shaped shards, makes
 that fit in one run, because splitting work does not shrink the total, it only changes how many
@@ -88,7 +88,7 @@ traces back to one row of the table above:
 
 | What happened                                                                 | The desktop assumption that broke                                                                                                                                    | What the sweep does now                                                                |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 30 shards: "ran out of memory" in 10–20 minutes, before any mutant ran        | Memory. The initial test run of a widely imported file (`users/model.ts`) loads most of the suite into one process; 4 GB is not enough, the desktop's 8 GB is.       | 12 GB heap, one worker so it fits, swap; `preflight` proves it before the sweep starts |
+| 30 shards: "ran out of memory" in 10–20 minutes, before any mutant ran        | Memory. The initial test run of a widely imported model loads most of the suite into one process; 4 GB is not enough, the desktop's 8 GB is.                         | 12 GB heap, one worker so it fits, swap; `preflight` proves it before the sweep starts |
 | 11 shards killed at 350 minutes — `queue.ts` alone at 264 of 272 mutants      | Time. 600 lines is an evening on the desktop, where a shard can take as long as it needs; on a runner it overran the 6-hour cap, and the work was lost with the job. | 200-line shards, big files sliced, a shard out of time split in four and run again     |
 | The 39 that finished took 129–338 minutes — several within minutes of the cap | Same: the size was never measured on a runner.                                                                                                                       | Sized from that run: 0.43 min per line at two workers, so ~0.9 at one                  |
 | The baseline was not saved                                                    | Not a machine issue: the commit step ran only when no file regressed, and 8 had.                                                                                     | The report is uploaded whatever the verdict, and the baseline is folded from it        |
@@ -140,7 +140,7 @@ flowchart TB
 ```
 
 **Preflight.** Before wave 1, `preflight` runs Stryker's initial test run (`--dryRunOnly`, no
-mutant tested) for `src/modules/users/model.ts` — imported by nearly every test file, so the
+mutant tested) for the model nearly every test file imports, so the
 widest initial run any shard makes, and the one that ran out of memory in 30 shards on 2026-09-27.
 It uses the wave shards' exact runner setup (`.github/actions/mutation-runner`). If it fails, no
 wave starts. Tick **check-only** in _Run workflow_ to run just this, in about 20 minutes, before

@@ -272,11 +272,17 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 | `ReservationExpiryFailing` | `inventory_overdue_holds` (holds still open > 10 min past their deadline) stays above zero for 15 min; the sweep itself still succeeds, so `FrequentSweepStale` stays quiet |
 | `PaidOrderWithoutHold`     | a paid or shipping order has no stock hold to settle: [runbook](../modules/inventory-reservations.md#orphaned-hold)                                                         |
 
-## Moved here from the shared pages
+## Where it sits, and the clock
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
+`inventory` is worth reading as a shape rather than a node. It sits one level above `products`, and `cart`, `orders`, `delivery`, `returns` and `shop-tasks` depend on it, because it owns the only writes to the three stock counters (`onHand`, `reserved`, `backordered`): `cart` reads what can be sold, `orders` holds, commits (inside `markPaid`), ships and releases units, `returns` puts received goods back, and `delivery` and `shop-tasks` listen to its events.
 
-### From `build/demo-profile.md`
+| Event                           | Emitted by  | Handled by                   |
+| ------------------------------- | ----------- | ---------------------------- |
+| `inventory.reservation_expired` | `inventory` | `orders` (cancels the order) |
+
+The sweep releases the units itself; cancelling the order behind the hold belongs to `orders`, which already imports `inventory`. An import back would be the cycle `no-circular` refuses, so it is announced instead. There is deliberately **no** stock event: a ledger row written as a reaction to a counter change would depend on every mover announcing it on every path, rollbacks included.
+
+A journey that needs the sweep to run moves the demo clock forward, then triggers the job:
 
 ```mermaid
 flowchart LR
@@ -286,199 +292,43 @@ flowchart LR
     Restore["POST /__test/restore"] -->|"reset"| Clock
 ```
 
-#### How a scenario is built
+## The counter table
 
-A scenario has two halves. The rows a shop starts with are SEEDED — the catalogue, the languages,
-the accounts, the address book. Everything a shop ACCUMULATES is produced by using it: the flow
-runner signs each account in and drives the real endpoints, so every order carries the payment,
-stock movements, reservation, shipment and audit entries the application itself wrote.
+`inventory/domain/transitions.ts` is the kind of case where the domain folder holds the model itself. It is one table (`counterDeltaFor`) mapping each stock movement reason to the three counter deltas (`onHand`, `reserved`, `backordered`) it implies, plus the subtraction that defines availability. Everything that touches a database (the conditional writes, the ledger row, the reservation lifecycle) reads the table rather than restating it. `src/modules/inventory/tests/unit/transitions.test.ts` pins the signed delta each reason produces against `openapi.yaml`'s documented table, so a reason added to the contract and not to this one is a compile error the moment something calls it.
 
-### From `understand/idempotency.md`
+## What the wire says
 
-The repo already has plenty of DOMAIN idempotency — a reservation keyed on a reservation id, a
-provider callback keyed on its own reference — but none of it helps a client retrying a request
-the server has never seen before, because the client's own "this is the same attempt" fact is
-one only the client holds. `Idempotency-Key` is how it hands that fact to the server.
+Being back in stock does not make `active` an action: availability is derived from the product's terms and its stock, whichever of five fields or a stock receipt changed it ([the same test from the orders side](orders-status-and-timeline.md#action-endpoints-execute-update-does-not-decide)). A stored `null` that means something (a product's `backorderLimit`: no cap) is mapped in the presenter, so the wire still says "absent": a `GET` that served `"x": null`, written back by a `PATCH`, would delete `x` (RFC 7396 §1).
 
-`src/infrastructure/http/middlewares/idempotency.ts` is the middleware; the schema lives beside
-it in `idempotency-model.ts`. Mounted per route — never globally, the same way
-`src/infrastructure/http/middlewares/cache.ts`'s `setCache` is — and a no-op when the caller
-sends no header at all: on most routes the feature is a courtesy the client opts into. Where a
-repeat would move money or stock twice (a [do-not-retry operation](#do-not-retry-operations)) the
-key is required, and no header is a 400.
+The stock codes `MERCHANDISE_NOT_ENOUGH_STOCK` and `MERCHANDISE_OUT_OF_STOCK` are Shopify's `CartWarning` codes, kept as the standard defines them.
 
-#### Do-not-retry operations
+`availability:<id>` is a plain value in the same Redis, with no tag and a 60 second life, written and deleted by `inventory` through `getCacheValues`, `setCacheValue` and `deleteCacheValues` in the adapter, not by `setCache`. `invalidateCache(['products'])` does not clear it: a stock move or a `product.terms_changed` does ([why](#the-availability-reads)).
 
-A do-not-retry operation is a write that creates a new real thing every time it runs: a refund
-returns money, a stock receipt or adjustment moves the counter, a ship cuts a parcel and takes the
-stock. No state machine refuses its repeat, so if a retry runs one a second time, money or stock no
-longer adds up. Four operations carry the mark, and the mark is the route's own:
+## Retrying the stock writes
 
-| Operation       | Route                                              | Told to (the route's permission set)           |
-| --------------- | -------------------------------------------------- | ---------------------------------------------- |
-| `refund`        | `POST /payments/{id}/refunds`                      | `PaymentRefunding` (`create:Refund`)           |
-| `receive-stock` | `POST /inventory/levels/{productId}/receive`       | `InventoryManagement` (`create:StockMovement`) |
-| `adjust-stock`  | `POST /inventory/levels/{productId}/adjust`        | `InventoryManagement`                          |
-| `ship`          | `POST /delivery/fulfillment-orders/{id}/shipments` | `DeliveryManagement` (`update:Shipment`)       |
+The repo has plenty of domain idempotency (a reservation keyed on a reservation id), but none of it helps a client retrying a request the server has never seen: the client's own "this is the same attempt" fact is one only the client holds, and `Idempotency-Key` is how it hands it over. A stock receipt or adjustment moves the counter every time, so both are do-not-retry writes and the key is required:
 
-### From `understand/write-methods-post.md`
+| Operation       | Route                                        | Told to (the route's permission set)           |
+| --------------- | -------------------------------------------- | ---------------------------------------------- |
+| `receive-stock` | `POST /inventory/levels/{productId}/receive` | `InventoryManagement` (`create:StockMovement`) |
+| `adjust-stock`  | `POST /inventory/levels/{productId}/adjust`  | `InventoryManagement`                          |
 
-Being back in stock does not make `active` an action: availability is derived from the product's
-terms and its stock, whichever of five fields or a stock receipt changed it. The same test is written from the domain
-side in [the orders page](orders-status-and-timeline.md#action-endpoints-execute-update-does-not-decide).
+The other two do-not-retry operations are `refund` (`POST /payments/{id}/refunds`) and `ship` (`POST /delivery/fulfillment-orders/{id}/shipments`).
 
-#### Retrying a POST
+## Its property tests
 
-A POST is not idempotent: sent twice, it may create twice. Every POST or PATCH whose repeat would
-write again accepts an optional `Idempotency-Key`. Send a random one: [Which id to send](../understand/idempotency.md#which-id). Where a repeat would move money or stock twice (the do-not-retry class) the key is
-required (400 without it), and a key whose first attempt never reported an outcome answers a stored
-409 `IDEMPOTENCY_OUTCOME_UNKNOWN` instead of running again. See
-[Do-not-retry operations](../understand/idempotency.md#do-not-retry-operations). A deliberate second click is a new intent with a new key, and acts
-again. A PATCH whose merge patch sets absolute values is idempotent by construction and needs
-none. Everything else is named, by class, in
-[Named exceptions](../understand/idempotency.md#named-exceptions).
+| Path                                                                          | Contents                                                                        |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `src/modules/inventory/tests/integration/ledger.property.test.ts`             | replaying a ledger reproduces the counters (real Mongo)                         |
+| `src/modules/inventory/tests/integration/multi-line-reserve.property.test.ts` | `reserved` equals the open holds, `available == onHand - reserved` (real Mongo) |
 
-### From `understand/write-methods.md`
+`TEST_PROPERTY_RUNS_DB` sets how many cases each of these runs (default 40, floor 5; `tests/support/knobs.ts`).
+One case is a sequence of writes against Mongo, so it is its own knob, an order of magnitude below `TEST_PROPERTY_RUNS`.
+A short pass: `TEST_FUZZ_RUNS=3 TEST_PROPERTY_RUNS_DB=10 npm run test:fuzz`.
 
-A stored `null` that means something (a product's `backorderLimit`: no cap) is mapped in the
-presenter, so the wire still says "absent". RFC 7396 §1 is why: a `GET` that served `"x": null`,
-written back by a `PATCH`, would delete `x`.
+## What its barrel keeps out {#what-its-barrel-keeps-out}
 
-### From `understand/domain-layer-folder.md`
-
-**`inventory/domain/transitions.ts` is the other kind of case: the folder holding the model
-itself.** It is one table (`counterDeltaFor`) mapping each stock movement reason to the
-three counter deltas (`onHand`, `reserved`, `backordered`) it implies, plus the subtraction that defines availability. Nothing about it
-needs a database, and everything that does — the conditional writes, the ledger row, the
-reservation lifecycle — reads the table rather than restating it;
-`src/modules/inventory/tests/unit/transitions.test.ts` pins the actual signed delta each reason
-produces against `openapi.yaml`'s own documented table, so a reason added to the contract and not
-to this one is a compile error the moment something calls it.
-
-### From `understand/redis-cache-keys.md`
-
-#### Keys this middleware does not own
-
-`availability:<id>` is a plain value in the same Redis, with no tag and a 60 second life, written
-and deleted by `inventory` through `getCacheValues`, `setCacheValue` and `deleteCacheValues` in the
-adapter, not by `setCache`. It is not cleared by `invalidateCache(['products'])`: a stock move or a
-`product.terms_changed` clears it ([why](inventory.md#the-availability-reads)).
-
-### From `understand/modules-template.md`
-
-1. **Effects live in the service.** A controller reads input and calls one service method; a
-   repository issues one query. Neither may decide to send an email, emit an event or record audit
-   (bar the few handlers that argue an exception in place, listed in [Request Flow](../understand/request-flow.md)) — a rule enforced at both ends would drift the moment one side changed alone, and a controller
-   or repository is exactly the layer a future edit reaches for first because it is where the
-   request or the query already is. The service is the one place that has BOTH the business
-   decision and the authority to act on it, so it is the only place a side effect is written down
-   once.
-2. **Every multi-document write sequence names how it survives failure.** A write that touches two
-   collections (or a collection and a queue) can be interrupted between them by nothing more exotic
-   than a process restart — and "it usually finishes" is not a survival strategy, it is an untested
-   one. Name which of the three this sequence uses: one atomic write (a single `updateOne`, or a
-   Mongo transaction across the two), OR a durable marker plus a **scheduled** sweep that finishes
-   what the request started (`inventory`'s reservation-expiry sweep is this shape). A retry loop
-   inside the request is not a fourth option — it still leaves the marker-less gap if the process
-   dies mid-loop.
-3. **A version guard moves on every write.** `updateOne({ _id, version }, { $set: ..., $inc: {
-version: 1 } })`, never a plain `findByIdAndUpdate` — a version that does not move on every write
-   is a version field that only decorates the document, since two concurrent writers reading the
-   same version and racing to save would otherwise both "succeed", the second silently discarding
-   the first's write with no error either side can see. Moving it inside the SAME filtered write
-   (not a separate check-then-write) is what makes the race impossible rather than merely unlikely.
-4. **One presenter per module.** Without it, a controller reaching for its own
-   `document.toJSON() as SomeResponse` cast, ad hoc, once per call site, would still have the
-   compiler enforce the OUTPUT type — but nothing would enforce that two call sites for the same
-   resource agree on how they got there, and a sibling wanting the same shape would find it cheaper
-   to copy the cast than to ask. `presenter.ts` is the fix: one pure function per resource
-   (`presentProduct(document): Product`), the single place a Mongoose document becomes the wire
-   shape, replacing every ad hoc cast in that module's own controllers. The cast is a narrowing,
-   not a claim: `toJSON` (`persistence/serialize.ts`) turns every date and ObjectId into text after
-   the model's own step, so a presenter's output already holds the text the API type says. The
-   lean/list path keeps its date objects. A sibling reaches the
-   transform through the owning module's SERVICE, the same door it already uses for a repository
-   read — never the presenter file directly, never the wire-shape cast, and never the repository,
-   which the [barrel rule](../understand/strategic-ddd.md#_5-published-language-—-the-barrel) already refuses.
-   A type import from a sibling's barrel (`export type * from './model'`) is not a leak: it is
-   compile-time only, carries no runtime value and writes nothing. What a sibling may not do with
-   that type is write through it — no `.save()`, no mutation of another module's document; the
-   service is the door for a write. That half is held by this rule, not by the compiler. Only the
-   presenter's OUTPUT TYPE may leave the barrel, as
-   `export type *`, the same treatment `model.ts` already gets — `barrel-allowed-sources` checks
-   both. A module presenting more than one resource shape (webhooks: subscriptions AND deliveries;
-   locales: a language AND its entries) uses `presenters.ts`, plural, one function per resource
-   inside it; a module whose only shaping is a handful of identical call sites still gets the file
-   — the point is one canonical transform, not a line-count minimum.
-
-### From `understand/modules-graph.md`
-
-`inventory` is worth reading as a shape rather than a node. It sits one level above `products`, and
-`cart`, `orders`, `delivery`, `returns` and `shop-tasks` depend on it, because it owns the only
-writes to the three stock counters (`onHand`, `reserved`, `backordered`): `cart` reads what can be
-sold, `orders` holds, commits (inside `markPaid`), ships and releases units, `returns` puts received
-goods back, and `delivery` and `shop-tasks` listen to its events.
-
-| Event                           | Emitted by  | Handled by                   |
-| ------------------------------- | ----------- | ---------------------------- |
-| `inventory.reservation_expired` | `inventory` | `orders` (cancels the order) |
-
-Note who emits: every one comes from a module low in the import graph telling a module above it
-something, because a module cannot import its own dependants. `inventory.reservation_expired` is the
-clearest case — the sweep releases the units itself and needs nobody's help for that, but cancelling
-the order behind the hold belongs to `orders`, which already imports `inventory`. An import back
-would be the cycle dependency-cruiser's `no-circular` refuses, so it is announced instead.
-
-There is deliberately **no** stock event. A ledger row written as a REACTION to a counter change
-would depend on every mover announcing it on every path, rollbacks included, and a counter change
-nobody recorded is a corrupt audit trail. The row is written by the same function call that moves
-the counter, so it cannot be forgotten.
-
-### From `build/openapi-workflow.md`
-
-- JSON:API sort tokens (`-createdAt`).
-- i18n message keys (`notifications.staff.webhook-disabled`).
-- Event names (`order.created`, and `*` for every event): [Internal event names](../build/asyncapi-workflow.md#internal-event-names).
-- A value another standard defines (`no-store` from RFC 9111, `about:blank` from RFC 9457, and `MERCHANDISE_NOT_ENOUGH_STOCK` / `MERCHANDISE_OUT_OF_STOCK`, Shopify's `CartWarning` codes).
-
-#### Who may call an operation
-
-| `security`                                 | Meaning                                                                                                                                                                  |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `[{}, {bearerAuth: []}]`                   | a session is optional; one changes the answer (an admin sees inactive rows)                                                                                              |
-| `[{}, {bearerAuth: []}, {apiKeyAuth: []}]` | as above, and an API key may also be the credential: the three product reads, where a key holding the wider keys sees drafts and stock                                   |
-| `[{cookieAuth: []}]`                       | the `__Host-session` cookie (the refresh token in `jwt` mode, the session id in `cookie` mode) is required: the two SSE streams, since `EventSource` cannot set a header |
-| `[{metricsBearer: []}]`                    | the static scrape credential, for `GET /observability/metrics`                                                                                                           |
-
-### From `understand/defences/automation-and-abuse.md`
-
-#### Accounts and content at scale
-
-| Attack                        | How it works                                   | This boilerplate                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spam via forms                | contact or invite features relay attacker text | A honeypot field (`website`) the contract declares and nothing persists: a non-empty value writes the row as `spam` and skips the notification — and the bot still gets its 202, so it learns nothing. The frontend builds the field itself, `aria-hidden` and `tabindex="-1"`, invisible to a sighted visitor — `tasks/services/contact.ts#create` |
-| Scalping / inventory hoarding | stock reserved and never bought                | See [Abuse of a legitimate feature](../understand/defences/business-logic.md#abuse-of-a-legitimate-feature) — reservations expire.                                                                                                                                                                                                                  |
-
-### From `understand/strategic-ddd-barrel.md`
-
-#### 5. Published language — the barrel
-
-- **A repository.** `productRepository` leaving the barrel is a handle on a collection: whoever
-  holds it can create, update and delete rows of a module it does not own, with that module's
-  service — and every rule, event, counter and audit line the service carries — bypassed. A sibling
-  read moves to a service function instead. `modules/inventory/index.ts` states the case by
-  refusing outright:
-
-### From `understand/api-standards.md`
-
-#### What a cached answer may carry
-
-An answer kept without asking the server (`x-cache: max-age`, or an FE store with `staleTime > 0`)
-carries only fields that change when the record's `editRevision` moves, or by a staff configuration
-write that clears that entry itself (a language publish). A system write (stock, jobs, the clock,
-another module) never counts, even if it clears the entry. Such fields get their own read. An answer
-re-checked every time (`revalidate`, `private-no-cache`, `no-store`, FE `staleTime` 0 or a forced
-read) may carry derived fields.
+`modules/inventory/index.ts` leaves out the repositories, both models and every counter primitive: a sibling holding one could create, update and delete stock rows with the service, and every rule, event, counter and audit line it carries, bypassed. A sibling asks for a transition by name and gets a boolean; a sibling read moves to a service function instead. The `$expr` uses in `inventory/repository.ts` compare stored fields to each other or to a validated number, never to request input.
 
 ## Read next
 

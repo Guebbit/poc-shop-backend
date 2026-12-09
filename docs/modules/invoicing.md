@@ -227,6 +227,8 @@ freeze failed (see above). Never re-rendered from live config: every render read
 byte, run through the same EJS template (`src/modules/invoicing/templates/documents/invoicing.document.ejs`) every
 time.
 
+The invoice template renders fixed markup, so the app generates HTML beyond mail ([the server talking about itself](../understand/defences/disclosure.md#the-server-talking-about-itself)).
+
 **Staff downloads are audited.** A staff download of either PDF records `admin.invoice.viewed` /
 `admin.credit_note.viewed`, under the document's row id (the two number series both restart at 1
 each year). The owner's own download records nothing.
@@ -276,7 +278,7 @@ Material look the PHP twin prints: the guebbit logo, `#00838f` for text and `#00
   Chromium here and in Dompdf in the twin.
 - **The logo travels inside the HTML.** `templates/documents/logo.svg` is read once and passed as a
   `data:` URI, because the renderer refuses every request that is not a `data:` one
-  ([PDF pipeline](returns.md#pdf-pipeline)). The guebbit logo stays: the
+  ([PDF pipeline](browser.md#pdf-pipeline)). The guebbit logo stays: the
   user approved the look as it is, so a deployment swaps the file.
 - **Backgrounds are printed** (`printBackground: true` in `providers/pdf.ts`): the notice banner,
   the category chips and the totals card are all backgrounds.
@@ -344,7 +346,7 @@ year in the document's frozen time zone. A credit note runs on its own issue dat
 - **Idempotent:** a document without a buyer block is not a candidate, so a second run finds
   nothing, and `reencrypt` already skips it.
 
-The rule and the reasoning are in [Invoices: the tax clock](#invoices-the-tax-clock).
+The rule and the reasoning are in [Invoices: the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock).
 
 ## VAT rounding and the net unit price
 
@@ -461,61 +463,24 @@ regenerable copy of the frozen rows: losing it costs a re-render, never data.
 
 (That is `storage/documents/` on the backup's side too: the restore does not bring it back.)
 
-## Moved here from the shared pages
+## How long it keeps the records
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
+An invoice or credit note outlives the order, the account and the order's own PII clock; once the tax period ends `reap:invoices` blanks the buyer block and keeps the numbered document. See [Invoices: the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock).
 
-### From `understand/data-retention.md`
+## Not a queue
 
-#### How long a deployment must keep the records
+`GET /orders/:id/invoice` and `/credit-notes/:creditNoteId` render synchronously, on the request thread —
+`src/modules/invoicing/services/render.ts` — and stream the bytes back. There is no queue, no
+worker and no stored status: the frozen `Invoice`/`CreditNote` row is the system of record, and
+each request just renders it again — see [invoicing](invoicing.md).
 
-The invoice buyer clock (`NODE_INVOICE_BUYER_RETENTION_YEARS`) defaults to the longest common EU
-period, so the boilerplate is safe anywhere in the EU. A single-country shop may lower it.
-
-#### Invoices: the tax clock
-
-An invoice or credit note is the legal record of a sale, so it outlives the order, the account and
-the order's own PII clock. What it does not need forever is the buyer. Once the tax period ends,
-`reap:invoices` blanks the buyer block (name, street, city, zip, country) and keeps the numbered
-document: seller, lines, every amount, the order link, and a credit note's link to its invoice.
-
-Full detail: [Invoices: the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock).
-
-### From `understand/email-and-rendering.md`
-
-- **Email** via [Nodemailer](https://nodemailer.com/) with [EJS](https://ejs.co/) HTML templates.
-- **PDF generation** (invoices, credit notes) via [puppeteer-core](https://pptr.dev/).
-
-#### Mails we send
-
-One row per template (`src/modules/<name>/templates/*.ejs`, collected by `registerTemplateDirectories` in `src/infrastructure/adapters/template-registry.ts`). The invoice and credit-note documents are PDFs, not mail, and the `partials/` are includes. The module page describes each flow; this table is the list.
-
-`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both answer `500` — see [Hosting](../operate/hosting.md) and the `runtime` stage of `docker/Dockerfile`, which installs Chromium where the [`browser`](browser.md) module is. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
-
-**The invoice's look and its logo.** The page may fetch nothing from the network, so the invoice logo is an inline `data:` URI and its styles live in the module's own template; see [How the PDF looks](invoicing.md#the-pdf).
-
-**Renders are bounded, and a finished PDF is kept.** At most two Chromium processes run at once, up
-to 10 more renders wait, and the next is refused with `503` + `Retry-After` instead of queueing
-without limit; one render gets 30 seconds in all, after which its browser is closed and its slot
-freed. An invoice or credit note is rendered on its first download and then read from a private
-directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](invoicing.md#downloading-a-document).
-
-**Shutdown waits for a render in flight.** A caller downloading an invoice or credit note can have
-a process reach its exit mid-render. Exiting there orphans the Chromium it launched, and its
-temporary profile stays on disk. `shutdownInfra` therefore runs every module's `settle` hook, and
-`browser`'s waits for every render already started — bounded by a quarter of the graceful-shutdown timeout, so
-a hung browser cannot hold the exit hostage and the stores behind it still get their turn to close.
+Heavy tasks (email, webhook deliveries, image digests, account exports) are pushed to [RabbitMQ](../understand/rabbitmq.md) so the HTTP response returns immediately. The one exception is the invoice PDF: it renders during the request (`get-order-invoice.ts`), not on a worker.
 
 Neither document is ever re-rendered from live config: `invoicing`'s own `Invoice`/`CreditNote`
 rows are the system of record, frozen once at issue, and every render reads the same row again —
 see [invoicing](invoicing.md). An invoice download is a synchronous HTTP response, never a queued message: no mail carries a file.
 
-#### External references
-
-- [Nodemailer SMTP options](https://nodemailer.com/smtp/) — transport config reference (TLS, auth, pool settings)
-- [Puppeteer API](https://pptr.dev/api) — needed when extending the PDF generation beyond the invoice example
-
-### From `understand/defences/crypto-and-secrets.md`
+## Its PDF files on disk
 
 **Files on disk are plaintext, on purpose.** A stored invoice or credit-note PDF
 (`NODE_DOCUMENT_STORE_PATH`) and a built data export (`NODE_ACCOUNT_EXPORT_STORE_PATH`) sit
@@ -523,43 +488,6 @@ unencrypted on the host's disk, like the Mongo data files: at-rest protection is
 code's. They are kept apart from what that would make worse: private (never under the public
 directory), regenerable (the frozen rows in Mongo are the record, so they are not backed up), and
 reaped after a retention window.
-
-### From `understand/rabbitmq.md`
-
-#### Invoice PDF rendering — NOT a queue
-
-`GET /orders/:id/invoice` and `/credit-notes/:creditNoteId` render synchronously, on the request thread —
-`src/modules/invoicing/services/render.ts` — and stream the bytes back. There is no queue, no
-worker and no stored status: the frozen `Invoice`/`CreditNote` row is the system of record, and
-each request just renders it again — see [invoicing](invoicing.md).
-
-#### Works with
-
-- **[Email & PDF Rendering](../understand/email-and-rendering.md)** — the primary use case for this queue. Controllers publish email jobs instead of calling Nodemailer directly; the `email.worker.ts` consumer sends the email independently. Invoice PDF rendering is NOT queued — see [Invoice PDF rendering](#invoice-pdf-rendering-—-not-a-queue). → [How it's used](../understand/rabbitmq.md#how-it-s-used)
-
-### From `understand/defences/http-and-caches.md`
-
-#### Cheap request, expensive server
-
-| Attack                                      | How it works                                                | This boilerplate                                                                                                                                                                                                                                                                                         |
-| ------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Slow HTTP (Slowloris, slow POST, slow read) | connections held open with minimal traffic exhaust the pool | `headersTimeout` 15s and `requestTimeout` 120s, down from Node's 60s/300s — the one DoS the rate limiter cannot see, since it counts REQUESTS and these send a fraction of one per connection. Both bound RECEIVING only, so a slow invoice render is unaffected — `app/security.ts#applyServerTimeouts` |
-
-### From `understand/tools-explained.md`
-
-**In this repo.** Owned by the [`browser`](browser.md) module and used for invoice and credit-note PDFs (`GET /orders/:id/invoice`), rendered on first download. The image builders install Chromium where the `browser` module is present, so the container has a browser available. Without `PUPPETEER_EXECUTABLE_PATH` pointing at a browser binary the invoice endpoint will error at request time; the rest of the API keeps running.
-
-### From `understand/defences/ssrf.md`
-
-Chromium receives HTML through `setContent`, **never a URL**, and every value the invoice template
-prints goes through `<%= %>` — `src/modules/browser/services/pdf.ts`,
-`src/modules/invoicing/templates/documents/invoicing.document.ejs`.
-
-### From `understand/request-flow.md`
-
-#### Async offloading
-
-Heavy tasks (email, webhook deliveries, image digests, account exports) are pushed to [RabbitMQ](../understand/rabbitmq.md) so the HTTP response returns immediately. The one exception is the invoice PDF: it renders during the request (`get-order-invoice.ts`), not on a worker.
 
 ## Read next
 

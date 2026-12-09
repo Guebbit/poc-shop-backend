@@ -288,13 +288,7 @@ The last two run with `npm run test:zammad` against a booted Zammad (`NODE_TEST_
 
 None. The adapter uses `fetch`, `AbortSignal.timeout` and Zod, all already in the project.
 
-## Moved here from the shared pages
-
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `understand/data-retention.md`
-
-#### The help desk (Zammad) {#the-help-desk-zammad}
+## Retention: the help desk {#the-help-desk-zammad}
 
 With the optional [`zammad`](zammad.md) module on, a contact message also lives in Zammad,
 which is the operator's own system. Zammad has no retention of its own, so the clocks are ours, and
@@ -314,33 +308,23 @@ the app deletes through Zammad's own Data Privacy task, the documented door.
 **After Zammad alone is restored,** the promise below holds for the help desk too: the erase jobs completed
 since the dump are replayed ([Zammad: Restore](../operate/zammad.md#restore)).
 
-| Question                                   | Answer                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Must an erasure reach the backups at once? | No. The ICO accepts that a backup keeps the data until it ages out, **if** it is "beyond use": nobody reads it to serve the subject. The duty to comply with erasure requests on restored systems is the EDPB's: its 2025 coordinated enforcement report (p. 20) asks controllers to keep track of erasure requests and re-apply them |
-| What keeps it "beyond use"?                | Backups are encrypted (restic, client side), reachable only through the restore path, and never queried for live work                                                                                                                                                                                                                 |
-| What is promised after a restore?          | **Every erasure since the snapshot is re-applied before the app opens.** An erased account does not come back to life, not even for the minutes between a restore and a manual fix                                                                                                                                                    |
-| Where does the list come from?             | The **erasure ledger**: one row `{ userId, at, kind }` per erased, scheduled or cancelled account, written in the erasure's own transaction (an owner's schedule and cancel too; a staff cancel is eventual, through the outbox) and kept longer than the oldest backup (`NODE_ERASURE_LEDGER_RETENTION_DAYS`)                        |
-| Who re-applies it, and how?                | A person, with `npm run tool -- ops:reapply-erasures --since <snapshot time>`, on the restored database with the app, workers and cron stopped. Never on its own, never from a schedule. It also deletes the held mail jobs that still name an erased address                                                                         |
-| And Zammad restored alone?                 | The erase jobs (`zammaderasejobs`) outlive the dump the same way, and `npm run tool -- zammad:replay-erasures --since <dump time>` files the deletion tasks again. A customer created after the dump is simply absent from the restored database and counts as done                                                                   |
-| What does the ledger hold?                 | Ids and dates only: no email, ip or user agent. A deletion record carries no content data (SDM Baustein 60)                                                                                                                                                                                                                           |
+| Question                   | Answer                                                                                                                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| And Zammad restored alone? | The erase jobs (`zammaderasejobs`) outlive the dump the same way, and `npm run tool -- zammad:replay-erasures --since <dump time>` files the deletion tasks again. A customer created after the dump is simply absent from the restored database and counts as done |
 
-### From `build/pairing-and-ports.md`
-
-#### Host port map
+## Its host port
 
 | Service                   | Host port | Env var       |
 | ------------------------- | --------- | ------------- |
 | Zammad (helpdesk profile) | `3060`    | `ZAMMAD_PORT` |
 
-### From `build/fork-tiers.md`
-
-#### What runs where
+## Where its job runs
 
 | Trigger             | Where it runs                                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------------------------- |
 | `zammad-advisories` | The same, and skipped where `src/modules/zammad` is absent: only the shop carries the module and its pin. |
 
-#### A job that needs a module
+## Why the job needs this module
 
 | Output   | Read by  | Why that module                                     |
 | -------- | -------- | --------------------------------------------------- |

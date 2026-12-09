@@ -8,8 +8,8 @@ audience: [anyone]
 `scripts/` is the repo's own tooling: every file here is the implementation behind an `npm run`
 entry. Most of it never ships — `scripts/ops/` and `scripts/db/` are the two exceptions,
 because those run against a live deployment rather than from a developer's terminal;
-The `runtime` stage of `docker/Dockerfile` copies all of `scripts/ops/`, `scripts/run-script.ts`, `scripts/cli.ts`, `scripts/tool.ts` and four named
-files from `scripts/db/` (`index-sync.ts`, `sync-indexes.ts`, `cache-clear.ts`) into the production image and nothing else under `scripts/`. `scripts/eslint/` holds the lint rules this codebase wrote for itself, `scripts/audit/`
+The `runtime` stage of `docker/Dockerfile` copies all of `scripts/ops/`, `scripts/run-script.ts`, `scripts/cli.ts`, `scripts/tool.ts` and five named
+files from `scripts/db/` (`index-sync.ts`, `sync-indexes.ts`, `cache-clear.ts`, `bootstrap-access.ts`, `sync-media.ts`) into the production image and nothing else under `scripts/`. `scripts/eslint/` holds the lint rules this codebase wrote for itself, `scripts/audit/`
 holds the AI audit prompts beside the scripts they run, and `.husky/` holds the git hooks.
 
 Every script's user-facing name and when to run it is on

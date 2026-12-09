@@ -94,6 +94,15 @@ Two rows stay dated TODAY on purpose: an order still holding stock against a dea
 pending order, a bank-transfer order awaiting payment) would have its hold expire before the shop
 even opened if it were backdated too.
 
+## What the build does around the flows
+
+| Step                     | What and why                                                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Seed with no stock       | The catalogue is seeded with `onHand: 0`; the flows then open receipts, so every stock movement is one the application wrote itself                                                            |
+| Not idempotent           | A flow run twice makes two orders, which is why the build runs once and a restore replays the copy                                                                                             |
+| No human challenge       | The flows switch the human-challenge provider to `none` (`scenarios/support/no-human-challenge.ts`) and restore it after; a script cannot solve one, and the build ends before the app listens |
+| Spent authenticator step | The owner's boot sign-in spends a step; `lastUsedStep` is unset before the copy, or the first admin login after a restore is refused as a replay                                               |
+
 ## What the runner sets for itself
 
 `scenarios/rate-limits.ts` is what makes a script safe to run at all: every rate-limit budget a

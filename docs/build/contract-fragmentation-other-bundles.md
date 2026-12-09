@@ -58,14 +58,14 @@ internally. That file's header is the full argument. See also
 
 A `webhooks` section, in a build that has one, is the one section that is not complete on its own. Its file keeps the server
 and the headers schema every event shares; each event is declared by the module that fires it, in
-`src/modules/<module>/asyncapi.webhooks.yaml` (`notes` here).
+`src/modules/<module>/asyncapi.webhooks.yaml` (each module that ships one lists its own: `users` declares `user.erased` and `user.updated`, `notes` its `note.*`, `delivery` its `shipment.*`, `orders` its `order.*`, `payments` its `payment.*`, `returns` its `return.*`).
 `scripts/contracts/asyncapi-webhook-events.ts` lists the event names, and `asyncapi-section-fragments.ts` finds those files on disk and
 `withSectionFragments` folds them into the section before it joins the bundle: one call, in
 `asyncapi-bundles.ts`. The same collision refusal applies, so two modules claiming one event name
 fail the bundle.
 
 Each channel also carries `x-read-rule`: `public`, or the declared tenant rule (no conditions) a subscriber
-must hold to receive that event. a module that serves the catalogue reads it at boot and refuses a channel
+must hold to receive that event. A module that serves the catalogue reads it at boot and refuses a channel
 without a usable one; the bundler passes it through untouched into `asyncapi.public.yaml`
 (who may subscribe to what).
 
