@@ -913,7 +913,7 @@ not cover.
 
 ### From `build/docker-and-podman-reference.md`
 
-In production `app` also carries the ceilings Chromium needs (`mem_limit: 1g`, `memswap_limit: 1g`, `pids_limit: 256`, a 256 MB `noexec` tmpfs at `/tmp`): the measurement and the reasons are in [Email & PDF rendering](returns.md#pdf-pipeline). Under podman-compose `memswap_limit` is ignored; see [the compose provider](../build/docker-and-podman-podman.md#the-compose-provider-behind-podman-compose).
+In production `app` also carries the ceilings Chromium needs (`mem_limit: 1g`, `memswap_limit: 1g`, `pids_limit: 256`, a 256 MB `noexec` tmpfs at `/tmp`): the measurement and the reasons are in [Email & PDF rendering](browser.md#pdf-pipeline). Under podman-compose `memswap_limit` is ignored; see [the compose provider](../build/docker-and-podman-podman.md#the-compose-provider-behind-podman-compose).
 
 #### Integrations (opt-in)
 

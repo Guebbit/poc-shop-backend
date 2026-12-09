@@ -44,7 +44,7 @@ In `cookie` mode there is one credential, a random session id kept hashed in the
     1. JWT signature/expiry with the refresh secret.
     2. a live row in the `sessions` collection, to reject revoked/unknown refresh tokens.
 
-If access-token verification fails, the route returns `401` — a protected one and a public one alike (see [A bad bearer on a public page](#a-bad-bearer-on-a-public-page)). The client can then call refresh and retry with the new access token.
+If access-token verification fails, the route returns `401` — a protected one and a public one alike (see [A bad bearer on a public page](#a-bad-bearer-on-a-public-page)). The frontend redirects to login and returns the visitor to where they were aiming. The client can then call refresh and retry with the new access token.
 
 ### A bad bearer on a public page
 

@@ -315,6 +315,13 @@ The repo has plenty of domain idempotency (a reservation keyed on a reservation 
 
 The other two do-not-retry operations are `refund` (`POST /payments/{id}/refunds`) and `ship` (`POST /delivery/fulfillment-orders/{id}/shipments`).
 
+## Its property tests
+
+| Path                                                                          | Contents                                                                        |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `src/modules/inventory/tests/integration/ledger.property.test.ts`             | replaying a ledger reproduces the counters (real Mongo)                         |
+| `src/modules/inventory/tests/integration/multi-line-reserve.property.test.ts` | `reserved` equals the open holds, `available == onHand - reserved` (real Mongo) |
+
 ## Read next
 
 - [Reservations](./inventory-reservations.md) — the lifecycle and the sweep, in detail

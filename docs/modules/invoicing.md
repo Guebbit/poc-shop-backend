@@ -278,7 +278,7 @@ Material look the PHP twin prints: the guebbit logo, `#00838f` for text and `#00
   Chromium here and in Dompdf in the twin.
 - **The logo travels inside the HTML.** `templates/documents/logo.svg` is read once and passed as a
   `data:` URI, because the renderer refuses every request that is not a `data:` one
-  ([PDF pipeline](returns.md#pdf-pipeline)). The guebbit logo stays: the
+  ([PDF pipeline](browser.md#pdf-pipeline)). The guebbit logo stays: the
   user approved the look as it is, so a deployment swaps the file.
 - **Backgrounds are printed** (`printBackground: true` in `providers/pdf.ts`): the notice banner,
   the category chips and the totals card are all backgrounds.

@@ -338,13 +338,9 @@ checkout-only scope are all `cart`'s. Checkout asks `orders` for `openUnpaidOrde
 the count itself. Parallel checkouts cannot slip past it, because only the one that clears the
 cart's lines wins ([the race](./cart-checkout.md#the-race-and-why-it-is-a-409)).
 
-## Moved here from the shared pages
+## Its files
 
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `understand/layers-quick-map.md`
-
-Split by **what the operations do**, never by size alone. `cart` is the worked example:
+Split by **what the operations do**, never by size alone. `services/` holds one file per flow:
 
 | File          | What is in it                                                  |
 | ------------- | -------------------------------------------------------------- |
@@ -354,9 +350,7 @@ Split by **what the operations do**, never by size alone. `cart` is the worked e
 | `reorder.ts`  | building a new cart from a past order                          |
 | `cleanup.ts`  | tearing down carts when a user or product is deleted           |
 
-Inside `services/`, one file per flow, as `cart` does:
-
-### From `understand/authorization.md`
+## Who may shop
 
 | Audience     | When                                       | Holds                                              |
 | ------------ | ------------------------------------------ | -------------------------------------------------- |
@@ -369,70 +363,21 @@ a reorder and a wishlist's move into the cart ask only for a signed-in session. 
 and the card steps ask `checkout:Cart`, which answers an unproven address with `EMAIL_NOT_VERIFIED` ("confirm your email") instead of a bare
 permissions error. An order's `actions.pay` is offered only to a caller who holds the checkout rule.
 
-### From `understand/write-methods-post.md`
+The buyer is `authContext.id`, never a body field. Naming someone else's address refuses the checkout before anything is written (`services/checkout.ts`, `addresses/service.ts`).
 
-#### A line is written through its parent
+## Writes to a line
 
-A **line** is a part of a parent with no life of its own: a cart line, a saved product, a
-back-in-stock request, an OAuth link, a task's note, a webhook subscription's secret. It is written through the
-parent. It has no read of its own: where a line has a URL, that URL only adds, changes or removes
-the line.
+A cart line is a part of its parent with no life of its own, so every write answers **200 + the whole cart** and there is no GET of one line (the general rule: [a line is written through its parent](../understand/write-methods-post.md)). Three things are the cart's own:
 
-- The collection is `/items` when the parent holds one kind of line, the line's own noun when it
-  has one (`/secrets`, `/links`), and the parent itself when it is nothing but the list.
-- Every write answers **200 + the whole parent**: no 201, no `Location`, no GET of one line. A GET
-  on the line collection is a 405 naming the writes; the parent's GET is the read.
-- **A PUT never creates**, and a PATCH on a line the parent does not hold is a 404.
-- A repeat is not an error for an add: adding what is saved is the same 200 and fires nothing
-  twice. A cart add GROWS an existing line instead (Shopify, commercetools). Removing a line the
-  parent does not hold is a 404. An append-only line (a note) has no identity to repeat on: each
-  add appends one, and a retry is made safe by `Idempotency-Key` alone.
-- Names: a line add is `create*` (`add*` for a cart line, which may grow instead), its removal
-  `delete*` or `remove*`, its change `update*`.
+- Adding a product already in the cart **grows** its line (Shopify, commercetools) instead of answering "already saved". The verb is `add*` for that reason.
+- Removing a line the cart does not hold is a 404, and the removal answers 200 with the cart left, not 204.
+- The cart is not versioned: no item read to take a tag from, and its lines have their own concurrency rule. A `PUT` or `DELETE` with `If-Match` is not declared ([`unversioned-writes`](../understand/api-standards.md#where-we-differ-and-why)).
 
-### From `understand/write-methods.md`
+A cart has no `?hardDelete=true` or `/{id}/hard`, which products, users and orders do offer. That is a decision, not an omission: a cart line is session-scoped, so there is no record to keep, and `deleteCartItem` narrows its declaration to `['params']` to say so.
 
-#### DELETE — remove
+## Analytics events
 
-A `DELETE` has no body; one is refused with 415 (see [Content-Type: 415](../understand/write-methods-errors.md#content-type-415)).
-Success is 204; 200 when the answer is the parent (a cart or wishlist line) or the list left; 202
-when the removal is scheduled (`DELETE /account`). A webhook secret's removal is a 204 too: the
-subscription is one read away. A `DELETE` answer is never tagged.
-
-Why: RFC 9110 §15.5.5 says 404 means the target has no current representation. §13.1.1 allows a
-2xx when the change was already applied to a representation that still exists, as after a lost
-response, and the RFC ranks above Google's AIP-164, which answers NOT_FOUND for a repeated soft
-delete (as does Solidus). The no-op success was chosen deliberately: a double-click is not an
-error. GitHub answers 204 for remove-all-labels and 404 for one label that is missing; Shopify's
-Ajax cart clear returns the empty cart. See
-[`collection-delete`](../understand/api-standards.md#where-we-differ-and-why) for the collection form
-against Google's AIP.
-
-### From `understand/write-methods-conditional.md`
-
-Not versioned: a resource with one owner or one field (an address in its book), no item read to take a
-tag from (the cart), or its own concurrency rule (cart lines, stock, a task's status doors). A `PUT` or
-`DELETE` with `If-Match` on one of those is simply not declared; the reasons are in
-[`unversioned-writes`](../understand/api-standards.md#where-we-differ-and-why).
-
-### From `understand/analytics.md`
-
-#### Product Analytics
-
-Business events (signup, cart, checkout) leave the app through one helper, whichever provider receives them.
-
-#### Why it is here
-
-Product analytics answers **business** questions — "how many users abandon checkout?" — where
-[Prometheus](../operate/prometheus.md) answers operational ones and [Tempo](../operate/tempo.md) answers
-per-request ones. Signup, login, product view, cart, checkout and order events show where that
-belongs without polluting every file.
-
-#### Who sends which event {#who-sends-which-event}
-
-| Kind                                                               | Sent by                                                    | Why                                                                              |
-| ------------------------------------------------------------------ | ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **Business facts** (cart, checkout, order, payment, signup, login) | The BE service that makes the fact true, never the browser | A fact must be exact, unblockable by an extension and unforgeable from a console |
+`cart_viewed` and the checkout events are sent by the service that makes the fact true, never the browser ([who sends which event](../understand/analytics.md#who-sends-which-event)).
 
 **A method serving more than one meaning is split first, emitted second.** `getForView` and
 `getForBadge` read the identical cart; only the first is a `cart_viewed` moment, and each is
@@ -442,38 +387,19 @@ call site can get wrong, a name is not. The same shape applies to `addItem`/
 dedicated caller-specific function (`getOwnProfile` beside the admin-shared `userService.getById`)
 rather than an emit added to the shared function itself.
 
-### From `understand/external-services.md`
+## How it reaches its siblings
 
-A provider that cannot be configured must behave as if the route did not exist — loud (a 404 or a
-clear refusal), never silently wrong. That rule is why an unset payment provider is a hard failure
-rather than a checkout that quietly succeeds.
-
-### From `understand/defences/authorization.md`
-
-#### Trusting something the client controls
-
-| Attack              | How it works                                    | This boilerplate                                                                                                                                                                       |
-| ------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Parameter tampering | `role=admin` or `userId=…` in the body, trusted | The buyer is `authContext.id`, never a body field. Naming someone else's address refuses the checkout before anything is written — `cart/services/checkout.ts`, `addresses/service.ts` |
-
-### From `understand/modules.md`
-
-#### The bus is not transactional, and must not be made so
-
-One consequence is worth stating outright, because it looks like a bug the first
-time you meet it: if cart cleanup throws while a product is being hard-deleted, **the product is
-still deleted and the orphaned cart lines stay**.
-
-### From `understand/modules-graph.md`
-
-#### The dependency graph
-
-Every arrow is an import across a module boundary, through the target's barrel. `cart` is the
-busiest node on the graph — its edges are on [the map](start.md#the-map) — and that is not
+`cart` is the busiest node on the graph (its edges are on [the map](./start.md#the-map)), and that is not
 a smell to refactor away: a checkout is the one operation that genuinely needs the catalogue, the
 customer, the order it becomes, the method and address it ships to, and the payment that settles it.
-`access` and `shop` sit at the opposite end: reached by several modules, `access` reaching none and
-`shop` only `account`.
+
+| Kind                 | To         | What it means                                                       | Cost when the upstream changes                   |
+| -------------------- | ---------- | ------------------------------------------------------------------- | ------------------------------------------------ |
+| `conformist`         | `products` | reads the upstream's records as they are, no translation, no say    | **high** — the shape is your shape too           |
+| `customer-supplier`  | `orders`   | asks the upstream to _do_ something; its surface answers the demand | medium — the call survives, the payload may not  |
+| `published-language` | `delivery` | receives vocabulary, not records: pure functions over plain data    | **low** — neither side knows the other's storage |
+
+`cart → products` is the only import the catalogue pair has; the way back is an event, so the two are not a cycle:
 
 ```mermaid
 %%{init: {'sequence': {'mirrorActors': false}}}%%
@@ -490,146 +416,17 @@ sequenceDiagram
     Note over P: a handler that threw is retried by the relay
 ```
 
-### From `build/openapi-workflow.md`
+The bus is not transactional, and must not be made so. It looks like a bug the first time you meet it: if cart cleanup throws while a product is being hard-deleted, **the product is still deleted and the orphaned cart lines stay**.
 
-A domain verb is used only where CRUD would mislead: `revoke`, `cancel`, `unlink`, `clear`,
-`lift`, `place`, `assign`, `mark`, `override`, `resend`, `set`, `correct`, `dismiss`, `logout`,
-`request`, and `add` for the cart line (the POST grows an existing line).
+Two modules that reach each other through different files form a cycle no per-file rule sees (`cart` and `account` would, if checkout imported `account` while `account`'s export imported `cart`). The folder-level rule in `.dependency-cruiser.modules.cjs` catches it.
 
-### From `understand/request-input.md`
+## Money and stock across modules
 
-Every domain that deletes a persisted record offers the same two spellings (`?hardDelete=true` and `/{id}/hard`), and offers them for
-the same reason: the shape is a property of the domain, not a decision three route files each make.
-Products, users and orders all do. Cart and tasks do not, and that is a decision rather than an
-omission — a cart line is session-scoped, so there is no record to keep, and `deleteCartItem`
-narrows its declaration to `['params']` to say so.
+`checkout-money-reconciliation.test.ts` and `refund-webhook.test.ts` check the money and stock across modules.
 
-### From `build/load-testing.md`
+## Load
 
-| Command                  | Script        | What it does                                                        |
-| ------------------------ | ------------- | ------------------------------------------------------------------- |
-| `npm run bench checkout` | `checkout.js` | the write path: log in, fill a cart, check out (throwaway database) |
-
-### From `understand/tools-explained.md`
-
-**In this repo.** Example events (login, product view, checkout) are emitted from controllers through one helper, and `NODE_ANALYTICS_PROVIDER` decides which backend receives them: Umami (the default, self-hosted next to the app), PostHog, or none.
-
-### From `build/module-removal.md`
-
-#### What to clean up by hand
-
-Writing a test that survives this is one rule: **a test that needs a module to say something says so
-in its imports, and a core test never borrows one as sample data.** A test about a core
-module that also has shop cases keeps those cases in a file of their own (`shop.contract.test.ts`,
-`checkout.test.ts`), so deleting the module removes exactly them. A sweep with an exact expected set filters it
-through `isDeployed(<module>)` from `@tests/paths`, and a canary floor is `≥ 1` against the disk
-(see below).
-
-### From `build/dependency-graph.md`
-
-#### Cycles
-
-`.dependency-cruiser.modules.cjs`, wired into the same `npm run check` script, is the rule
-that DOES see it: `scope: 'folder'` aggregates every file into its `src/modules/<name>` folder
-first, then runs cycle detection over the folders — so two modules that reach each other through
-different files, several hops apart, still fail here even though no single file-level rule in
-`.dependency-cruiser.cjs` was ever broken. `account ↔ cart` was exactly this shape before the
-address book moved into its own module: `cart`'s checkout imported `account` for one function,
-`account`'s data export imported `cart` for another, and neither import broke a per-file rule on
-its own.
-
-### From `understand/layers.md`
-
-Two modules that each need the other are not a dependency pair. Either they are one module, or the
-reverse edge becomes a domain event — see `src/kernel/events.ts`, and the catalogue/cart pair for
-the worked example.
-
-### From `understand/strategic-ddd.md`
-
-#### 2. Context map — how a module reaches its siblings
-
-| Kind                 | What it means                                                       | Cost when the upstream changes                   | Example           |
-| -------------------- | ------------------------------------------------------------------- | ------------------------------------------------ | ----------------- |
-| `conformist`         | reads the upstream's records as they are, no translation, no say    | **high** — the shape is your shape too           | `cart → products` |
-| `customer-supplier`  | asks the upstream to _do_ something; its surface answers the demand | medium — the call survives, the payload may not  | `cart → orders`   |
-| `published-language` | receives vocabulary, not records: pure functions over plain data    | **low** — neither side knows the other's storage | `cart → delivery` |
-| `shared-kernel`      | both read and write the same model                                  | **highest** — every change agreed twice          | `account → users` |
-
-### From `build/testing-quickstart.md`
-
-#### Every command, and when to reach for it
-
-| Command                  | Answers                                             | Time      | Gate?      |
-| ------------------------ | --------------------------------------------------- | --------- | ---------- |
-| `bench browse\|checkout` | Does it hold up under ramping load, with a verdict? | ~70s each | ❌ by hand |
-
-#### Performance
-
-```bash
-npm run bench            # k6: one endpoint, flat load, reports numbers
-npm run bench browse     # k6: ramping load, several endpoints, PASSES OR FAILS
-npm run bench checkout   # the write path — login, cart, checkout under contention
-```
-
-### From `understand/start.md`
-
-#### A **barrel** is a file that only re-exports
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 35, 'rankSpacing': 45}}}%%
-flowchart LR
-    SIB["📦 <b>orders</b><br/><i>a sibling domain</i>"]
-    B["<b>index.ts</b><br/>the barrel<br/><i>no logic — just re-exports</i>"]
-    S["service.ts"]
-    R["repository.ts"]
-    M["model.ts"]
-
-    SIB ==>|"import { cartService }<br/>from '@modules/cart'"| B
-    B -.-> S
-    B -.-> R
-    B -.-> M
-    SIB -->|"❌ blocked by lint"| R
-
-    classDef dom fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef barrel fill:#dcfce7,stroke:#16a34a,color:#111827;
-    classDef inner fill:#f1f5f9,stroke:#64748b,color:#111827;
-    class SIB dom;
-    class B barrel;
-    class S,R,M inner;
-```
-
-### From `understand/domain-layer.md`
-
-#### 4. Where this repo stands
-
-| Concept       | Where                                                    |
-| ------------- | -------------------------------------------------------- |
-| Domain events | `kernel/events.ts` — `products` emits, `cart` subscribes |
-
-### From `build/testing-and-docs-not-done.md`
-
-#### Performance budgets, soak runs and query-shape tests
-
-**What exists.** Load can be applied by hand: `npm run bench` (one URL) and
-`npm run bench browse|checkout` (the scripts in `tests/load/`). None of it runs in CI or
-asserts a budget; that is what the rest of this entry is about.
-
-### From `build/mutation-testing.md`
-
-```ts
-// src/modules/cart/repository.ts
-if (attemptsLeft <= 1 || !isDuplicateKey(error)) throw error;
-```
-
-### From `build/integration-testing.md`
-
-#### What it covers
-
-- **Routing and gates** — `app-health.test.ts` (`GET /`, unknown route, the observability routes without auth answering `401`, not `404` or `500`), `access.test.ts`, `cors.test.ts`, `security-middleware.test.ts`
-- **Money and stock across modules** — `checkout-money-reconciliation.test.ts`, `refund-webhook.test.ts`
-- **Races** — `tests/integration/concurrency/` and each module's own, see [Concurrency Testing](../build/concurrency-testing.md)
-- **Persistence and the outbox** — `tests/integration/persistence/`, `tests/integration/kernel/`
-- **Scenarios and scripts** — `tests/integration/scenarios/`, `tests/integration/scripts/`
+`npm run bench checkout` (`tests/load/checkout.js`) is the write path under load: log in, fill a cart, check out, on a throwaway database.
 
 ## Read next
 
