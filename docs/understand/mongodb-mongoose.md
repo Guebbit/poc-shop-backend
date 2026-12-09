@@ -117,8 +117,8 @@ reach, since every other test runs against a database that has never disagreed w
 
 ### TTL windows
 
-Several collections expire rows with a TTL index: `auditlogs`, `carts`, `tasks`, the
-outbox, the `jobs` fallback queue, the idempotency ledger, and collections in `account`, `orders` and `webhooks`. The
+Several collections expire rows with a TTL index: the
+outbox, the `jobs` fallback queue, the idempotency ledger, a fork's `auditlogs`, and any collection a module declares. The
 `expireAfterSeconds` of those is computed from an env var. Mongo will not modify an existing window in place: after changing one,
 `npm run db:sync` replaces the index: it drops it and rebuilds it. In development and test, where `autoIndex` is on,
 skipping that and just restarting **fails to boot** — Mongo refuses the conflicting options.
@@ -155,15 +155,15 @@ past it, instead of letting it hold a connection and a core for as long as it li
   visited changed and the rest not. Do not name a `maxTimeMS` on one.
 - **What a kill answers.** `503` with the code `QUERY_TIMEOUT` and a `Retry-After` hint (the
   server is busy, not broken), one `error` log line (`<operation> - Query timed out`) and
-  `query_timeouts_total`. A keyed write stores that 503, so the checkout screen treats it like a
-  500 and re-reads the cart.
+  `query_timeouts_total`. A keyed write stores that 503, so the screen treats it like a
+  500 and re-reads the record.
 - **Tests** run with a ceiling a busy host cannot trip (`tests/support/setup-environment.ts`);
   `tests/integration/persistence/query-time-limit.test.ts` proves the server really kills a slow
   find and a slow aggregate.
 
 ## Mongo down: the web app answers in 5 s
 
-The processes that boot the web app (the server and `scenario:apply`) wait at most `WEB_SERVER_SELECTION_TIMEOUT_MS` (**5 s**) for a reachable Mongo
+The processes that boot the web app (the server) wait at most `WEB_SERVER_SELECTION_TIMEOUT_MS` (**5 s**) for a reachable Mongo
 server, so a request during an outage answers `503` with `Retry-After` instead of hanging for the
 driver's 30 s. The worker and the scheduled jobs keep the driver's 30 s: nobody is waiting on them.
 
@@ -188,55 +188,17 @@ match every document.
 
 ## Seeds
 
-Seeds populate the database with **known test data** for local development.
-The seed runner lives in `scenarios/apply.ts` and uses the Mongoose repository layer (not raw Mongo), so pre-save hooks (e.g. password hashing) run normally.
+A test builds the rows it needs, and a deployment starts empty. The files below serve the demo profile, not a deployment.
 
-The dataset is split by ROLE, and the split matters:
+| File                              | Holds                                                                                                                                                                                                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/modules/<name>/factories.ts` | The **builder** — `makeNote(overrides)`. States only what the schema requires; anything carrying a `default:` is deliberately left out, so a row records what the model really does. Shared with that module's tests, which is what a factory is for  |
+| `scenarios/<name>.ts`             | The **records** — the demo notes, the accounts, the languages. Built from the factory, but living outside `src/` entirely: `scenarios/index.ts` tables it by name, and `scenarios/apply.ts` walks that table                                          |
+| `scenarios/accounts.ts`           | The **shared literals** — the seed accounts' ids and credentials, plus the write that gives them their roles. Outside `src/` entirely, like the records above, since only scenario files need a piece of them                                         |
+| `scenarios/subjects.ts`           | The **named ids** a consumer that cannot import module code still needs — a generated API client collection, a future `GET /__test/scenario`. Imports only the plain literals of `@scenarios/accounts`, so it resolves before `api.generated/` exists |
 
-| File                              | Holds                                                                                                                                                                                                                                                   |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/modules/<name>/factories.ts` | The **builder** — `makeProduct(overrides)`. States only what the schema requires; anything carrying a `default:` is deliberately left out, so a row records what the model really does. Shared with that module's tests, which is what a factory is for |
-| `scenarios/<name>.ts`             | The **records** — the demo catalogue, the two accounts, the order book. Built from the factory, but living outside `src/` entirely: `scenarios/index.ts` tables it by name, and `scenarios/apply.ts` walks that table                                   |
-| `scenarios/accounts.ts`           | The **shared literals** — the seed accounts' ids and credentials, plus the write that gives them their roles. Outside `src/` entirely, like the records above, since only scenario files need a piece of them                                           |
-| `scenarios/subjects.ts`           | The **named ids** a consumer that cannot import module code still needs — a generated API client collection, a future `GET /__test/scenario`. Imports only the plain literals of `@scenarios/accounts`, so it resolves before `api.generated/` exists   |
-
-### Conformance is a test, not a build step
-
-No generated dataset file publishes what the API answers for a seeded row. Instead,
-`tests/integration/scenarios/shop.test.ts` seeds the `shop` scenario against a real database and
-checks two things directly, in `npm test`: every module's declared `scenario.shop` guarantee
-actually holds, and a seeded row — read back through the real Mongoose serializer — parses as
-valid input to the contract's own generated response schema for that entity.
-
-The client collection (`npm run contracts:bundle -- bruno`) still need
-values that reference REAL rows, but only ids and credentials:
-`scripts/contracts/client-collections-bundle.ts` reads those from `scenarios/subjects.ts` rather
-than importing a module's fixtures directly, which would reintroduce the same `@api/` import cycle
-`scripts/contracts/openapi-bundle.ts` had to stop triggering (see
-[Contract Ownership & Fragmentation](../build/contract-fragmentation.md)). A generated example carries no realistic title, price
-or description — `npm run demo` plus the API is how you see the whole shop.
-
-### Commands
-
-| Script                                | What it does                                                                                    |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `npm run scenario:apply [name]`       | Seed an empty database with a scenario (`shop` by default, or `blank`). Refuses a non-empty one |
-| `npm run scenario:apply:reset [name]` | Empty the database first, then seed                                                             |
-
-### What gets seeded
-
-Two named scenarios, registered in `scenarios/index.ts`:
-
-- **`shop`** (the default) — the access model, then every module's starting rows
-  (`scenarios/module-fixtures.ts`), then a history DRIVEN through the real endpoints: orders, payments,
-  shipments, refunds. See [Demo profile](../build/demo-profile.md#how-a-scenario-is-built) and
-  [The flow runner](../build/flow-runner.md).
-- **`blank`** — the roles, the named accounts and the locales only.
-
-The accounts each scenario creates are listed in [Demo profile](../build/demo-profile.md#the-named-accounts).
-
-Fixed `ObjectId` values are used so the data is repeatable and predictable across resets — and so
-each record can date itself, since an ObjectId's leading bytes are a timestamp.
+Fixed `ObjectId` values are used so the data is repeatable and predictable — and so each record can
+date itself, since an ObjectId's leading bytes are a timestamp.
 
 ---
 

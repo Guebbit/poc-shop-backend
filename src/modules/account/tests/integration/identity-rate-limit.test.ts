@@ -17,7 +17,7 @@ import { appAnswering, statusOf, withReloadedRateLimits } from '@tests/rate-limi
  * budget (`contactLimiters`) has the same shape and its own test —
  * `src/modules/tasks/tests/integration/contact-identity-rate-limit.test.ts`.
  *
- * @see docs/understand/security.md#identity-and-block-keyed-budgets-—-signup-password-reset-the-contact-form
+ * @see docs/understand/security-auth.md#identity-and-block-keyed-budgets-—-signup-password-reset-the-contact-form
  */
 
 /**

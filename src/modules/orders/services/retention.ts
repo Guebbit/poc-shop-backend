@@ -18,7 +18,7 @@ import { clearTimelineActor } from './timeline';
  * its PII clock; `reap:orders` scrubs each once its claim window is over (a never-paid order at
  * once). The orders themselves are kept under Art. 17(3)(b)/(e).
  *
- * @see docs/understand/data-retention.md#orders-after-the-account
+ * @see docs/understand/data-retention-orders.md#orders-after-the-account
  *
  * @param userId - the erased account's id
  * @param session - joins the detach to the hard-delete transaction calling this hook

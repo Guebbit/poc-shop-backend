@@ -6,7 +6,7 @@ audience: [developer]
 # Two-factor authentication
 
 The second factor's **structure** — the registry, the state machine, and what a user document
-carries. [Security](../understand/security.md#two-factor-authentication) covers the same subsystem from
+carries. [Security](../understand/security-two-factor.md#two-factor-authentication) covers the same subsystem from
 the attacker's side: the crypto at rest, the controls, and what is honestly not covered.
 
 ::: tip At a glance
@@ -188,7 +188,7 @@ Which guard sits on which route is `src/modules/account/routes.ts`. The rule tha
 
 The two login routes are public because they must be: the caller has no session yet, which is the
 entire point of the step. What stands in for one is the challenge — see
-[Security](../understand/security.md#the-challenge-is-a-claim-check-not-a-code) for why it is a
+[Security](../understand/security-two-factor.md#the-challenge-is-a-claim-check-not-a-code) for why it is a
 single-use `verificationtokens` row rather than a JWT.
 
 ::: warning One route ordering is load-bearing
@@ -198,7 +198,7 @@ moving it changes which handler answers.
 
 Why a mutation needs a code on top of a fresh session, and why removing one method is held to the
 same bar as removing all of them, is argued in
-[Security](../understand/security.md#the-controls-and-which-attack-each-one-answers).
+[Security](../understand/security-two-factor.md#the-controls-and-which-attack-each-one-answers).
 
 ## Changing factors needs a factor
 
@@ -364,10 +364,12 @@ where it sits among everything else this repo depends on.
 | `speakeasy`                         | unmaintained for years | the same RFCs, but a security-relevant dependency nobody patches  |
 | hand-rolled HMAC-SHA1 time-stepping | —                      | exactly the kind of crypto `CLAUDE.md` rules out writing by hand  |
 
+A delivered code (`account/two-factor/delivered-codes.ts`) is the one exception to the encryption-key rings: it is never persisted across a rotation (`DELIVERED_CODE_TTL_MS` is ten minutes), so it always signs and verifies against `ring[0]`. A rotation mid-flight invalidates a code in transit, the same trade the JWT rotation makes for a session mid-refresh. `NODE_TOTP_ENCRYPTION_KEY` is a ring of the same shape as the JWT secrets, but its labels are HKDF subkeys, not a hash of the secret. See [Key rotation](../understand/security-rotation.md).
+
 ## Read next
 
 - [`account`](./account.md) — the module this belongs to
 - [Sessions](./account-sessions.md) — the tokens a completed 2FA login mints, and `amr`
-- [Security](../understand/security.md#two-factor-authentication) — the crypto, the controls, the gaps
+- [Security](../understand/security-two-factor.md#two-factor-authentication) — the crypto, the controls, the gaps
 - [`users`](./users.md) — where the factors are stored
 - [OAuth](./account-oauth.md) — the other way in, and it consults 2FA like the password login

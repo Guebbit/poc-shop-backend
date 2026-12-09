@@ -29,7 +29,7 @@ import { getById } from './read';
  * call this, and a mail hiccup must not undo either.
  * An anonymised order is never mailed: its email is the placeholder, so `build` does not run.
  *
- * @see docs/understand/outbox.md#customer-mail
+ * @see docs/modules/shop.md#customer-mail
  * @param order - the order the mail is about; `order.userId` is the account to look up, absent
  *   once a detach has erased it — `order.email` is the recipient unless the order was anonymised
  * @param build - given the resolved locale and display name, builds and sends the mail

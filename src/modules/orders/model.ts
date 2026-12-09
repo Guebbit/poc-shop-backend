@@ -173,7 +173,7 @@ export interface OrderDocument
      * clock. Only its presence matters: `reap:orders` derives the due date from `paidAt`, `status`
      * and `conformityUntil` on every run.
      *
-     * @see docs/understand/data-retention.md#orders-after-the-account
+     * @see docs/understand/data-retention-orders.md#orders-after-the-account
      */
     piiClockStartedAt?: Date;
     /**

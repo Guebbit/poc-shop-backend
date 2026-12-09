@@ -93,7 +93,7 @@ See [JWT mode: tokens, keys and claims](./account-sessions-jwt.md#remember-me-un
 newest first. `jwt.ts` signs with `ring[0]` and stamps a `kid` (`key-ring.ts#keyId`, a digest of
 the secret itself); verifying looks the token's `kid` up in the ring rather than assuming
 `ring[0]`, so a token signed moments before a rotation still verifies. Full rotation procedure:
-[Security](../understand/security.md#signing-key-rotation).
+[Security](../understand/security-auth.md#signing-key-rotation).
 
 Full detail: [JWT mode: tokens, keys and claims](./account-sessions-jwt.md#the-signing-key-is-a-ring-not-a-single-secret).
 
@@ -257,6 +257,19 @@ that changes on every use", so a copy presented after the original has moved is 
 
 Full detail: [JWT mode: tokens, keys and claims](./account-sessions-jwt.md#refresh-rotation).
 
+## Testing under both session modes {#both-session-modes}
+
+The contract suite runs under either `NODE_SESSION_MODE` (`npm run test:contract` is `jwt`, the default; `npm run test:contract:cookie` is `cookie`), and CI runs both. So a contract test never reads `data.token` straight off a login, nor calls `POST /account/refresh` to get a fresh bearer: both are `jwt`-only. It asks for the credential in a way that works in either mode:
+
+| Need                                            | Use                                                                                                            |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| A signed-in account, from `POST /account/login` | `authenticateAs()` or `loginBearer(email)`: `transport: "bearer"` makes `cookie` mode answer with a `ses_…` id |
+| A bearer for a session a cookie names           | `bearerForCookie(cookie)`: a `ses_…` id is its own bearer, a refresh token is exchanged                        |
+| A session that proved only what the test says   | `mintSession(userId, { amr })` (`account`'s `tests/factories.ts`): goes through the strategy                   |
+| What a re-proof claimed (`amr`)                 | `claimedAmr(response, userId)` (`account`'s contract `support.ts`): the token's claim, or the row              |
+
+A case that is about one mode's own machinery (refresh rotation, the origin check) lives in `account`'s `session-modes.test.ts`, which names the mode it is about.
+
 ## Libraries
 
 `jose` and `bowser` are `account`'s alone — see [Package Dependencies](../reference/package-dependencies.md)
@@ -284,6 +297,14 @@ for where they sit among everything else this repo depends on.
 | The session row, rotation, reuse and the grace      | ours: a JWT is stateless, and the revocation rules are the point                 |
 | The epoch, the mint guard and the step-up freshness | ours: policy, not cryptography                                                   |
 
+## How a request finds its organisation
+
+The session resolver (`account/session/resolver.ts`) looks the user up (`findAuthenticatableById(claims.sub)`), then asks `access` for the roles it holds on `DEPLOYMENT_TENANT_ID` (`rolesOf`), and answers `AuthContext { tenantId, roles }`. See [Tenancy](../understand/tenancy.md).
+
+## Cache headers in cookie mode
+
+A response that already carries a `Set-Cookie` (the dead-session clear `getAuth` writes in cookie mode) is answered `private, no-cache` and skips Redis too. In cookie mode `Vary` also lists `Cookie`, set by `getAuth` itself, since there the cookie is the credential and `Authorization` alone would not tell two callers apart. See [Redis cache keys](../understand/redis-cache-keys.md#response-headers).
+
 ## Read next
 
 - [JWT mode: tokens, keys and claims](./account-sessions-jwt.md) — a deeper page of this module
@@ -297,3 +318,25 @@ for where they sit among everything else this repo depends on.
 - [Security](../understand/security.md) — hashing, headers, and rate limits
 - [Request Flow](../understand/request-flow.md) — where the guard sits
 - [Strategic DDD](../understand/strategic-ddd.md#_2-context-map-—-how-a-module-reaches-its-siblings) — what `shared-kernel` costs
+
+## Why the SSE endpoints authenticate by cookie
+
+`EventSource` — the only way a browser consumes SSE — **cannot set request headers**. That is a
+limitation of the browser API, not an oversight, so `isAuth`, which reads `Authorization: Bearer`,
+can never be satisfied by an SSE connection.
+
+What `EventSource` does send, given `withCredentials: true`, is cookies, and this app already
+issues an `HttpOnly` refresh cookie at login. So `requirePermissionViaCookie` takes the same
+action and subject every other guard takes and verifies that cookie exactly as `POST /account/refresh`
+does — signature **and** presence on the user document — so a revoked or
+logged-out token is rejected, not merely an expired one.
+
+A stream of the caller's own data (a per-user stream) asks no rule, only a signed-in
+account, so it mounts `requireSessionViaCookie`: the same cookie check, no rule. Its 30-second
+re-check, `stillSignedInViaCookie`, ends the stream on revocation or a ban just as the rule version
+does.
+
+::: danger Not a query-string token
+The obvious alternative is `?token=…`. URLs land in access logs, proxy logs, browser history and
+`Referer` headers, and a refresh token in any of those is a full account takeover.
+:::

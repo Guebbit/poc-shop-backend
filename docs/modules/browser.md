@@ -85,6 +85,6 @@ pass their modules to `createStop`.
 
 ## Read next
 
-- [Email and rendering](../understand/email-and-rendering.md#pdf-pipeline) — where the PDF pipeline sits
+- [Email and rendering](returns.md#pdf-pipeline) — where the PDF pipeline sits
 - [invoicing](./invoicing.md) — the one caller
 - [Modules overview](./start.md) — the whole context map

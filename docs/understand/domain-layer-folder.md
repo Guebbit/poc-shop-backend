@@ -71,20 +71,20 @@ A rule that needs a document has not been extracted — it has been moved.
 
 ```ts
 // domain/rules.ts — knows nothing of 422, 404 or i18n
-export const checkOrderLines = (lines) =>
-    lines.length === 0
-        ? { ok: false, reason: 'no-lines' }
-        : lines.some(hasNoProduct)
-          ? { ok: false, reason: 'product-missing' }
+export const checkNoteBody = (body) =>
+    body.length === 0
+        ? { ok: false, reason: 'no-body' }
+        : body.length > MAX_BODY
+          ? { ok: false, reason: 'too-long' }
           : { ok: true };
 ```
 
 ```ts
 // service.ts — owns the translation into an answer
 if (!verdict.ok)
-    return verdict.reason === 'no-lines'
-        ? generateReject(422, [t('generic.error-missing-data')])
-        : generateReject(404, [t('products.not-found')]);
+    return verdict.reason === 'no-body'
+        ? generateReject(422, [t('generic.error-unprocessable-content')])
+        : generateReject(422, [t('notes.error-body-too-long', { maximum: MAX_BODY })]);
 ```
 
 The rule says _what is wrong_. The service says _what that means to an HTTP client_. Status codes
@@ -92,11 +92,11 @@ and copy are delivery concerns; the same verdict serves a queue consumer or a CL
 
 ### Why bother
 
-`src/modules/orders/tests/unit/totals.property.test.ts` runs **each property over `TEST_PROPERTY_RUNS` generated baskets (300 by default), seeded, with no
+`tests/unit/domain-primitives/money.property.test.ts` runs **each property over `TEST_PROPERTY_RUNS` generated inputs (300 by default), seeded, with no
 `setupTestDb`, no `beforeAll` and no mocks** — there is nothing to set up, because the file under
 test cannot reach anything. It proves things like _"a total is never `NaN`, for every possible
 input"_, which is a claim about all inputs that no table of examples can make. A `NaN` total
-reaches a customer as a blank price, so this is worth proving rather than spot-checking.
+reaches a reader as a blank amount, so this is worth proving rather than spot-checking.
 
 **Lint is how the boundary is enforced, not why it exists.** The block in `eslint.config.ts` points
 at `src/modules/*/domain/**` because ESLint matches on paths — a folder is simply the only thing a
@@ -145,7 +145,7 @@ is why the folder carries that name.
 
 | Arriving from                      | Reaction                                               |
 | ---------------------------------- | ------------------------------------------------------ |
-| Java/Spring, .NET, Go, or any DDD  | instant — `orders/domain/` is the expected layout      |
+| Java/Spring, .NET, Go, or any DDD  | instant — `webhooks/domain/` is the expected layout    |
 | Nx / modular monorepos             | familiar — the "domain library" split is the same idea |
 | typical Express or Vue application | often not — this is the page that has to explain it    |
 
@@ -167,19 +167,17 @@ every ternary in the codebase into `domain/`.
 > reader would otherwise reintroduce. A one-line expression with one caller and no trap is
 > inlined, and its comment goes with it.**
 
-The comment is the part worth keeping. `if (order.deletedAt) return …; order.deletedAt = new Date()`
+The comment is the part worth keeping. `if (note.deletedAt) return …; note.deletedAt = new Date()`
 with a line pointing at `hardDeleteSchema`, where the soft-delete semantics are written once for
 every collection, says everything a `nextDeletionState(deletedAt, now)` said — minus an import, a
 barrel line and a hop.
 
 Both halves are live:
 
-| Kept              | Why it clears the floor                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `sumLineItems`    | Three modules — `cart`, `orders` and `returns` total through it, so a summary cannot disagree with the order it previews |
-| `orderTotal`      | Every place that owes the customer one number reads it, so the order and the payment intent cannot disagree              |
-| `steppedQuantity` | Frontend (the paired repo's cart quantity helpers): one caller, but a real trap — the clamp catches a double click       |
-| `checkOrderLines` | Ordered reasons that map to distinct status codes and analytics labels                                                   |
+| Kept                         | Why it clears the floor                                                                                           |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `canApply`, `noteActionsFor` | The service refuses a move and the presenter offers the buttons from the same table, so they cannot disagree      |
+| `toMinorUnits` (`money.ts`)  | Every amount a module owes goes through one conversion, and a float in it is a rounding bug that no example shows |
 
 | Removed             | Why it did not                                                                |
 | ------------------- | ----------------------------------------------------------------------------- |
@@ -191,37 +189,25 @@ Both halves are live:
 
 A 3+-state **stored** status almost always clears the floor, because its allowed moves are a rule: a
 transition table catches real bugs a status literal scattered across services cannot.
-`orders/domain/lifecycle.ts` below is the worked example. "Stored" keeps a derived status, such as
+`notes/domain/lifecycle.ts` below is the worked example. "Stored" keeps a derived status, such as
 observability's `DependencyStatus`, out of it.
 
-It is a consequence of the floor, not a rule of its own. `webhooks` has a 4-state delivery status and no
-transition table: its moves are atomic claims in `repository.ts`, a database concern. Its `domain/`
-exists for the retry ladder and auto-disable limits (`backoff.ts`, `rules.generated.ts`) and the
-event filter.
+It is a consequence of the floor, not a rule of its own. A module with a multi-state status and no
+transition table moves it by atomic claims in `repository.ts`, a database concern.
 
 No rule that clears the floor means no folder, and never an empty one: creating a folder to match a
 shape is how ceremony starts.
 
-**`delivery/domain/rates.ts` is a worked example, and a good argument for the folder.** It is
-a few pure functions (`findShippingMethod`, `priceShipping`, `methodFitsWeight`,
-`cheapestStandardShipping`), re-exported through the module barrel: a sibling prices a shipping
-method without learning that shipments, couriers or a `shipmentRepository` exist. That is what stops `cart`'s checkout and `GET /delivery/methods` from
-ever quoting different numbers — there is one function and both call it — and it is a published
-language rather than a handle on this module's storage, which is the distinction
-[Strategic DDD](./strategic-ddd.md) draws between kinds of dependency edge.
+**`notes/domain/lifecycle.ts` is the case where the folder holds a rule that has no other home.** It is
+one table saying which status may follow which. The _set_ of statuses is
+not its business — `NoteStatus` is generated from `openapi.yaml`, so the values stay contract-first
+— but the edges between them live here once. Every verb door (`notes/services/transition.ts`) reads the
+table, which is the whole point of a domain folder: the rule exists once and the callers ask it.
 
-**`orders/domain/lifecycle.ts` is the case where the folder holds a rule that has no other home.** It is
-one table saying which status may follow which, and who may make each move. The _set_ of statuses is
-not its business — `OrderStatus` is generated from `openapi.yaml`, so the values stay contract-first
-— but the edges between them live here once. The cancel (`orders/services/cancel.ts`), the system
-moves (`orders/services/status.ts`, `delivery`) and the admin override all read the table, which is
-the whole point of a domain folder: the rule exists once and the callers ask it.
-
-That table is built with `domain-primitives/lifecycle.ts`'s `defineLifecycle`, the same helper
-`notes/domain/lifecycle.ts` uses: the module writes the events as an `as const` object and gets
+That table is built with `domain-primitives/lifecycle.ts`'s `defineLifecycle`: the module writes the events as an `as const` object and gets
 `allows`, `fromOf`, `toOf`, `eventsFrom`, `reachableFrom` and `canTransition` back, with the
 construction-time checks (known statuses, no self-move) done once. The module keeps its own guards
-in code (`orders`' `canOverrideTo`, the digital-only rule).
+in code.
 
 **`domain-primitives/money.ts` is the case for a value type in a codebase that is not otherwise doing
 tactical DDD.** A `Money` is a branded integer count of minor units, so every total is computed in
@@ -231,15 +217,6 @@ file holds a rounding rule of its own. It lives in `src/domain-primitives/` beca
 arithmetic, and a domain folder may import that tier — the one thing outside itself it may reach, since
 the tier imports npm only. Why one small kernel and no second:
 [the rulebook](./layers.md#the-rulebook-one-small-shared-kernel).
-
-**`inventory/domain/transitions.ts` is the other kind of case: the folder holding the model
-itself.** It is one table (`counterDeltaFor`) mapping each stock movement reason to the
-three counter deltas (`onHand`, `reserved`, `backordered`) it implies, plus the subtraction that defines availability. Nothing about it
-needs a database, and everything that does — the conditional writes, the ledger row, the
-reservation lifecycle — reads the table rather than restating it;
-`src/modules/inventory/tests/unit/transitions.test.ts` pins the actual signed delta each reason
-produces against `openapi.yaml`'s own documented table, so a reason added to the contract and not
-to this one is a compile error the moment something calls it.
 
 ---
 

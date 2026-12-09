@@ -22,13 +22,13 @@ flowchart TD
 
     subgraph TENANT["tenant scope"]
         M["<b>Member</b>"] -->|has| RT["<b>Role</b>"]
-        RT -->|lists| ST["permission sets<br/><i>OrderDisplay</i>"]
-        ST -->|bundle| KT["rules<br/><i>display:Order</i>"]
+        RT -->|lists| ST["permission sets<br/><i>NoteDisplay</i>"]
+        ST -->|bundle| KT["rules<br/><i>display:Note</i>"]
     end
     subgraph PLATFORM["platform scope"]
         PO["<b>PlatformOperator</b>"] -->|has| RP["<b>Role</b>"]
-        RP -->|lists| SP["permission sets<br/><i>ObservabilityDisplay</i>"]
-        SP -->|bundle| KP["platform rules<br/><i>read:ObservabilitySnapshot</i>"]
+        RP -->|lists| SP["permission sets<br/><i>sets of platform rules</i>"]
+        SP -->|bundle| KP["platform rules<br/><i>a rule with scope: platform</i>"]
     end
 
     KT --> C["<b>one Caller</b><br/>id · tenantId · scope · permissions"]
@@ -64,33 +64,31 @@ and no more:
 
 | Layer              | What it is                                                         | Example                            | Declared in                                                                              |
 | ------------------ | ------------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Rule**           | one `action` on one `subject`, optionally narrowed by conditions   | `display:Order`, `create:Refund`   | the owning module's `authorization.yaml`                                                 |
+| **Rule**           | one `action` on one `subject`, optionally narrowed by conditions   | `display:Note`, `create:ApiKey`    | the owning module's `authorization.yaml`                                                 |
 | **Permission set** | a named bundle of rules, per module                                | `OrderDisplay`, `PaymentRefunding` | the same file, beside its rules                                                          |
 | **Role**           | a list of sets, nothing else: no level, no rank, no inherited bits | `support`, `moderator`             | `shared/rules/authorization-roles.root.yaml` and the modules' `authorization-roles.yaml` |
 
 A rule's id is `<action>:<subject>` and no two rules share one. A guard asks for an action on a
-subject, `requirePermission('display', 'Order')`; it never names a set or a role, and a route
+subject, `requirePermission('display', 'Note')`; it never names a set or a role, and a route
 never names a rule by a string made up for it.
 
 **There is no `self` or `any` in a name.** "My own rows" is a **condition** on a rule
-(`userId: $caller.id`), as in Solidus' `DefaultCustomer`. What tells a staff door from a customer's
+(`userId: $caller.id`). What tells a staff door from a customer's
 own-rows rule is the **action**, and that is why the vocabulary has two staff actions:
 
 | Plain action (the caller's own rows, or the public ones) | Staff action (every row) | Implies            |
 | -------------------------------------------------------- | ------------------------ | ------------------ |
-| `read:Order`, `read:Payment`, `read:Product`             | `display`                | `read`             |
+| `read:User`, `read:ApiKey`, `read:Note`                  | `display`                | `read`             |
 | `update:Note`, `delete:Note`                             | `admin`                  | `update`, `delete` |
 
-Every signed-in account holds `read:Order`, so a guard that accepted it for the staff list would
-let every customer in. The staff door asks `display:Order`, which no customer holds. A holder of
-`display:Order` also passes a plain `read` check, because the ability emits the implied rule beside
+A role that holds `read:Note` (its own notes) would be let in by a guard that accepted it for the staff list.
+The staff door asks `display:Note`, which only the staff roles that read everyone's notes hold. A holder of
+`display:Note` also passes a plain `read` check, because the ability emits the implied rule beside
 it (`implies:` in `shared/authorization-keys.generated.yaml`): one query serves a customer's own rows and a
-staff member's every row. A subject with no own-rows rule keeps plain `read`, so `read:Task` is
-the staff door of the inbox.
+staff member's every row. A subject with no own-rows rule keeps plain `read` as its staff door.
 
 **There is no wildcard of any kind.** No `manage`, no `all`. `admin` lists every declared tenant
-set **by name** (bar the ones every signed-in account already gets from its
-[audience](./authorization.md#everyone-is-a-customer-first)), spelled out in `shared/rules/authorization-roles.yaml` like
+set **by name**, spelled out in `shared/rules/authorization-roles.yaml` like
 every other role, so a set a new module needs is one line in the module's own `authorization-roles.yaml`. The conformance suite
 refuses a declared rule the list omits. See the file's own header note for why.
 
@@ -124,18 +122,18 @@ installation has and the sets no module owns; a module's own `authorization-role
 and `npm run regenerate` writes the result to `shared/rules/authorization-roles.yaml`: flat lists,
 no inheritance, the same bytes in the PHP twin. A module's file may hold:
 
-| Key         | What it says                                                                                                                                                                                              |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `roles:`    | A role the module introduces (`after:` names the role it follows in the picker; it is not written out)                                                                                                    |
-| `grants:`   | Sets it adds to an existing role or audience. Only sets the module's own `authorization.yaml` declares; write each list as a block list (`- Name`, one per line), because a removal edits it line by line |
-| `describe:` | A title and a description for a role or an audience; words only, never a set                                                                                                                              |
+| Key         | What it says                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `roles:`    | A role the module introduces (`after:` names the role it follows in the picker; it is not written out) |
+| `grants:`   | Sets it adds to an existing role or audience. Only sets the module's own `authorization.yaml` declares |
+| `describe:` | A title and a description for a role or an audience; words only, never a set                           |
 
 A grant to `admin` reaches `system`, which holds the same list. The build refuses a grant to a role
 nobody declares, a role declared twice, a set granted to one role twice, and a grant to `system`. A
 module that is deleted takes its own grants and its own roles with it. One thing can outlive it: a
-role a module declares may list a set of another module (`shop`'s `warehouse` holds `NoteAuthoring`,
-which `notes` declares). Deleting `notes` by hand leaves that line behind and the boot stops on the
-unknown set; clear it from the surviving files too.
+role a module declares may list a set of another module (a fork's `warehouse` role could hold
+`NoteAuthoring`, which `notes` declares). Deleting `notes` by hand leaves that line behind and the
+boot stops on the unknown set.
 
 ## Read next
 

@@ -106,7 +106,7 @@ open a new one asks it before doing anything else. → [Payments](../modules/pay
 ## What a moderator protects
 
 An account that holds a staff role may be changed only by someone who can hand out roles
-([the rule](../understand/authorization.md#protecting-people)). A moderator does not hold it: it
+([the rule](../modules/shop.md#protecting-people)). A moderator does not hold it: it
 can ban, edit and erase a customer, and it cannot touch another staff member or an administrator,
 whatever the other keys say; the edit is refused. It cannot hand out a
 role either. A

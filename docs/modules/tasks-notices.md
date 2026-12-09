@@ -41,7 +41,7 @@ the retention TTL and outside `DELETE /tasks/{id}`: the mailbox copy of a messag
 hand. An erasure that deleted messages mails the mailbox ONE notice naming them by `[#ref]` alone
 (no address, name or text), and staff follow
 [the guide](../use-the-shop/support.md#mailbox-after-erasure); the retention rule is in
-[data retention](../understand/data-retention.md#the-support-mailbox). The reminders thread under the first mail (`Message-ID` `<task-<id>@<support domain>>`, then `In-Reply-To`
+[data retention](tasks.md#the-support-mailbox). The reminders thread under the first mail (`Message-ID` `<task-<id>@<support domain>>`, then `In-Reply-To`
 and `References` pointing at it). Nothing is mailed to the visitor.
 
 ```mermaid

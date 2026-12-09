@@ -75,7 +75,7 @@ Middleware tests build minimal hand-rolled Express `Request`/`Response` doubles 
 Two deviations, both load-bearing:
 
 - `module`/`moduleResolution: "node16"` — the app imports subpath exports (`@opentelemetry/semantic-conventions/incubating`), which only `node16` resolution understands. Without it, `src/app.ts` can't be imported by a test at all — which is exactly what [Integration Testing](./integration-testing.md) and [Contract Testing](./contract-testing.md) need to do.
-- `isolatedModules` is deliberately **not** set, despite ts-jest's own warning asking for it. Setting it stops ts-jest downlevelling `await import(...)` to `require()`, and a dynamic import in `src/modules/products/tests/integration/service.test.ts` would fail under Jest's CJS VM. The warning is noise; fixing it would not be.
+- `isolatedModules` is deliberately **not** set, despite ts-jest's own warning asking for it. Setting it stops ts-jest downlevelling `await import(...)` to `require()`, and a dynamic import in `src/modules/account/tests/integration/auth-races.test.ts` would fail under Jest's CJS VM. The warning is noise; fixing it would not be.
 
 This second point is also why `@faker-js/faker` (ESM-only from v10) can't be imported directly anywhere in this suite — see [Contract-Derived Request Data](./contract-request-data.md) for where that was tried and what was used instead.
 
@@ -90,7 +90,7 @@ This second point is also why `@faker-js/faker` (ESM-only from v10) can't be imp
 | `tests/unit/app/**`                                           | The app shell: error handling, telemetry, trust proxy, server timeouts                                                                           |
 | `tests/unit/kernel/**`                                        | The module registry, authorization, the domain event bus and the outbox                                                                          |
 | `tests/unit/scripts/**`                                       | Everything under `scripts/`: db wrappers, ops jobs, contracts, mutation, scaffolder, repo-hygiene                                                |
-| `tests/unit/scenarios/**`                                     | The scenario registry's own logic — the guarantee checker, the named accounts, seed-row images                                                   |
+| `tests/unit/scenarios/**`                                     | The scenario registry's own logic — the named accounts, seed-row images                                                                          |
 | `tests/support/**`                                            | Harness and helpers — never collected as specs                                                                                                   |
 | `tests/support/setup-test-db.ts`, `tests/support/database.ts` | The `mongodb-memory-server` lifecycle                                                                                                            |
 | `tests/support/setup.ts`                                      | Global Jest setup (i18next init, template directories); its environment defaults are `setup-environment.ts`                                      |

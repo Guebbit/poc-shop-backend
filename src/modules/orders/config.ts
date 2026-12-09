@@ -78,7 +78,7 @@ export const withdrawalPeriodDays = (): number => ordersConfig().NODE_WITHDRAWAL
 /**
  * Days a delivered order keeps the buyer after its legal-guarantee window (`conformityUntil`).
  *
- * @see docs/understand/data-retention.md#orders-after-the-account
+ * @see docs/understand/data-retention-orders.md#orders-after-the-account
  */
 export const orderPiiDaysAfterGuarantee = (): number =>
     ordersConfig().NODE_ORDER_PII_DAYS_AFTER_GUARANTEE;
@@ -86,7 +86,7 @@ export const orderPiiDaysAfterGuarantee = (): number =>
 /**
  * Days a paid order that ended without delivery keeps the buyer, counted from `paidAt`.
  *
- * @see docs/understand/data-retention.md#orders-after-the-account
+ * @see docs/understand/data-retention-orders.md#orders-after-the-account
  */
 export const orderPiiDaysUndelivered = (): number => ordersConfig().NODE_ORDER_PII_DAYS_UNDELIVERED;
 
@@ -128,7 +128,7 @@ export const orderFrontendLink = (parameters: { locale: string; id: string }): s
  * How many of a buyer's own cancellations, inside the window, pause their checkout. The minimum is
  * 2: one cancellation is an ordinary change of mind, never a pattern.
  *
- * @see docs/modules/orders.md#the-purchase-hold
+ * @see docs/understand/data-retention-holds.md#the-purchase-hold
  * @returns the cancellation count that triggers a hold
  */
 export const purchaseHoldCancelCount = (): number => ordersConfig().NODE_PURCHASE_HOLD_CANCEL_COUNT;

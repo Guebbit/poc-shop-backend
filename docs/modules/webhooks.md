@@ -81,6 +81,10 @@ flowchart LR
 
 <!-- module-graph:webhooks:end -->
 
+## Its AsyncAPI contracts
+
+The module owns two documents. `asyncapi.yaml` is the public event catalogue (`user.*`, `note.*`, and the rest), served by `GET /webhooks/events`; it is what the `webhooks` section of the shared bundle is made from. `asyncapi.internal.yaml` is its own queue: `worker.webhook.deliver`, with `WebhookDeliverJobPayload`, consumed by the module's own worker; it declares no `servers`, the shared `rabbitmqLocal` binds it. See [AsyncAPI workflow](../build/asyncapi-workflow.md). The `webhooks` section is the one section of the shared bundle that is not complete on its own: its file keeps the server, the `Id` and the `WebhookHeaders`, and every module that emits an event adds its own `asyncapi.webhooks.yaml` (here `users` and `notes`). `services/catalog.ts` reads the catalogue at boot and refuses a channel with no declared permission, so removing `users` removes its events from the contract with no hand edit ([who may subscribe to what](#who-may-subscribe-to-what)).
+
 ## Who can do what
 
 Every rule this module declares and who holds it, role by role. The rule is what a route guard asks for; the set is what a role lists.
@@ -100,6 +104,8 @@ Credential: ✅ when an API key can be minted with the rule (a tier without an a
 evaluator — [Authorization](../understand/authorization.md) explains the model.
 
 <!-- permissions:end -->
+
+`ownerUserId` (who configured an integration) is an attribution pointer: it is forgotten when the staff account it names is erased, so the processing register needs no row for it. The webhook rows stay and keep working; the audit trail keeps who did what for its own window.
 
 ## The story
 
@@ -189,9 +195,15 @@ happening. The mapping (which domain event becomes which public name) lives on t
 To add a webhook: write the fragment, add the `publicEvents` entry, run `npm run regenerate`.
 `tests/cross-cutting/webhook-event-producers.test.ts` fails if a declared event has no producer.
 
+`webhooks/services/publish.ts` listens on the in-process bus like any subscriber, but writes a durable delivery row BEFORE it publishes to the queue: a fire-and-forget publish that fails leaves the row `pending` for `sweep:webhook-retries` to pick up, never lost. That durable-row-then-publish shape is the pattern to copy, not a bus grown wider into a broker. See [Events and logging](../understand/events-and-logging.md#why-it-is-not-a-substitute-for-the-broker).
+
 ## The delivery path {#the-delivery-path}
 
 Full detail: [Webhook delivery, switches and updates](./webhooks-delivery.md#the-delivery-path).
+
+The outbox gives the fan-out its idempotence. Delivery is at-least-once, so the relay may offer the same event twice; a unique `(subscriptionId, eventId)` index turns a redelivered fan-out into a no-op, and `webhooks/services/publish.ts` is the reference for the pattern: a unique index plus "duplicate key means already done". The fan-out attempts every target and then fails (`Promise.allSettled`, then a throw), so one bad subscription does not starve the rest and the relay retries, skipping rows already created. The module's own queue is the one process boundary the in-process event bus does not cross: see [the outbox](../understand/outbox.md).
+
+`POST …/enable` on an enabled subscription and `POST …/disable` on a disabled one answer **409** with `WEBHOOK_SUBSCRIPTION_ALREADY_ENABLED` (and its disabled twin), not 200, because enabling resets the failure streak and a repeat must not re-run it. A secret's removal is a 204: the subscription is one read away. See [Write methods](../understand/write-methods.md).
 
 ## On, off, and auto-off {#on-off-and-auto-off}
 
@@ -315,6 +327,88 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 | ------------------------------------ | ------------------------------------------------------------------------- |
 | `WebhookDeliveriesFailingEverywhere` | zero successful webhook deliveries in 30 min while attempts keep arriving |
 | `WebhookRetriesStalled`              | webhook deliveries stay overdue for 15 min straight                       |
+
+## Where it departs from the template
+
+`consumers` is filled here: the module owns a queue (`worker.webhook.deliver`). Its presenters live in `presenters.ts`, plural, one function per resource shape: subscriptions AND deliveries. A route-per-file factory group shares one file for the subscription enable and disable doors (`post-subscription-enable.ts`). See [The module template](../understand/modules-template.md).
+
+## Tenancy
+
+The fan-out (`services/publish.ts`) matches every enabled subscription against an event with no tenant filter at all. That is correct here: there is only one site's subscriptions to match. `webhooks.tenant` is one of the explicit tenant columns the code keeps. See [Tenancy](../understand/tenancy.md).
+
+## Telling recipients of an erasure
+
+Subscribe every integration that syncs customers to `user.erased` and `user.updated` (Art. 19).
+
+No new queue, no new dependency. The relay hands rows to the same in-process bus every module
+already subscribes to. Before it does, it checks the row against the event's schema in the
+`domain-events` section of `asyncapi.yaml` (see [Domain events](../build/asyncapi-workflow.md#domain-events)):
+a name the contract does not declare, or a payload that fails its schema, fails the dispatch like a
+throwing consumer would, so the row is retried and then parked `dead`. An unknown field is dropped,
+not refused. No broker is involved: nothing here crosses a process boundary that was not already
+crossed by `webhooks`' own queue.
+
+## When the broker is down
+
+A webhook delivery already is a durable row, so it does not write a `jobs` row. While the broker is down the worker runs the module's `fallbackSweep` (`sendDueWebhookDeliveries`) and sends what is due, and the cron sweep leaves those rows alone so nothing is sent twice. The worker also serves `GET /observability/metrics`, because `webhook_delivery_attempts_total` and `queue_jobs_dead_lettered_total` move only in the worker. See [RabbitMQ](../understand/rabbitmq.md#when-the-broker-is-down).
+
+## The `integrations` profile is where a real consumer would go
+
+`webhook-tester` answers _"did we send it, and what did it look like?"_ — the everyday need, and
+the reason it is the default sink.
+
+It does not answer _"can a real consumer actually use this?"_. No sink we point at ourselves can:
+that claim needs a tool the audience already uses — n8n, Zapier, Make — verifying a Standard
+Webhooks signature in its own environment and calling back in with an API key.
+
+**Nothing is planned for that, deliberately.** It is recorded here because the profile is the
+seam it would attach to: another service on this same group, SQLite-backed, a seeded workflow
+mounted read-only, and **nothing under `src/`** — the application must not be able to tell whether
+it is running. Anyone reaching for it should know the licence question comes first: n8n is
+fair-code under the Sustainable Use License, where the line is internal use versus reselling, not
+commercial versus non-commercial.
+
+The containers: [Docker & Podman reference](../build/docker-and-podman-reference.md).
+
+## Its writes answer the subscription
+
+A subscription write answers the subscription itself, and `GET /webhooks/subscriptions/{id}` is the item read that backs it. A subscription's secret is a line of the subscription with no life of its own, so it is written through its parent and the parent is what the write answers. See [Write methods: POST](../understand/write-methods-post.md).
+
+## SSRF: the outbound path it owns
+
+This module is one of the two paths where a URL that comes from outside is fetched: outbound webhooks POST to a URL the subscriber registered. They reach the kernel's guard, `infrastructure/adapters/ssrf-guard.ts`, through one request function, `pinnedHttpsRequest` (`infrastructure/adapters/pinned-https.ts`), the one outbound path for a user-supplied URL. The guard does no redirect handling: a 3xx must not be followed without re-running the same check on the `Location` header, and the simplest correct answer, refusing every redirect outright, is the caller's job. `webhook-delivery.ts` does exactly that. A deployment that never sends webhooks removes the module, and that one path goes with it. See [SSRF](../understand/defences/ssrf.md).
+
+## Its `domain/` folder
+
+The delivery has a four-state status and no transition table: its moves are atomic claims in `repository.ts`, a database concern. The `domain/` folder exists for the retry ladder and the auto-disable limits (`backoff.ts`, `rules.generated.ts`) and the event filter. See [The domain folder](../understand/domain-layer-folder.md).
+
+## Its public events
+
+`webhooks` is labelled `core`: delivery, retries and signing are generic, and each module declares its own public events on its manifest (`publicEvents`, resolved by `kernel/registry.ts`'s `resolvePublicEvents`), so `webhooks` subscribes to whatever is registered instead of importing another module's event constants directly. See [Subdomains](../understand/strategic-ddd-subdomains.md#4a-core-and-shop).
+
+## Its idempotency
+
+`POST /webhooks/subscriptions` answers the signing secret once, so it takes no `Idempotency-Key`: the ledger would store and replay the secret. See [Idempotency: named exceptions](../understand/idempotency.md#named-exceptions).
+
+## Its fast fields
+
+`GET /webhooks/subscriptions` and `/{id}` carry a failure streak and auto-disable state that deliveries write (`timestamps: false`). Cache `private, no-cache`, FE staleTime 0: passes, because the FE re-checks, so health is never kept.
+
+## Its row in the denial-of-service table
+
+| Attack                        | How it works                         | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notification / webhook floods | user-triggered fan-out with no quota | Three paths send to a user-supplied destination: webhook delivery (a subscriber's URL, behind the SSRF guard — see [SSRF](../understand/defences/ssrf.md#making-the-server-fetch)), and signup and email change (a mailbox the caller names). The mail paths are bounded per recipient by `mailRecipientLimiter` (a per-mailbox daily budget, `account/mail-budget.ts`) on top of the caller budgets. |
+
+## What it adds to the shared infrastructure pages
+
+- RabbitMQ: `WORKER_CHANNELS.WEBHOOK_DELIVER` is its generated worker channel ([RabbitMQ usage](../understand/rabbitmq-usage.md)).
+- Redis cache workers: delivering a webhook changes no cached resource, so the worker needs no cache invalidation ([Redis cache workers](../understand/redis-cache-workers.md)).
+- Workers: the `standard` role takes webhook deliveries beside mail ([Scaling](../understand/scaling.md)).
+
+## Its 409
+
+A subscription write past the cap answers 409 `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED`: deleting a record would let the same request through. See [Write methods: errors](../understand/write-methods-errors.md).
 
 ## Read next
 

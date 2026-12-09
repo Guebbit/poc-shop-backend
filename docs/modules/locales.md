@@ -170,6 +170,69 @@ flowchart TD
 | Polylang Pro | Deactivated languages visible to logged-in editors                        |
 | Contentful   | A separate Preview API, with the delivery fallback rules                  |
 
+## Conditional writes
+
+A language is addressed by its tag, so its `If-Match` is keyed by the tag (case-insensitive: `pt-br`
+is `pt-BR`), while the counter lives on its row. Switching it on or off moves the edit counter and
+`updatedAt`, so an open name form is refused after a toggle; writing a dictionary entry moves
+neither.
+
+A language's entries are fenced on a second counter of the same row, its `revision` (what clients
+re-fetch on). One counter per language, not per app: both lists, the one app's and the all-apps one
+the export reads, answer it as the version of their `ETag`, so the tag of the export is the tag of
+the import. The cost is one retry: a write to app X refuses an open import into app Y once, and
+that is safe, where a per-app counter could not describe the all-apps list at all.
+
+The imports and the single-entry writes differ in what they fence:
+
+- **The imports take it.** `PUT` and `PATCH /locales/{locale}/apps/{app}/entries` send the tag of a
+  list read as `If-Match`; a language whose `revision` moved since is a 412 and nothing is written.
+  An import that would change nothing is checked too (RFC 9110 §13.1.1 evaluates the condition
+  before the method). The `PATCH` answers the new tag.
+- **The single-entry writes do not take it**, as the edit of one string is not an overwrite of a
+  list. They move the same counter, and the row and the bump are one transaction, so an import
+  cannot land between the two and pass a fence that has not moved yet.
+- **An import's check and its bump are inside its own transaction** too: the fence is a read of
+  the language row, so a bump that lands afterwards conflicts with the import's own and re-runs
+  the whole attempt against the new counter.
+- **Using a page's tag on the import URL is a house convention** (`if-match-edit-version`): the
+  tag came from a GET with a query, the import has none. The client strips the query when it files
+  a tag, and sends the all-apps list's tag explicitly on an import.
+
+## Where its rules live
+
+A module's rules do not always split into pure helpers. `locales` is the example of the constraint worth knowing before a split like it: its rules
+answer with a rejection, not a verdict, so they stay in `services/` and the pure ones have nowhere
+below it to go. `keys.ts` is where they live instead — the internal file, in
+`present.ts`'s role.
+
+Deleting the fallback language is refused with `LOCALE_LANGUAGE_IS_FALLBACK`, a 409: the lifecycle rule behind a delete, see [Write methods](../understand/write-methods.md).
+
+Inside `services/` the files are:
+
+| File              | What is in it                                                         |
+| ----------------- | --------------------------------------------------------------------- |
+| `keys.ts`         | the rules a key must pass to be stored and rendered (internal)        |
+| `capabilities.ts` | which languages the deployment offers, static tier and dynamic merged |
+| `languages.ts`    | registering, editing and removing a language                          |
+| `entries.ts`      | one language's rows: the editing page, the writes and the bulk import |
+| `messages.ts`     | the two reads that hand out stored copy                               |
+
+`PUT /locales/{locale}/apps/{app}/entries/{entryId}` has no `PATCH` twin: it writes one field, and a `PATCH` would say exactly what the `PUT` says. See [Write methods](../understand/write-methods.md).
+
+## Why its rules stay in services
+
+A module may also carry module-owned declarations, each named for what it is: `audit.ts` (the actions it emits), `metrics.ts` (its Prometheus counters), `events.ts` (its
+domain events) and `locales/` (its copy, in every language it ships). None of these is enumerated
+anywhere central — `audit.ts` and `metrics.ts` register or augment themselves, `events.ts` holds the names of its events (their payloads are `asyncapi.domain-events.yaml`), while
+`locales` is declared in the manifest so the i18n boot can walk the registry without naming a
+domain. A module's slice of the demo records lives in `scenarios/<name>.ts` instead, deliberately
+outside this list — see [Data](../reference/data.md#the-demo-records).
+
+## How its reads are cached
+
+The active locale manifest answers the SAME thing to every caller with the same read scope, so it stays cached, keyed by that scope and never per caller. A custom role or an API key can hold `display:Locale` without another subject's staff key; such a caller reads the anonymous scope and so shares the visitors' entry, which is why `scopeKey` alone is not trusted for a draft preview. The route list is in [Redis cache keys](../understand/redis-cache-keys.md).
+
 ## What is cached, and what clears it
 
 The five public reads are kept in Redis for an hour and are [language-neutral](../understand/redis-cache-keys.md#language-neutral-routes):
@@ -317,6 +380,49 @@ treats no provider as "nothing to overlay," not an error.
 the new language, and the old rows in the new default language are ignored from then on (Shopify:
 "Changing your default language deletes your existing translations for the language that you switch
 to"). There is no swap script. The product's title sort and search use the default language only.
+
+## Where it departs from the template
+
+`onRegistered` is filled here, and the manifest carries `translatables`, the cross-module lookup other modules resolve through. Its presenters are `presenters.ts`, plural: a language AND its entries. See [The module template](../understand/modules-template.md).
+
+## Its apps
+
+The apps a deployment serves are enumerated in `src/modules/locales/apps.ts` and published at `GET /locales/apps`. See [Tenancy](../understand/tenancy.md).
+
+## The manifest field it uses
+
+Every field is read by something: each router in `mounts` is mounted at its `basePath`, `locales` is handed to
+i18next, `subscribe` attaches the module's event handlers, `onRegistered` runs once every module is
+known — installing a kernel port, or resolving a cross-module lookup like `locales`'
+`translatables`. That is the bar for a field being here at all. The subdomain and the `dependsOn` graph live next to
+the manifest, in the module's own `module.yaml` — one plain file, read by `.dependency-cruiser.cjs`
+as the enforced allow-list behind `npm run check`, not by the app at runtime — see
+[Strategic DDD](../understand/strategic-ddd.md) §2 and §4. Demo data is not on the manifest either:
+`scenarios/<module>.ts` reads a module's repository and factories directly.
+
+## Language-neutral reads
+
+`attachLocale` runs before routing, so it cannot read a flag off the route that will match. Each module lists its own reads (`AppModule.languageNeutralReads`), `onRegistered` hands the merged list to `setLanguageNeutralReads` (`middlewares/locale.ts`) at boot, and each cached route also declares `languageNeutral: true` on its `setCache`, so a response that does not depend on `Accept-Language` is cached once instead of once per language. See [Redis cache keys](../understand/redis-cache-keys.md#language-neutral-routes).
+
+## Database overrides and the collection behind them
+
+The files are **defaults**: someone who never opens a code editor can override any key from the admin screens, and those edits are backend-tenant rows in this module's collection. They are separate from the frontend-tenant rows a frontend downloads for its own UI. Which languages exist and which are `active` is the same `locales` collection that tier 2's override rows key off, read through `localeRepository`: not a second list. The files still stand alone: nothing in the overlay is awaited on the request path, so with Mongo down or no provider registered `t()` resolves from the deployed files exactly as it did before overrides existed. That is the property the whole module was arranged around. See [i18n](../understand/i18n.md#database-overrides).
+
+## Writes that are not factory-backed
+
+Entity translations (`PUT`/`PATCH /locales/translations/{entityType}/{id}`) and the locale entries bulk import (`PUT`/`PATCH /locales/{locale}/apps/{app}/entries`) are hand-written. Their bodies differ by verb where it matters: a `PATCH` locale entry merges field by field (a `null` clears one), a `PUT` states each locale whole. `PUT /locales/{locale}/apps/{app}/entries/{entryId}` has no `PATCH`. See [PUT replaces, PATCH merges](../understand/request-flow-strategies.md#put-replaces-patch-merges).
+
+## What the request-contract walk found
+
+`PUT` and `PATCH /locales/{locale}` answered an undeclared 409 until the walk, which judges every response against the contract, caught it. The fuzz suite's nullable-`locale` fold also hit `PUT`/`PATCH` of `/account` and `/users/{id}` ([Fuzz testing](../build/fuzz-testing.md)).
+
+## Its fast fields
+
+`GET /locales/*` (the five public reads) have no fast fields. Cache: Redis 1 h, `public, no-cache`; FE staleTime the toolkit default (1 h). Known limit: after a language publish an FE list can show the fallback text for up to 5 min.
+
+## Its kernel file in Modules and tiers
+
+- `translation.ts` — the hook `modules/locales` answers, so a decorator can resolve content without importing `src/modules/*`. See [Modules and tiers](../understand/modules-tiers.md).
 
 ## Read next
 

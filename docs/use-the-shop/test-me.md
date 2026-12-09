@@ -49,7 +49,7 @@ something outside the job and you get refused, which is what's being shown.
 
 Every staff sign-in then asks for a 6-digit code from an authenticator app. Add this key once, as
 a manual "setup key" entry under any name: `JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP`. It is the same for
-all seven accounts and survives a restart. [Changing it](../build/demo-profile.md#the-named-accounts).
+all seven accounts and survives a restart. [Changing it](../modules/shop.md#the-named-accounts).
 Without a phone, `oathtool --totp -b JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP` prints the same 6-digit code; each code
 lasts 30 s and works once.
 

@@ -145,7 +145,7 @@ sequenceDiagram
   That is why a lost link ends the streams instead of resuming them.
 - **Which Redis.** The cache one (`NODE_REDIS_URL`), under `NODE_REDIS_CACHE_PREFIX`. Pub/sub stores no
   keys, so the cache's eviction never touches it. The limits instance is for counters that must be
-  isolated, not for traffic. See [Live messages between copies](../understand/redis-cache.md#live-messages-between-copies).
+  isolated, not for traffic. See [Live messages between copies](#live-messages-between-copies).
 - **Job processes.** A job that writes a notification connects to Redis for the publish and closes it
   with its database connection, so a cron run still exits.
 
@@ -258,6 +258,195 @@ hard-delete transaction). A staff member's work notices are exported as a kind a
 | `NODE_NOTIFICATIONS_MAX_PER_USER`       | `100`   | Newest notifications kept per user  |
 | `NODE_NOTIFICATIONS_STAFF_MAX_PER_USER` | `200`   | Newest work notices kept per person |
 | `NODE_NOTIFICATIONS_STAFF_TTL_DAYS`     | `30`    | How many days a work notice lives   |
+
+## Moved here from the shared pages
+
+What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
+
+### From `understand/data-retention.md`
+
+| Question                           | Answer                                                                                                                                                                                                                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| How long is a mail kept?           | 24 months from arrival, the same window as a task. The operator deletes older mail every month (a mail rule can do it)                                                                                                                                                                    |
+| What happens at an erasure?        | By any door (admin hard delete, the purge, the inactivity erasure, a restore replay), the shop deletes the person's messages, then mails the mailbox ONE notice with their `[#ref]`s only. Staff delete the matching mails: [the guide](../use-the-shop/support.md#mailbox-after-erasure) |
+| What do the provider's backups do? | They age out on the provider's own schedule, which the Art. 28 processor contract states                                                                                                                                                                                                  |
+
+### From `understand/data-protection.md`
+
+A staff-created account's first mail, the setup link, links the Terms and the privacy notice: that
+mail is the first communication with a person whose data came from someone else (Art. 14(3)(b)).
+The privacy notice is information, not something to accept; only the Terms carry a tick.
+
+#### Breach runbook (Art. 33 — 72 hours)
+
+```mermaid
+flowchart TD
+    D["Detection<br/><i>alert, report, or audit review</i>"] --> C["Contain<br/><i>revoke sessions, rotate secrets</i>"]
+    C --> S["Scope<br/><i>which records, which subjects, since when</i>"]
+    S --> A{"Likely risk<br/>to subjects?"}
+    A -->|no| R["Document internally<br/>Art. 33(5) — no notification owed"]
+    A -->|yes| N["Notify the supervisory authority<br/>within 72h of becoming aware"]
+    N --> H{"High risk?"}
+    H -->|yes| U["Also notify affected subjects<br/>Art. 34"]
+    H -->|no| R2["Document, no subject notice owed"]
+
+    classDef step fill:#dbeafe,stroke:#2563eb,color:#111827;
+    classDef gate fill:#fef3c7,stroke:#d97706,color:#111827;
+    classDef out fill:#fee2e2,stroke:#dc2626,color:#111827;
+    class D,C,S,U step;
+    class A,H gate;
+    class R,R2 out;
+```
+
+### From `understand/idempotency.md`
+
+- **The key is required.** No header is a 400 `IDEMPOTENCY_KEY_REQUIRED`. The contract parameter is
+  `RequiredIdempotencyKeyHeader`; the IETF draft makes a missing key on a non-idempotent write a
+  client error. A request-contract case walks every operation the spec marks with it and sends none.
+- **A takeover never runs the handler.** Past the five-minute lease the first attempt may have
+  committed (a crash after the commit, a process killed before the done-mark was written). The retry
+  that wins the takeover answers a stored `409 IDEMPOTENCY_OUTCOME_UNKNOWN`: every later retry
+  replays it, and nothing runs again. The client re-reads the subject and, only if a human decides
+  to, sends the operation again with a NEW key. If the record vanishes twice under TTL reclaim, a
+  do-not-retry key answers `409 IDEMPOTENCY_IN_FLIGHT` instead of running uncaptured.
+- **Staff are told once.** The ledger calls a registered sink (`registerOutcomeUnknownSink`, the way
+  `registerAuditSink` works: `infrastructure` cannot import the module that writes the notice).
+  `shop-tasks` installs it. It names the subject in words (the order's number for a refund or a
+  ship, the product's name for stock), writes the work notice
+  `shop-tasks.staff.outcome-unknown` to the holders of the route's permission set and mails them
+  now. The notice is raised in-process, never through the outbox, so the mail does not wait for the
+  relay. One notice per stuck ledger record (`dedupeKey` = caller + key), however often it is
+  retried. A failed done-mark on such a key is logged at `error`, not `warn`.
+
+### From `understand/security-decisions.md`
+
+A stream of the caller's own data (`GET /notifications/stream`) asks no rule, only a signed-in
+account, so it mounts `requireSessionViaCookie`: the same cookie check, no rule. Its 30-second
+re-check, `stillSignedInViaCookie`, ends the stream on revocation or a ban just as the rule version
+does.
+
+### From `build/asyncapi-workflow.md`
+
+A server travels with the section whose channels bind to it — `sseLocal` is declared in the
+observability module, `sseNotificationsLocal` in the notifications one, `rabbitmqLocal` in `asyncapi.workers.yaml` — which is what keeps the broker
+out of the public bundle without a second list to maintain.
+
+#### Servers declared
+
+| Name                    | Protocol | Purpose                           | Declared in                               | In the public bundle |
+| ----------------------- | -------- | --------------------------------- | ----------------------------------------- | -------------------- |
+| `sseNotificationsLocal` | `http`   | Per-user notifications SSE stream | `src/modules/notifications/asyncapi.yaml` | yes                  |
+
+Two families are outside it: worker queues are imperative commands (`worker.email.send`), and SSE channels are `<stream>.<event>` (`notifications.created`, `observability.metrics.updated`, `observability.heartbeat`).
+
+#### Realtime event names
+
+All SSE and queue names used at runtime come from the `OBSERVABILITY_CHANNELS` and `WORKER_CHANNELS` constants generated into `src/types/asyncapi.generated.ts` — the SSE frame names in `src/modules/observability/services/stream.ts` (and the notifications module's own stream), the queue names in `src/infrastructure/adapters/queue.ts`.  
+There are no handwritten duplicate string constants — `asyncapi.yaml` is the single source of truth.
+
+### From `understand/defences/authorization.md`
+
+#### The list: the row-level security equivalent
+
+| What                                                                           | Where it is held                                       |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| Writes with no id (`POST /notifications/read-all`, `DELETE /account/sessions`) | `OWNED_WRITE`: A acts, B's rows read back as they were |
+
+### From `understand/redis-cache.md`
+
+#### Live messages between copies
+
+One use of Redis here is not a cache: pub/sub, in `src/infrastructure/adapters/pubsub.ts`. Its only
+user today is the notifications stream, because a held SSE connection belongs to one process and
+the write it must report can happen in another
+([how it works](notifications.md#more-than-one-process)).
+
+### From `understand/defences/crypto-and-secrets.md`
+
+#### Cryptography, secrets and transport
+
+Secrets, keys and TLS. The defining property of this family: **failures are silent.** Bad
+authorization throws a 403 someone notices; a fixed IV, a fast password hash or a non-constant-time
+compare all work perfectly, pass every test, and cost you everything on the day of a dump.
+
+### From `understand/rabbitmq.md`
+
+#### Urgent mail
+
+A message has no priority. The few mails a person is sitting on a screen waiting for (the
+verification link, the password-reset link, a two-factor code, the export-ready link, the
+account-deletion link) go to their own queue, `worker.email.urgent`, with its own consumer, so a
+backlog of ordinary mail is never ahead of one. `enqueueEmail(request, template, data, { urgent: true })`
+picks the queue; security notices (a password changed, an email-change undo link) stay on
+`worker.email.send`. The contract is
+[`asyncapi.workers.yaml`](../../shared/contracts/asyncapi.workers.yaml).
+
+### From `understand/defences/real-time.md`
+
+#### Real-time and messaging
+
+Two surfaces here, both Server-Sent Events: `GET /observability/events`
+(`read:ObservabilitySnapshot` only) and `GET /notifications/stream` (a signed-in
+account, no rule; each frame routed to the one user it is about). SSE rather than WebSocket is itself the design
+decision most of this page rests on.
+
+#### What travels on it
+
+| Attack                         | How it works                                               | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Broadcast leakage              | room or topic scoping errors fan a message too widely      | The observability stream carries PROCESS metrics only: request volumes, error rates, latency, uptime, heap — no user data — `modules/observability/services/stream.ts`. The notifications stream does carry user data, so it never broadcasts: connections are held in a map keyed by user id and a frame is written only to the connections of the user it is about — `modules/notifications/services/stream.ts#publishToUser`. Across processes the same frame travels over Redis pub/sub carrying its user id, and a receiving process delivers it only to that user's own connections                                                                                                                                 |
+| Message injection              | the server trusts message payloads with no per-type schema | One-way by construction: the server writes, the client never sends — `stream.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Message flood                  | DoS through the socket, with no per-connection limit       | Same answer for inbound. Outbound volume is bounded by the metrics sampling interval, not by the client. The number of held streams is capped per account and per process (`NODE_SSE_MAX_STREAMS_PER_USER`, `NODE_SSE_MAX_STREAMS`): the extra open answers 429 or 503 with `Retry-After`.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Stale connection authorization | rights revoked, but the socket lives on                    | Re-checked every 30 seconds by `stillHoldsRuleViaCookie` (observability) or `stillSignedInViaCookie` (notifications, which asks no rule), both in `kernel/middlewares/authorizations.ts`; the stream closes on the first failed check. The check follows the session's family, not the cookie that opened the stream, so a refresh rotation keeps the stream open and a logout closes it. The recheck timer lives once, in `infrastructure/http/sse.ts#openSseStream`. Same verdict as connecting — `kernel/middlewares/authorizations.ts#stillHoldsRuleViaCookie`, called from `modules/observability/services/stream.ts#streamObservabilityMetrics` and `modules/notifications/controllers/get-notifications-stream.ts` |
+
+### From `understand/redis-cache-workers.md`
+
+The one pub/sub that exists today carries something else: live notification frames
+([Live messages between copies](#live-messages-between-copies)). There the state
+really is process-local, a socket held by one worker, so only a message can reach it.
+
+### From `understand/scaling.md`
+
+#### What changes with more than one copy
+
+- `/metrics` is per copy: a scrape through a balancer hits a different copy each time, so scrape every copy as its own target.
+- The `ApiRestarting` alert is unreliable behind a balancer: `process_start_time_seconds` jumps between copies.
+- SSE caps (per-user and global stream limits) are counted per copy, so the real ceiling is cap × copies.
+- Rate-limit budgets are per process without a `limits` Redis, so a budget of 100 a minute becomes `100 × copies`. Nothing refuses to boot without it, because a copy cannot see its siblings: set `NODE_RATE_LIMIT_REDIS_URL` yourself.
+- Without that Redis a solved ALTCHA challenge can be replayed across copies too: each copy remembers only its own spent challenges.
+- A notification stream opened while Redis is down gets no cross-copy messages until a later stream on that copy (its own reconnect included) subscribes again.
+- Queue backlog is a worker question: with a broker and no worker running, jobs wait in their queues until one starts.
+- Copies are stateless: anything kept in memory is invisible to the others and dies on the next deploy or crash. State lives in Mongo or Redis.
+
+### From `build/kubernetes-testing.md`
+
+#### Kubernetes testing
+
+`npm run k8s:rig -- up | drill | down` — a real one-node Kubernetes on your own machine, to watch the app
+roll over three copies for real: probes, the grace period, the Service's endpoints, a live
+stream's drain and, when the app has notifications, a frame crossing pods. This page is the setup, step by step, with the reason for each step.
+The automated cousin, which needs none of this, is [Replicas testing](../build/replicas-testing.md).
+GitHub runs the same rig weekly ([In CI](../build/kubernetes-testing.md#in-ci)).
+
+#### Run it
+
+| Command | What it does                                                                                                                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `drill` | A rolling restart under steady traffic, then the drain of a held stream and, when the app has notifications, a frame across pods (below) |
+
+#### The drill
+
+| Check                                                          | How                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A frame caused on one new pod reaches a stream held on another | Stream via `port-forward pod/C`, `POST /notifications/read-all` via `port-forward pod/D`. Skipped (printed `SKIP`, not `PASS`) when `/notifications/stream` answers 404: the app has no notifications |
+
+### From `build/replicas-testing.md`
+
+#### The multi-copy suite
+
+| Case                              | Asserts                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a live frame from a plain process | a stream held on copy A hears a notification a separate `node` process wrote, as a cron sweep does (`tests/replicas/support/write-notification.ts`) |
 
 ## Read next
 

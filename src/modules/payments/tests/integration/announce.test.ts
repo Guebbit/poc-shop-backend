@@ -4,7 +4,7 @@
  * transaction, so it exists exactly when the payment is `succeeded` and the order `paid`. Real
  * Mongo throughout.
  *
- * @see docs/understand/outbox.md#why-payment-succeeded-is-written-in-the-settlement-transaction
+ * @see docs/modules/payments.md#why-payment-succeeded-is-written-in-the-settlement-transaction
  */
 
 import { setupTestDb } from '@tests/setup-test-db';

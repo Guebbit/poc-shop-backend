@@ -15,6 +15,8 @@ An auditable action writes one JSON line on `auditLogger` and, for most, a row i
 **Breaks if you change** — the retention window (`NODE_AUDIT_RETENTION_DAYS`) on the `timestamp` index. It is the only thing deleting old entries.
 :::
 
+The sink is allowed to fail, so a Mongo hiccup cannot turn a rejected login into a 500. What the swallow cannot say on its own is counted: `audit_sink_failures_total`, because `GET /observability/audit` answering `{ items: [] }` otherwise looks exactly like "nothing happened". The collection carries a TTL index (`NODE_AUDIT_RETENTION_DAYS`, default 180 days), and the module registers the implementation of the audit port at boot. See [Events and logging](../understand/events-and-logging.md#audit-is-the-one-with-two-destinations).
+
 ## Its neighbourhood
 
 <!-- module-graph:audit-logs:start -->
@@ -41,6 +43,11 @@ flowchart LR
 ```
 
 <!-- module-graph:audit-logs:end -->
+
+Audit rows that name an erased person (`actorUserId`, or `subjectId` on a staff read) are not
+erased with the account: `audit-logs` has no erase hook, and they expire with the log window
+(`NODE_AUDIT_RETENTION_DAYS`). That is the accountability ground (Art. 5(2), 17(3)(e)): the operator
+must be able to show who accessed personal data, also after the person is gone.
 
 ## Who can do what
 
@@ -494,6 +501,26 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 | Alert              | What it means                          |
 | ------------------ | -------------------------------------- |
 | `AuditSinkFailing` | any audit entry not persisted in 5 min |
+
+## Scoping an incident
+
+**Scoping the incident** — the queries that establish who and what, all already indexed for
+exactly this:
+
+- `GET /audit?actor=<id>` — everything one account did or had done to it.
+- `GET /audit?action=<action>` — every occurrence of one action across accounts, for
+  the audit vocabulary each module owns (`account/audit.ts`, `users/audit.ts`, …). `auth.login`,
+  `admin.user.erased` and `auth.data_export.downloaded` are usually the first three worth checking.
+  `GET /observability/audit` is the incident feed only (security refusals, failed sign-ins), not
+  this full ledger.
+- `GET /audit?credential=sk_…` — everything one API key did, by its public name; the question for a
+  leaked key, and the way to find what it left running.
+- `since` and `until` on any of these bound the incident window: `(since, until]`, so two windows
+  that meet at one instant share no row and miss none.
+- The Winston log lines in Loki (the actor is `user.id`, the address `client.address`; see
+  [Winston](../operate/winston.md#field-names-in-the-log-line)), same actor or time window, once the queryable collection's
+  180-day window (`NODE_AUDIT_RETENTION_DAYS`) is not enough — Loki's own retention is longer or
+  shorter depending on how the stack is configured, see [ops: Data retention](../reference/ops.md#data-retention).
 
 ## Read next
 
