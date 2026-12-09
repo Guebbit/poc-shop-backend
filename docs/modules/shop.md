@@ -131,6 +131,10 @@ One process, no Docker by default: `scenarios/run-server.ts` resolves a Mongo th
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `scripts/audit/staff-control/SKILL.md` | Which money and outside-world flows fail silently, strand a record, automate a per-case guess, or alert staff who have no instrument? | `tmp/reports/audit-<run>/staff-control/` |
 
+## How a scenario is built
+
+A scenario has two halves. The rows a shop starts with are seeded: the catalogue, the languages, the accounts, the address book. Everything a shop accumulates is produced by using it: the flow runner signs each account in and drives the real endpoints, so every order carries the payment, stock movements, reservation, shipment and audit entries the application itself wrote.
+
 ## Moved here from the shared pages
 
 What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.

@@ -459,7 +459,7 @@ The payment decline gate reads the same per-worker fallback when the limits Redi
 
 ### From `build/demo-profile.md`
 
-The shop it serves is not a set of rows somebody wrote. It is [built by using the application](inventory.md#how-a-scenario-is-built) — the catalogue is seeded, and then the orders, payments, shipments, refunds and audit entries are produced by driving the real endpoints at boot.
+The shop it serves is not a set of rows somebody wrote. It is [built by using the application](shop.md#how-a-scenario-is-built) — the catalogue is seeded, and then the orders, payments, shipments, refunds and audit entries are produced by driving the real endpoints at boot.
 
 #### The control surface
 
