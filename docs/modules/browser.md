@@ -63,6 +63,16 @@ image has it exactly when this module is present: both Dockerfile stages copy th
 `module.yaml` when it exists and install Chromium only then, so a tier without the folder ships none. See
 [Docker and Podman](../build/docker-and-podman.md) and [Fork tiers](../build/fork-tiers.md).
 
+## PDF pipeline {#pdf-pipeline}
+
+```mermaid
+flowchart LR
+    Controller[Invoice controller] --> HTML[Render EJS to HTML]
+    HTML --> Puppeteer[puppeteer-core launches browser]
+    Puppeteer --> PDF[Return PDF stream]
+    PDF --> Response[HTTP response]
+```
+
 ## Shutdown {#shutdown}
 
 A process that exits mid-render orphans the Chromium it launched and leaves its profile on disk. The
@@ -109,6 +119,6 @@ prints goes through `<%= %>` — `src/modules/browser/services/pdf.ts`,
 
 ## Read next
 
-- [Email and rendering](returns.md#pdf-pipeline) — where the PDF pipeline sits
+- [Email and rendering](#pdf-pipeline) — where the PDF pipeline sits
 - [invoicing](./invoicing.md) — the one caller
 - [Modules overview](./start.md) — the whole context map

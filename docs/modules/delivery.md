@@ -362,13 +362,7 @@ The same module answers "what would standard delivery have cost?" (`cheapestStan
 `domain/rates.ts`): a withdrawal refunds delivery only up to that, and `pickup` — collection, not
 delivery — never counts, which `requiresAddress: false` already says.
 
-## Moved here from the shared pages
-
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `understand/data-retention.md`
-
-#### A shipment's address copy
+## A shipment's address copy
 
 Each shipment keeps a copy of the address it went to (`destination`, encrypted under the shipment's
 own id), so redirecting the rest of an order never rewrites where an earlier parcel went. The copy
@@ -376,255 +370,35 @@ is the same personal data as the order's address, on the same clock: when retent
 order's address (`order.redacted`), `delivery` unsets every shipment's copy in answer. Lines, number,
 tracking code and dates stay. The copy is in `POST /account/export`.
 
-### From `understand/outbox.md`
+## Why the rates are a published language
 
-#### What it guarantees
+`delivery` is the one to read first for what the barrel may publish. Its `domain/rates.ts` is a few
+pure functions (`findShippingMethod`, `priceShipping`, `methodFitsWeight`, `cheapestStandardShipping`),
+re-exported through the barrel: a sibling prices a shipping method without learning that shipments,
+couriers or a `shipmentRepository` exist. That makes the export a published language rather than a
+handle on this module's storage, and it is why the number `cart`'s checkout freezes onto an order
+can never disagree with the number `GET /delivery/methods` quotes: there is one function, and both
+call it. [Strategic DDD](../understand/strategic-ddd.md) draws the distinction between kinds of dependency edge.
 
-**Exactly-once is not promised.** A consumer where a duplicate does harm (stock, money, webhook
-fan-out) dedupes on `meta.eventId`; a mail may repeat, see [rabbitmq.md](../understand/rabbitmq.md). `webhooks`
-does: a unique `(subscriptionId, eventId)` index turns a redelivered fan-out into a no-op — see [Consumers](payments.md#writing-a-consumer).
+`checkShipLines` here and `checkRequestedLines` in [`returns`](./returns.md) have the same shape but
+different knowledge: each module owns its own "what remains", so they are not merged into the shared kernel.
 
-When a change spans several records and belongs to a transaction the CALLER already owns — a shipment
-writes the shipment, the units leaving the shelf, the order's summary and its events together —
-`announceWithin(session, write, announce)` is the same step without opening a transaction or waking
-the relay. The owner of the transaction calls `nudgeOutbox()` after its own commit.
+## Writing a shipment inside a transaction
 
-- `payments.transfer-instructions` and `payments.transfer-expired` (`payments/services/notify.ts`)
-- `orders.purchase-hold-placed` (`orders/services/purchase-hold-records.ts`)
-- `tasks.erasure-notice` (`tasks/services/personal-data.ts`)
-- `stock-alerts.back-in-stock` (`stock-alerts/service.ts`)
-- the tracking-code notice of `delivery.shipment-shipped` (`mailTrackingChanged` in `delivery/services/notify.ts`)
-- the account links, see below
+A shipment writes the shipment, the units leaving the shelf, the order's summary and its events together, in a
+transaction the caller already owns. `announceWithin(session, write, announce)` is the outbox step for that case: it
+opens no transaction and does not wake the relay, and the owner of the transaction calls `nudgeOutbox()` after its own commit.
 
-### From `understand/layers-quick-map.md`
+`PATCH /delivery/shipments/{id}` changes only the tracking code, so it is a PATCH alone: a PUT is offered only when the body can be the whole resource.
 
-**`delivery` is the one to read first**, because it is the argument in its shortest form. Its
-`domain/rates.ts` holds `findShippingMethod` and `priceShipping` (and a few siblings), and
-they are what the barrel publishes besides the service — a sibling can price a shipping method without learning that shipments,
-couriers or a `shipmentRepository` exist. That is what makes the export a published language rather
-than a handle on this module's storage, and it is why the number `cart`'s checkout freezes onto an
-order can never disagree with the number `GET /delivery/methods` quotes: there is one function, and
-both call it.
+## Its property tests
 
-### From `understand/email-and-rendering.md`
+| Path                                                                    | Contents                                                              |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `src/modules/delivery/tests/unit/rates.property.test.ts`                | the free-shipping boundary, for every items total                     |
+| `src/modules/delivery/tests/unit/money-reconciliation.property.test.ts` | `orderTotal` composed with `priceShipping`, as every caller uses them |
 
-**`delivers` is what production code asks** instead of naming a transport: "does mail sent through
-you reach a person?" The email second factor reads it through `mailDelivers`.
-
-### From `understand/write-methods-post.md`
-
-#### A toggle is a pair of actions
-
-- `assign` / `unassign` a task, `place` / `lift` a purchase hold on an account (`/purchase-holds/{userId}`), `assign-role` /
-  `revoke-role` on a user (the staff role; naming a different role replaces it, the last write wins).
-- Each answers 200 and the resource. A repeat that finds the target state already reached is 409
-  (`<RESOURCE>_ALREADY_<STATE>` or `<RESOURCE>_NOT_<STATE>`). No `Idempotency-Key`: the state
-  machine refuses the repeat.
-- A direction whose body names a value (assign to X, place a hold until D) treats "the same value
-  already in force" as that repeat; its `actions` flag stays true, and the client hides the control
-  for the value in force. A body-less direction's flag is false once its state is reached.
-- PUT/DELETE sub-paths stay for what writes a value or names a thing: a line, a body-less pointer,
-  a pending request its owner discards, a value of the parent (`…/shipping-address`,
-  `/cart/shipping-method`, `…/cover`), the `/hard` delete.
-- A toggle with no direction of its own is a field of PUT/PATCH (`Product.active`).
-
-### From `understand/write-methods.md`
-
-**Offer a PUT only when the body can be the whole resource.** A route that changes part of a
-bigger record is a PATCH alone (`PATCH /delivery/shipments/{id}` changes only the tracking code),
-never a PUT that clears the rest.
-
-### From `understand/write-methods-conditional.md`
-
-A webhook subscription's delivery bookkeeping (the failure streak, the auto-disable) writes with
-`timestamps: false`, so a delivery outcome never moves the edit counter and never refuses an open
-edit form.
-
-### From `understand/defences/business-logic.md`
-
-`src/modules/delivery/tests/unit/money-reconciliation.property.test.ts` asserts the arithmetic as a property
-rather than by example, which is the only way to catch a rounding rule that is wrong only on
-certain inputs.
-
-A non-2xx tells a provider the delivery failed and it comes back harder, so only an _unverifiable_
-body answers 400 — an authentic event this module simply ignores still answers 204. That is why
-the signature check is the only thing allowed to refuse.
-
-### From `build/asyncapi-workflow.md`
-
-A module's top-level `asyncapi.yaml` IS its public event catalogue, by convention, and is shared
-automatically — `observability`, `webhooks` and `notifications` qualify today. A module's OWN
-queue, by contrast, lives in `asyncapi.internal.yaml` and never joins `SHARED_SECTIONS`, the same
-way `workers` does; `webhooks-internal` (`worker.webhook.deliver`) and `account-internal`
-(`worker.account.export`) are the examples today.
-
-The INPUT differs too: only this repo's output carries the queue payload
-types (`EmailJobPayload`, `ImageDigestJobPayload`, each module's own like
-`WebhookDeliverJobPayload` and `AccountExportJobPayload`) and `WORKER_CHANNELS`, because only this
-repo generates from the whole contract rather than the public subset.
-
-#### RabbitMQ queue channels
-
-- **`worker.email.send`** — email delivery jobs consumed by `src/infrastructure/adapters/email.worker.ts`
-- **`worker.email.urgent`** — the same message and handler, on its own queue and consumer, for the few mails a person is waiting on (verification, password-reset, two-factor code, export-ready, account-deletion links)
-- **`worker.image.digest`** — image digest jobs consumed by `src/infrastructure/adapters/image.worker.ts`
-
-- **`worker.webhook.deliver`** — outbound webhook delivery, consumed by `webhooks`' own worker
-- **`worker.account.export`** — one account's data export build, consumed by `account`'s own
-  worker (`src/modules/account/asyncapi.internal.yaml`); with no broker the build runs inline after
-  the `202`. See [account: data export](account.md#data-export)
-
-### From `understand/domain-layer-folder.md`
-
-It is a consequence of the floor, not a rule of its own. `webhooks` has a 4-state delivery status and no
-transition table: its moves are atomic claims in `repository.ts`, a database concern. Its `domain/`
-exists for the retry ladder and auto-disable limits (`backoff.ts`, `rules.generated.ts`) and the
-event filter.
-
-**`delivery/domain/rates.ts` is a worked example, and a good argument for the folder.** It is
-a few pure functions (`findShippingMethod`, `priceShipping`, `methodFitsWeight`,
-`cheapestStandardShipping`), re-exported through the module barrel: a sibling prices a shipping
-method without learning that shipments, couriers or a `shipmentRepository` exist. That is what stops `cart`'s checkout and `GET /delivery/methods` from
-ever quoting different numbers — there is one function and both call it — and it is a published
-language rather than a handle on this module's storage, which is the distinction
-[Strategic DDD](../understand/strategic-ddd.md) draws between kinds of dependency edge.
-
-### From `understand/events-and-logging.md`
-
-#### Why it is not a substitute for the broker
-
-`webhooks` is the case where cross-process fan-out genuinely was needed, and it does not grow this
-bus into a broker either: `webhooks/services/publish.ts` listens the same way any in-process
-subscriber does, but writes a durable delivery row BEFORE it publishes to the queue — a fire-and-forget
-publish that fails leaves the row `pending` for `sweep:webhook-retries` to pick up, never lost. That
-durable-row-then-publish shape is the pattern to copy, not a bus grown wider. See
-[AsyncAPI Workflow](../build/asyncapi-workflow.md#naming-convention) for why a channel is only
-declared for something that actually travels on a wire.
-
-### From `build/contract-fragmentation-other-bundles.md`
-
-`observability` and `notifications` own their SSE channels because the module serving the stream
-decides what it pushes down it. The `worker.email.send`/`worker.image.digest` queues are shared
-because those two workers are substrate, enqueued by whichever domain needs one sent.
-`worker.webhook.deliver` and `worker.account.export` are the exception: `webhooks` and `account` own
-those queues outright, in a PRIVATE `asyncapi.internal.yaml` section — `backend`-scoped like the
-shared queues file, but a module's, so deleting the module deletes the queue's contract along with
-everything else that names it.
-
-### From `understand/modules-graph.md`
-
-Handlers are **awaited in registration order** within one delivery. `product.deleted` rides the
-[transactional outbox](../understand/outbox.md), so the event is written with the delete and the relay
-delivers it right after the commit; a handler that throws leaves the row pending and the relay
-redelivers, so every handler must be idempotent. On the plain bus a throwing handler is logged and
-does not fail the emitter — a listener must not roll back an operation that was already authorised.
-
-### From `understand/redis-cache.md`
-
-#### Queue workers
-
-`src/infrastructure/adapters/` (email, image digest) plus the module-owned consumers (webhook delivery, account export) are a different meaning of the word.
-
-### From `understand/tools-explained-core.md`
-
-**In this repo.** Used for email delivery (`worker.email.send`), image digests, webhook delivery and account exports. Services publish through `enqueueEmail()` / `publishToQueue()`; consumers are registered at boot by `src/app/workers.ts` and by each module. Invoice PDFs are rendered synchronously, not queued. When RabbitMQ is not configured the queue calls fall back inline or no-op.
-
-### From `understand/rabbitmq.md`
-
-#### RabbitMQ
-
-[RabbitMQ](https://www.rabbitmq.com/) is used as a message broker to offload heavy or unreliable work (emails, webhook delivery, etc.) from the request/response cycle into background queues.
-
-#### Two processes, one image
-
-The worker boots what a handler needs, as the web process does: every module (its event
-subscriptions and the configuration check), the database, the cache, the queue, then the
-translations, mail templates and the admin's copy. The consumers bind last, so a job taken in the
-first second renders a sentence, not a key. It serves nothing to clients. On its own port (`NODE_WORKER_PORT`, 3010, never the API's) it
-answers `GET /livez`, its container's health check, and `GET /observability/metrics`, behind the same
-bearer token as the API's: two alert counters (`queue_jobs_dead_lettered_total`,
-`webhook_delivery_attempts_total`) move only in the worker, so Prometheus scrapes it as the `worker` job.
-
-#### Architecture
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 55, 'rankSpacing': 65}}}%%
-flowchart LR
-    API[Express handler] -->|publish| RMQ[(RabbitMQ)]
-    RMQ -->|consume| Worker[Consumer process]
-    Worker --> SMTP[Send email]
-    Worker --> Hook[Deliver webhook]
-
-    classDef app fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef queue fill:#fef3c7,stroke:#d97706,color:#111827;
-    classDef worker fill:#dcfce7,stroke:#16a34a,color:#111827;
-    classDef outbound fill:#ede9fe,stroke:#7c3aed,color:#111827;
-    class API app;
-    class RMQ queue;
-    class Worker worker;
-    class SMTP,Hook outbound;
-```
-
-### From `understand/defences/ssrf.md`
-
-#### What the guard deliberately does not do
-
-Reuse the guard rather than writing a fresh check: the IPv6 embedding forms alone — mapped, 6to4,
-Teredo — are a class of bug a hand-rolled range test gets wrong. See
-[The delivery path](webhooks.md#the-delivery-path).
-
-### From `understand/defences/email.md`
-
-#### Mail this app sends
-
-| Attack           | How it works                                                   | This boilerplate                                                                                                                                                                                                                                     |
-| ---------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Header injection | a newline in `subject` or `from` adds `Bcc:` or new recipients | The contact form's `subject` IS user text, and it IS concatenated into the mail's Subject — nodemailer's `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's, not this codebase's — `tasks/emails.ts#contactRequestEmail` |
-
-### From `understand/layers.md`
-
-#### The rulebook: one small shared kernel
-
-| Not here                                                        | Why                                                                                  |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `checkShipLines` (delivery) and `checkRequestedLines` (returns) | Same shape, different knowledge: each module owns its "what remains". A coincidence. |
-
-### From `build/property-testing.md`
-
-#### File map
-
-| Path                                                                          | Contents                                                                        |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `src/modules/orders/tests/unit/totals.property.test.ts`                       | Arithmetic invariants, totality against hostile line items                      |
-| `src/modules/delivery/tests/unit/rates.property.test.ts`                      | the free-shipping boundary, for every items total                               |
-| `src/modules/delivery/tests/unit/money-reconciliation.property.test.ts`       | `orderTotal` composed with `priceShipping`, as every caller uses them           |
-| `src/modules/inventory/tests/integration/ledger.property.test.ts`             | replaying a ledger reproduces the counters (real Mongo)                         |
-| `src/modules/inventory/tests/integration/multi-line-reserve.property.test.ts` | `reserved` equals the open holds, `available == onHand - reserved` (real Mongo) |
-
-### From `understand/request-flow.md`
-
-#### What each layer does
-
-| Layer    | Responsibility                                                                                                                                                                     |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| RabbitMQ | Receives heavy async jobs (email, webhook deliveries, image digests, account exports). The HTTP handler responds immediately; a separate worker processes the job at its own pace. |
-
-### From `understand/redis-cache-workers.md`
-
-#### Queue workers
-
-`src/infrastructure/adapters/` (email, image digest) plus the module-owned consumers (webhook delivery, account export) are a different meaning of the word:
-those are RabbitMQ consumers, and `registerWorkers()` runs them in the **worker process**
-(`src/worker.ts`), never in the web one: the API publishes, the worker takes. N workers consume
-from the same queues; see [RabbitMQ](../understand/rabbitmq.md#two-processes-one-image).
-
-### From `understand/scaling.md`
-
-#### Configuration
-
-| Env var            | Effect                                                                                                                                                                 |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_WORKER_ROLE` | `standard` (default) takes mail and webhook deliveries, `heavy` takes image digests and account exports. One `worker` and one `worker-heavy` service run side by side. |
+The reconciliation test asserts the arithmetic as a property rather than by example, which is the only way to catch a rounding rule that is wrong only on certain inputs.
 
 ## Read next
 
