@@ -134,6 +134,8 @@ export default defineConfig({
                             ]
                         },
                         { text: 'Branches and forks', link: '/understand/branches-and-forks' },
+                        { text: 'Extension points', link: '/understand/extension-points' },
+                        { text: 'Mechanisms', link: '/understand/mechanisms' },
                         {
                             text: 'Domain layer & DDD',
                             link: '/understand/domain-layer',
