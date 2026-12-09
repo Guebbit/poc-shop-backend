@@ -760,6 +760,10 @@ Rows of [Injection](../understand/defences/injection.md) that only a tier with s
 
 - `authentication.ts` — the socket `account` plugs into, so guards need no module import. See [Modules and tiers](../understand/modules-tiers.md).
 
+## Where untrusted values reach a query {#where-untrusted-values-reach-a-query}
+
+The lookups keyed by a value an outsider supplied carry a per-query `sanitizeFilter` (`infrastructure/persistence/external-key-query.ts`), which wraps an operator object in `$eq` so `{ "$ne": null }` fails the cast instead of matching every row. Here that is the login and reset email lookups, the signup and email-change duplicate checks and the federated-identity lookup; the payment provider reference is the same sink in [Payments](payments.md). No `$expr` operand anywhere is built from request input: the uses compare stored fields to each other or to a validated number or date (`inventory/repository.ts`, `users/repository.ts`, `orders/domain/fulfillment.ts`, `payments/domain/display-status.ts`).
+
 ## Read next
 
 - [Proving an address, deletion and data export](./account-proof-and-export.md) — a deeper page of this module

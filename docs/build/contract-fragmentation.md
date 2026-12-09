@@ -159,7 +159,7 @@ repeats them, because a table of them goes stale the day a module lands.
 
 Tags are free: an operation may carry several, and a tag need not belong to one module. What a tag
 is listed under in the API docs comes from `x-family` on the module's own `tags:` entry: the bundler
-generates `x-tagGroups` from it (`Core` here; a tier that adds modules adds its own families). The module that declares a tag first decides its family, so a borrowed tag lands in one
+generates `x-tagGroups` from it (`Core`, `Catalogue`, `Buying`, `After the sale` and `Running the shop`). The module that declares a tag first decides its family, so a borrowed tag lands in one
 group only; a tag with no `x-family` falls back to its module's `tier:` tag in `module.yaml` (`tier:core` is
 `Core`, `tier:shop` is `Shop`).
 

@@ -157,7 +157,7 @@ deleting the sample never takes the rule with it: the generic file proves it on 
 that module's own `tests/`. Examples: `conditional-writes-core.test.ts` and
 `etag-on-every-answer-core.test.ts` (their shared doors and census are
 `tests/support/etag-answers.ts`).
-On a tier that ships the shop, the same split holds for `step-up-auth-routes-shop.test.ts`, `staff-reads-shop.test.ts` and `mailer-templates-shop.test.ts`.
+On a tier that ships the shop, `etag-on-every-answer.test.ts` and `conditional-writes.test.ts` hold the shop's rows beside the `-core` pair, `tests/support/checkout-as.ts` declares `// requires-module: cart` (it posts to the route without importing it), and a core test's shop cases sit in `shop.contract.test.ts` or `checkout.test.ts`. The same split holds for `step-up-auth-routes-shop.test.ts`, `staff-reads-shop.test.ts` and `mailer-templates-shop.test.ts`.
 
 The app-wide sweeps (fuzz, negative, request-contract, method-not-allowed, malformed-ids) need rows
 for `{id}` to name, and a module owns the row it seeds: it ships `tests/spec-world.ts` exporting a

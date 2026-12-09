@@ -147,7 +147,7 @@ One table, two readers: `tests/support/contract-data.ts` reads it too, so a tric
 
 ## What it does not cover
 
-`multipart/form-data` operations are skipped. Their bodies are files, and `fast-check` has nothing useful to say about a PNG; the upload path is covered by its own integration test, which drives real magic-byte checks. A test asserts that the skipped set stays small, so "skipped" cannot quietly become "skipped everything".
+`multipart/form-data` operations are skipped. Their bodies are files, and `fast-check` has nothing useful to say about a PNG; the upload path is covered by `tests/integration/upload-security.test.ts`, which drives real magic-byte checks. A test asserts that the skipped set stays small, so "skipped" cannot quietly become "skipped everything".
 
 It also drives **one request at a time**. `create note → publish → archive → publish again` is a real class of bug — a status check that only runs on the happy path, a transition applied twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
 

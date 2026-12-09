@@ -326,6 +326,10 @@ The other two do-not-retry operations are `refund` (`POST /payments/{id}/refunds
 One case is a sequence of writes against Mongo, so it is its own knob, an order of magnitude below `TEST_PROPERTY_RUNS`.
 A short pass: `TEST_FUZZ_RUNS=3 TEST_PROPERTY_RUNS_DB=10 npm run test:fuzz`.
 
+## What its barrel keeps out {#what-its-barrel-keeps-out}
+
+`modules/inventory/index.ts` leaves out the repositories, both models and every counter primitive: a sibling holding one could create, update and delete stock rows with the service, and every rule, event, counter and audit line it carries, bypassed. A sibling asks for a transition by name and gets a boolean; a sibling read moves to a service function instead. The `$expr` uses in `inventory/repository.ts` compare stored fields to each other or to a validated number, never to request input.
+
 ## Read next
 
 - [Reservations](./inventory-reservations.md) — the lifecycle and the sweep, in detail

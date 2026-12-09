@@ -320,9 +320,9 @@ since the dump are replayed ([Zammad: Restore](../operate/zammad.md#restore)).
 
 ## Where its job runs
 
-| Trigger             | Where it runs                                                                                             |
-| ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `zammad-advisories` | The same, and skipped where `src/modules/zammad` is absent: only the shop carries the module and its pin. |
+| Trigger             | Where it runs                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zammad-advisories` | In the same two places as the other CI checks, and skipped where `src/modules/zammad` is absent: only the shop carries the module and its pin. |
 
 ## Why the job needs this module
 

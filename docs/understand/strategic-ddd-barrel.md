@@ -36,7 +36,7 @@ way a handle does. What it never publishes, no matter how convenient:
 - **A repository.** `productRepository` leaving the barrel is a handle on a collection: whoever
   holds it can create, update and delete rows of a module it does not own, with that module's
   service — and every rule, event, counter and audit line the service carries — bypassed. A sibling
-  read moves to a service function instead. A module's barrel header states the case.
+  read moves to a service function instead. A module's barrel header states the case: `inventory`'s keeps out its repositories, both models and every counter primitive, and a sibling asks for a transition by name and gets a boolean ([Inventory](../modules/inventory.md#what-its-barrel-keeps-out)).
 
 - **A step beneath a guarded door.** The work a service does once another function has checked
   scope, ownership or state (a fork's `payments`' `settlePayment`, `inventory`'s `applyTransition`).
@@ -70,7 +70,7 @@ way a handle does. What it never publishes, no matter how convenient:
   [Modules](./modules.md#the-module-template). Its RETURN TYPE leaves the barrel the same way
   the model's does, `export type * from './presenter'`; the function itself never does, in any
   form. A sibling that needs the transform asks the service for it, the same door it already goes
-  through for a repository read — the service re-exports the presenter's function under a name of its own.
+  through for a repository read — the service re-exports the presenter's function under a name of its own: `orderService.withActions` is `orders/presenter.ts`'s `presentOrder` plus the caller's `actions` (`orders/services/actions.ts`), reached this way by `cart`, `delivery` and `payments` alike.
 - **Wiring** — `routes.ts`, `controllers/`, `module.ts`, `probes.ts`, `metrics.ts`, `analytics.ts`,
   `audit.ts`. The app registers these; a sibling never calls them.
 - **`factories.ts`.** A builder writes past the domain rules a service enforces — the same

@@ -38,12 +38,12 @@ id first (`api-keys/services/api-keys.ts#revoke`), then answers the same
 
 MongoDB has no row-level security (a Postgres feature, where the database refuses the rows). The same guarantee here is the owner clause in the query, and the check is from outside: with another customer's rows in the same collection, a plain `GET` of a list answers only the caller's.
 
-| What                                                             | Where it is held                                                                                                                                                                       |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every customer read with no id in its path, and every `…/search` | `OWNED_LIST` (with a case) or `NOT_A_LIST` (with a reason) in `tests/support/owned-ids.ts`; a new one in neither fails the ownership sweep                                             |
-| A's rows, B's rows, one read as A                                | `tests/support/list-sweep.ts`: B's marker is absent, A's count and `meta.totalItems` did not move, pages of size 1 are A's rows, B's email and order number as filters do not widen it |
-| Writes with no id (`DELETE /account/sessions`)                   | `OWNED_WRITE`: A acts, B's rows read back as they were                                                                                                                                 |
-| The personal-data export                                         | `tests/cross-cutting/personal-data-export-isolation.test.ts`, for every module's section                                                                                               |
+| What                                                                           | Where it is held                                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every customer read with no id in its path, and every `…/search`               | `OWNED_LIST` (with a case) or `NOT_A_LIST` (with a reason) in `tests/support/owned-ids.ts`; a new one in neither fails the ownership sweep                                             |
+| A's rows, B's rows, one read as A                                              | `tests/support/list-sweep.ts`: B's marker is absent, A's count and `meta.totalItems` did not move, pages of size 1 are A's rows, B's email and order number as filters do not widen it |
+| Writes with no id (`POST /notifications/read-all`, `DELETE /account/sessions`) | `OWNED_WRITE`: A acts, B's rows read back as they were                                                                                                                                 |
+| The personal-data export                                                       | `tests/cross-cutting/personal-data-export-isolation.test.ts`, for every module's section                                                                                               |
 
 Out of scope: rows owned by staff (a module copied from `notes` inherits a staff-only own-rows rule no sweep covers) and API keys. A leak the sweep finds is a finding, not a fix in the sweep.
 

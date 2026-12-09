@@ -428,6 +428,12 @@ Two modules that reach each other through different files form a cycle no per-fi
 
 `npm run bench checkout` (`tests/load/checkout.js`) is the write path under load: log in, fill a cart, check out, on a throwaway database.
 
+## Verbs and probes {#verbs-and-probes}
+
+- `add` is the domain verb for a cart line, because the `POST` grows an existing line instead of creating one (`addCartItem`).
+- `PUT /cart/shipping-method` has no `PATCH`: it sets one field, and a `PATCH` would say exactly what the `PUT` says.
+- Probes: checkout with an empty cart · adding a product that does not exist · a quantity the schema forbids.
+
 ## Read next
 
 - [Checkout](./cart-checkout.md) — the flow, step by step

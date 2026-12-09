@@ -384,9 +384,7 @@ what happens to the invoice: [`invoicing`](./invoicing.md#correcting-the-buyer).
 
 ## Cancel and refund mails {#cancel-and-refund-mails}
 
-Every cancel and every refund leaves one written trace, and each has exactly one mail (the table is in [Creating an order, exports and mails](./orders-creation-and-exports.md#cancel-and-refund-mails)):
-
-Full detail: [Creating an order, exports and mails](./orders-creation-and-exports.md#cancel-and-refund-mails).
+Every cancel and every refund leaves one written trace, and each has exactly one mail (the table is in [Creating an order, exports and mails](./orders-creation-and-exports.md#cancel-and-refund-mails)).
 
 ## The own-order audit flag {#the-own-order-audit-flag}
 
@@ -609,6 +607,16 @@ Each module declares its own events in `asyncapi.webhooks.yaml`: `delivery`, `or
 - `orders/tests/contract/` holds the role-branch guard for `/orders`, with an unrestricted and a scoped caller.
 - The lifecycle tests in each module's `tests/contract/` and `tests/integration/` walk an order through pay, ship, deliver, refund and return over real HTTP.
 - `tests/contract/ownership-contract.test.ts` and `ownership-shop.contract.test.ts` send another customer's every id and must get the answer for an id that does not exist.
+
+## Versioned, created in two places, and where it reads {#versioned-created-and-read}
+
+| Fact                     | Detail                                                                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Versioned                | `GET /orders/{id}` sends an `ETag`; `PUT`, `PATCH`, `DELETE` and the hard delete take `If-Match`, and an order action answers the new tag (`x-versioned`). See [Conditional writes](../understand/write-methods-conditional.md) |
+| `order_created`          | emitted in `services/crud.ts`, so an order an admin creates reports it like a checkout does                                                                                                                                     |
+| The order line's picture | an order line stores no image: the product's picture is read live, and is `null` once the product is deleted ([The order line's picture](products.md#the-order-lines-picture))                                                  |
+| `services/read.ts`       | search and the narrow reads siblings ask for; `crud.ts` is create and amend, `remove.ts` delete and restore                                                                                                                     |
+| Probes                   | the owner asking for their own soft-deleted order                                                                                                                                                                               |
 
 ## Read next
 

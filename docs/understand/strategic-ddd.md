@@ -101,8 +101,7 @@ its own `module.yaml#dependsOn` — a plain array of names, one per module folde
 `.dependency-cruiser.cjs` and enforced as the allow-list behind `npm run check`. **What kind**
 of reach each edge is, and why it exists, stays in prose: a `# why` comment beside each edge in
 `module.yaml`, the `module.ts` docblock for what crosses and what is deliberately not in the import
-graph, and the kind label itself on the module pages
-.
+graph, and the kind label itself on the module pages.
 
 A typed `dependsOn: { module, as, because }[]` manifest field is deliberately not used: nothing
 would read it at runtime and nothing would enforce it, and it would duplicate the relationship KIND
@@ -151,8 +150,8 @@ Full detail: [4. Subdomain distillation — where to spend effort](./strategic-d
 ## 4a. Core and shop — an enforced fact, not a naming convention {#4a-core-and-shop}
 
 The API docs' "Core" family is the platform's own endpoints, set by `x-family` on each module's tags
-(not by tier), NOT the DDD core
-subdomain: a build with only generic modules has none.
+(not by tier: `tasks` and `notifications` are `tier:shop` and stay listed there), NOT the DDD core
+subdomain: products, orders and cart are the core subdomain here and sit under "Catalogue" and "Buying".
 
 Full detail: [4a. Core and shop — an enforced fact, not a naming convention](./strategic-ddd-subdomains.md).
 

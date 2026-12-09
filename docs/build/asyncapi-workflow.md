@@ -15,7 +15,7 @@ For this boilerplate, keep REST and async contracts separate:
 Current scope of `asyncapi.yaml`:
 
 - SSE channels, one per module that streams
-- The webhook event catalogue (`user.*`, `note.*`, ...), served by `GET /webhooks/events`; each module that ships one lists its own
+- The webhook event catalogue (`user.*`, `note.*`, `order.*`, `payment.*`, `shipment.*`, `return.*`, ...), served by `GET /webhooks/events`; each module that ships one lists its own
 - RabbitMQ worker queues: the domainless ones (`worker.email.send`, `worker.image.digest`) plus
   each module's own
 - The [domain events](#domain-events) modules tell each other (`domain.*`), backend-only

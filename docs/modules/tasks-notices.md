@@ -127,6 +127,10 @@ which `contactLimiters` bounds and the TTL index expires.
 `POST /tasks` answers `202` with no body, in every case: the sender is a visitor with nothing to do
 with the stored task. Staff read it from the bell, the inbox and the main mailbox.
 
+## The contact subject {#the-contact-subject}
+
+The contact form's `subject` is user text and goes into the mail's Subject (`tasks/emails.ts#contactRequestEmail`). nodemailer strips CR and LF from every header value, so the stop against header injection is the library's, not this codebase's.
+
 ## Read next
 
 - [tasks](./tasks.md) — the module's own page
