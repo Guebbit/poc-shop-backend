@@ -308,6 +308,16 @@ it and sends. The full list of mails, with the trigger of each, is
 **Sent inline, after the commit (the exceptions).** These have no event to hang off, or answer a
 request the caller is waiting on, so the service sends them itself:
 
+- `payments.transfer-instructions` and `payments.transfer-expired` (`payments/services/notify.ts`)
+- `orders.purchase-hold-placed` (`orders/services/purchase-hold-records.ts`)
+- `tasks.erasure-notice` (`tasks/services/personal-data.ts`)
+- `stock-alerts.back-in-stock` (`stock-alerts/service.ts`)
+- the tracking-code notice of `delivery.shipment-shipped` (`mailTrackingChanged` in `delivery/services/notify.ts`)
+- the account links
+
+**Events that skip the outbox.** `cart.lines_removed` and `cart.merge_refused` (`cart/services/cleanup.ts`, `merge.ts`),
+`wishlist.items_removed` and `order.purchase_hold_placed` are emitted in-process: a crash between the commit and the emit loses them.
+
 Why: a listener covers every path that announces the fact (a request, a sweep, a recovery job), and
 a crash between the commit and the send no longer loses the mail. The rules that come with it:
 

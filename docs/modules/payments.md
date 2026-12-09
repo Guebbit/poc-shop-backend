@@ -395,6 +395,7 @@ The signature check is the actual defence, so only an unverified delivery needs 
 - The budget is `audited: false`: a forged flood would bury the audit trail in `security.rate_limit_hit` rows.
   The refusal metric (`RateLimitRefusals`) and the alert `PaymentWebhookSignatureFailures` still fire.
 - Default `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX=60` per window.
+- The demo profile sets `NODE_PAYMENT_WEBHOOK_SECRET` to `demo-payment-webhook-secret` (`scenarios/run-server.ts`), so a spec can sign a delivery.
 
 `POST /payments` and `POST /payments/{id}/sync` share one per-account hourly budget instead (`NODE_PAYMENT_INTENT_RATE_LIMIT_MAX`, 30).
 The decline gate reads the per-worker fallback when the limits Redis is down, so it keeps working.
@@ -410,18 +411,20 @@ The audit rows of the steps that move money out or in carry `ownOrder: true` whe
 The request row is written when a refund's record opens, before the provider is asked.
 A provider that refuses leaves the record to the sweep, which has no caller; without that row a later own-order refund would carry no evidence.
 
-Trust and record, rather than refuse: no shop platform ships a self-refund rule, and a refusal for a one-person shop blocks its owner.
+Trust and record, rather than refuse: no shop platform ships a self-refund rule (Shopify, Stripe and Saleor leave it to the merchant, as do Solidus and WooCommerce), and a refusal for a one-person shop blocks its owner.
 
-- The most exposed step is the hand-recorded payment: a trusted operator can record cash that never arrived.
-  The control is bank reconciliation, not the flag: `GET /payments?method=` lists what was recorded (`bank_transfer`, `cash`, `other`), to match against the statement.
+- The most exposed step is the hand-recorded payment: a trusted operator can record cash that never arrived and the goods ship.
+  The control is bank reconciliation, not the flag: the invoice and `GET /payments?method=` list what was recorded (`bank_transfer`, `cash`, `other`), to match against the statement.
 - A refund started in the provider's own dashboard is outside the app and invisible to it.
 - There is no refund cap. Every refund is tied to a payment's `providerRef` and cannot exceed what is left of it; limits exist for unreferenced refunds ([Adyen](https://docs.adyen.com/point-of-sale/basic-tapi-integration/refund-payment/unreferenced)), and [Stripe](https://docs.stripe.com/refunds) never refunds above the charge.
+- Auditing is what NIST SP 800-53 AC-5 lists as a compensating control where separation of duties is wanted.
+  A deployment that wants it edits `authorization-roles.yaml` (`payments/authorization-roles.yaml`) to take `PaymentRecording` from the moderator.
 
 ## The payment provider {#the-payment-provider}
 
 `POST /payments/webhook/{provider}` is the one route in this module with no session behind it: its caller is a
 machine with no account. That makes it the module's most exposed surface and its most carefully
-built one — the three controls below are the whole reason it can be trusted.
+built one. The controls are in [Business logic](../understand/defences/business-logic.md); the payment-specific row is below.
 
 | Attack           | How it works                                       | This boilerplate                                                                                                                                                                                                                                                                                                                        |
 | ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -449,7 +452,7 @@ flowchart TD
 | Before the transaction commits        | Nothing changed. The provider redelivers, or the reconcile sweep asks |
 | Order cancelled before the money came | Refund record committed with `succeeded`; the sweep finishes it       |
 
-#### A dispute ending: one event per refund {#a-dispute-ending-one-event-per-refund}
+## A dispute ending: one event per refund {#a-dispute-ending-one-event-per-refund}
 
 When a dispute ends, `payments` announces the dispute's own event and, in the SAME transaction, one
 `payment.refund_owed_after_dispute` per refund the dispute had refused and that is owed again. The
