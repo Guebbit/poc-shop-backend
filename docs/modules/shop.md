@@ -169,8 +169,8 @@ Two things it needs from the SSRF guard and the mailer live next to it as [test 
 
 ## The persona accounts
 
-The banned persona is separate from `marcus`, whom the shop flow bans through the API so the audit
-trail records it. The persona exists so `blank` carries one too.
+One persona is banned from the start. It is separate from `marcus`, whom the shop flow bans through the API so the audit
+trail records it; the persona exists so `blank` carries a banned account too.
 
 ## The staff accounts
 

@@ -13,7 +13,7 @@ One row per attack, with what stops it.
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 3-D Secure bypass                              | [Business logic and money](../../modules/payments.md#the-payment-provider)                       |
 | Account lockout as DoS                         | [Authentication](authentication.md#guessing-the-credential)                                      |
-| Account lockout DoS                            | [Denial of service](denial-of-service.md#holding-a-resource)                                     |
+| Account lockout DoS                            | [Account](../../modules/account.md#denial-of-service)                                            |
 | Address parser differentials                   | [Email and notifications](email.md#mail-this-app-sends)                                          |
 | Admin functionality in client bundle           | [Authorization](authorization.md#function-level-may-you-call-this-at-all)                        |
 | Aggregation / pipeline injection               | [Injection](injection.md#into-a-database-query)                                                  |
@@ -89,7 +89,6 @@ One row per attack, with what stops it.
 | Cookie tossing                                 | [Authentication](authentication.md#taking-the-session)                                           |
 | CORS misconfiguration                          | [Client-side](client-side.md#rows-that-need-both-halves)                                         |
 | Coupon / voucher reuse                         | [Business logic and money](business-logic.md#concurrency)                                        |
-| Coupon / voucher reuse                         | [Business logic and money](business-logic.md#concurrency)                                        |
 | Credential leakage                             | [Authentication](authentication.md#knowing-an-account-exists)                                    |
 | Credential stuffing                            | [Authentication](authentication.md#guessing-the-credential)                                      |
 | Credential stuffing                            | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
@@ -143,14 +142,12 @@ One row per attack, with what stops it.
 | Fake account creation                          | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
 | Fake browser updates / tech support            | [Human and social](human-and-social.md#getting-the-credential-from-the-person)                   |
 | Feature-flag / config exposure                 | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
-| Feature-flag / config exposure                 | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Field suggestions                              | [The API surface](api-surface.md#graphql)                                                        |
 | Filename injection                             | [Files, uploads and paths](files-and-uploads.md#what-gets-stored)                                |
 | Forced browsing                                | [The API surface](api-surface.md#which-routes-exist)                                             |
 | Forced browsing                                | [Authorization](authorization.md#function-level-may-you-call-this-at-all)                        |
 | Format-string bugs                             | [Runtime and language level](runtime.md#native-code)                                             |
 | Formjacking / Magecart                         | [Client-side](client-side.md#script-execution-in-the-origin)                                     |
-| Gift-card / wallet enumeration                 | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Gift-card / wallet enumeration                 | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
 | GraphQL depth / breadth abuse                  | [Denial of service](denial-of-service.md#expensive-work-from-a-cheap-request)                    |
 | GraphQL field-level authorization              | [Authorization](authorization.md#object-level-whose-row-is-it)                                   |
@@ -181,7 +178,6 @@ One row per attack, with what stops it.
 | Image-processing exploits                      | [Files, uploads and paths](files-and-uploads.md#what-the-bytes-do-once-accepted)                 |
 | Improper inventory management                  | [The API surface](api-surface.md#which-routes-exist)                                             |
 | Inconsistent validation across channels        | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
-| Inconsistent validation across channels        | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Infrastructure-as-code drift                   | [Infrastructure, configuration and deployment](infrastructure.md#the-network-and-the-platform)   |
 | Insecure "keep me logged in"                   | [Authentication](authentication.md#taking-the-session)                                           |
 | Insecure API gateway rules                     | [The API surface](api-surface.md#which-routes-exist)                                             |
@@ -195,11 +191,9 @@ One row per attack, with what stops it.
 | Insider threat                                 | [Human and social](human-and-social.md#getting-it-from-the-staff)                                |
 | Install scripts                                | [Supply chain](supply-chain.md#the-install)                                                      |
 | Insufficient anti-automation                   | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
-| Insufficient anti-automation                   | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Insufficient logging and monitoring            | [Infrastructure, configuration and deployment](infrastructure.md#seeing-it-happen)               |
 | Insufficient session expiry                    | [Authentication](authentication.md#taking-the-session)                                           |
 | Insufficient work factor                       | [Cryptography, secrets and transport](../../modules/account.md#hashing-passwords)                |
-| Integer overflow / precision loss              | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
 | Integer overflow / precision loss              | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
 | Integer overflow in native code                | [Runtime and language level](runtime.md#native-code)                                             |
 | Internal service reach                         | [Server-side request forgery](ssrf.md#what-an-ssrf-primitive-would-reach)                        |
@@ -248,7 +242,7 @@ One row per attack, with what stops it.
 | Missing tenant / owner scope                   | [The data layer](data-layer.md#the-query)                                                        |
 | Mixed content                                  | [Client-side](client-side.md#policy-and-delivery)                                                |
 | Mixed content                                  | [Cryptography, secrets and transport](crypto-and-secrets.md#transport)                           |
-| Multi-step / workflow bypass                   | [Authorization](authorization.md#order-and-state)                                                |
+| Multi-step / workflow bypass                   | [Cart and checkout](../../modules/cart-checkout.md#the-money-steps-need-a-fresh-sign-in)         |
 | Mutation without CSRF protection               | [The API surface](api-surface.md#graphql)                                                        |
 | Negative or zero quantities                    | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
 | No revocation                                  | [Authentication](authentication.md#jwt-specifically)                                             |
@@ -300,7 +294,6 @@ One row per attack, with what stops it.
 | Public object storage                          | [Infrastructure, configuration and deployment](infrastructure.md#the-network-and-the-platform)   |
 | Queue / event poisoning                        | [The data layer](data-layer.md#the-broker)                                                       |
 | Race condition / double spend                  | [Business logic and money](business-logic.md#concurrency)                                        |
-| Race condition / double spend                  | [Business logic and money](business-logic.md#concurrency)                                        |
 | Range / partial-content leaks                  | [HTTP, proxies and caches](http-and-caches.md#cheap-request-expensive-server)                    |
 | Range header abuse                             | [HTTP, proxies and caches](http-and-caches.md#cheap-request-expensive-server)                    |
 | Redirect / recursion loops                     | [Denial of service](denial-of-service.md#making-the-server-do-the-work-outward)                  |
@@ -309,14 +302,12 @@ One row per attack, with what stops it.
 | ReDoS                                          | [Runtime and language level](runtime.md#the-language-s-own-sharp-edges)                          |
 | Referer / origin-based access control          | [Authorization](authorization.md#trusting-something-the-client-controls)                         |
 | Referral / promo abuse                         | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
-| Referral / promo abuse                         | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Referrer leakage                               | [Information disclosure](disclosure.md#identifiers-and-urls)                                     |
 | Refresh-token misuse — reuse                   | [Authentication](authentication.md#jwt-specifically)                                             |
 | Refund / return abuse                          | [Business logic and money](business-logic.md#abuse-of-a-legitimate-feature)                      |
 | Regex injection                                | [Injection](injection.md#into-a-pattern)                                                         |
 | Remember-me token flaws                        | [Authentication](authentication.md#taking-the-session)                                           |
 | Remote file inclusion (RFI)                    | [Files, uploads and paths](files-and-uploads.md#where-it-gets-stored-and-where-it-is-read-from)  |
-| Replay of one-time actions                     | [Business logic and money](business-logic.md#order-of-operations)                                |
 | Replay of one-time actions                     | [Business logic and money](business-logic.md#order-of-operations)                                |
 | Replication-lag inconsistencies                | [The data layer](data-layer.md#the-query)                                                        |
 | Request tunnelling                             | [HTTP, proxies and caches](http-and-caches.md#two-parsers-disagreeing)                           |
@@ -327,9 +318,8 @@ One row per attack, with what stops it.
 | Reverse-proxy path confusion                   | [HTTP, proxies and caches](http-and-caches.md#two-parsers-disagreeing)                           |
 | Review / vote manipulation                     | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
 | Rounding and precision                         | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
-| Rounding and precision                         | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
 | SAML — signature wrapping                      | [Authentication](authentication.md#federated-login)                                              |
-| Scalping / inventory hoarding                  | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
+| Scalping / inventory hoarding                  | [Business logic and money](business-logic.md#arithmetic-and-money)                               |
 | Scraping                                       | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
 | Second-order SQLi                              | [Injection](injection.md#into-a-database-query)                                                  |
 | Secrets at rest in plaintext                   | [Authentication](authentication.md#the-second-factor)                                            |
@@ -358,9 +348,8 @@ One row per attack, with what stops it.
 | SMS pumping                                    | [Email and notifications](email.md#how-much-mail)                                                |
 | Source code disclosure                         | [Information disclosure](disclosure.md#the-server-talking-about-itself)                          |
 | Source maps in production                      | [Information disclosure](disclosure.md#the-server-talking-about-itself)                          |
-| Spam via forms                                 | [Automation and abuse](automation-and-abuse.md#accounts-and-content-at-scale)                    |
-| Spam via forms                                 | [Email and notifications](email.md#how-much-mail)                                                |
-| Spam via forms (honeypot)                      | [Client-side](client-side.md#rows-that-need-both-halves)                                         |
+| Spam via forms                                 | [Tasks](../../modules/tasks.md#the-contact-honeypot)                                             |
+| Spam via forms (honeypot)                      | [Tasks](../../modules/tasks.md#the-contact-honeypot)                                             |
 | Spear phishing / whaling                       | [Human and social](human-and-social.md#getting-the-credential-from-the-person)                   |
 | SQL injection (SQLi)                           | [Injection](injection.md#into-a-database-query)                                                  |
 | SSL stripping / downgrade                      | [Cryptography, secrets and transport](crypto-and-secrets.md#transport)                           |
@@ -373,7 +362,6 @@ One row per attack, with what stops it.
 | Stale authorization in cache                   | [The data layer](data-layer.md#the-cache)                                                        |
 | Stale connection authorization                 | [Real-time and messaging](real-time.md#what-travels-on-it)                                       |
 | State-machine violations                       | [Authorization](authorization.md#order-and-state)                                                |
-| State-machine violations                       | [Business logic and money](business-logic.md#order-of-operations)                                |
 | State-machine violations                       | [Business logic and money](business-logic.md#order-of-operations)                                |
 | Storage exhaustion                             | [Denial of service](denial-of-service.md#holding-a-resource)                                     |
 | Stored card data                               | [Business logic and money](../../modules/payments.md#the-payment-provider)                       |
@@ -396,8 +384,6 @@ One row per attack, with what stops it.
 | Tracking pixels / privacy                      | [Email and notifications](email.md#mail-this-app-sends)                                          |
 | Trusted-proxy misconfiguration                 | [HTTP, proxies and caches](http-and-caches.md#headers-and-the-proxy)                             |
 | Trusting client-side validation                | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
-| Trusting client-side validation                | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
-| Trusting user-supplied identifiers             | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Trusting user-supplied identifiers             | [Business logic and money](business-logic.md#who-the-server-derives-and-who-the-client-supplies) |
 | Typosquatted domains                           | [Human and social](human-and-social.md#getting-the-credential-from-the-person)                   |
 | Typosquatting                                  | [Supply chain](supply-chain.md#the-package-itself)                                               |
@@ -437,7 +423,7 @@ One row per attack, with what stops it.
 | Web cache deception                            | [HTTP, proxies and caches](http-and-caches.md#caches)                                            |
 | Web cache poisoning                            | [HTTP, proxies and caches](http-and-caches.md#caches)                                            |
 | Webhook / callback abuse                       | [Server-side request forgery](ssrf.md#making-the-server-fetch)                                   |
-| Webhook forgery                                | [The API surface](api-surface.md#consuming-and-being-consumed)                                   |
+| Webhook forgery                                | [Payment provider port](../../modules/payments-provider-port.md#the-raw-body-is-load-bearing)    |
 | Webhook replay                                 | [The API surface](api-surface.md#consuming-and-being-consumed)                                   |
 | WebSocket upgrade smuggling                    | [HTTP, proxies and caches](http-and-caches.md#two-parsers-disagreeing)                           |
 | Workflow step skipping                         | [Business logic and money](business-logic.md#order-of-operations)                                |

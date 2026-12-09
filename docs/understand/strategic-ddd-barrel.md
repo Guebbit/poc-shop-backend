@@ -70,7 +70,7 @@ way a handle does. What it never publishes, no matter how convenient:
   [Modules](./modules.md#the-module-template). Its RETURN TYPE leaves the barrel the same way
   the model's does, `export type * from './presenter'`; the function itself never does, in any
   form. A sibling that needs the transform asks the service for it, the same door it already goes
-  through for a repository read — the service re-exports the presenter's function under a name of its own: `orderService.withActions` is `orders/presenter.ts`'s `presentOrder` plus the caller's `actions` (`orders/services/actions.ts`), reached this way by `cart`, `delivery` and `payments` alike.
+  through for a repository read — the service re-exports the presenter's function under a name of its own: `orderService.withActions` is `orders/presenter.ts`'s `presentOrder` plus the caller's `actions` (`orders/services/actions.ts`), reached this way by `cart` and `delivery` alike.
 - **Wiring** — `routes.ts`, `controllers/`, `module.ts`, `probes.ts`, `metrics.ts`, `analytics.ts`,
   `audit.ts`. The app registers these; a sibling never calls them.
 - **`factories.ts`.** A builder writes past the domain rules a service enforces — the same
