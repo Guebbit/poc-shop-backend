@@ -236,7 +236,7 @@ flowchart TD
 ```
 
 The cancelled mail is sent from the `order.canceled` listener (`services/cancel-mail.ts`, the rule
-is [Customer mail](../understand/outbox.md#customer-mail)), so it says what is being returned. The refunded
+is [Customer mail](shop.md#customer-mail)), so it says what is being returned. The refunded
 mail belongs to `payments`, which sends it from its own `payment.refunded` listener once the refund settles, so it only ever says what already went back. A paid
 cancel therefore sends both, a few moments apart. A refund the provider refused sends nothing: no
 money moved.

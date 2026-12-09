@@ -68,7 +68,7 @@ with one dispute lost and another won still says the bank kept money, because th
 held for the lost one and the app cannot tell which. The other-currency loss counts here, though it is
 never subtracted from what may be refunded (`lostToChargebacks` does not count it). A throw in that step rolls the dispute back with it: the dispute stays unrecorded and
 the provider's redelivery records it. See
-[A dispute ending](../understand/outbox.md#a-dispute-ending-one-event-per-refund).
+[A dispute ending](payments.md#a-dispute-ending-one-event-per-refund).
 
 **A late win after Mark returned.** Marking a refund returned after a lost dispute stores the dispute's id on
 the refund (`settledAgainstDispute`, internal, never on the wire). If that dispute flips from lost or accepted to

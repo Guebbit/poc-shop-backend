@@ -3,7 +3,7 @@
  * The shop's demo accounts: ids a module owns, so a build without the shop has none of them.
  * `shared/scenarios/personas.yaml` gets the account itself from `src/modules/shop/personas.yaml`.
  *
- * @see docs/build/demo-profile.md#the-named-accounts
+ * @see docs/modules/users.md#the-named-accounts
  */
 
 /** The ids of the accounts the shop declares, by persona name; `scenarios/accounts.ts` adds them to `SEED_IDS`. */

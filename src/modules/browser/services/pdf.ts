@@ -3,7 +3,7 @@
  * HTML → PDF rendering (invoices, reports).
  *
  * @see docs/modules/browser.md#renders
- * @see docs/understand/email-and-rendering.md#pdf-pipeline
+ * @see docs/modules/returns.md#pdf-pipeline
  */
 
 /**

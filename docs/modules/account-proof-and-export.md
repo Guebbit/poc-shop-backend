@@ -76,7 +76,7 @@ stateDiagram-v2
 
 `lapse` is the end of the undo window: the nightly `reap:previous-emails` job clears `previousEmail`
 on an account with no live undo link. See
-[the retention page](../understand/data-retention.md#the-previous-email-after-a-change).
+[the retention page](../understand/data-retention-accounts.md#the-previous-email-after-a-change).
 
 Three things in the flow above are decisions rather than mechanics:
 
@@ -107,7 +107,7 @@ Three things in the flow above are decisions rather than mechanics:
   resend button. The caller is signed in, so the answer can be honest. A password-reset request is
   paced the same way but SILENTLY: inside the minute it answers the same `204` and sends nothing,
   because a `429` would tell a stranger which addresses have an account. Both also spend the
-  recipient's mailbox budget ([security](../understand/security.md#mail-to-one-mailbox-—-the-victim-s-budget)),
+  recipient's mailbox budget ([security](../understand/security-auth.md#mail-to-one-mailbox-—-the-victim-s-budget)),
   which a refused request does not.
 - **A display name is printed only to a mailbox that has proven itself.** `username` is free text
   (up to 50 characters, no charset rule: one would refuse real names). A mail to an address nobody
@@ -148,7 +148,7 @@ up-to-24-hours between the two.
 account, ends its sessions (revocation cause `deletion-scheduled`), mails a restore link and answers
 `202 {requestedAt, purgeAt}`. `purgeAt` is `min(requestedAt + NODE_ACCOUNT_DELETION_GRACE_DAYS,
 one calendar month later)`: the reasoning, the GDPR clock and the table of what a locked account
-loses are in [the retention page](../understand/data-retention.md#self-deletion-a-grace-under-one-month).
+loses are in [the retention page](../understand/data-retention-accounts.md#self-deletion-a-grace-under-one-month).
 The mail names the date, the time and UTC (`purgeAt` is usually not midnight); the screens print the reader's own time with its zone.
 
 | Way back        | Route                                        | Proof                                                               |

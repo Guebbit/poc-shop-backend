@@ -65,12 +65,12 @@ flowchart LR
 
 ## What is implemented
 
-| Area                | Current implementation                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| App image           | `docker/Dockerfile` two app targets (plus the internal `build` and the `docs` site): `dev` (Debian, glibc, a baked `mongod`, and Chromium where `src/modules/browser` is; the gate runs here — see [Running the gate in a container](#running-the-gate-in-a-container)) and `runtime` (`node:26.13.1-alpine`, the only one that ships; Chromium for the `browser` module's PDF rendering, only where `src/modules/browser` is) |
-| Local orchestration | `compose.yaml` and `compose.override.yaml` (loaded together) define app, cron, MongoDB, two Redis instances, RabbitMQ, and opt-in profiles: observability, analytics, docs, integrations                                                                                                                                                                                                                                       |
-| Dev workflow        | bind mount source code into `/app`, keep `node_modules` inside the container, hot-reload the one-process dev command                                                                                                                                                                                                                                                                                                           |
-| Podman support      | `compose:restart` and `compose:rebuild` run `${CONTAINER_ENGINE:-podman} compose`; export `CONTAINER_ENGINE=docker` to switch                                                                                                                                                                                                                                                                                                  |
+| Area                | Current implementation                                                                                                                                                                                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App image           | `docker/Dockerfile` two app targets (plus the internal `build` and the `docs` site): `dev` (Debian, glibc, a baked `mongod`; the gate runs here — see [Running the gate in a container](#running-the-gate-in-a-container)) and `runtime` (`node:26.13.1-alpine`, the only one that ships) |
+| Local orchestration | `compose.yaml` and `compose.override.yaml` (loaded together) define app, cron, MongoDB, two Redis instances, RabbitMQ, and opt-in profiles: observability, analytics, docs, integrations                                                                                                  |
+| Dev workflow        | bind mount source code into `/app`, keep `node_modules` inside the container, hot-reload the one-process dev command                                                                                                                                                                      |
+| Podman support      | `compose:restart` and `compose:rebuild` run `${CONTAINER_ENGINE:-podman} compose`; export `CONTAINER_ENGINE=docker` to switch                                                                                                                                                             |
 
 ### After a new dependency: the container reinstalls by itself
 
@@ -98,7 +98,7 @@ The long sections moved to sub-pages; each heading below keeps its old link targ
 
 ### The `integrations` profile is where a real consumer would go {#the-integrations-profile-is-where-a-real-consumer-would-go}
 
-Moved: [The `integrations` profile is where a real consumer would go](./docker-and-podman-reference.md#the-integrations-profile-is-where-a-real-consumer-would-go).
+Moved: [The `integrations` profile is where a real consumer would go](../modules/webhooks.md#the-integrations-profile-is-where-a-real-consumer-would-go).
 
 ### The compose provider behind `podman compose` {#the-compose-provider-behind-podman-compose}
 
@@ -136,7 +136,7 @@ stage, which stays on Alpine — see
 `src/**/factories.ts`. The build stage deletes them after the type-check gate and before the runtime
 `COPY`, so the image carries no test, no builder that writes past a service's domain rules and no
 fixture. Lint refuses a production import of any `factories` file, which is what makes the deletion
-safe. The test doubles (a fake payment provider, a mail log) are not deleted: they were never in
+safe. The test doubles (a mail log, the OAuth `fake`) are not deleted: they were never in
 `src/` — they live in `scenarios/`, which the image does not copy.
 
 **Who owns the code in the production image**: root, read-only to `node`. The runtime stage copies
@@ -159,7 +159,7 @@ docker/boot-check.sh boot-check
 
 - **Compose is the local truth**: one file wires together the app plus all sidecars needed for demos and local debugging.
 - **The `app` container owns the seeding**, not you: its startup command is `docker/ensure-deps.sh && npm run db:bootstrap && npm run dev:docker`, so a fresh volume arrives furnished — [Which database am I looking at?](run-locally.md#which-database-am-i-looking-at).
-- **The Dockerfile is intentionally simple**: a `dev` stage for development and the gate, a lean Alpine `runtime` stage for what ships (Chromium only where `src/modules/browser` is: the Dockerfile tests for the folder), and compose decides runtime commands.
+- **The Dockerfile is intentionally simple**: a `dev` stage for development and the gate, a lean Alpine `runtime` stage for what ships, and compose decides runtime commands.
 - **Podman is treated as a compatible local engine**, not a separate architecture.
 
 ## When Kubernetes starts to make sense

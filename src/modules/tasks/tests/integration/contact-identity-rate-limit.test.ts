@@ -12,7 +12,7 @@ import { appAnswering, statusOf, withReloadedRateLimits } from '@tests/rate-limi
  * (`signupLimiters`, `resetRequestLimiters`) have the same shape and their own test —
  * `src/modules/account/tests/integration/identity-rate-limit.test.ts`.
  *
- * @see docs/understand/security.md#identity-and-block-keyed-budgets-—-signup-password-reset-the-contact-form
+ * @see docs/modules/addresses.md#identity-and-block-keyed-budgets-—-signup-password-reset-the-contact-form
  */
 
 /** {@link withReloadedRateLimits} bound to this file's one module. */

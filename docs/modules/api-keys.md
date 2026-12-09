@@ -107,7 +107,7 @@ the error handler (`503` or `500`), never to anonymous.
 at most once a day, the minter's `lastApiKeyUseAt` through the `users` service; both are compared
 with the stamps already loaded for the request, so a throttled use costs no write and no query. The inactivity job reads that, so
 an account driven only through its keys is never minimised or reaped as idle
-([inactive accounts](../understand/data-retention.md#inactive-accounts-minimise-don-t-delete)).
+([inactive accounts](../understand/data-retention-accounts.md#inactive-accounts-minimise-don-t-delete)).
 
 ```mermaid
 flowchart LR
@@ -187,11 +187,13 @@ Every ingredient it is built from — `kernel/authentication.ts`'s `CredentialRe
 miss for one instead of throwing, exactly like a build with no `account` has no JWTs to verify.
 :::
 
+A key follows the 401/403 rule from a third direction: it IS a credential, so a route it holds no permission for is 403 like any other refusal. A route that asks a platform-scope rule refuses it outright rather than merely never granting it, since a tenant-scoped credential can never reach one by construction. A bad `sk_` key answers `error="invalid_token"`, and a step-up `error="insufficient_user_authentication"`. See [401 or 403](../understand/security-decisions.md#_401-or-403-and-why-the-guards-agree).
+
 ## Managing it
 
 **Revoking is not protected.** Any holder of `delete:ApiKey` revokes any key in the tenant, a
 fellow administrator's included: revoking only takes access away, so the
-[protection of staff accounts](../understand/authorization.md#protecting-people) has nothing to guard.
+[protection of staff accounts](access.md#protecting-people) has nothing to guard.
 
 **A revoke does not undo what the key made.** A webhook subscription it created keeps running,
 because it belongs to the tenant (see [webhooks](./webhooks.md)). What the key did is found with
@@ -217,6 +219,14 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 ## What it adds to the shared reference {#reference-notes}
 
 `GET /api-keys` adds `maxExpiresAt` next to `meta` in the paged answer ([Responses](../reference/responses.md)).
+
+## Its answers are never cached
+
+`POST /api-keys` answers a secret, so the response is uncacheable: a response is uncacheable unless a route says otherwise, and a secret in one (a minted key, a webhook secret, an audit page) cannot be kept by a shared cache or a browser's disk because an author forgot a header. See [Redis cache keys](../understand/redis-cache-keys.md#response-headers).
+
+## Its API-standard exception
+
+| `revoke-keeps-row` | AIP-135 and AIP-164: a soft delete returns the resource; a delete removes it | `DELETE /api-keys/{id}` answers 204 and keeps the row, with `revokedAt` set | the credential stops working at once, which is what a DELETE means to a client (RFC 9110 §9.3.5), while the row and its audit history stay readable. There is no undelete door, and the secret is never shown again, so a returned resource would add nothing | verified: https://google.aip.dev/135, https://google.aip.dev/164 |
 
 ## Read next
 

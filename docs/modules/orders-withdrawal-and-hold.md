@@ -190,7 +190,7 @@ when it is placed and the cart and profile show the reason and end date, a perso
 it early through the contact page, every set and lift is audited, the data export carries it, the
 mail names the right to object (Art. 21), the privacy notice says so (Art. 13(2)(f)), and a staff note
 is written as if the buyer reads it. The written balancing test, the DPIA screening note and what is
-kept after the hold ends are in [the purchase hold](../understand/data-retention.md#the-purchase-hold).
+kept after the hold ends are in [the purchase hold](#the-purchase-hold).
 
 ## Shop identity {#shop-identity}
 

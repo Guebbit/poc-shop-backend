@@ -145,7 +145,7 @@ The provider's backups age out on its contract schedule.
 
 **Every month:** delete every mail older than 24 months in every folder (a mail rule can do it).
 
-→ [Tasks](../modules/tasks.md) · [data retention](../understand/data-retention.md#the-support-mailbox)
+→ [Tasks](../modules/tasks.md) · [data retention](../modules/tasks.md#the-support-mailbox)
 
 ## "I can't get in"
 

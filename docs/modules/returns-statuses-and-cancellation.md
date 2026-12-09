@@ -116,7 +116,7 @@ order they were written.
 
 A return that is lost to a race writes nothing, and a failed event write takes the move down with
 it. The audit row and the order's `returnStatus` stay after the commit, best effort. The
-customer's mail is sent from a listener on these events ([Customer mail](../understand/outbox.md#customer-mail)):
+customer's mail is sent from a listener on these events ([Customer mail](shop.md#customer-mail)):
 `return.requested` acknowledges, `return.decided` (internal) answers staff's decision, `return.closed`
 says the money went back.
 

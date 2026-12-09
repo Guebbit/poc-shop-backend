@@ -5,7 +5,7 @@
  * the cause on the cancel picks the mail, a mail that fails never fails the act, and every cancel
  * door names its cause on the row it writes.
  *
- * @see docs/understand/outbox.md#customer-mail
+ * @see docs/modules/shop.md#customer-mail
  */
 
 import { setupTestDb } from '@tests/setup-test-db';

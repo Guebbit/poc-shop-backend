@@ -172,6 +172,176 @@ Full detail: [Task notices and the staff badge](./tasks-notices.md#the-staff-bad
 The owned set is one pure rule, `ownTasksFilter` in `domain/ownership.ts`, used by both the export
 and the erasure, so they cannot disagree. The `{ subjectId }` and `{ email }` indexes serve it.
 
+## Moved here from the shared pages
+
+What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
+
+### From `understand/security.md`
+
+**A third budget, the same shape as neither.** The contact budgets (`contactLimiters`: `submissionLimiter` per address, plus a per-email and a per-address-block budget) guard `tasks`'s
+`POST /tasks` — a public write that causes an outbound email (signup and reset also do, under their own budgets; this one reaches the operator) — and it inverts the rule
+above: `skipSuccessfulRequests` is deliberately **off**. A credential attempt is abusive when it
+FAILS (a wrong guess); a contact-form submission is abusive when it SUCCEEDS (a bot posts a
+well-formed body, gets a `202`, and an operator gets an email). Mounting `credentialLimiters` on
+`POST /tasks` would therefore change nothing at all — it would count zero of the requests that matter.
+`submissionLimiter` spends its budget on every request, success or failure, keyed on the caller's
+address like the global limiter, at a much smaller default (`NODE_SUBMISSION_RATE_LIMIT_MAX=5`) —
+a person files a contact request once. The other two are `NODE_SUBMISSION_RATE_LIMIT_EMAIL_MAX` (5) and
+`NODE_SUBMISSION_RATE_LIMIT_BLOCK_MAX` (20).
+
+### From `understand/data-retention.md`
+
+#### The support mailbox
+
+A contact message is stored twice: as a task in the database, and as a mail in the support mailbox
+(`NODE_SUPPORT_EMAIL`). The task follows the rules above. The mailbox is the operator's own mail
+provider, outside the app, so the app cannot delete from it.
+
+**What Zammad keeps after a deletion task, and accepts.** The task row keeps a masked name and address
+(`j*e@e*e.com`) and the ticket numbers; Zammad's audit log keeps a password change someone else made,
+with the full name; a Ticket deletion task keeps the masked title. Zammad cleans all of it after
+12 months. **What it cannot reach:** an article on another customer's ticket that mentions the person is
+not found by any tool, so the staff guide says to write the order number, not the name, and the mention
+ends with that ticket's own clock.
+
+### From `understand/idempotency.md`
+
+#### A body-less answer is captured too
+
+The ledger records a response through `json`, and a bodiless one (`202` from `acceptedResponse`,
+`204` from `noContentResponse`) through `end`. A replay of a bodiless outcome is bodiless too: the
+stored status, no content type, no bytes. `POST /tasks` is the keyed route that answers this way.
+
+### From `understand/write-methods-post.md`
+
+#### Repeating an action (409)
+
+- `POST /users/{id}/activate` on an active account: `USER_ALREADY_ACTIVE`; `deactivate` on a
+  deactivated one: `USER_ALREADY_INACTIVE`.
+- `POST /tasks/{id}/resolve` on a resolved task: `TASK_ALREADY_RESOLVED`; `mark-spam` on spam:
+  `TASK_ALREADY_SPAM`; `reopen` on an open one: `TASK_ALREADY_OPEN`. A reopen that finds a newer
+  open task on the same situation: `TASK_SUPERSEDED`, with the newer task's id in `details`.
+- `POST /purchase-holds/{userId}/lift` on an account with no hold and no review flag:
+  `ORDER_PURCHASE_HOLD_NOT_SET`.
+- `POST /users/{id}/revoke-role` on an account with no staff role: `USER_ROLE_NOT_ASSIGNED`;
+  `POST …/assign-role` naming the role it holds already: `USER_ROLE_ALREADY_ASSIGNED`. Both write and
+  audit nothing.
+- `POST /tasks/{id}/unassign` on a task nobody holds: `TASK_NOT_ASSIGNED`; `POST …/assign` to the
+  person who holds it already: `TASK_ALREADY_ASSIGNED`. Both write, announce and audit nothing.
+- A retried `DELETE` is never this refusal: what it answers with nothing left to remove is
+  [DELETE — remove](../understand/write-methods.md#delete-—-remove). The line rule's repeat 200 is for adds only: removing a line
+  not held is a 404.
+- The caller's `actions` flag for the move is `false` in that state, so a screen never offers it.
+- Every 409 names a code, and the code is listed in a contract fragment's `x-error-codes`: a bare
+  message cannot be told from its neighbour by a client. `tests/cross-cutting/api-standards.test.ts`
+  reads the source for it.
+
+### From `understand/defences/client-side.md`
+
+#### Rows that need both halves
+
+| Attack                            | How it works                                                                 | This backend's half                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cross-site request forgery (CSRF) | cookies auto-attached to a cross-site form or fetch; no token, no `SameSite` | **In `jwt` mode no ambient cookie authenticates a mutation.** Every write requires an `Authorization: Bearer` header, which the browser never attaches on its own — only code the frontend runs can. (In `cookie` mode the session cookie does authenticate writes, so every one of them checks the `Origin` instead — see [the two modes](../understand/defences/authentication.md).) The refresh cookie the browser DOES send automatically only reaches `POST /account/refresh`, which MINTS a token rather than acting on one, and which (like logout and the SSE streams) refuses a request naming a foreign `Origin`. The frontend's half is attaching the header — `boilerplate-vue-frontend/src/infrastructure/http/interceptors.ts#onRequest`. |
+| Login CSRF                        | a forged login form lands the victim in the attacker's session               | The OAuth callback is the case that matters: a double-submit `state` cookie, minted and set in the same response that hands it to the provider, and the callback rejects a mismatch with 400 — `account/oauth/state.ts`, `account/controllers/get-oauth-callback.ts`. The frontend's only role is the top-level navigation that starts the dance.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Cookie flag omissions             | missing `HttpOnly`, `Secure`, `SameSite`                                     | The refresh cookie (`__Host-session`) is `httpOnly`, `sameSite: 'lax'`, `Secure` everywhere, `Path=/`, no `Domain` (the `__Host-` prefix). The `isAuth` UI hint set alongside it is deliberately none of those — it carries no credential — `account/session/cookies.ts`. See [Taking the session](../understand/defences/authentication.md#taking-the-session).                                                                                                                                                                                                                                                                                                                                                                                        |
+| Spam via forms (honeypot)         | a bot fills every field, including the one no human can see                  | The contract declares a `website` field nothing persists; a non-empty value writes the row as `spam` — the frontend renders it `aria-hidden` and `tabindex="-1"` — `tasks/services/contact.ts#create`. See [Automation and abuse](../understand/defences/automation-and-abuse.md#accounts-and-content-at-scale).                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Web cache deception               | `/account/me.css` tricks a cache into storing a private page                 | The response cache is keyed by route, parameters and locale, and only for answers that are the same for every caller; a caller whose answer would differ bypasses it (`scopeKey`) — see [HTTP and caches](../understand/defences/http-and-caches.md#caches).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+### From `understand/defences/disclosure.md`
+
+#### The server talking about itself
+
+| Attack                       | How it works                                         | This boilerplate                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Debug / diagnostic endpoints | profilers, debug consoles, `/actuator`, `/__debug__` | Routes are mounted from each module's own manifest, so there is no undeclared route to find — `app/routes.ts`, `kernel/registry.ts`. The one test-only surface (`/__test/*`) is not in `src/` at all: it lives in `scenarios/support/demo.ts`, which the production image does not copy, and `createApp` mounts it only when `scenarios/run-server.ts` passes it in. |
+| HTML comments and dead code  | TODOs with hostnames, commented-out admin links      | No HTML is generated except email and invoice templates, which render fixed markup — `src/modules/*/templates/`                                                                                                                                                                                                                                                      |
+
+### From `understand/rabbitmq.md`
+
+Callers include `account/services/mail.ts` (reset, verification, restore links),
+`orders/services/notify.ts` and `cancel-mail.ts`, `payments/services/notify.ts`,
+`delivery/services/notify.ts`, `returns/services/notify.ts`, `tasks/services/contact.ts` and `tasks/services/personal-data.ts`. `grep -rn enqueueEmail src` is the live list.
+
+### From `build/documentation-style.md`
+
+#### Task
+
+```md
+---
+type: task
+audience: [developer]
+---
+
+#### <Verb the thing>
+
+<One line: what you will have at the end.>
+
+#### Before you start
+
+- <what must already be true>
+
+#### Steps
+
+1. <one action, with the command to run>
+2. <the check that shows it worked>
+
+#### Read next
+
+- [<the page for the next job>](../build/x.md)
+```
+
+### From `build/module-lifecycle.md`
+
+```ts
+// src/modules/tasks/module.ts (abridged)
+import path from 'node:path';
+import type { AppModule } from '@kernel/registry';
+import { router } from './routes';
+
+/**
+ * Contact requests: anyone may file one, admins read and triage them. Records an email address
+ * rather than referencing a user, since the form is open to people with no account. A leaf in
+ * both directions.
+ */
+export default {
+    name: 'tasks',
+    mounts: [{ basePath: '/tasks', routes: router }],
+    // REQUIRED, not optional — a module cannot compile without answering this. 'none' is the
+    // explicit, reviewed answer for a module with nothing personal to export.
+    personalData: [{ section: 'tasks', collect: (subject) => findOwnTasksForExport(subject) }],
+    locales: path.join(__dirname, 'locales')
+} satisfies AppModule;
+```
+
+#### 2 · The registration
+
+```ts
+// src/modules.generated.ts — generated, gitignored
+import tasks from './modules/tasks/module';
+
+export const enabledModules: AppModule[] = [account, auditLogs, cart /* … */, tasks];
+
+export type ModuleName = 'account' | 'audit-logs' | 'cart' /* … */ | 'tasks';
+```
+
+#### 5 · The page
+
+The code comes from `notes`. For the page, copy that of a module shaped like yours — [`notes`'s](notes.md)
+or [`tasks`'s](tasks.md) is a good model — and replace it. Do not
+restate what the code already says — the routes are in `src/modules/<name>/routes.ts` and
+`openapi.yaml`, the fields are in `model.ts`, and a page repeating either goes stale the first time
+someone edits the source and not the prose. A module page owns the DECISION; the mechanism belongs
+to a page under [Tools](../understand/tool-map.md) or [Theory](../understand/start.md).
+
+### From `build/mutation-testing-memory.md`
+
+#### Stryker's coverage records, and collecting after each file {#collect-after-each-file}
+
+| Mutated file (related test files) | Heap cap | Neither fix              | Collection only      | Both |
+| --------------------------------- | -------- | ------------------------ | -------------------- | ---- |
+| `tasks/model.ts` (124)            | 4 GB     | out of memory by file 23 | finished, 0.6–3.2 GB | —    |
+
 ## Read next
 
 - [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md) — a deeper page of this module

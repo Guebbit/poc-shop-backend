@@ -14,7 +14,7 @@
  * the next {@link subscribeToChannel} call opens a fresh one, the same demand-driven recovery as
  * the cache. What was published while it was down is gone: pub/sub keeps nothing.
  *
- * @see docs/understand/redis-cache.md#live-messages-between-copies
+ * @see docs/modules/notifications.md#live-messages-between-copies
  */
 
 import { logger } from '@infrastructure/adapters/logger';

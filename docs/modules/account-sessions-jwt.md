@@ -88,7 +88,7 @@ flowchart LR
 newest first. `jwt.ts` signs with `ring[0]` and stamps a `kid` (`key-ring.ts#keyId`, a digest of
 the secret itself); verifying looks the token's `kid` up in the ring rather than assuming
 `ring[0]`, so a token signed moments before a rotation still verifies. Full rotation procedure:
-[Security](../understand/security.md#signing-key-rotation).
+[Security](../understand/security-auth.md#signing-key-rotation).
 
 ## What a token says, and who it is for {#token-claims}
 
@@ -192,6 +192,37 @@ Retaining for a refresh token's full lifetime would reach ~4,300 rows on the 30-
 the retention window a replay is an ordinary 401
 with no revocation — a real limit, chosen rather than stumbled into, and asserted as such in
 `src/modules/account/tests/integration/jwt.test.ts`.
+
+## How the signing-key ring rotates
+
+```mermaid
+sequenceDiagram
+    participant Op as Operator
+    participant App as Deployment
+    Op->>App: ring = new,old (deploy)
+    Note over App: signs with ring[0] (new), verifies by kid against either
+    Op->>Op: wait the longest refresh window, or force logout-all
+    Op->>App: ring = new (deploy)
+    Note over App: tokens signed with old now answer 401, log in again
+```
+
+`NODE_TOKEN_ACCESS` and `NODE_TOKEN_REFRESH` are each an ordered, comma-separated **ring** of
+secrets, newest first — `account/session/config.ts`'s `getAccessTokenRing`/`getRefreshTokenRing`.
+`account/session/jwt.ts` signs every new token with `ring[0]` and stamps a `kid` header
+(`account/session/key-ring.ts#keyId`, a truncated SHA-256 of the secret itself, never its index —
+reordering the ring on rotation must not silently repoint an old `kid` at a different key).
+Verifying looks the claimed `kid` up in the ring and checks the signature against that one member;
+a `kid` naming no current member rejects as an ordinary bad token (401), not a 500 — it is a
+session signed by a key this deployment has since retired, which is exactly "log in again". A ring
+of one — no comma — behaves precisely as an unrotated deployment always has.
+
+**`jwt` mode only** — a `cookie` deployment signs nothing and has no ring to rotate.
+
+How to run a rotation: [Rotate keys and credentials](../modules/account.md#signing-keys).
+
+## Why sha256 and not argon2id for tokens
+
+A refresh token is an HS256 JWT whose UUID `jti` carries 122 random bits: high-entropy and one-time. There is no low-entropy secret to stretch, and argon2id would add a real per-request cost to every token check for no gain against an offline attacker who cannot guess those bits anyway. The reasoning is written at `src/infrastructure/security/hash-token.ts` rather than left to be re-derived.
 
 ## Read next
 

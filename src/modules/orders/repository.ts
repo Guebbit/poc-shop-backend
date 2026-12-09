@@ -635,7 +635,7 @@ const findCanceledIdsOf = (userId: string): Promise<{ paid: string[]; unpaid: st
 /**
  * The knobs of the claim window, in days.
  *
- * @see docs/understand/data-retention.md#orders-after-the-account
+ * @see docs/understand/data-retention-orders.md#orders-after-the-account
  */
 export interface PiiClaimWindow {
     /** Days a delivered order keeps the buyer after its `conformityUntil`. */

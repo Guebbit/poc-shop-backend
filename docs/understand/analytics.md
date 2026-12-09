@@ -5,13 +5,13 @@ audience: [developer, architect]
 
 # Product Analytics
 
-Business events (signup, cart, checkout) leave the app through one helper, whichever provider receives them.
+Business events (a note published) leave the app through one helper, whichever provider receives them.
 
 ## Why it is here
 
-Product analytics answers **business** questions — "how many users abandon checkout?" — where
-[Prometheus](../operate/prometheus.md) answers operational ones and [Tempo](../operate/tempo.md) answers
-per-request ones. Signup, login, product view, cart, checkout and order events show where that
+Product analytics answers **business** questions — "how many notes get published?" — where
+Prometheus answers operational ones and Tempo answers
+per-request ones. The note events show where that
 belongs without polluting every file.
 
 Every module emits through one helper, and none of them knows where the event lands.
@@ -30,17 +30,17 @@ flowchart LR
 ```
 
 Which implementation answers is a deployment decision, not a code path — the same shape
-`NODE_PAYMENT_PROVIDER` uses in `@modules/payments/providers`. A name this build does not carry
+`NODE_ANTIBOT_PROVIDER` uses in `@infrastructure/adapters/antibot-providers`. A name this build does not carry
 throws at the first event rather than recording nothing quietly.
 
 ## Who sends which event {#who-sends-which-event}
 
 One rule, two senders. The reason is what each kind of event needs to be true.
 
-| Kind                                                               | Sent by                                                                                                | Why                                                                                                                                    |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Browsing** (a page opened, a search made)                        | The browser, straight to Umami, only after consent: page views by the tag, a search by `trackBrowsing` | The response cache (Redis, and the browser's own for searches) answers most reads without reaching the server, so it under-counts them |
-| **Business facts** (cart, checkout, order, payment, signup, login) | The BE service that makes the fact true, never the browser                                             | A fact must be exact, unblockable by an extension and unforgeable from a console                                                       |
+| Kind                                                 | Sent by                                                                                                | Why                                                                                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Browsing** (a page opened, a search made)          | The browser, straight to Umami, only after consent: page views by the tag, a search by `trackBrowsing` | The response cache (Redis, and the browser's own for searches) answers most reads without reaching the server, so it under-counts them |
+| **Business facts** (a note published, signup, login) | The BE service that makes the fact true, never the browser                                             | A fact must be exact, unblockable by an extension and unforgeable from a console                                                       |
 
 The lists are not copied here, so they cannot go stale: the BE events are each module's
 `analytics.ts`, and the browser's own are listed in the frontend's `boilerplate-vue-frontend/docs/operate/umami.md`.
@@ -53,18 +53,14 @@ that moment. The server never sees a browsing event, so it has no second check f
 **From the service that performs the operation, always.** The controller layer emits per
 _route_; the service layer emits per _operation_ — and where more than one route reaches one
 operation, or one route reaches an operation by more than one path, those two are not the same
-set. `order_created` is the proof this rule exists for at all: for a while it fired only from the
-admin-order route, and a customer completing checkout — a second path to the same fact, "an order
-now exists" — created one and reported nothing. Two different routes producing the same
-operation is common enough (checkout and the admin order form, a wishlist move-to-cart and a
-plain add) that a controller-level emit is a coverage bet the controller cannot see itself making.
+set. A fact reachable by more than one route (an admin form and a customer flow, say) is the
+case this rule exists for: a controller-level emit covers the route it sits on and reports nothing
+for the second path, a coverage bet the controller cannot see itself making.
 
-**A method serving more than one meaning is split first, emitted second.** `getForView` and
-`getForBadge` read the identical cart; only the first is a `cart_viewed` moment, and each is
-its own named function rather than one function with a flag — a flag is one more thing a future
-call site can get wrong, a name is not. The same shape applies to `addItem`/
-`updateItemQuantity` (one write, two routes, two meanings) and to a shared read wrapped by a
-dedicated caller-specific function (`getOwnProfile` beside the admin-shared `userService.getById`)
+**A method serving more than one meaning is split first, emitted second.** A read that feeds both a
+view and a badge is two named functions, not one function with a flag: a flag is one more thing a
+future call site can get wrong, a name is not. The same shape applies to a shared read wrapped by a
+dedicated caller-specific function (an own-profile read beside an admin-shared `getById`)
 rather than an emit added to the shared function itself.
 
 ## Caller context
@@ -105,33 +101,30 @@ flowchart LR
 An explicit no (`false`) never captures, whatever the setting. With the setting on, the gate is
 **opt-in**: only `true` captures, and a caller who was never asked (`undefined`) does not. With it off,
 the setting lets through only who was never asked. There is deliberately no partial,
-"anonymised" capture in between — an event's `properties` carry keys like `order_id` and
-`product_id`, and its `traceId` joins to a trace whose audit event names the actor, so dropping
+"anonymised" capture in between — an event's `properties` carry keys like `note_id`, and its `traceId` joins to a trace whose audit event names the actor, so dropping
 `clientIp` and forcing `distinctId` to `anonymous` would remove the labels while leaving every
 join back to the person intact. It would also break the default provider: Umami keys visitors on
 an IP + user-agent hash, and an event sent without `X-Forwarded-For` is attributed to the API's
 own address, collapsing all such traffic onto one "visitor". If you want counts that do not
-depend on consent, add a Prometheus counter next to the emit — see `docs/operate/prometheus.md`.
+depend on consent, add a Prometheus counter next to the emit — see [Prometheus](../operate/prometheus.md) and the operate page "Add the app layer from core".
 
 Consent travels through `CallerContext` the same way `ip`/`userAgent` do. For a logged-in caller
-it is the stored `users.analyticsConsent`, once the account has answered (`analyticsConsentAt` records
-when) — read fresh on every request, via `AuthContext`, settable through `PUT /account`. A stored
+it is the stored `analyticsConsent` of whatever account module is installed — read fresh on every request, via `AuthContext`; with no account module there is nothing to store it in. A stored
 answer, yes or no, always wins: a header never overrides a withdrawal. Anonymous traffic has no
 account to read, so the frontend forwards the visitor's own banner choice on the
 `Analytics-Consent` request header — which also applies to a logged-in caller whose account was
-never asked, so a choice made before login counts until `PUT /account` records it. A header-borne
+never asked, so a choice made before login counts until an account records it. A header-borne
 grant is a client assertion with no server-side record behind it; the stored field is what you can
 produce under Art. 7(1), so record it as soon as you have an account to record it against. The header
 carries the three answers: `true`, `false`, or absent (never asked, as is any word it does not
-recognise). A background job asks nothing of anyone, so its context carries no answer. An OAuth sign-up
-after a guest's decline is counted once with the setting off; its first `PATCH` of the no then deletes it under PostHog.
+recognise). A background job asks nothing of anyone, so its context carries no answer.
 
 Two rules follow from consent being the data subject's own. An event about another person is sent
 as the actor, never as the subject: an admin creating or deactivating an account emits under the
 admin's id, gated by the admin's consent, with no target id in it. And an event of a request that
-carries no session yet (a sign-up, a login, a restore by link or at sign-in) is gated on the
-account's own answer, the one the sign-up form just gave included; the banner header counts only
-for an account that never answered.
+carries no session yet is gated on the
+account's own answer where an account module records one; the banner header counts only
+for an account that never answered. With no account module, only the header applies.
 
 `NODE_ANALYTICS_REQUIRE_CONSENT` defaults `true` — Art. 25(2) says the private setting is the
 default one. Set it `false` only after taking your own legal advice about server-side, non-cookie
@@ -180,8 +173,6 @@ NODE_POSTHOG_API_HOST=https://eu.posthog.com    # or https://us.posthog.com
 The repo picks no region: both hosts are yours to set. PostHog recommends its EU Cloud for EU data
 subjects.
 
-`GET /observability/health` reports the active one as `telemetry.analytics` — `{ provider, configured }`, so a provider selected without its credentials is visible rather than indistinguishable from a working one.
-
 ::: warning `NODE_UMAMI_INGEST_HOST` is not `NODE_UMAMI_HOST`
 `NODE_UMAMI_HOST` is declarative — the **public** origin a browser loads the tracking script
 from, and what health reports. The API dials Umami from inside the network, where that public
@@ -192,15 +183,15 @@ only where both reach Umami at the same address.
 
 ## Erasure in PostHog
 
-An account's id reaches PostHog as `distinct_id`, so erasing the account (Art. 17) must delete it
+On a tier with accounts (not every build has one), an account's id reaches PostHog as `distinct_id`, so erasing the account (Art. 17) must delete it
 there too. A hashed id would still be personal data (Recital 26), so the standard is PostHog's API
 delete, with `delete_events: true` ([data deletion](https://posthog.com/docs/privacy/data-deletion)).
 
 ```mermaid
 sequenceDiagram
-    participant E as users erase()
+    participant E as a fork's users erase()
     participant O as outbox
-    participant S as users subscriber
+    participant S as a fork's users subscriber
     participant P as PostHog API
     E->>O: user.erased (same transaction as the delete)
     O->>S: after commit
@@ -230,17 +221,17 @@ Capture goes to `eu.i.posthog.com`; the persons API lives on `eu.posthog.com`, s
 Four clauses, derived from the names already emitted rather than invented:
 
 1. **Subject leads, verb closes**, and the verb is past tense — the event already happened.
-   `cart_viewed`, `order_created`, `payment_succeeded`, `user_signed_up`.
-2. **Singular subject = one instance. Plural = the collection.** `order_created` is one order;
-   `orders_viewed` is the collection.
+   `note_published`, `user_signed_up`.
+2. **Singular subject = one instance. Plural = the collection.** `note_published` is one note; a collection event would be
+   `notes_viewed`.
 3. **A thing inside a thing takes a compound subject**: `<container>_<item>_<verb>`.
-   `cart_item_added`, `cart_item_removed`, `wishlist_item_added`.
-4. **One noun per domain.** Never two words for the same thing — the products domain is
-   `product`/`products` throughout, never `catalogue`.
+   a fork's `cart_item_added` is a cart's item.
+4. **One noun per domain.** Never two words for the same thing — the notes domain is
+   `note`/`notes` throughout, never `memo`.
 
 ### An outcome is a different event, not a property
 
-`checkout_completed`/`checkout_failed` and `payment_succeeded`/`payment_declined` are pairs on
+A pair such as a fork's `checkout_completed`/`checkout_failed` is two events on
 purpose, and must not be collapsed into one name plus an `outcome` property. The
 [audit trail](./events-and-logging.md) does the opposite — there `outcome` is a mandatory field and
 never appears in the action name — because the two systems are asked different questions. Audit is
@@ -256,7 +247,7 @@ series and starts another. Decide the name once, here, rather than after a dashb
 ### Where a name lives
 
 With the code that emits it: `src/modules/<name>/analytics.ts`, one module, one owner.
-The paired frontend names its own browser events (`products_searched`; a fork adds its own) in its
+The paired frontend names its own browser events (a fork adds its own) in its
 `boilerplate-vue-frontend/docs/operate/umami.md`, and a name here must not reuse one. Nothing checks this across
 repositories. `tests/cross-cutting/analytics-events.test.ts` sweeps the module folders and fails
 when two of them claim one name or one value.
@@ -266,7 +257,7 @@ when two of them claim one name or one value.
 The backend and the paired frontend write into ONE Umami website.
 
 **The frontend sends browsing events only.** Its pageviews, including SPA route changes, are written
-by the Umami tag itself, and a product view is that pageview. A search is sent by the page, straight
+by the Umami tag itself, and a page view is that pageview. A search is sent by the page, straight
 to Umami, after consent. Everything with an API request behind it that is a business fact is emitted
 here, from the handler that decided it: where it cannot be blocked by an extension, lost with the
 tab, or forged from a console. So every custom name has exactly one sender, and no fact can be
@@ -315,4 +306,3 @@ the API itself and an entire product's traffic would collapse onto one "visitor"
 ## Read next
 
 - [Events & Logging](./events-and-logging.md) — analytics vs audit vs logs, and when to use which
-- [Frontend Observability](../operate/frontend-observability.md) — the browser half, which reports to the same Umami

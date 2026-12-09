@@ -236,6 +236,110 @@ Emits `metrics.snapshot` immediately on connect, then `metrics.updated` every 5 
 
 Use this for live widgets in a custom UI. For historical charts, query your backend (which can read Prometheus), not process-local memory.
 
+## Where it departs from the template
+
+`workerMounts` is the same pair as `mounts`, for the worker process (`src/worker.ts`) on its own port: only this module fills it, with the Prometheus scrape, because two alert counters move only in the worker. See [The module template](../understand/modules-template.md).
+
+## The analytics provider in the health answer
+
+`GET /observability/health` reports the active provider as `telemetry.analytics`, `{ provider, configured }`, so a provider selected without its credentials is visible rather than indistinguishable from a working one. See [Analytics](../understand/analytics.md).
+
+## Two routes that are not contract-tested from the request side
+
+Both for transport reasons rather than contract ones:
+
+- `GET /observability/events` — SSE never completes, so supertest hangs on it. Its payload is
+  `asyncapi.yaml`'s to pin anyway.
+- `GET /observability/metrics` — the 200 needs `NODE_METRICS_TOKEN` in the process environment.
+  `src/modules/observability/tests/unit/metrics-scraper.test.ts` covers it there instead, including
+  the deny-by-default 503 that fires when the token is unset.
+
+## Why the dashboard reads counters by name
+
+`get-observability-metrics-overview.ts` calls `metricsRegistry.getSingleMetric('auth_login_total')` and reports zero when the metric is absent. That is the single most important line in the module: it is why the one component whose job is to report on every domain imports none of them. The totals that are not counters reach it the other way round: each module declares its own (`AppModule.figures`) and the overview collects them at boot, so neither direction imports a domain. See [What other modules add to the overview](#overview-figures). The health side has three endpoints on purpose: `GET /livez` (alive), `GET /readyz` (should this instance receive traffic right now) and `GET /observability/health` (what specifically is missing, one `leases` query plus a read per adapter). A load balancer polls `/readyz`, never the detailed snapshot.
+
+## Its AsyncAPI contract
+
+The module declares its live feed as an SSE contract of its own (`asyncapi.yaml`, a public document that travels with the shared half): the channels `observability.metrics.snapshot`, `observability.metrics.updated` and `observability.heartbeat`. All three carry `ObservabilityMetricsPayload`, so all three get their own message alias, and the generated `OBSERVABILITY_CHANNELS` constant holds the frame names the stream code in `services/stream.ts` uses. The `sseLocal` server is declared here, because the server travels with the section whose channels bind to it. See [AsyncAPI workflow](../build/asyncapi-workflow.md).
+
+## Why the metrics endpoint has its own credential
+
+`/observability/metrics` cannot use the bearer token the other observability routes check
+`read:ObservabilitySnapshot` on: it is scraped by Prometheus, which has no way to log in, refresh
+a token or hold a session. What Prometheus does
+support is a static bearer credential in its `scrape_configs`, so that is the credential here.
+
+Left open, the endpoint is free reconnaissance: request volumes, error rates, latency percentiles,
+in-flight counts, login success/failure counters, process uptime and heap. None of it is user data;
+all of it is a map of how the service behaves and when it is weakest.
+
+::: warning Deny by default
+An unauthenticated metrics endpoint is not a state to arrive at by forgetting a variable, so an
+unset `NODE_METRICS_TOKEN` denies rather than opens. The shipped `.env-example` and compose config
+both set it, so the stack works out of the box — change it, like any other secret, before it faces
+anything.
+:::
+
+The comparison is `timingSafeEqual`, not `===`: a byte-by-byte comparison that returns early leaks
+the token's prefix to anyone willing to measure, and the whole token to anyone patient.
+
+## Reaching its dashboards from a phone
+
+With `NODE_HOST=0.0.0.0` in `.env` the API and the Faro telemetry receiver (which a phone's frontend posts to) publish to every interface. Every dashboard (Grafana, Prometheus, Umami, the Alloy UI, the docs) still binds `127.0.0.1` in `compose.override.yaml`, hard-coded, because several have no login at all and Grafana is an anonymous Admin.
+
+See [Pairing and ports](../build/pairing-and-ports.md).
+
+## How its scrape route is declared {#scrape-security}
+
+`GET /observability/metrics` declares `[{metricsBearer: []}]`: the static scrape credential, not a session. See [OpenAPI Workflow](../build/openapi-workflow.md).
+
+## Its barrel
+
+This module owns no collection and no data a sibling could want, so its barrel is the narrowest surface in the repo: it publishes services nothing has needed to import yet. See [the barrel](../understand/strategic-ddd-barrel.md).
+
+## Server-Sent Events
+
+**In this repo.** `GET /observability/events` streams live process metrics — an initial snapshot, then updates every 5 s and a heartbeat every 15 s. It is an ordinary Express route (`src/modules/observability/services/stream.ts`), so all the usual middleware applies. Event names and payload shapes come from `asyncapi.yaml`.
+
+## Its platform rules
+
+The module's rules are platform rules, a rule with `scope: platform`: the `ObservabilityDisplay` permission set bundles `read:ObservabilitySnapshot`. See [The authorization model](../understand/authorization-model.md).
+
+## Its rows in the shared pages
+
+### Real-time
+
+Rows of [Real-time](../understand/defences/real-time.md): the one stream is `GET /observability/events` (`read:ObservabilitySnapshot` only).
+
+| Attack                         | How it works                                               | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unauthenticated upgrade        | the handshake skips the middleware chain                   | `requirePermissionViaCookie(key)` (each stream's own key) verifies the session cookie (`__Host-session`, in both session modes) the way `POST /account/refresh` does, after refusing a foreign `Origin` — signature AND presence on the user document, so a revoked token is rejected — `kernel/middlewares/authorizations.ts#requirePermissionViaCookie`                                                                                                                                                                                                       |
+| Broadcast leakage              | room or topic scoping errors fan a message too widely      | The observability stream carries PROCESS metrics only: request volumes, error rates, latency, uptime, heap — no user data — `modules/observability/services/stream.ts`.                                                                                                                                                                                                                                                                                                                                                                                         |
+| Message injection              | the server trusts message payloads with no per-type schema | One-way by construction: the server writes, the client never sends — `stream.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Message flood                  | DoS through the socket, with no per-connection limit       | Same answer for inbound. Outbound volume is bounded by the metrics sampling interval, not by the client. The number of held streams is capped per account and per process (`NODE_SSE_MAX_STREAMS_PER_USER`, `NODE_SSE_MAX_STREAMS`): the extra open answers 429 or 503 with `Retry-After`.                                                                                                                                                                                                                                                                      |
+| Stale connection authorization | rights revoked, but the socket lives on                    | Re-checked every 30 seconds by `stillHoldsRuleViaCookie` in `kernel/middlewares/authorizations.ts`; the stream closes on the first failed check. The check follows the session's family, not the cookie that opened the stream, so a refresh rotation keeps the stream open and a logout closes it. The recheck timer lives once, in `infrastructure/http/sse.ts#openSseStream`. Same verdict as connecting — `kernel/middlewares/authorizations.ts#stillHoldsRuleViaCookie`, called from `modules/observability/services/stream.ts#streamObservabilityMetrics` |
+
+### Tool map
+
+The monitoring tools of [Tool map](../understand/tool-map.md) beyond what every tier ships:
+
+| Area          | Tool                                                                 | What it is                                                                                                                     |
+| ------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Observability | **[Observability Reference](../operate/observability-reference.md)** | Full picture of logs, metrics, traces, and dashboards as one system — start here.                                              |
+| Observability | **[Winston & Audit Logs](../operate/winston.md)**                    | Structured request/app logs to Loki, and the audit trail — logged for compliance, stored in Mongo for the admin endpoint.      |
+| Observability | **[Prometheus](../operate/prometheus.md)**                           | Numeric time-series: request rates, latency histograms, business counters, alert rules.                                        |
+| Observability | **[Gatus](../operate/gatus.md)**                                     | The off-host heartbeat: raises the alarm when Alertmanager's `Watchdog` pings stop, and checks `/livez` and TLS from outside.  |
+| Observability | **[Tempo](../operate/tempo.md)**                                     | Stores and queries distributed traces; correlates with Loki logs via shared `trace_id`.                                        |
+| Observability | **[Loki](../operate/loki.md)**                                       | Stores and queries log streams; links forward to Tempo traces via injected `trace_id`.                                         |
+| Observability | **[Grafana](../operate/grafana.md)**                                 | Dashboard UI reading Prometheus, Tempo, and Loki in one place — the normal entry point for all observability work.             |
+| Observability | **[Frontend Observability](../operate/frontend-observability.md)**   | How the paired frontend reuses this stack (Faro + Alloy, Umami) instead of Sentry/PostHog cloud — plus the heavy upgrade path. |
+
+### Modules and tiers
+
+In [Modules and tiers](../understand/modules-tiers.md) this is the row it owns:
+
+- Prometheus scrape guard — `src/modules/observability/metrics-scraper.ts` — guards one module's own route, not shared — see [observability](../modules/observability.md)
+
 ## Read next
 
 - [`audit-logs`](./audit-logs.md) — the collection behind the audit route

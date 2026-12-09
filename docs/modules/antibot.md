@@ -63,6 +63,8 @@ vendor-hosted ones (`turnstile`) there is nothing to fetch, so it answers `404`
 body from the vendor all resolve to `refused`. The alternative — failing open when the vendor is
 down — would make an outage at Cloudflare into an open door here.
 
+A failed human check is not a 401: it answers 403 `ANTIBOT_VERIFICATION_FAILED`, so no client reads it as a logout. See [401 or 403](../understand/security-decisions.md#_401-or-403-and-why-the-guards-agree).
+
 ## Choosing a provider
 
 Three implementations ship in the registry: `none`, `turnstile` (vendor-hosted, documented as an
@@ -107,6 +109,38 @@ sequenceDiagram
 A payload that carries no id cannot be made single-use, so it is refused. The in-process record is
 a Map swept from its front (every record lives the same time, so insertion order is expiry order);
 Redis `SET NX` widens the claim across workers when it is reachable.
+
+## Loading its challenge
+
+No third-party font, script or image is loaded by the app shell; Cloudflare Turnstile loads on a
+form, and only when it is the configured human check. The sweep is a table, not a test: a new
+`localStorage` key or header belongs in it in the same change; a new backend cookie is a row in
+`shared/rules/cookies.yaml`. The frontend shows the same
+inventory to the visitor on its privacy page (`#cookies`), rendered from one list in code, with its
+purpose and lifetime cells translated.
+
+None of this is hand-kept. [Package Dependencies](../reference/package-dependencies.md) derives who
+imports what straight from the source tree, and a module that owns one gets a `## Libraries`
+section on its own page — why this library, what was rejected — the same shape
+[`antibot`](../modules/antibot.md#choosing-a-provider) already uses to justify its provider choice.
+
+## An empty barrel
+
+A module with nothing to publish yet still gets a barrel, just an empty one: `antibot` is the case.
+
+## Login's conditional challenge
+
+Login carries a **conditional** form of rung 3 rather than the unconditional one signup, reset and
+contact use: `loginChallengeGate` delegates to `humanChallengeGate` only once `credentialLimiters`'
+identity budget is at least half spent.
+
+So an honest first try never sees a challenge, and a credential-stuffing run meets one before it
+exhausts the budget rung 1 already bounds. That is the whole design goal of this family stated in
+one rule: **put the cost on the behaviour, not on the person.**
+
+## What the frontend reads
+
+The ladder's switches (the provider, whether a challenge is on) are read from `antibot` on `GET /config`, so the frontend knows whether to render a challenge at all. `NODE_ANTIBOT_PROVIDER=altcha` is the self-hosted provider, for a deployment that wants no third party at all; see [Choosing a provider](#choosing-a-provider). See [Automation and abuse](../understand/defences/automation-and-abuse.md).
 
 ## Read next
 
