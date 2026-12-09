@@ -143,7 +143,7 @@ A demo on another port (`NODE_PORT=3101`) needs `VITE_API_URL` changed to match.
 
 **The paired frontend, mostly.** `boilerplate-vue-frontend`'s dev server and its default e2e suite run against this profile instead of a hand-written mock of this API — its shard runner boots one instance per shard (ports 3101+), so four Cypress processes each own a private universe. That is the deal the two repos struck when the frontend retired its MSW layer: one implementation of the behaviour, served by the code that owns it, with determinism coming from the seeds rather than from an imitation. See the frontend's `docs/build/demo-profile.md` for its half of the story, and [Testing & Docs](../build/testing-and-docs.md) for what the pairing catches.
 
-Two values the paired e2e suite needs from the demo backend, both set in `scenarios/run-server.ts` or by whoever boots it:
+Two values the paired e2e suite needs from the demo backend, both set in `scenarios/run-server.ts` or by whoever boots it: the payment webhook secret ([Payments](payments.md#the-webhook-rate-budget)) and the webhook sink URL ([Test doubles](../build/test-doubles.md#what-is-a-double-and-what-is-not)).
 
 Two things it needs from the SSRF guard and the mailer live next to it as [test doubles](../build/test-doubles.md): the `outbox` mail transport behind `GET /__test/emails`, and the webhook sink's exempt origin (`NODE_WEBHOOK_DEMO_SINK_URL`, port included).
 
@@ -182,12 +182,11 @@ platform role only, with no tenant membership, so it holds none of a tenant's ke
 Their logins, roles and starting state (`manager`, `warehouse`, `support`, `operator`) are entries of
 `accounts` in `shared/scenarios/personas.yaml`.
 
-Why once, and why a copy:
+Why once, and why a copy: see [How a scenario is built](../build/demo-profile-seeded.md#how-a-scenario-is-built).
 
 ## The scenario registries are generated
 
-Nothing central lists the shop. Each file declares what it is, and `npm run regenerate`
-(a step of `npm run regenerate`, held by `npm run check`) collects them:
+Nothing central lists the shop. Each file declares what it is, and `npm run regenerate` collects them; the list is in [The scenario registries are generated](../build/demo-profile-seeded.md#the-scenario-registries-are-generated).
 
 ## The live entry
 
@@ -223,12 +222,11 @@ request the caller is waiting on, so the service sends them itself:
 `wishlist.items_removed` and `order.purchase_hold_placed` are emitted in-process: a crash between the commit and the emit loses them.
 
 Why: a listener covers every path that announces the fact (a request, a sweep, a recovery job), and
-a crash between the commit and the send no longer loses the mail. The rules that come with it:
+a crash between the commit and the send no longer loses the mail. The rules that come with it are in [Mail from an event](../understand/outbox.md#mail-from-an-event).
 
 ## Getting Started
 
-From a fresh clone to a browsable API with demo data. Five minutes, three commands, no manual
-editing.
+From a fresh clone to a browsable API with demo data. Five minutes, no manual editing; the commands are in [Run it locally](../build/run-locally.md).
 
 ## Explore the API without writing a client
 
@@ -237,7 +235,7 @@ Import it into Bruno and start clicking; `POST /account/login` already carries c
 
 ## Which database am I looking at?
 
-The repo ships **one** dataset — the `shop` scenario. What changes between the commands below is
+The repo ships **one** dataset — the `shop` scenario. What changes between the ways of starting it is
 not the data, it is which mongod receives it and who put it there.
 
 ## "I destroyed the volumes, and the data was back"
@@ -254,31 +252,6 @@ A deployment never runs any of it: `docker/deploy.sh <client>` starts the stack 
 `setup` runs `db:sync` and then `access:bootstrap` (the same scripts as `npm run deploy:setup`, started with `node --import tsx` because the image has no npm), which upserts the shop row and
 nothing else, and `scenario:apply` refuses outright unless `NODE_ENV` is `development` or `test`.
 See [Deploy and rollback](../operate/deploy-and-rollback.md).
-
-## Running on the host instead
-
-```bash
-npm run host -- dev              # the API on the host, against the containerised database
-npm run host -- db:bootstrap     # any script works the same way
-npm run host -- scenario:apply:reset
-npm run host -- tool -- db:cache:clear
-```
-
-## Mongo down: the web app answers in 5 s
-
-The processes that boot the web app (the server and `scenario:apply`) wait at most `WEB_SERVER_SELECTION_TIMEOUT_MS` (**5 s**) for a reachable Mongo
-server, so a request during an outage answers `503` with `Retry-After` instead of hanging for the
-driver's 30 s. The worker and the scheduled jobs keep the driver's 30 s: nobody is waiting on them.
-
-The dataset is split by ROLE, and the split matters:
-
-## Conformance is a test, not a build step
-
-No generated dataset file publishes what the API answers for a seeded row. Instead,
-`tests/integration/scenarios/shop.test.ts` seeds the `shop` scenario against a real database and
-checks two things directly, in `npm test`: every module's declared `scenario.shop` guarantee
-actually holds, and a seeded row — read back through the real Mongoose serializer — parses as
-valid input to the contract's own generated response schema for that entity.
 
 ## Commands
 

@@ -51,6 +51,10 @@ the working tree, unedited by anything in the image.
 one URL when you do not want a container: `npx autocannon -c 20 -d 30 -l http://localhost:3000/config`.
 This repo does not depend on it.
 
+## The checkout script's account {#the-checkout-scripts-account}
+
+`tests/load/checkout.js` signs in as the demo customer. `K6_EMAIL` and `K6_PASSWORD` override the defaults (`customer@example.com`, `password`); the defaults mirror `SEED_USER_EMAIL` and `SEED_USER_PASSWORD` in `scenarios/accounts.ts`, so change them there first.
+
 ## When to run one
 
 Nothing runs load automatically — not the gate, not CI, not a nightly. It needs a running server

@@ -322,6 +322,10 @@ The other two do-not-retry operations are `refund` (`POST /payments/{id}/refunds
 | `src/modules/inventory/tests/integration/ledger.property.test.ts`             | replaying a ledger reproduces the counters (real Mongo)                         |
 | `src/modules/inventory/tests/integration/multi-line-reserve.property.test.ts` | `reserved` equals the open holds, `available == onHand - reserved` (real Mongo) |
 
+`TEST_PROPERTY_RUNS_DB` sets how many cases each of these runs (default 40, floor 5; `tests/support/knobs.ts`).
+One case is a sequence of writes against Mongo, so it is its own knob, an order of magnitude below `TEST_PROPERTY_RUNS`.
+A short pass: `TEST_FUZZ_RUNS=3 TEST_PROPERTY_RUNS_DB=10 npm run test:fuzz`.
+
 ## Read next
 
 - [Reservations](./inventory-reservations.md) — the lifecycle and the sweep, in detail
