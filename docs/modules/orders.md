@@ -451,477 +451,7 @@ correction takes effect on restart.
 | a hand-rolled writer     | —                                     | quoting, delimiters and formula escaping are exactly the parsing `CLAUDE.md` rules out writing by hand |
 | a spreadsheet library    | varies                                | binary formats, a larger tree and no stream: the file would be built in memory                         |
 
-## Moved here from the shared pages
-
-What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
-
-### From `build/demo-profile.md`
-
-| Route                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /__test/emails` | Not mounted unless the mail transport is `outbox`. The emails the app "sent" since the last restore. In demo mode the mailer (`src/infrastructure/adapters/mailer.ts`) sends through the `outbox` transport (`scenarios/support/doubles/mail-outbox.ts`, a [test double](../build/test-doubles.md)), which records to memory instead of talking to SMTP, with the reset/verify token lifted out of the link and the mail's `locale` read from its data — a password-reset spec is the token in the email, or it is nothing |
-
-```
-← 200
-{
-  "scenario": "shop",
-  "accounts": {
-    "admin": {
-      "email": "root@root.it",
-      "password": "Demo-Admin1!",
-      "totpSecret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
-    },
-    "user": { "email": "customer@example.com", "password": "Demo-User1!" },
-    "editor": { "...": "..." },
-    "moderator": { "...": "..." }
-  },
-  "subjects": { "order.paid": "<minted id>", "product.outOfStock": "<minted id>", "...": "..." }
-}
-```
-
-Several scenario files need a piece of them: `users` seeds the accounts, `account` seeds the address
-book an order ships to, `wishlist` seeds a row belonging to a person, and `flows/shop-history.ts`
-signs each of them in. Reaching into `@modules/users` for that would buy a `src/`-crossing import
-for what is otherwise pure data. Repeating the ids in each of those files is worse in the other
-direction: a drift is a dangling reference nothing catches until a demo renders an empty page.
-
-- **A flow is not idempotent.** Checking out twice makes two orders. Running the flows per restore
-  would grow the shop every time a spec started.
-- **A restore has to be cheap.** Replaying rows skips the password hashing a reseed
-  pays for and the three hundred requests the flows make. A `shop` restore is around 10 ms.
-- **The copy holds no spent code.** The owner's boot sign-in spends an authenticator step; the flow
-  gives it back before the copy, or the first admin login in that half-minute would be a replay.
-- **The flows need a listening app.** They get a throwaway loopback listener of their own
-  (`scenarios/flows/loopback.ts`), opened before `NODE_PORT` is bound and closed after — so the
-  readiness probe never sees a shop halfway through its own history.
-- **The flows solve no challenge.** A script cannot, so the human-challenge provider is switched to
-  `none` while they run (`scenarios/support/no-human-challenge.ts`) and restored after. A backend
-  booted with `NODE_ANTIBOT_PROVIDER=altcha` (the frontend's antibot run) still serves the provider:
-  the build is over before it listens.
-
-So a removal only deletes. `DEFAULT_SCENARIO` is derived: `shop` while a `shop` scenario is
-registered, then `furnished`, then `blank`, because a default that names a scenario that no longer
-exists would be a lie. `furnished` is `shop`'s seed without its history: the access model and every
-present module's fixtures, so the fallback default always seeds every present module's fixtures
-(the `notes` rows and the webhook subscription included). `shop` seeds through it and then drives
-its own history. A scenario that backdates what it wrote does so inside its own `drive`, so the
-registry knows nothing about orders.
-
-### From `understand/data-retention.md`
-
-#### The rule: one clock per purpose
-
-| GDPR article          | Says                                                               | Here it means                    |
-| --------------------- | ------------------------------------------------------------------ | -------------------------------- |
-| Art. 17(3)(b) and (e) | a legal obligation or a legal claim can outlive an erasure request | invoices, returns, the order row |
-
-#### Three tiers
-
-| Tier               | Order, as an example                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| Active             | full order: addresses, notes, email — shown in order history                          |
-| Restricted archive | `userId` detached, the row kept, addresses still there until the per-order clock ends |
-| Deleted/anonymous  | addresses and notes unset, email replaced — the accounting row stays forever          |
-
-#### Orders: kept while the account lives
-
-| Situation         | What happens                                                                      | Why                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Account is alive  | the order keeps its personal fields                                               | order history is part of the contract the customer is using (Art. 6(1)(b))                                                    |
-| Account is erased | `userId` detached at once; personal fields scrubbed when the per-order clock ends | the order is evidence for a tax audit or a legal claim, never a reason to keep the street forever                             |
-| Never paid        | scrubbed at once after erasure, unless money landed after the cancel              | no tax record exists, so no exemption applies; late money is clocked from `moneyReceivedAt`, as a paid order is from `paidAt` |
-
-**What others do with a live customer's orders:** Shopify, WooCommerce and Amazon all keep order
-history for as long as the account exists. None of them scrubs a live customer's orders on a timer.
-
-**What the tax record actually needs:** the invoice, which keeps its own encrypted copy of the
-billing address. Cross-border EU sales (OSS) also need the place of delivery — a country, not a
-street, a phone or a note.
-
-#### Orders after the account
-
-Once erasure or inactivity minimisation has started an order's clock, `reap:orders` scrubs the buyer
-(email, both addresses with their country, notes) when the order is past its claim window. The due date
-is derived on every run from the order's current fields, so an order delivered after the erasure follows
-its delivery.
-
-Full detail: [Orders after the account](../understand/data-retention-orders.md#orders-after-the-account).
-
-#### Free text on the order timeline
-
-An order's [timeline](orders.md#the-timeline) holds one free-text field, `text`: the
-reason a staff member gave for an override. Everything else on a row is an id, a code or a number.
-
-Full detail: [Free text on the order timeline](../understand/data-retention-holds.md#free-text-on-the-order-timeline).
-
-#### The purchase hold
-
-A hold is a protective pause on one account's checkout after repeated cancellations, or by hand. It
-stores a reason, an end date, an optional note staff wrote for the buyer, who set it and when. The
-mechanics are in [the purchase hold](orders.md#the-purchase-hold). An automatic hold lasts
-at most 7 days, so a machine's decision stays temporary, and it also flags the account for a person
-to look at (`flaggedAt`, a timestamp and nothing else).
-
-**What a repeat erasure keeps.** The original erasure date, in the ledger row's own `at` and expiry. No other clock starts from an erasure: an order's PII scrub is driven by its delivery or payment dates (the `piiClockStartedAt` mark only says the scrub may run).
-
-**What a restore can leave behind.** A never-paid order's payment attempt can outlive its 30 days by up to one backup age: the erasure's cancel bumped its `updatedAt`, and it holds no `userId`.
-
-#### Read next
-
-- [Data Protection](../understand/data-protection.md): what is processed, and on what basis.
-- [Data retention: orders and invoices](../understand/data-retention-orders.md)
-- [Data retention: accounts](../understand/data-retention-accounts.md)
-
-### From `understand/outbox.md`
-
-#### Using it
-
-`announce` may hand back one announcement or a list: one change that must say two things (an
-override says `order.status_changed` and `order.status_overridden`) writes both rows, in order.
-
-- **A duplicate is accepted.** Delivery is at-least-once, so a mail can go out twice; no dedupe
-  field is kept. A duplicate beats a lost mail, see [rabbitmq.md](../understand/rabbitmq.md#emails-fire-and-forget).
-- **A failed BUILD is a setup bug, not a failed send.** Every job boots like the app
-  (`prepareJob`), so a listener in cron has the translations and templates it builds from.
-- **A failed mail never fails the act.** The listener logs and swallows, and the buyer-mail
-  lookup is `orders`' `mailBuyerOfOrder`. `enqueueEmail` itself never rejects, so the outbox covers
-  the crash window, not a failed send.
-- **The event names the cause, not the mail.** `order.canceled` carries a `cause`, and the
-  listener picks the mail from the cause table in `orders/services/cancel.ts`.
-- **Not every mail is a customer's.** Account links (reset, verification, deletion) answer a
-  request the user is waiting on and are sent by the request.
-- **Staff are told by a listener too.** `notifications` turns `task.*` events into notices and the
-  main-mailbox mail (`NODE_SUPPORT_EMAIL`), see [notifications](notifications.md).
-
-#### Poison events
-
-Fix the consumer, then set the row back with `status: 'pending', attempts: 0, nextAttemptAt: new Date()`.
-Reviving a dead row re-runs every listener of its event. `payments` skips an `order.canceled` it
-already handled; a mail may repeat.
-A redelivered `order.billing_corrected` issues nothing twice: `invoicing` keys the credit note on the
-event id (`correctionKey`, a partial unique index), since a repeat would burn two numbers of a gap-free
-series: see [`invoicing`](invoicing.md#correcting-the-buyer).
-Reviving a dead invoice event (`order.status_changed` to `paid`) also issues the credit notes of the
-refunds that settled meanwhile and found no invoice: see
-[`invoicing`](invoicing.md#issuing-a-document). Reviving a dead `paid` event also makes the
-fulfillment orders, including for an order an override already moved to `processing`.
-There is deliberately no admin API: dead events are a defect to fix, not a queue to manage. `/admin`
-shows the two counts and acts on none.
-
-### From `understand/data-protection.md`
-
-#### Processing register (Art. 30)
-
-| Collection                                            | Personal data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Purpose                                                                                                                     | Lawful basis (Art. 6)                                                                                      | Retention                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | What erases or anonymises it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`                                               | email, username, phone, website, profile image, `analyticsConsent` and the date it was answered, the date and text version (`NODE_TERMS_VERSION`; `GET /config` shows it as `termsVersion`) of the terms the holder accepted at signup, provider sign-in or the first password set on a staff-created account (the holder's own act, kept as contract proof under Art. 6(1)(b); not consent under Art. 7), the previous email for the 7-day undo window of an email change, the identity providers linked (provider and the provider's own subject id, an online identifier under Art. 4(1)) and the second factors armed (method and date; the secret is kept encrypted and never exported), a purchase hold while one is in force, and after it ends until the nightly sweep reduces it to the one date that restarts the count (reason, end date and any note staff wrote for the buyer; which staff member set it stays in the audit log and is never exported) | account identity and authentication; pausing checkout after repeated cancellations                                          | Contract (6.1.b); legitimate interest (6.1.f) for the purchase hold, with the Art. 22 safeguards           | until deletion, or `NODE_INACTIVE_ACCOUNT_DAYS` of no activity (disabled by default); activity = any signed-in session use (a login, a refresh, a request that is not marked passive) or an API-key use                                                                                                                                                                                                                                                                                                                                    | `DELETE /account` (self), admin `?hardDelete=true`, `npm run job reap:inactive-accounts`, and `npm run job reap:previous-emails` drops a previous email once its undo link lapses; after `NODE_INACTIVE_MINIMISE_DAYS` (1095d) of no activity the same job [minimises](#inactive-accounts-minimise-don-t-delete) the account instead of deleting it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `orders`                                              | email, `shippingAddress` and `billingAddress` (name, street, phone), `notes`, and `termsVersion` (the terms text version in force at checkout, none on a staff-placed order); the addresses and notes are AES-256-GCM at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | fulfilling and evidencing a sale                                                                                            | Contract (6.1.b); tax records (6.1.c)                                                                      | row kept indefinitely (invoice); personal fields kept while the account is alive and active; once erasure or inactivity minimisation has started the clock, the buyer goes when the order's claim window closes ([rule](#orders-after-the-account)): `conformityUntil` + `NODE_ORDER_PII_DAYS_AFTER_GUARANTEE` (0d) when delivered, `paidAt` (or `moneyReceivedAt`, when money landed after the cancel) + `NODE_ORDER_PII_DAYS_UNDELIVERED` (540d) when cancelled undelivered; a never-paid order that never received money is due at once | `userId` detached immediately on erasure (kept on minimisation), and a never-paid order is cancelled (stock released); `npm run job reap:orders` replaces the email and unsets both addresses and the notes once due                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `invoices`, `creditnotes`                             | the buyer's billing address (name, street, city, zip, country) frozen at issue, encrypted at rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | the legal record of a sale and of each refund                                                                               | Legal obligation (6.1.c)                                                                                   | the buyer block is blanked `NODE_INVOICE_BUYER_RETENTION_YEARS` (10) years after the end of the issue year ([the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock)); the numbered document stays; no link to the account, only to the order                                                                                                                                                                                                                                                                        | not erased with the account, by design; `npm run job reap:invoices` blanks the buyer block when the tax clock ends; the rendered PDF cache is cleared by `npm run job reap:invoice-pdfs` after `NODE_INVOICE_PDF_RETENTION_DAYS` (30d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `fulfillmentorders`                                   | none directly — `orderId`, lines, status, dates, hold reason; staff's hold **note** is free text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | deciding what leaves together, and when                                                                                     | Contract (6.1.b)                                                                                           | row tied to the owning order; the hold note unset by `npm run job reap:delivery` once the fulfillment order has not changed for `NODE_HOLD_NOTE_RETENTION_DAYS` (365d) — [why](../understand/data-retention-holds.md#free-text-on-holds)                                                                                                                                                                                                                                                                                                   | reachable only through its order; exported through the order's `fulfillmentOrders` section with the hold note (staff's assessment of a person is that person's data; who wrote it is not exported); nothing else to scrub                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `purchaseholds`                                       | `userId`, the end date, a reason code, `setAt`, the review flag's date and the count's restart mark; a hold's `note` is free text the staff member wrote for the buyer, `setBy` the staff account (forgotten when that account is erased)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | pausing a buyer's checkout after repeated cancellations or by a person's decision, and flagging an account for staff review | Legitimate interest (6.1.f), see [the assessment](../understand/data-retention-holds.md#the-purchase-hold) | while the hold is in force; then only the count's restart mark (`resetAt`): `npm run job reap:purchase-holds` drops the note and `setBy`. The review flag until staff act                                                                                                                                                                                                                                                                                                                                                                  | the account's own row is deleted in its erasure; `setBy` is unset on every hold an erased staff member placed; exported through `POST /account/export`'s `purchaseHold` section (the hold in force and the flag, never `setBy`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `tasks`                                               | name, email, message                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | responding to a contact/support request                                                                                     | Legitimate interest (6.1.f) — often pre-account, so consent is not the basis                               | `NODE_TASKS_RETENTION_DAYS` (730d)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Mongo TTL indexes: on `closedAt` (an open system to-do never expires) and, for a visitor's message, on `createdAt`, so a forgotten one is deleted too. Notes are staff-written assessments of the person and are exported without their author. **Erased with the account** by the `tasks` hook: what it sent signed in (`subjectId`), plus what was sent under its verified address; a system task about its `user`/`export` is deleted, one about an order or payment is detached, and an erased staff member leaves assignee and note author — at the purge only, never at the lock (`tasks/module.ts`). The support mailbox (`NODE_SUPPORT_EMAIL`) holds a copy of every contact message (the mail staff reply to), outside the TTL and the delete: cleaning the mailbox is a manual step. The erasure mails the mailbox one notice with the deleted messages' `[#ref]`s, and staff follow [the support step](../use-the-shop/support.md#mailbox-after-erasure) ([retention](tasks.md#the-support-mailbox)); the privacy notice says so. An old or other address is a manual staff step |
-| `returns`                                             | none directly — keyed by `orderId`, never by `userId`; the customer's own `note`, staff's `declineMessage` (the decline code is not free text), and the line snapshot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | evidencing a consumer-rights act and its refund                                                                             | Legal obligation (6.1.c); legal claims (17.3.e)                                                            | row kept indefinitely; `note` and `declineReason` unset by `npm run job reap:returns` once the return has not changed for `NODE_RETURN_TEXT_RETENTION_DAYS` (1095d) — [why](../understand/data-retention-holds.md#free-text-on-returns)                                                                                                                                                                                                                                                                                                    | not unlinked from an account because it holds no `userId`; exported by `POST /account/export` through the order, `declineReason` included (`returns/services/personal-data.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| backups (a restic repository: database dump, uploads) | everything the database and those files hold, including accounts erased after the snapshot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | recovering the shop from a loss or an attack                                                                                | Legitimate interest (6.1.f)                                                                                | the keep knobs: 24 hourly, 7 daily, 4 weekly, 6 monthly, so up to about six months                                                                                                                                                                                                                                                                                                                                                                                                                                                         | ageing out of the keep window; after a restore, every erasure since the snapshot is re-applied by hand ([Data retention](../understand/data-retention.md#backups-and-erasure)). Held on the second machine, encrypted client-side                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-
-#### Subject-request runbook (Art. 15–21)
-
-| Right   | Article | Endpoint                                                                                                                                                                              | Who may call it          | What it does not cover                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Erasure | 17      | `DELETE /account` (self: locks at once, erased after the grace, cancel by link, sign-in or staff; **only the purge discharges Art. 17**) or admin `DELETE /users/:id?hardDelete=true` | the subject, or an admin | `orders` are anonymised on a delay (when each claim window closes), not deleted — invoices are kept for tax law; a payment's `userId` is detached at once. A **soft** delete (`hardDelete` unset) is reversible and does **not** discharge an erasure request — only `hardDelete=true` does. Contact messages are deleted with it, but their copies in the support mailbox are cleaned by hand: [the support step](../use-the-shop/support.md#mailbox-after-erasure), [retention](tasks.md#the-support-mailbox). Honoured even for a tenant's last `admin`, leaving the tenant with no administrator (`93917986`) |
-
-Separately from the subject's own export, staff holding `export:Order` (manager, admin;
-step-up gated, audited, rate-limited and row-capped) can take the order list out as a CSV carrying
-each customer's email — [why that is acceptable, and how it is guarded](orders.md#the-csv-export).
-
-The export is a background job that mails a link ([account: data export](account.md#data-export)),
-built one section at a time. Each paged collection it walks (api keys, orders, tasks)
-goes through the shared `readAll(fetchPage, pageSize)` helper until a short page signals done (delivery's collector instead reads its shipments for the caller's own order ids in one call), so
-there is no row ceiling and no silently truncated answer. The audit trail reads by cursor instead,
-so a long one costs a pass rather than a count and a skip per page.
-
-#### Deployer's checklist
-
-Subscribe every integration that syncs customers to `user.erased`, `user.updated` and `order.redacted` (Art. 19).
-
-### From `understand/layers-quick-map.md`
-
-`orders` splits into `read.ts` (search and the narrow reads siblings ask for), `crud.ts` (create and
-amend), `remove.ts` (soft and hard delete, restore), `place.ts`, `status.ts`, `cancel.ts` and
-`override.ts`, among others.
-
-### From `understand/email-and-rendering.md`
-
-#### Where the code lives
-
-| Concern       | File                                                                                                                                                             |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF rendering | `src/modules/invoicing/services/render.ts` — `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both render through it; see [invoicing](invoicing.md) |
-
-- **The demo profile** forces `outbox`. `GET /__test/emails` is its control surface — the paired
-  e2e suite reads a password-reset token out of it — so a `.env` naming `smtp` must not quietly
-  empty it.
-- **A test run** is set to `log` by `tests/support/setup-environment.ts`, whatever the shell says:
-  `dotenv/config` may have loaded real credentials, and a stray test would deliver actual mail
-  with them. A suite that wants another names it.
-- **`scenarios/apply.ts`** sets `log` for the same reason a staging box would: seeding PLACES
-  orders, so every one of them wants to email a recipient the seeder invented.
-
-#### The e2e guard
-
-A live e2e run fires signup, reset and order mail at invented recipients. If `.env` holds real
-SMTP credentials, that mail leaves the machine. So the run has its own entry point:
-
-### From `understand/authorization.md`
-
-#### Your own money
-
-There is no rule against handling one's own order. A staff member is a customer too, so the
-permission they hold is trusted wherever they act: recording a payment by hand, refunding it,
-approving and receiving a return, or cancelling the remainder of an order all work on one's own
-order exactly as on anyone's.
-
-- **The card is not the control.** A refund goes back to the card that paid, which stops a stolen
-  session diverting money elsewhere. It does not stop self-dealing: on one's own order the paying
-  card is one's own. The basis is a trusted role plus a record.
-- **The flag catches the careless case**, not a second account or collusion. It is a review aid.
-
-### From `understand/idempotency.md`
-
-#### The problem it solves
-
-HTTP clients retry. A mobile app POSTs `/orders`, the server commits, and the connection drops
-before the response arrives. The client retries — correctly, by its own lights. Two orders, one
-charge each. The same happens with a load balancer's retry policy, a `fetch` wrapper with
-backoff, or a user double-tapping a submit button. This is the default behaviour of every
-network, not an edge case.
-
-#### How it works
-
-The fingerprint is the method, the **concrete** path and the canonicalised body. The path, not
-the route template: two refunds of different orders share a template and an empty body, and must
-not share an answer.
-
-**What was left out, and why.** Confirming a payment, fulfilling a digital order, returns, admin
-order creation and `POST /products` stay ordinary: each is refused by its own state, heals itself,
-or leaves a duplicate staff can see. Shopify's mandatory list is the refund plus inventory and
-location mutations only. A key on the money row itself (AWS's token-on-the-mutation) was judged more
-than the case needs.
-
-### From `understand/write-methods-post.md`
-
-#### POST
-
-```mermaid
-flowchart TD
-    P["POST"] --> C{"what does the path name?"}
-    C -->|"a collection<br/>/products"| CR["create → 201 + Location"]
-    C -->|"an action on one thing<br/>/orders/{id}/cancel"| AC["action → 200, the thing as it now stands"]
-    C -->|"a search"| SE["search → 200"]
-    CR --> R["retried with the same Idempotency-Key → same answer replayed"]
-    AC --> R
-```
-
-#### Action → 200
-
-- `POST /orders/{id}/cancel`, `/restore`, `/override-status`: a state change on a
-  thing that already exists. 200, with the thing as it now stands.
-- When the body answered IS the new record, it is a create (201 + `Location`). When an action
-  answers the thing acted on, it may create records on the side (refunds, credit notes, override
-  shipments, stock movements) and stays 200.
-
-### From `understand/write-methods.md`
-
-#### Action → 200
-
-- `POST /orders/{id}/cancel`, `/restore`, `/override-status`: a state change on a
-  thing that already exists. 200, with the thing as it now stands.
-
-| The URI names...                                                                                   | Sent again, it answers            | Example                                                         |
-| -------------------------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------- |
-| one thing that no longer answers a GET                                                             | 404                               | a row, a line, a session, a link, a withdrawn order note        |
-| one thing that still answers a GET, marked deleted or revoked, for the caller allowed to delete it | the same success                  | a soft-deleted product, user or order; a revoked API key        |
-| a collection or a pending request                                                                  | the same success, even when empty | `DELETE /cart/items`, `/notifications`, `/account/email-change` |
-
-A row kept with its content withdrawn but with no GET of its own (an order note) is gone: 404.
-
-A `DELETE` is never the "already done" 409 of an action (see
-[Repeating an action](tasks.md#repeating-an-action-409)). A 409 on a `DELETE` is a guard
-(`ORDER_NOT_CANCELED`, `LOCALE_LANGUAGE_IS_FALLBACK`).
-
-### From `understand/write-methods-conditional.md`
-
-- **Who:** creates (products, users, notes, orders, cart checkout, webhook subscriptions,
-  languages), restores (products, users, orders) and actions (user activation, role;
-  order cancel, override, process; note publish, archive, unarchive; subscription enable,
-  disable and secret rotation; language activate, deactivate; the caller's own email-change
-  request, which answers what `GET /account` does).
-- **How:** the controller calls `answerAsResource(response, row, uri)`: `setEtag` plus
-  `Content-Location`, in the path convention `Location` uses. The body must be what a `GET` on that
-  URI returns right after (§8.7); users share `toUserContract`, products `presentForCaller`.
-- **The hook marks, it does not guess.** `setEtag` marks the response; on any write that is not a
-  PUT, `dropUnownedValidators` removes an `ETag` that nothing marked. That is Express's byte-hash,
-  which no `If-Match` accepts. On a PUT it removes every validator, whoever set it.
-- **Replays:** an idempotent retry replays `ETag` and `Content-Location` and keeps the tag.
-- **Not tagged:** signup and login (nothing to edit yet), a search, a delete. A POST that answers a
-  row nobody can edit later answers no tag.
-- **Contract:** `x-versioned: [post]` on the create's or the action's own path item. The bundler adds
-  `ETag` and `Content-Location` (both required) to its 2xx, and no `If-Match` or 412. The optional
-  app-level `ETag` is left off every write answer.
-
-| Resource | Read that sends `ETag` | Writes that take `If-Match`                                           |
-| -------- | ---------------------- | --------------------------------------------------------------------- |
-| product  | `GET /products/{id}`   | `PUT`, `PATCH`, `DELETE /products/{id}`, `DELETE /products/{id}/hard` |
-| order    | `GET /orders/{id}`     | `PUT`, `PATCH`, `DELETE /orders/{id}`, `DELETE /orders/{id}/hard`     |
-
-### From `understand/data-retention-accounts.md`
-
-#### Inactive accounts: minimise, don't delete
-
-| Data on an inactive account | Its purpose               | On inactivity                                                                          |
-| --------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
-| profile, wishlist           | the account's own content | kept                                                                                   |
-| saved address book          | a faster next checkout    | deleted — re-entered on the next order                                                 |
-| orders' addresses and notes | showing order history     | the [claim-window clock](#orders-after-the-account) starts, as on erasure              |
-| invoices                    | the tax record            | untouched ([own clock](../understand/data-retention-orders.md#invoices-the-tax-clock)) |
-| return free text            | the legal-claims window   | its own clock, below                                                                   |
-
-#### Self-deletion: a grace under one month
-
-| While the account is locked | What happens                                                                                                                                                                   |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| cart, wishlist              | kept intact, restored or erased with the account                                                                                                                               |
-| orders in flight            | untouched; transactional mails continue (Art. 6(1)(b)); the purge cancels the never-paid ones and detaches the paid ones ([when they are scrubbed](#orders-after-the-account)) |
-| optional mails              | none (stock alerts, the note notice)                                                                                                                                           |
-
-### From `understand/defences/business-logic.md`
-
-#### Business logic, money and payments
-
-What makes this page short is that the arithmetic and the transitions each live in one place:
-`orders/domain` owns both, and `cart`, `payments` and `inventory` read them rather than restating
-them. A rule stated twice is a rule that will disagree with itself.
-
-Order numbers are sequential, on purpose. Shopify numbers orders the same way. The number is a label:
-access to an order is guarded by its ObjectId and by ownership, never by guessing a number.
-
-#### Read next
-
-- [Authorization](../understand/defences/authorization.md) — the actor half of the order lifecycle
-- [Data layer](../understand/defences/data-layer.md) — the conditional writes these races rely on
-- [The API surface](../understand/defences/api-surface.md) — the webhook rows, from the API's side
-
-### From `understand/analytics.md`
-
-#### Where a business event is emitted from
-
-**From the service that performs the operation, always.** The controller layer emits per
-_route_; the service layer emits per _operation_ — and where more than one route reaches one
-operation, or one route reaches an operation by more than one path, those two are not the same
-set. `order_created` is the proof this rule exists for at all: for a while it fired only from the
-admin-order route, and a customer completing checkout — a second path to the same fact, "an order
-now exists" — created one and reported nothing. Two different routes producing the same
-operation is common enough (checkout and the admin order form, a wishlist move-to-cart and a
-plain add) that a controller-level emit is a coverage bet the controller cannot see itself making.
-
-#### Naming
-
-1. **Subject leads, verb closes**, and the verb is past tense — the event already happened.
-   `cart_viewed`, `order_created`, `payment_succeeded`, `user_signed_up`.
-2. **Singular subject = one instance. Plural = the collection.** `order_created` is one order;
-   `orders_viewed` is the collection.
-3. **A thing inside a thing takes a compound subject**: `<container>_<item>_<verb>`.
-   `cart_item_added`, `cart_item_removed`, `wishlist_item_added`.
-4. **One noun per domain.** Never two words for the same thing — the products domain is
-   `product`/`products` throughout, never `catalogue`.
-
-### From `build/asyncapi-workflow.md`
-
-#### AsyncAPI is the async contract source of truth
-
-- SSE channels: `observability.*` and the per-user `notifications.*`
-- The webhook event catalogue (`order.*`, `payment.*`, `return.*`, ...), served by `GET /webhooks/events`
-- RabbitMQ worker queues: the domainless ones (`worker.email.send`, `worker.image.digest`) plus
-  each module's own (`webhooks`' `worker.webhook.deliver`, `account`'s `worker.account.export`)
-- The [domain events](#domain-events) modules tell each other (`domain.*`), backend-only
-
-#### Where to edit it
-
-```
-src/modules/<module>/asyncapi.yaml             a module's public events (observability, webhooks,
-                                               notifications) — a module's own document,
-                                               exactly as it carries one openapi.yaml
-src/modules/<module>/asyncapi.internal.yaml    a module's own queue (webhooks, account)
-src/modules/<module>/asyncapi.webhooks.yaml    a module's own webhook events, merged into the
-                                               `webhooks` section (delivery, orders, payments, returns, notes)
-src/modules/<module>/asyncapi.domain-events.yaml  the domain events a module emits, merged into the
-                                               `domain-events` section (backend-only)
-shared/contracts/asyncapi.domain-events.yaml   that section's own document: the kernel's `outbox.event_dead`
-shared/contracts/asyncapi.workers.yaml         the RabbitMQ queues, which belong to no domain
-shared/contracts/asyncapi.root.yaml            version, id, info, tags — no channels, no servers
-```
-
-#### Domain events {#domain-events}
-
-| What        | Where                                                                  |
-| ----------- | ---------------------------------------------------------------------- |
-| Channel key | `domain.<event>`; `address` is the event's own name (`order.canceled`) |
-
-#### Internal event names
-
-- the prefix is the resource or namespace the contract exposes (`account`, `inventory`, `order`…): it is kept as is, even where it is a module name;
-- snake_case inside each segment, never a dash (`account.sessions_revoked`, `user.setup_requested`, `user.deletion_canceled`);
-- the second segment is a past participle or a reached-state word (like Stripe `invoice.overdue`).
-
-### From `understand/defences/authorization.md`
-
-| Attack                                         | How it works                                         | This boilerplate                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Insecure direct object reference (IDOR) / BOLA | change the id in the URL or body; no ownership check | The owner clause rides IN the read, compiled from the caller's own rules — `orders/repository.ts#findByIdScoped` and the equivalent per module, built by `kernel/access/query.ts#accessibleFilter`. The per-route proof, path and body, is `tests/contract/ownership-contract.test.ts` and `ownership-shop.contract.test.ts`: another customer's id answers exactly like a missing one |
-
-#### Bypassing the check rather than passing it
-
-| Attack                               | How it works                                         | This boilerplate                                                                                                                                                                                                                                                             |
-| ------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Time-of-check / time-of-use (TOCTOU) | the check passes, the state changes, the action runs | Conditional writes rather than read-then-write: `updateStatusIfIn` re-asserts the precondition INSIDE the write, so a stale read cannot land a change — `orders/repository.ts#updateStatusIfIn`. See [Business logic](../understand/defences/business-logic.md#concurrency). |
-
-#### Order and state
-
-| Attack                       | How it works                                     | This boilerplate                                                                                                                                                                                                      |
-| ---------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Multi-step / workflow bypass | the pay step skipped by calling confirm directly | `POST /cart/checkout` and `POST /payments/:id/confirm` both sit behind `requireFreshAuth('critical')`, so the money steps cannot be reached with a merely-valid session — `cart/routes.ts`, `payments/routes.ts`      |
-| State-machine violations     | cancel after shipped, refund twice               | `ORDER_EVENTS` names every legal move with its `from` set AND the actors it belongs to, so "cancel after shipped" and "a customer marking their own order paid" are both absent events — `orders/domain/lifecycle.ts` |
-
-### From `understand/domain-layer-folder.md`
-
-#### Why bother
-
-`src/modules/orders/tests/unit/totals.property.test.ts` runs **each property over `TEST_PROPERTY_RUNS` generated baskets (300 by default), seeded, with no
-`setupTestDb`, no `beforeAll` and no mocks** — there is nothing to set up, because the file under
-test cannot reach anything. It proves things like _"a total is never `NaN`, for every possible
-input"_, which is a claim about all inputs that no table of examples can make. A `NaN` total
-reaches a customer as a blank price, so this is worth proving rather than spot-checking.
-
-#### Is this standard?
-
-| Arriving from                     | Reaction                                          |
-| --------------------------------- | ------------------------------------------------- |
-| Java/Spring, .NET, Go, or any DDD | instant — `orders/domain/` is the expected layout |
-
-#### The floor: "testable without a database" is necessary, not sufficient
-
-The comment is the part worth keeping. `if (order.deletedAt) return …; order.deletedAt = new Date()`
-with a line pointing at `hardDeleteSchema`, where the soft-delete semantics are written once for
-every collection, says everything a `nextDeletionState(deletedAt, now)` said — minus an import, a
-barrel line and a hop.
-
-| Kept              | Why it clears the floor                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `sumLineItems`    | Three modules — `cart`, `orders` and `returns` total through it, so a summary cannot disagree with the order it previews |
-| `orderTotal`      | Every place that owes the customer one number reads it, so the order and the payment intent cannot disagree              |
-| `steppedQuantity` | Frontend (the paired repo's cart quantity helpers): one caller, but a real trap — the clamp catches a double click       |
-| `checkOrderLines` | Ordered reasons that map to distinct status codes and analytics labels                                                   |
-
-#### A 3+-state stored status almost always earns the folder
+## The lifecycle table {#the-lifecycle-table}
 
 **`orders/domain/lifecycle.ts` is the case where the folder holds a rule that has no other home.** It is
 one table saying which status may follow which, and who may make each move. The _set_ of statuses is
@@ -936,292 +466,27 @@ That table is built with `domain-primitives/lifecycle.ts`'s `defineLifecycle`, t
 construction-time checks (known statuses, no self-move) done once. The module keeps its own guards
 in code (`orders`' `canOverrideTo`, the digital-only rule).
 
-### From `understand/modules.md`
-
-#### What a module contains
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 45}}}%%
-flowchart TD
-    subgraph MOD["src/modules/orders/"]
-        IDX["<b>index.ts</b><br/>the public barrel"]
-        MAN["<b>module.ts</b><br/>the manifest"]
-        RT["routes.ts"]
-        CT["controllers/*"]
-        SV["service.ts"]
-        RP["repository.ts"]
-        MD["model.ts"]
-        CN["<b>openapi.yaml</b> · probes.ts<br/>its slice of the contract"]
-        DM["domain/ · events.ts · emails.ts"]
-        EX["audit.ts · metrics.ts<br/>locales/"]
-        TS["tests/unit · tests/contract"]
-    end
-
-    MAN --> RT
-    RT --> CT
-    CT --> SV
-    SV --> RP
-    RP --> MD
-    IDX -.->|re-exports| SV
-    IDX -.->|re-exports| DM
-    IDX -.->|types only| MD
-
-    classDef front fill:#fef3c7,stroke:#d97706,color:#111827;
-    classDef layer fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef side fill:#f1f5f9,stroke:#64748b,color:#111827;
-    class IDX,MAN front;
-    class RT,CT,SV,RP,MD,DM layer;
-    class CN,EX,TS side;
-```
-
-### From `build/run-locally.md`
-
-#### Steps {#first-run}
-
-The setup is short: the `app` container runs `npm run db:bootstrap` before starting the
-server, so the database is indexed and seeded on first boot — you get demo products, users and
-orders rather than empty lists, without asking for them. Which mongod that lands in, and what
-happens on the second boot, is [Which database am I looking at?](shop.md#which-database-am-i-looking-at)
-below.
-
-#### The seeding is not repeated, and not automatic in production
-
-`db:sync` is idempotent. The seeder is not — it builds the order book by driving real checkouts —
-so it **skips a database that already holds anything** and exits 0. That is what keeps the second
-`compose up` from giving the shop a second history. `npm run scenario:apply:reset` empties and
-rebuilds on purpose.
-
-What the dataset actually contains, and how the orders inside it are produced rather than written,
-is [The demo profile](../build/demo-profile.md#how-a-scenario-is-built).
-
-### From `build/contract-fragmentation-other-bundles.md`
-
-#### Module-owned webhook events {#module-owned-webhook-events}
-
-The `webhooks` section is the one section that is not complete on its own. Its file keeps the server
-and the headers schema every event shares; each event is declared by the module that fires it, in
-`src/modules/<module>/asyncapi.webhooks.yaml` (`delivery`, `orders`, `payments`, `returns`, `users`, `notes`).
-`scripts/contracts/asyncapi-webhook-events.ts` lists the event names, and `asyncapi-section-fragments.ts` finds those files on disk and
-`withSectionFragments` folds them into the section before it joins the bundle: one call, in
-`asyncapi-bundles.ts`. The same collision refusal applies, so two modules claiming one event name
-fail the bundle.
-
-Why: removing `orders` removes its events from the contract with no hand edit, and removing `webhooks`
-leaves the fragments unmerged. The fragments are not documents (they ref the shared server), so
-`lint:asyncapi:modules` skips them and `lint:asyncapi` lints the merged result.
-
-### From `understand/modules-template.md`
-
-#### The module template
-
-A handler file in `controllers/` starts with the HTTP method it serves (`get-`, `post-`, `put-`,
-`patch-`, `delete-`), or with `update-` for a PUT + PATCH group; the subject comes before the verb
-(`post-account-restore.ts`, `post-subscription-enable.ts`). A factory group may share one file
-(`get-stats.ts` holds eight handlers), and a helper that is not a handler (`respond.ts`,
-`send-pdf.ts`) keeps its own name. A read of the whole collection is `get-<xs>.ts` and a read of
-one record is `get-<x>.ts` (`get-orders.ts` / `get-order.ts`): the pair the scaffolder writes.
-Never `get-<x>-item.ts` or `get-<x>-by-id.ts`; the exported handler keeps the operationId's name.
-
-#### The manifest
-
-```ts
-export default {
-    name: 'orders',
-    mounts: [{ basePath: '/orders', routes: router }],
-    locales: path.join(__dirname, 'locales')
-} satisfies AppModule;
-```
-
-`mounts` is optional, so a domain that owns data but no URL is an ordinary
-entry rather than a special case — `access` declares none and `app/routes.ts` mounts only
-what a module lists. A mount is a pair, `{ basePath, routes }`, and a module may list several:
-`delivery` serves `/delivery` and also `POST /orders/{id}/process` at `/orders`; `payments` serves
-`/payments` and also `POST /orders/{id}/payments`:
-
-### From `build/concurrency-testing.md`
-
-#### Order matters when fixing a race
-
-Closing a race can make things worse if done in the wrong order. Adding a unique index **before** the error interpreter knows what a duplicate-key error means converts a data bug into an availability bug — a 500 on an ordinary signup, and an alert at three in the morning.
-
-### From `build/openapi-workflow.md`
-
-#### Request body names
-
-Every top-level request body ends in `Request` (`RequestMultipart` for multipart). `*Input` is
-only for a nested writable sub-object (`OrderLineInput`, `LocaleEntryInput`), and a body a
-provider defines keeps its own name (`PaymentWebhookEvent`). A DELETE has no body: its target is
-the path, and the flags ride in the query or the `/hard` form.
-
-#### Nullable fields (OpenAPI 3.1)
-
-A 3.1 `$ref` may carry its own `description` beside it, so a shared parameter such as `OrderIdPathParam` is referenced with a per-operation description. The generated clients keep the component's description, not the sibling one.
-
-### From `understand/redis-cache.md`
-
-#### No caching depends on who is asking
-
-RFC 9111 §3.5: a shared cache must not store a response to an authenticated request unless the
-response says it may be shared. `orders`, and `users`' own directory search and item read, and
-`tasks` never belong here at all — each answer is specific to the caller (their own orders, an
-admin's filtered queue), so a shared Redis entry is not an optimisation for them, only a store that
-keeps growing for no caller but the one who filled it. Those routes mount `privateNoCache`
-instead: `Cache-Control: private, no-cache` — the BROWSER may keep its own copy, but must always
-revalidate before reusing it (cheap, since `app.set('etag', 'strong')` gives every GET a
-conditional-request target for free), and there is no server-side entry to invalidate at all.
-
-### From `understand/tools-explained-core.md`
-
-**In this repo.** The primary datastore. All data (users, products, orders, carts) lives in MongoDB. Accessed only through Mongoose models and repositories, never directly from controllers.
-
-### From `understand/modules-tiers.md`
-
-#### The four tiers
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 55, 'rankSpacing': 60}}}%%
-flowchart TD
-    A["<b>src/app</b><br/>this application: assembly<br/><i>security · errors · routes · workers</i>"]
-    M["<b>src/modules/*</b><br/>one domain each, top to bottom<br/><i>products · orders · account · …</i>"]
-    P["<b>src/kernel</b><br/>module system + authn/authz<br/><i>registry · events · auth port · guard</i>"]
-    C["<b>src/infrastructure</b><br/>substrate — never knows modules exist<br/><i>adapters · http · persistence · i18n · runtime</i>"]
-
-    A ==> M
-    M ==> P
-    P ==> C
-    A -.-> P
-    A -.-> C
-    M -.-> C
-
-    classDef app fill:#fef3c7,stroke:#d97706,color:#111827;
-    classDef domain fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef plat fill:#dcfce7,stroke:#16a34a,color:#111827;
-    classDef core fill:#ddd6fe,stroke:#7c3aed,color:#111827;
-    class A app;
-    class M domain;
-    class P plat;
-    class C core;
-```
-
-#### The `infrastructure` / `kernel` line
-
-The seed accounts' ids and credentials — the two demo identities `users`, `orders`, `cart` and
-`wishlist` each point at — are NOT here: they are pure scenario data, owned by none of the modules
-that need them, so `scenarios/accounts.ts` holds them outside `src/` entirely rather than in the
-kernel. A sibling gets what it needs to name a person without taking on the shape of a user, the
-same inversion as the auth port; the file's own header carries the full argument.
-
-### From `build/contract-fragmentation.md`
-
-#### The flow
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 45, 'rankSpacing': 55}}}%%
-flowchart TD
-    subgraph BE["boilerplate-node-backend  (owns the contract)"]
-        H["shared/contracts/openapi.root.yaml<br/><i>preamble · shared components · the paths no module owns</i>"] --> AR["assembleRoot<br/><i>paths + tags from the fragments</i>"] --> B["redocly bundle"]
-        F1["modules/products/openapi.yaml"] --> B
-        F2["modules/orders/openapi.yaml"] --> B
-        F3["modules/…/openapi.yaml"] --> B
-        B --> ROOT["openapi.yaml<br/>gitignored, rebuilt at the repo root"]
-    end
-
-    ROOT -.->|"npm run sync:frontend<br/>(byte-identical)"| FEROOT
-
-    subgraph FE["boilerplate-vue-frontend  (consumes it)"]
-        FEROOT["openapi.yaml"] --> ORVAL[orval] --> CLIENT["contracts/rest.generated/index.ts"]
-    end
-
-    classDef frag fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef root fill:#dcfce7,stroke:#16a34a,color:#111827;
-    classDef tool fill:#fef3c7,stroke:#d97706,color:#111827;
-    class H,F1,F2,F3 frag;
-    class ROOT,FEROOT root;
-    class B,AR,ORVAL,CLIENT tool;
-```
-
-- **`GET /` — the health probe — belongs to no module.** It is the application shell answering for
-  itself. It goes in a `shared` or `root` fragment alongside `components:`, not into a module.
-- **`account` and `addresses` share a `basePath`.** Both mount at `/account`, and address
-  operations carry the `Account` tag too — fragmenting by `basePath` still splits them correctly,
-  since `addresses`' own paths (`/account/addresses*`) never overlap `account`'s.
-- **`orders` and `invoicing` share a `basePath`, but NOT a tag.** Both mount at `/orders`;
-  `invoicing`'s two paths (`/orders/{id}/invoice`, `/orders/{id}/credit-notes`) are tagged
-  `Invoicing` rather than `Orders`, since download-a-frozen-document is a different concern from
-  the order resource itself — fragmenting by `basePath` still splits the two files correctly.
-- **`access` has no HTTP surface of its own** — headless by design, the one module whose manifest
-  declares no `mounts`. Its `openapi.yaml` is components only (`paths: {}`):
-  the abilities schemas `GET /account` carries, and the `roles` section of the data
-  export. A components-only fragment owns no folder in the client collections.
-
-### From `understand/defences/disclosure.md`
-
-#### The response saying more than the UI shows
-
-| Attack                  | How it works                                               | This boilerplate                                                                                                                                                                           |
-| ----------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Excessive data exposure | the whole document serialised; hidden fields still present | Each module serialises through its own shape rather than returning the document, and a caller's own resource is fetched already scoped to their id — `orders/repository.ts#findByIdScoped` |
-
-### From `understand/rabbitmq.md`
-
-#### Emails (fire-and-forget)
-
-Everything that sends an email calls `enqueueEmail()` from `src/infrastructure/adapters/mailer.ts`,
-from a module's service (not a controller). A mail to a customer about an order, payment, shipment
-or return is sent from an outbox-event listener — see [outbox.md](shop.md#customer-mail):
-
-### From `understand/authorization-model.md`
-
-#### The model
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 40, 'rankSpacing': 50}}}%%
-flowchart TD
-    accTitle: How a caller becomes an authorization decision
-    accDescr: A member holds a role in one tenant, or a platform operator holds a role whose rules are about platform data. Either way the request resolves to a single caller, which resolves to one ability, which is used in three places - the route guard, the database query, and the rule set sent to the client.
-
-    subgraph TENANT["tenant scope"]
-        M["<b>Member</b>"] -->|has| RT["<b>Role</b>"]
-        RT -->|lists| ST["permission sets<br/><i>OrderDisplay</i>"]
-        ST -->|bundle| KT["rules<br/><i>display:Order</i>"]
-    end
-    subgraph PLATFORM["platform scope"]
-        PO["<b>PlatformOperator</b>"] -->|has| RP["<b>Role</b>"]
-        RP -->|lists| SP["permission sets<br/><i>ObservabilityDisplay</i>"]
-        SP -->|bundle| KP["platform rules<br/><i>read:ObservabilitySnapshot</i>"]
-    end
-
-    KT --> C["<b>one Caller</b><br/>id · tenantId · scope · permissions"]
-    KP --> C
-    C --> A["<b>Ability</b><br/><i>role rules + resource conditions,<br/>resolved per request</i>"]
-
-    A --> G["<b>route guard</b><br/><i>may I act?</i>"]
-    A --> Q["<b>compiled into the query</b><br/><i>which rows?</i>"]
-    A --> W["<b>packed and sent to the client</b><br/><i>what to grey out</i>"]
-
-    classDef actor fill:#dbeafe,stroke:#2563eb,color:#111827;
-    classDef key fill:#fef3c7,stroke:#d97706,color:#111827;
-    classDef core fill:#ddd6fe,stroke:#7c3aed,color:#111827;
-    classDef use fill:#dcfce7,stroke:#16a34a,color:#111827;
-    class M,PO,RT,RP actor;
-    class ST,SP,KT,KP key;
-    class C,A core;
-    class G,Q,W use;
-```
-
-#### Rule, permission set, role
-
-| Layer    | What it is                                                       | Example                          | Declared in                              |
-| -------- | ---------------------------------------------------------------- | -------------------------------- | ---------------------------------------- |
-| **Rule** | one `action` on one `subject`, optionally narrowed by conditions | `display:Order`, `create:Refund` | the owning module's `authorization.yaml` |
-
-A rule's id is `<action>:<subject>` and no two rules share one. A guard asks for an action on a
-subject, `requirePermission('display', 'Order')`; it never names a set or a role, and a route
-never names a rule by a string made up for it.
-
-| Plain action (the caller's own rows, or the public ones) | Staff action (every row) | Implies |
-| -------------------------------------------------------- | ------------------------ | ------- |
-| `read:Order`, `read:Payment`, `read:Product`             | `display`                | `read`  |
+## Totals {#totals}
+
+| Kept              | Why it clears the floor                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `sumLineItems`    | Three modules — `cart`, `orders` and `returns` total through it, so a summary cannot disagree with the order it previews |
+| `orderTotal`      | Every place that owes the customer one number reads it, so the order and the payment intent cannot disagree              |
+| `steppedQuantity` | Frontend (the paired repo's cart quantity helpers): one caller, but a real trap — the clamp catches a double click       |
+| `checkOrderLines` | Ordered reasons that map to distinct status codes and analytics labels                                                   |
+
+`src/modules/orders/tests/unit/totals.property.test.ts` runs **each property over `TEST_PROPERTY_RUNS` generated baskets (300 by default), seeded, with no
+`setupTestDb`, no `beforeAll` and no mocks** — there is nothing to set up, because the file under
+test cannot reach anything. It proves things like _"a total is never `NaN`, for every possible
+input"_, which is a claim about all inputs that no table of examples can make. A `NaN` total
+reaches a customer as a blank price, so this is worth proving rather than spot-checking.
+
+## Order numbers {#order-numbers}
+
+Order numbers are sequential, on purpose. Shopify numbers orders the same way. The number is a label:
+access to an order is guarded by its ObjectId and by ownership, never by guessing a number.
+
+## The staff door is `display:Order` {#the-staff-door}
 
 Every signed-in account holds `read:Order`, so a guard that accepted it for the staff list would
 let every customer in. The staff door asks `display:Order`, which no customer holds. A holder of
@@ -1230,429 +495,102 @@ it (`implies:` in `shared/authorization-keys.generated.yaml`): one query serves 
 staff member's every row. A subject with no own-rows rule keeps plain `read`, so `read:Task` is
 the staff door of the inbox.
 
-### From `understand/i18n.md`
+## Handling one's own order {#handling-ones-own-order}
 
-#### One language per request
+There is no rule against handling one's own order. A staff member is a customer too, so the
+permission they hold is trusted wherever they act: recording a payment by hand, refunding it,
+approving and receiving a return, or cancelling the remainder of an order all work on one's own
+order exactly as on anyone's.
 
-The language a request is answered in is picked **once**, and everything follows that pick: the
-API's own wording, the translated text, the search, the `Content-Language` label, the language a
-signup saves and the language an order snapshot freezes. The frontend's files, the backend's files
-and the database records agree on it, by construction.
+- **The card is not the control.** A refund goes back to the card that paid, which stops a stolen
+  session diverting money elsewhere. It does not stop self-dealing: on one's own order the paying
+  card is one's own. The basis is a trusted role plus a record.
+- **The flag catches the careless case**, not a second account or collusion. It is a review aid.
 
-#### The resolve/fallback path
+## Idempotency: what was left out {#idempotency-left-out}
 
-- **The read path** — a list or detail read overlays the caller's own negotiated locale,
-  ambient via `AsyncLocalStorage` (`context.ts`), no signature threading.
-- **An order-snapshot freeze** — resolves into the BUYER's locale, not the request's, so it binds
-  explicitly with `runWithLocale` (the snapshot resolver in `src/modules/orders/services/`) rather than reading
-  the ambient one. Once frozen onto the order line, it is never re-resolved.
+**What was left out, and why.** Confirming a payment, fulfilling a digital order, returns, admin
+order creation and `POST /products` stay ordinary: each is refused by its own state, heals itself,
+or leaves a duplicate staff can see. Shopify's mandatory list is the refund plus inventory and
+location mutations only. A key on the money row itself (AWS's token-on-the-mutation) was judged more
+than the case needs.
 
-### From `build/fuzz-testing.md`
+## Actions answer 200 {#actions-answer-200}
 
-#### Spec-valid, but hostile
+- `POST /orders/{id}/cancel`, `/restore`, `/override-status`: a state change on a
+  thing that already exists. 200, with the thing as it now stands.
 
-The suite also drives **one request at a time**. `create order → pay → cancel → pay again` is a real class of bug — a status check that only runs on the happy path, a reservation released twice — and nothing above can see it, because nothing above remembers the response of one request while building the next.
+## What a restore can leave behind {#what-a-restore-can-leave-behind}
 
-#### Sequences and cross-user access
+**What a restore can leave behind.** A never-paid order's payment attempt can outlive its 30 days by up to one backup age: the erasure's cancel bumped its `updatedAt`, and it holds no `userId`.
 
-- **Sequences:** the lifecycle tests in each module's `tests/contract/` and `tests/integration/`, which walk an order through pay, ship, deliver, refund and return over real HTTP.
-- **Cross-user access:** `tests/contract/ownership-contract.test.ts` and `ownership-shop.contract.test.ts`. Customer B sends every id customer A owns, in the path, the body or a list filter, and must get the same answer as for an id that does not exist. The list of such ids is derived from the routes and the contract, so a route added tomorrow is caught.
+## How the mails are sent {#how-the-mails-are-sent}
 
-### From `understand/tenancy.md`
+- **A failed BUILD is a setup bug, not a failed send.** Every job boots like the app
+  (`prepareJob`), so a listener in cron has the translations and templates it builds from.
+- **A failed mail never fails the act.** The listener logs and swallows, and the buyer-mail
+  lookup is `orders`' `mailBuyerOfOrder`. `enqueueEmail` itself never rejects, so the outbox covers
+  the crash window, not a failed send.
+- **The event names the cause, not the mail.** `order.canceled` carries a `cause`, and the
+  listener picks the mail from the cause table in `orders/services/cancel.ts`.
+- **Not every mail is a customer's.** Account links (reset, verification, deletion) answer a
+  request the user is waiting on and are sent by the request.
+- **Staff are told by a listener too.** `notifications` turns `task.*` events into notices and the
+  main-mailbox mail (`NODE_SUPPORT_EMAIL`), see [notifications](notifications.md).
 
-#### 10 · What we deliberately did not build
+## Orders: kept while the account lives
 
-**A concrete example of what "declined, not merely undone" means:** the webhooks fan-out matches
-every enabled subscription against an event, unconditionally. That is correct in silo — there is
-only one site's worth of subscriptions — and would be a real leak in pooled: one client's order
-events delivered to every other client's webhook endpoint. Choosing silo didn't just skip writing a
-filter here; it removed the need for one. Building pooled later means finding every place like this
-one, not just the ones with an obvious column already sitting unused.
+| Situation         | What happens                                                                      | Why                                                                                                                           |
+| ----------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Account is alive  | the order keeps its personal fields                                               | order history is part of the contract the customer is using (Art. 6(1)(b))                                                    |
+| Account is erased | `userId` detached at once; personal fields scrubbed when the per-order clock ends | the order is evidence for a tax audit or a legal claim, never a reason to keep the street forever                             |
+| Never paid        | scrubbed at once after erasure, unless money landed after the cancel              | no tax record exists, so no exemption applies; late money is clocked from `moneyReceivedAt`, as a paid order is from `paidAt` |
 
-### From `understand/strategic-ddd-barrel.md`
+**What others do with a live customer's orders:** Shopify, WooCommerce and Amazon all keep order
+history for as long as the account exists. None of them scrubs a live customer's orders on a timer.
 
-    **A step exactly one other module must call** is not published in the barrel either. The owner
-    gives that module a **friend file**, `src/modules/<owner>/friends/<friend>.ts`, and the
-    boundaries policy lets only the module named in the file's name import it (the template
-    `friends/<the importer's module>.ts` in `eslint.config.ts`). Three exist:
-    `users/friends/account.ts` (`accountUserService`, everything `account` calls),
-    `users/friends/orders.ts` (`withClearedAccount`, the opening of every staff act on an account)
-    and `orders/friends/payments.ts` (`markPaid`). A friend file opens with why that module is the friend, and the step it carries is
-    tagged `@internal` so the barrel can never re-export it. A friend uses only its friend object:
-    a second policy refuses `account` the public `userService`, so a new `account`-only function can
-    only be added to `accountUserService`, and making something public is a deliberate step for
-    another module. Tests may reach any friend file. Not caught, on purpose: `import * as users`,
-    `export *` and a dynamic `import()`.
+**What the tax record actually needs:** the invoice, which keeps its own encrypted copy of the
+billing address. Cross-border EU sales (OSS) also need the place of delivery — a country, not a
+street, a phone or a note.
 
-A repository export deserves more thought than a type export even so, and the asymmetry above is
-worth restating in code, not just here: `OrderDocument` leaving the barrel promises a shape will not
-move; a repository leaving it is a bypass of everything the owning service enforces.
+## Orders after the account
 
-### From `understand/defences/injection.md`
+Once erasure or inactivity minimisation has started an order's clock, `reap:orders` scrubs the buyer
+(email, both addresses with their country, notes) when the order is past its claim window. The due date
+is derived on every run from the order's current fields, so an order delivered after the erasure follows
+its delivery.
 
-#### Into a database query
+Full detail: [Orders after the account](../understand/data-retention-orders.md#orders-after-the-account).
 
-| Attack                           | How it works                                                     | This boilerplate                                                                                                                                                                                                                                                                                                                                          |
-| -------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Aggregation / pipeline injection | user-controlled field names or stages reach an aggregation       | No stage, field name or `$expr` operand is ever built from request input; the `$expr` uses (at least eight) compare stored fields to each other or to a validated number or date — `inventory/repository.ts`, `users/repository.ts`, and the `orders` and `payments` domain filters (`orders/domain/fulfillment.ts`, `payments/domain/display-status.ts`) |
-| ORM / query-builder injection    | raw fragments, unsafe `where` strings, dynamic sort/order fields | A client sort exists (`?sort=-price,title` on products, orders, users, tasks), but only through a per-repository whitelist: a field absent from `sortable` is unsortable however it is spelled, and the default is the repository's own `DEFAULT_SORT` — `infrastructure/persistence/create-repository.ts`                                                |
+## Your own money
 
-#### Into a protocol or a document
+There is no rule against handling one's own order. A staff member is a customer too, so the
+permission they hold is trusted wherever they act: recording a payment by hand, refunding it,
+approving and receiving a return, or cancelling the remainder of an order all work on one's own
+order exactly as on anyone's.
 
-| Attack                  | How it works                                                   | This boilerplate                                                                                                                                                                                                                                                                                                                  |
-| ----------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email header injection  | a newline in `subject`/`from` adds `Bcc:` or new recipients    | The contact form's `subject` IS user text concatenated into the Subject — nodemailer's `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's — `tasks/emails.ts#contactRequestEmail`                                                                                                                     |
-| CSV / formula injection | a cell starting with `=`, `+`, `-` or `@` executes when opened | One surface: the staff order export, which carries customer emails (`zod.email()` accepts `+cmd@example.com`). `csv-stringify` runs with `escape_formulas`, prefixing such a cell with `'`. It does not cover `\0` or the full-width `＝＋－＠`; that gap is known. The account export answers JSON — `orders/services/export.ts` |
+- **The card is not the control.** A refund goes back to the card that paid, which stops a stolen
+  session diverting money elsewhere. It does not stop self-dealing: on one's own order the paying
+  card is one's own. The basis is a trusted role plus a record.
+- **The flag catches the careless case**, not a second account or collusion. It is a review aid.
 
-### From `build/contract-testing.md`
+## Inactive accounts: minimise, don't delete
 
-- **Role branches, both sides.** `orders`' suite asserts `GET /orders/{id}` for both an unrestricted caller and a scoped one — the suite exists specifically because those two branches once returned _different shapes_ (the scoped path aggregated computed totals in, the unscoped path did a plain `findById` and didn't), and nothing before this layer crossed HTTP to notice. `authenticateAs('admin' | 'user')` covers those two; `authenticateAsRole('editor')` and friends drive any other preset role through the same HTTP surface.
-- **Credential-leak guards as explicit assertions, backed by the contract as the general case.** `users`' suite keeps a hand-written `assertNoCredentials()` (checks the serialized JSON for `password` and a password hash prefix) alongside the automatic contract check. The explicit check is a readable statement of intent; the contract check is what makes it general — `openapi.yaml`'s `User` schema declares `additionalProperties: false`, so _any_ undeclared field fails, not just the two named here.
+| Data on an inactive account | Its purpose               | On inactivity                                                                          |
+| --------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| profile, wishlist           | the account's own content | kept                                                                                   |
+| saved address book          | a faster next checkout    | deleted — re-entered on the next order                                                 |
+| orders' addresses and notes | showing order history     | the [claim-window clock](#orders-after-the-account) starts, as on erasure              |
+| invoices                    | the tax record            | untouched ([own clock](../understand/data-retention-orders.md#invoices-the-tax-clock)) |
+| return free text            | the legal-claims window   | its own clock, below                                                                   |
 
-Whose rows a caller is shown is not a module file's job either. The ownership sweeps (`tests/contract/ownership-contract.test.ts`, `ownership-shop.contract.test.ts`) take every id a customer can send and aim another customer's at the route. They hold the other half for lists: every customer read with no id in its path, and every `…/search`, must be in `OWNED_LIST` with a case or in `NOT_A_LIST` with a reason (`tests/support/owned-ids.ts`), and a new one in neither fails by name. A list case seeds two rows for customer A and one for B through the spec-world seeders, reads as A, and fails if B's marker is in the answer, if A's count moved when B gained a row, if `meta.totalItems` or the pages of size 1 disagree with it, or if B's email or order number as a filter widens it. Counts, the cart, the live stream and the writes that act on "all of mine" have cases of their own. The personal-data export is a list too: `tests/cross-cutting/personal-data-export-isolation.test.ts` seeds A and B in every section with a seeder, downloads A's export and searches it for B. A module adds the seeder for its section to its `tests/spec-world.ts` (`personalData: '<section>'`) or says in that test why it has none. A module's own contract file therefore does not assert "never lists someone else's".
+## Self-deletion: a grace under one month
 
-#### File map
-
-| Path                                  | Contents                                                          |
-| ------------------------------------- | ----------------------------------------------------------------- |
-| `src/modules/orders/tests/contract/…` | `/orders` — the role-branch guard, unrestricted and scoped caller |
-
-### From `understand/defences/http-and-caches.md`
-
-#### Caches
-
-| Attack              | How it works                                                     | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web cache deception | `/account/me.css` confuses the cache into storing a private page | No route whose answer depends on who is asking (`orders`, `users`' directory, `tasks`) is ever Redis-cached at all — RFC 9111 §3.5, `cache.ts#privateNoCache`. A route that IS cached (`products`, `locales`) declares a `scopeKey` that bypasses Redis outright for a caller who sees more than the shared answer — `cache.ts#CacheOptions.scopeKey`, `kernel/access/query.ts#hasAnonymousReadScope` |
-
-### From `build/load-testing.md`
-
-#### Steps {#running-one}
-
-```bash
-npm run compose:restart     # or: npm run dev
-npm run bench               # GET /products — cached read path
-npm run bench hit /orders   # any other GET path
-TOKEN=<access token> npm run bench hit /orders   # a route that needs a session
-VUS=50 DURATION=60s npm run bench hit /products/<id>
-```
-
-### From `build/documentation-style.md`
-
-#### What the docs-references check sweeps {#what-check-docs-references-sweeps}
-
-| Rule                               | Why                                                                                                |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Resolution is by suffix            | `orders/model.ts` matches `src/modules/orders/model.ts` without spelling the root path.            |
-| Link anchors are checked too       | `[x](../reference/page.md#a)` against VitePress's own slug (`@mdit-vue/shared`), not a copy of it. |
-| `@`-prefixed tokens use `tsconfig` | `@modules/orders` is checked; `@asyncapi/cli` matches no alias and is read as an npm package.      |
-
-### From `build/docker-and-podman-reference.md`
-
-#### Scheduler
-
-| Container | Image               | Port(s) | Role                                                                                                                    | Read next                           |
-| --------- | ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `cron`    | `docker/Dockerfile` | none    | Runs `docker/crontab` with supercronic, the production scheduler. One replica, so two `reap:orders` passes cannot race. | [Runtime](../understand/runtime.md) |
-
-### From `understand/api-standards.md`
-
-#### Where we differ, and why
-
-| id | Standard says | We do | Why | Source |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oauth-callback-get` | RFC 9110 §9.2.1: a GET is safe, it changes nothing | `GET /account/oauth/{provider}/callback` sets a session | the identity provider redirects the browser, and a redirect is a GET; the method is not ours to choose. The `state` cookie is the CSRF guard: [OAuth](account-oauth.md#the-endpoint-surface-and-how-failure-travels) | from memory (RFC 6749 §3.1.2) |
-| `line-answers-parent` | RFC 9110 §15.3.2: a 201 names a new resource at `Location`. AIP-133: a Create MUST return the resource itself; AIP-135: a Delete SHOULD return `Empty` | RFC 9110 §9.3.3: a POST that creates a resource SHOULD answer 201 with a `Location` naming it (§15.3.2: a 201 names a new resource there). AIP-133: a Create MUST return the resource itself; AIP-135: a Delete SHOULD return `Empty` | a line write (cart item, saved product, stock alert, webhook secret) answers 200 with the whole parent; an order timeline note, a record with its own `DELETE`, answers 201 | a line has no read of its own, and the parent is what the client re-renders: [A line is written through its parent](../understand/write-methods.md#a-line-is-written-through-its-parent) | RFC: verified 2026-11-10, https://www.rfc-editor.org/rfc/rfc9110.html (§9.3.3); AIP: verified 2026-11-08, https://google.aip.dev/133, https://google.aip.dev/135 |
-| `hard-delete-path` | AIP-135: Delete at the resource name | `DELETE /x/{id}/hard` is an alias of `?hardDelete=true` | the destructive variant has its own URL so it is asked for on purpose; a client or gateway that drops a query or body can't turn it into a soft delete: [Endpoints](../reference/endpoints.md#users-staff), [Content-Type](../understand/write-methods.md#content-type-415) | verified: https://google.aip.dev/135 |
-| `collection-delete` | AIP-135: a Delete names one resource. Deleting many is a custom POST: `:batchDelete` with the names (AIP-235, "POST (not DELETE)"), or `:purge` with a filter and a `force` dry run (AIP-165) | `DELETE` on the collection empties the caller's own rows: `DELETE /cart/items` (200, the empty cart), `DELETE /notifications` (204, `audience` narrows it), `DELETE /account/sessions` (204, every session ends) | RFC 9110 §9.3.5 lets a DELETE target any resource, a collection included, and RFC ranks above AIP. The caller removes all of its own rows, not a named set or a filter over thousands, so neither batch nor purge fits. GitHub's remove-all-labels is the same shape. Shopify (`POST /cart/clear.js`) and Solidus (`PUT …/empty`) use an action instead: [DELETE — remove](../understand/write-methods.md#delete-—-remove) | verified 2026-11-08: https://google.aip.dev/135, https://google.aip.dev/165, https://google.aip.dev/235, GitHub labels API, Shopify ajax cart; Solidus from memory |
-| `unversioned-writes` | RFC 9110 §13.1.1: an origin that receives `If-Match` MUST evaluate it before performing the method | a write takes `If-Match` only on a path the contract marks `x-versioned`; every other write ignores the header, and which resources are versioned is argued in the link below | two staff overwriting each other is a real loss on a subscription, a language and an entity's translations, so those are versioned. The rest have one owner or one field (an address in its book, a shipment's tracking code, a backorder limit), no GET on their URL to read a tag from (the cart, the default address, a cover upload), or their own state rule with a 409. A delete on such a path skips it too: a security action (log out, revoke a key) must never be refusable by a stale tag, and a language delete removes its rows first. A delete on a versioned path evaluates `If-Match` when one is sent (optional, RFC 9110 §13.1.1); our frontend sends none, so a delete from its screens is never refused for a stale version. GitHub, Stripe and Shopify check nothing; Google AIP-154 offers the check "where it is important": [Which resources are versioned](../understand/write-methods.md#which-resources-are-versioned) | verified: https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1, https://google.aip.dev/154 |
-
-### From `build/module-removal.md`
-
-#### Re-running the deletability check
-
-```bash
-SB=$(mktemp -d)                                   # outside the repo
-rsync -a --exclude node_modules --exclude .git ./ "$SB"/
-cp -al node_modules "$SB"/node_modules            # same filesystem, or copy it
-cd "$SB"
-
-rm -rf src/modules/{products,cart,orders}
-npm run regenerate                                # the registry drops them
-npx tsc --noEmit                                  # THE assertion: 0 errors in scripts/db/**, and none
-                                                  # in src/** from a module that did not DECLARE
-                                                  # the dependency in its manifest
-
-#### probes are discovered by directory scan, so there is no list to edit
-npm run contracts:bundle
-npx spectral lint openapi.yaml --ruleset shared/contracts/spectral.yaml
-npm test                                          # everything else: a report, not a verdict
-```
-
-Pick domains that are **depended upon**, not leaves — deleting a leaf proves very little. The three
-above are the interesting set because `cart → products`, `cart → orders` and `orders → products` are
-all declared edges.
-
-### From `build/module-lifecycle.md`
-
-#### What it actually cost
-
-`wishlist`, measured at its addition, with the section-order entries and docs registrations since
-made optional or automatic:
-
-### From `build/dependency-graph.md`
-
-#### Reachability
-
-is a question about the whole graph, and it is the one that survives a refactor. Nobody adds
-`import '@modules/orders'` to an infrastructure file — they add a helper that already had it, and
-the direct rule stays green while the tier stops being pure. `reachable: true` asks for the path
-rather than the edge:
-
-#### Domain purity — an allow-list, not a deny-list
-
-```js
-{
-    name: 'domain-purity-orders',
-    from: { path: '^src/modules/orders/domain/' },
-    to: { pathNot: '^src/modules/orders/domain/|^src/types' }
-}
-```
-
-#### Module coupling
-
-```yaml
-#### src/modules/cart/module.yaml
-subdomain: core
-dependsOn:
-    - addresses # the checkout's delivery address
-    - delivery # shipping price, pure functions
-    - inventory # how much can be sold, read from the ledger
-    - orders # placeOrder — the one function every order is written through
-    - payments # listPaymentMethods, to validate the requested method
-    - products # prices and availability
-    - shop # the currency and the countries the shop ships to
-    - users # the buyer
-```
-
-The fix for a real cycle is always the same: the sibling that has to reach back moves the read onto
-the domain event bus (`kernel/events.ts`) instead — see `webhooks`, which reacts to
-`orders`' and `payments`' events without importing either.
-
-### From `build/contract-fragmentation-state.md`
-
-#### Current state
-
-```yaml
-x-personal-data:
-    orders: # the property name in the export
-        required: false # optional, defaults to true
-        schema: { type: array, items: { $ref: '#/components/schemas/Order' } }
-```
-
-#### Which schemas stayed shared, and why
-
-A schema lives with the module that owns the thing it describes, and other modules `$ref` it by
-file (`../orders/openapi.yaml#/components/schemas/Order`). Only what has no single owner stays in
-`shared/contracts/openapi.root.yaml`:
-
-The root file is the authority for the exact set. Everything else is owned: `Product` and its tax
-fields by `products`, the order schemas by `orders`, `CartItem` by `cart`, the password fields by
-`account`, the abilities schemas by `access`.
-
-### From `understand/strategic-ddd.md`
-
-The twin makes the opposite call, and correctly: `boilerplate-php-laravel-backend` keeps its
-`dependsOn` edges because `ModuleRegistry::inDependencyOrder()` sorts the seeders with them —
-an `orders` row has foreign keys to a product and a user, so the graph decides who is written
-first. Mongo has no foreign keys. This repo's seeding order is a small `after` graph of its own
-(`scenarios/waves.ts`, run from `scenarios/furnished.scenario.ts`; today only `products` waits, for
-`locales`), separate from `dependsOn` — which is why the same field is documentation here and
-load-bearing there.
-
-### From `build/testing-and-docs.md`
-
-#### Reading a run
-
-```
-[test-report] 1754 tests in 124 suites — 1754 passed, 0 failed (100.1s of suite time)
-
-  module           suites  tests  failed     time
-  account              13    147       0    20.9s
-  orders               12    121       0    18.3s
-  (cross-cutting)      20    177       0     4.1s
-```
-
-### From `build/testing-quickstart.md`
-
-#### Running one thing
-
-```bash
-npx jest --runInBand -- src/modules/products      # every suite the module owns (31 test files)
-npx jest --runInBand -- src/modules/orders/tests/unit
-```
-
-#### Reading a failure
-
-```
-[test-report] 1754 tests in 124 suites — 1754 passed, 0 failed (100.1s of suite time)
-
-  module           suites  tests  failed     time
-  account              13    147       0    20.9s
-  orders               12    121       0    18.3s
-  products              7     72       0     2.7s
-  (cross-cutting)      20    177       0     4.1s
-
-  slowest suites
-     10.4s  src/modules/cart/tests/unit/service.test.ts
-
-  failures
-  ✖ [orders] orderService.cancel releases the hold
-      src/modules/orders/tests/unit/service-crud.test.ts
-      Error: expected 2 to be 3
-```
-
-`bench checkout` **writes** — it creates orders and moves stock. Point it at a throwaway
-database and `npm run scenario:apply:reset` afterwards.
-
-### From `build/contract-request-data.md`
-
-#### The world
-
-- **A path seeds only what it names.** A contribution is named by one of its `parameters` appearing in the path, or by one of its `pathPrefixes` matching it, and brings the rows it `needs` along. `/payments/{id}` seeds a payment, its order and the order's product; `GET /orders` seeds nothing.
-- **A body can name more.** A body field `FIELD_OVERRIDES` relinks to a row (`POST /orders` carries a product and a buyer) is listed per operation in `ROWS_THE_BODY_NAMES`, and passed as the third argument.
-- **No path, every row.** A sweep that must not prove less than the whole surface calls `seedWorld(owner)`: both fuzz files do, because a fuzzed body draws its ids from the world and a list read should answer something, not an empty page. The sweeps that scope by path are the request-contract walk, the soft-delete restore walk, `malformed-ids` and `method-not-allowed`.
-- **The parameter's name beats the URL's prefix.** `{productId}` under `/orders/` is a product, so `buildUrl` asks for an exact `parameters` match before it tries a prefix.
-- **Each module ships its own.** `src/modules/<module>/tests/spec-world.ts`, found from disk: the module owns the row it seeds, and a removed module takes its seeder along.
-- **A 404 or 409 is covered elsewhere.** An operation that answers 404 or 409 in the sweep (a lookup with no row to find, a state that needs setting up) is covered by its module's 2xx tests; the sweep proves only the schema check for it.
-
-### From `understand/reading-path.md`
-
-#### 4 · `src/modules/notes/module.ts` — one module, declared
-
-**Take away:** compare it with `src/modules/orders/module.ts`, which declares `subscribe` and whose
-docblock explains what it reaches for. That is the whole difference between a leaf domain and a
-connected one.
-
-### From `understand/defences/data-layer.md`
-
-#### The query
-
-| Attack                   | How it works                                       | This boilerplate                                                                                                                                                                                                                                                                                                                                |
-| ------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Orphaned / residual data | soft-deleted rows still readable; missing cascades | Soft-deleted rows are filtered by each module's own compiled scope (`orderService.callerScope` and siblings), merged into the read the same way the owner clause above is, not by each caller remembering to. `search()` has no default scope: a caller says whose rows, or says `UNSCOPED` — `infrastructure/persistence/create-repository.ts` |
-
-#### The cache
-
-| Attack                              | How it works                                  | This boilerplate                                                                                                                                                                                                                                                                                                                                  |
-| ----------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cache poisoning (application cache) | the key is missing the user, tenant or locale | No route whose answer depends on identity is cached at all (`orders`, `users`' directory, `tasks` — `privateNoCache`, never Redis); a route that IS cached (`products`, `locales`) keys on the RESOLVED `scopeKey`, the locale and the route's DECLARED `keyParameters` — see [HTTP and caches](../understand/defences/http-and-caches.md#caches) |
-
-### From `understand/start.md`
-
-(Most larger modules split `service.ts` into a `services/` folder, `cart` and `orders` among them — same layer, more files.)
-
-| When you read…                | It means                                         | Example                  |
-| ----------------------------- | ------------------------------------------------ | ------------------------ |
-| "a domain", "modular domains" | one business area = one folder in `src/modules/` | `cart`, `orders`         |
-| "the `domain/` folder"        | the pure-rules layer _inside_ one of those       | `orders/domain/rules.ts` |
-
-### From `build/property-testing.md`
-
-#### What makes a good target
-
-| Target                                | Invariants worth stating                                                                  |
-| ------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `src/modules/orders/domain/totals.ts` | order-independent, non-negative, zero for empty, additive over concatenation, never `NaN` |
-
-### From `understand/domain-layer.md`
-
-#### 3. DDD vs feature/domain architecture
-
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 25, 'rankSpacing': 35}}}%%
-flowchart LR
-    subgraph BY_LAYER["❌ package by layer"]
-        direction TB
-        L1["controllers/<br/>products · orders · cart"]
-        L2["services/<br/>products · orders · cart"]
-        L3["models/<br/>products · orders · cart"]
-    end
-
-    subgraph BY_FEATURE["✅ package by feature"]
-        direction TB
-        F1["products/<br/>controller · service · model"]
-        F2["orders/<br/>controller · service · model"]
-        F3["cart/<br/>controller · service · model"]
-    end
-
-    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111827;
-    classDef good fill:#dcfce7,stroke:#16a34a,color:#111827;
-    class L1,L2,L3 bad;
-    class F1,F2,F3 good;
-```
-
-### From `understand/security-m2m.md`
-
-#### Machine-to-machine credentials
-
-| Guard                | Admits                              | For                                                                                                                                                                                                                                 |
-| -------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isAuthOrCredential` | a session OR an `sk_...` credential | routes whose subject is the TENANT'S DATA — `users`, `inventory`, `audit-logs`, `webhooks`, `tasks` below its public routes, `orders`' purchase holds (`purchase-hold-routes.ts`), and the write halves of `products` and `locales` |
-
-### From `build/mutation-testing-ratchet.md`
-
-The order is by **blast radius**, not by percentage. the account login service (`src/modules/account/services/login.ts` since the split) at 53% mattered more
-than a lower-scoring model of an order line, because every application has logins and only this one
-has orders.
-
-### From `build/ai-auditing.md`
-
-#### Naming the scope
-
-| Argument | `<SCOPE>`                  |
-| -------- | -------------------------- |
-| a module | the module name — `orders` |
-
-### From `build/mutation-testing-oom.md`
-
-#### Finding the culprit
-
-```bash
-npx stryker run --mutate 'src/modules/orders/repository.ts' --concurrency 1
-```
-
-#### What it turned out to be — and how the control proved it
-
-Measured 2026-08-14. The decisive experiment was a **control with one variable changed**: mutate
-`src/infrastructure/http/response.ts` (206 lines, whose covering tests open no database) instead of
-`src/modules/orders/repository.ts` (204 lines, whose tests do). Near-identical size, opposite
-database dependency.
-
-The shallow-counter example of this tier is `isRefundable(order)`: a threshold cannot tell it from `add(a, b)`.
-
-### From `build/ai-auditing-code-shape.md`
-
-#### How to run one
-
-- **Claude Code** — `/audit-spec-drift orders`, `/audit-code-shape --diff`, and so on. The pointer
-  passes the argument through as the scope.
-- **Any other AI tool** — _"Read `scripts/audit/spec-drift/SKILL.md` and follow it, scope
-  `orders`."_ It needs to be able to read the repo; an audit that cannot open `openapi.yaml` has
-  nothing to compare against.
-
-### From `understand/defences/authentication.md`
-
-#### Step-up authentication
-
-Mounted per-route in `account/routes.ts`, `cart/routes.ts`, `delivery/routes.ts`, `orders/routes.ts`, `payments/routes.ts`, `returns/routes.ts` and `users/routes.ts`; enumerated by
-`tests/cross-cutting/step-up-auth-routes.test.ts` so a new sensitive route cannot quietly skip it.
-
-### From `build/ai-auditing-test-honesty.md`
-
-The first batch of the test-honesty audit ran over six scopes — order lifecycle and money, inventory reservations, cart and checkout, payments, account and auth, and the per-operation `security:` blocks. Expectations were frozen and committed first, one commit per scope.
-
-It produced fixes, not a report nobody read: an order accepting a same-value `paid` write that should have 409'd, a shipping-absence case, account endpoints answering the wrong status, an admin-delete audit action that conflated hard and soft deletes, and a duplicated union-registration check.
+| While the account is locked | What happens                                                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| cart, wishlist              | kept intact, restored or erased with the account                                                                                                                               |
+| orders in flight            | untouched; transactional mails continue (Art. 6(1)(b)); the purge cancels the never-paid ones and detaches the paid ones ([when they are scrubbed](#orders-after-the-account)) |
+| optional mails              | none (stock alerts, the note notice)                                                                                                                                           |
 
 ## Read next
 
