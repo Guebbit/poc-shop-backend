@@ -327,7 +327,7 @@ buyer's own request.
 
 ## Why its search id is parsed before the database
 
-Every branch above exists so that something describing the CALLER is not reported as a server
+Every branch of this check exists so that something describing the CALLER is not reported as a server
 fault. `POST /products/search` is public and takes an `id` filter, so `{"id": ""}` must not become
 an **unauthenticated** request producing a server error — an availability signal as much as a
 correctness one.
@@ -369,6 +369,14 @@ An order line does not participate in any of this: it never stored an image to b
 keeps the catalogue product's id and resolves the picture LIVE, `null` once that product is gone —
 so a hard delete can free a product's image without leaving a broken link in someone's order
 history. See `orders/services/current.ts`.
+
+## Who reads a product, and who reads the shelf {#reading-the-shelf}
+
+The three product reads declare `[{}, {bearerAuth: []}, {apiKeyAuth: []}]` (`products/openapi.yaml`): a session is optional, and an API key may be the credential. A key holding the wider keys sees drafts and stock.
+
+| Attack            | How it works                                                 | This boilerplate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading the shelf | exact stock counters tell a competitor how fast a line sells | `onHand` and `reserved` go only to `read:StockLevel`, through `GET /inventory/levels/{productId}`; the product answer carries no stock at all. What a shopper may read is how many they can buy: `quantityAvailable` on `GET /products/{id}/availability` and on every cart line, the same number in a checkout refusal (`cart/services/checkout.ts`) and in an admin-created order's (`orders/services/crud.ts`), for every caller — [Cart: line availability](cart.md#line-availability). Who reads a hidden product: `display:Product` (`manager`, `warehouse`, `editor`, `admin`); an off-sale product (`purchasable: false`) is public — [Products: product states](products.md#product-states) |
 
 ## Read next
 

@@ -384,7 +384,7 @@ what happens to the invoice: [`invoicing`](./invoicing.md#correcting-the-buyer).
 
 ## Cancel and refund mails {#cancel-and-refund-mails}
 
-Every cancel and every refund leaves one written trace, and each has exactly one mail:
+Every cancel and every refund leaves one written trace, and each has exactly one mail (the table is in [Creating an order, exports and mails](./orders-creation-and-exports.md#cancel-and-refund-mails)):
 
 Full detail: [Creating an order, exports and mails](./orders-creation-and-exports.md#cancel-and-refund-mails).
 
@@ -495,18 +495,6 @@ it (`implies:` in `shared/authorization-keys.generated.yaml`): one query serves 
 staff member's every row. A subject with no own-rows rule keeps plain `read`, so `read:Task` is
 the staff door of the inbox.
 
-## Handling one's own order {#handling-ones-own-order}
-
-There is no rule against handling one's own order. A staff member is a customer too, so the
-permission they hold is trusted wherever they act: recording a payment by hand, refunding it,
-approving and receiving a return, or cancelling the remainder of an order all work on one's own
-order exactly as on anyone's.
-
-- **The card is not the control.** A refund goes back to the card that paid, which stops a stolen
-  session diverting money elsewhere. It does not stop self-dealing: on one's own order the paying
-  card is one's own. The basis is a trusted role plus a record.
-- **The flag catches the careless case**, not a second account or collusion. It is a review aid.
-
 ## Idempotency: what was left out {#idempotency-left-out}
 
 **What was left out, and why.** Confirming a payment, fulfilling a digital order, returns, admin
@@ -582,7 +570,7 @@ order exactly as on anyone's.
 | saved address book          | a faster next checkout    | deleted — re-entered on the next order                                                 |
 | orders' addresses and notes | showing order history     | the [claim-window clock](#orders-after-the-account) starts, as on erasure              |
 | invoices                    | the tax record            | untouched ([own clock](../understand/data-retention-orders.md#invoices-the-tax-clock)) |
-| return free text            | the legal-claims window   | its own clock, below                                                                   |
+| return free text            | the legal-claims window   | its own clock, [here](../understand/data-retention-holds.md#free-text-on-holds)        |
 
 ## Self-deletion: a grace under one month
 
@@ -591,6 +579,36 @@ order exactly as on anyone's.
 | cart, wishlist              | kept intact, restored or erased with the account                                                                                                                               |
 | orders in flight            | untouched; transactional mails continue (Art. 6(1)(b)); the purge cancels the never-paid ones and detaches the paid ones ([when they are scrubbed](#orders-after-the-account)) |
 | optional mails              | none (stock alerts, the note notice)                                                                                                                                           |
+
+## A write is scoped by its own action {#a-write-is-scoped-by-its-own-action}
+
+| Attack                           | How it works                                                                                                                         | This boilerplate                                                                                                                                                                                                                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A write scoped by the read scope | warehouse can read every order, so it can cancel every order                                                                         | A write is scoped by its OWN action: the buyer's cancel and pay are owner-scoped, an operator's door needs the key — `orders/services/scope.ts`, `payments/services/scope.ts`                                                                                                                                                  |
+| Handling one's own money         | a customer promoted to staff, or an administrator who ordered for themselves, records the cash, refunds or receives the return alone | Trusted and recorded, not refused: the audit row of a payment recorded by hand, of a refund (its request too, written when the record opens) and of a cancel, an approval or a receipt carries `ownOrder: true` when the caller is the buyer — `orders/domain/own-order.ts#ownOrderFlag`, [the rule](orders.md#your-own-money) |
+
+## Writes that are not an edit {#writes-that-are-not-an-edit}
+
+The revision counter moves wherever `updatedAt` moves, so a write that is not an editor's edit passes `timestamps: false` and touches neither (`orders/repository.ts`):
+
+- the guarantee extension (`extendConformity`);
+- the money-landed stamp (`markMoneyReceived`);
+- the refund and return projection (`setProjection`);
+- the fulfillment summary (`writeFulfillment`).
+
+A status move and the anonymisation sweep ARE edits, so a stale edit form cannot restore a scrubbed email.
+See [Conditional writes](../understand/write-methods-conditional.md).
+
+## Which modules fire webhooks {#which-modules-fire-webhooks}
+
+Each module declares its own events in `asyncapi.webhooks.yaml`: `delivery`, `orders`, `payments`, `returns`, `users` and `notes`.
+`webhooks` itself only carries the shared server and headers.
+
+## Tests that cover orders {#tests-that-cover-orders}
+
+- `orders/tests/contract/` holds the role-branch guard for `/orders`, with an unrestricted and a scoped caller.
+- The lifecycle tests in each module's `tests/contract/` and `tests/integration/` walk an order through pay, ship, deliver, refund and return over real HTTP.
+- `tests/contract/ownership-contract.test.ts` and `ownership-shop.contract.test.ts` send another customer's every id and must get the answer for an id that does not exist.
 
 ## Read next
 

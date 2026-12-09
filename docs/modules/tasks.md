@@ -228,6 +228,12 @@ The `enqueueEmail` callers are `account/services/mail.ts` (reset, verification, 
 
 `tasks/model.ts` (124 related test files) ran out of memory by file 23 at a 4 GB heap with neither memory fix, and finished in 0.6–3.2 GB with the collection fix ([why](../build/mutation-testing-memory.md#collect-after-each-file)).
 
+## Export by an unproven address {#export-by-an-unproven-address}
+
+| Attack                        | How it works                                                         | This boilerplate                                                                            |
+| ----------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Export by an unproven address | sign up with a victim's address, export, read the messages they sent | Email-matched sections join an export only once the address is verified — `tasks/module.ts` |
+
 ## Read next
 
 - [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md) — a deeper page of this module

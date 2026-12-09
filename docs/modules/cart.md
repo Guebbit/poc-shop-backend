@@ -153,7 +153,7 @@ reserves nothing: a sale can land between any read and any write, so checkout st
 `ProductVariant.quantityAvailable`): the shelf, plus the room under the backorder cap for a product
 open to backorder, or only the room for a preorder. Absent means no limit (an uncapped backorder),
 `0` means it cannot be bought. What stays behind `read:StockLevel` is the raw `onHand`, `reserved`
-and the movements ([Reading the shelf](../understand/defences/authorization.md)).
+and the movements ([Reading the shelf](products.md#reading-the-shelf)).
 
 ### The clamp
 
