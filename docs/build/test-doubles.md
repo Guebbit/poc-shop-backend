@@ -64,8 +64,7 @@ static check can follow it.
 The file does four things, in order: reads `.env`, gives `NODE_MAIL_TRANSPORT`
 and `NODE_PSEUDONYM_KEY` a development default **when unset**, registers
 the doubles jest also gets (`registerDoubles()`), then the ones only a development process gets
-(`registerModuleDevelopmentDoubles()`: the `account` module's `<module>/development.ts` registers the OAuth
-`fake`). The file imports no module itself, and jest's `register.ts` never calls the second list.
+(`registerModuleDevelopmentDoubles()`: a module's `<module>/development.ts` registers its own). The file imports no module itself, and jest's `register.ts` never calls the second list.
 Loading it twice (`scenario:apply` in development does) is harmless: a registration replaces its
 own entry, and a default only fills what is unset.
 
