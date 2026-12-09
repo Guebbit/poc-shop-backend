@@ -418,7 +418,11 @@ sequenceDiagram
 
 The bus is not transactional, and must not be made so. It looks like a bug the first time you meet it: if cart cleanup throws while a product is being hard-deleted, **the product is still deleted and the orphaned cart lines stay**.
 
-`account ↔ cart` was once a cycle between folders: `cart`'s checkout imported `account` for one function, `account`'s data export imported `cart` for another, and neither broke a per-file rule on its own. The address book moving into its own module removed it; the folder-level cycle rule in `.dependency-cruiser.modules.cjs` is what would catch it again.
+Two modules that reach each other through different files form a cycle no per-file rule sees (`cart` and `account` would, if checkout imported `account` while `account`'s export imported `cart`). The folder-level rule in `.dependency-cruiser.modules.cjs` catches it.
+
+## Money and stock across modules
+
+`checkout-money-reconciliation.test.ts` and `refund-webhook.test.ts` check the money and stock across modules.
 
 ## Load
 

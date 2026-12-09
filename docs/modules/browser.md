@@ -119,6 +119,6 @@ prints goes through `<%= %>` — `src/modules/browser/services/pdf.ts`,
 
 ## Read next
 
-- [Email and rendering](#pdf-pipeline) — where the PDF pipeline sits
+- [Email and rendering](../understand/email-and-rendering.md) — the mail side of rendering
 - [invoicing](./invoicing.md) — the one caller
 - [Modules overview](./start.md) — the whole context map

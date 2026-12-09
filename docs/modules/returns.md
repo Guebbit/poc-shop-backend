@@ -367,12 +367,9 @@ The return address (`NODE_RETURN_ADDRESS_*`) and who pays postage (`NODE_RETURN_
 
 A caller's own resource is looked up scoped to their id, rather than fetched by id and checked afterwards, so the status code never leaks existence. `returns/services/read.ts` is one of the two reads that still fetch by id first (the other is `api-keys/services/api-keys.ts#revoke`); it then answers the same 404 for a missing row and a row that is not the caller's ([the rule](../understand/defences/authorization.md)).
 
-## Read next
+## Moved here from the shared pages
 
-- [Observability Stack Reference](../operate/observability-reference.md) — the external stack and its config
-- [Observability Endpoints](../reference/observability.md) — what each route returns
-- [Events & Logging](../understand/events-and-logging.md) — the log pipeline
-- [Product Analytics](../understand/analytics.md) — event names, and which side emits them
+What the shop said in the shared pages that is about this module. Each part names its source page, which now carries the text every tier shares.
 
 ### From `understand/modules-tiers.md`
 

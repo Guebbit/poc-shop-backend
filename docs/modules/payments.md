@@ -635,6 +635,15 @@ OAuth handshake was would be holding a business rule.
 | `tasks.contact-waiting`               | [tasks](tasks.md#who-is-told)                            | the same moments as `tasks.contact`, but only while the support mailbox is a help desk ([zammad](zammad.md#the-hand-over)) and a message fell back to a to-do: `[#ref]` and a link to the item, no address, name or text, no `Reply-To`                      | the main mailbox (`NODE_SUPPORT_EMAIL`)                                      |
 | `tasks.erasure-notice`                | [tasks](tasks.md#who-is-told)                            | an erasure deleted contact messages: their `[#ref]`s only, never an address, name or text, so staff can delete the mailbox copies (not sent while the support mailbox is a help desk) ([the guide](../use-the-shop/support.md#mailbox-after-erasure))        | the main mailbox (`NODE_SUPPORT_EMAIL`)                                      |
 
+Sent inline after the commit rather than from an outbox listener (they still go through `enqueueEmail`):
+
+- `payments.transfer-instructions` and `payments.transfer-expired` (`payments/services/notify.ts`)
+- `orders.purchase-hold-placed` (`orders/services/purchase-hold-records.ts`)
+- `tasks.erasure-notice` (`tasks/services/personal-data.ts`)
+- `stock-alerts.back-in-stock` (`stock-alerts/service.ts`)
+- the tracking-code notice of `delivery.shipment-shipped` (`mailTrackingChanged` in `delivery/services/notify.ts`)
+- the account links
+
 ### From `understand/authorization.md`
 
 What the system adds is a record, not a refusal. The audit rows of the steps that move money out or
