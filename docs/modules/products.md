@@ -729,6 +729,8 @@ import type { CreateProductRequest, Product } from '@types';
 `ById` is the resource's own id; `By<Other>Id` is addressed by another resource's id (today only
 the cart line, addressed by its product: `updateCartItemByProductId`).
 
+The three product reads declare `[{}, {bearerAuth: []}, {apiKeyAuth: []}]`: a session is optional, and an API key may be the credential; a key holding the wider keys sees drafts and stock.
+
 `apiKeyAuth` is written by hand on each operation a key can use, and `tests/cross-cutting/api-key-security.test.ts` derives the list from the mounted guards: an operation names it exactly when its route mounts `isAuthOrCredential` and its permission has no `stepUp` (a key can never re-authenticate). A route that gains or loses the guard fails the test until the spec follows. The three optional product reads mount no guard, so the test lists them by hand.
 
 ### From `understand/redis-cache.md`

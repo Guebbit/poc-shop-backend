@@ -227,6 +227,8 @@ freeze failed (see above). Never re-rendered from live config: every render read
 byte, run through the same EJS template (`src/modules/invoicing/templates/documents/invoicing.document.ejs`) every
 time.
 
+The invoice template renders fixed markup, so the app generates HTML beyond mail ([the server talking about itself](../understand/defences/disclosure.md#the-server-talking-about-itself)).
+
 **Staff downloads are audited.** A staff download of either PDF records `admin.invoice.viewed` /
 `admin.credit_note.viewed`, under the document's row id (the two number series both restart at 1
 each year). The owner's own download records nothing.

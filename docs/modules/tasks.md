@@ -189,7 +189,7 @@ address like the global limiter, at a much smaller default (`NODE_SUBMISSION_RAT
 a person files a contact request once. The other two are `NODE_SUBMISSION_RATE_LIMIT_EMAIL_MAX` (5) and
 `NODE_SUBMISSION_RATE_LIMIT_BLOCK_MAX` (20).
 
-### The support mailbox
+## The support mailbox
 
 A contact message is stored twice: as a task in the database, and as a mail in the support mailbox
 (`NODE_SUPPORT_EMAIL`). The task follows the rules above. The mailbox is the operator's own mail
@@ -210,21 +210,21 @@ with the full name; a Ticket deletion task keeps the masked title. Zammad cleans
 not found by any tool, so the staff guide says to write the order number, not the name, and the mention
 ends with that ticket's own clock.
 
-### Repeating an action (409)
+## Repeating an action (409)
 
 - `POST /tasks/{id}/resolve` on a resolved task: `TASK_ALREADY_RESOLVED`; `mark-spam` on spam: `TASK_ALREADY_SPAM`; `reopen` on an open one: `TASK_ALREADY_OPEN`. A reopen that finds a newer open task on the same situation: `TASK_SUPERSEDED`, with the newer task's id in `details`.
 - `POST /tasks/{id}/unassign` on a task nobody holds: `TASK_NOT_ASSIGNED`; `POST …/assign` to the person who holds it already: `TASK_ALREADY_ASSIGNED`. Both write, announce and audit nothing.
 - The other shop refusals of the same kind: `USER_ALREADY_ACTIVE` / `USER_ALREADY_INACTIVE` and `USER_ROLE_NOT_ASSIGNED` / `USER_ROLE_ALREADY_ASSIGNED` ([users](users.md#repeating-an-action-answers-409)), `ORDER_PURCHASE_HOLD_NOT_SET` ([purchase holds](orders-withdrawal-and-hold.md)).
 
-### Who enqueues mail
+## Who enqueues mail
 
 The `enqueueEmail` callers are `account/services/mail.ts` (reset, verification, restore links), `orders/services/notify.ts` and `cancel-mail.ts`, `payments/services/notify.ts`, `delivery/services/notify.ts`, `returns/services/notify.ts`, `tasks/services/contact.ts` and `tasks/services/personal-data.ts`. `grep -rn enqueueEmail src` is the live list.
 
-### Its replay is bodiless
+## Its replay is bodiless
 
 `POST /tasks` is the keyed route that answers with a bodiless `202`, so a replay of it is bodiless too ([the ledger](../understand/idempotency.md#a-body-less-answer-is-captured-too)).
 
-### Its mutation run
+## Its mutation run
 
 `tasks/model.ts` (124 related test files) ran out of memory by file 23 at a 4 GB heap with neither memory fix, and finished in 0.6–3.2 GB with the collection fix ([why](../build/mutation-testing-memory.md#collect-after-each-file)).
 
