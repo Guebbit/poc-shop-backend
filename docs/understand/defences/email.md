@@ -19,12 +19,12 @@ Three directions, and they are genuinely different problems:
 
 ## Mail this app sends
 
-| Attack                       | How it works                                                                                   | This boilerplate                                                                                                                                                                    |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Template injection in email  | names or messages rendered into a template without escaping                                    | EJS interpolates with `<%= %>`, which HTML-escapes; the only `<%- %>` in the templates is `include(…)` of a fixed layout path — `src/modules/*/templates/`                          |
-| Header injection             | a newline in `subject` or `from` adds `Bcc:` or new recipients                                 | A user-supplied value that reaches a mail header goes through nodemailer, whose `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's, not this codebase's |
-| Address parser differentials | the validator and the mailer disagree — `user@victim.com(@attacker.com)`, punycode look-alikes | The recipient is always a stored, validated `user.email` or the operator mailbox from config — never a value assembled at send time — `infrastructure/adapters/mailer.ts`           |
-| Tracking pixels / privacy    | mail opens tracked without consent                                                             | No tracking pixel is embedded in any template — `src/modules/*/templates/`                                                                                                          |
+| Attack                       | How it works                                                                                   | This boilerplate                                                                                                                                                                                                                     |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Template injection in email  | names or messages rendered into a template without escaping                                    | EJS interpolates with `<%= %>`, which HTML-escapes; the only `<%- %>` in the templates is `include(…)` of a fixed layout path — `src/modules/*/templates/`                                                                           |
+| Header injection             | a newline in `subject` or `from` adds `Bcc:` or new recipients                                 | The contact form's `subject` is user text and goes into the mail's Subject (`tasks/emails.ts#contactRequestEmail`); nodemailer's `mime-node` strips CR/LF from every header value, so the stop is the LIBRARY's, not this codebase's |
+| Address parser differentials | the validator and the mailer disagree — `user@victim.com(@attacker.com)`, punycode look-alikes | The recipient is always a stored, validated `user.email` or the operator mailbox from config — never a value assembled at send time — `infrastructure/adapters/mailer.ts`                                                            |
+| Tracking pixels / privacy    | mail opens tracked without consent                                                             | No tracking pixel is embedded in any template — `src/modules/*/templates/`                                                                                                                                                           |
 
 **Why the header-injection row names the library rather than a guard.** It is the honest verdict:
 this codebase does not strip CR/LF from that subject, nodemailer does. Writing "sanitised" here
@@ -41,9 +41,11 @@ else, this row is the note that says what the replacement has to do.
 ## How much mail
 
 An unbounded send endpoint is two attacks at once: a bomb aimed at one victim's inbox, and a way
-to burn your domain's sending reputation using your own credits.
+to burn your domain's sending reputation using your own credits. The send endpoints that carry a cooldown and a per-mailbox budget are listed in [Account](../../modules/account.md#denial-of-service).
 
 ## The address itself
+
+Whether the address a person typed is theirs is a question only a tier with sign-in has. Its rows (an unverified address at signup) are in [Account](../../modules/account.md#email).
 
 ## Boot-time refusal
 

@@ -424,6 +424,10 @@ Entity translations (`PUT`/`PATCH /locales/translations/{entityType}/{id}`) and 
 
 - `translation.ts` — the hook `modules/locales` answers, so a decorator can resolve content without importing `src/modules/*`. See [Modules and tiers](../understand/modules-tiers.md).
 
+## A PUT with no PATCH {#a-put-with-no-patch}
+
+`PUT /locales/{locale}/apps/{app}/entries/{entryId}` has no `PATCH`: one field, so a `PATCH` would say what the `PUT` says. The collection route `…/entries` has both.
+
 ## Read next
 
 - [Internationalisation](../understand/i18n.md) — the mechanism both tiers, and the translations collection, run on

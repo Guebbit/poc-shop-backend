@@ -105,6 +105,15 @@ without limit; one render gets 30 seconds in all, after which its browser is clo
 freed. An invoice or credit note is rendered on its first download and then read from a private
 directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](invoicing.md#downloading-a-document).
 
+**Chromium inside the hardened container.** Production's `app` runs on a read-only filesystem with a
+256 MB `noexec` tmpfs at `/tmp`. Two settings in `launchOptions` (`browser/services/pdf.ts`) and one default fit that shape:
+
+| Setting                   | Why                                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a `HOME` made per render  | Chromium's crash handler aborts the launch without a writable one; the directory is deleted after the render, so crash data never outlives it or reaches another |
+| `--disable-dev-shm-usage` | shared memory lands in `/tmp` instead of a 64 MB `/dev/shm`                                                                                                      |
+| Puppeteer's profile dir   | its own default, under `/tmp`: about 9 MB with two concurrent renders, nothing in `/dev/shm`                                                                     |
+
 **Shutdown waits for a render in flight.** A caller downloading an invoice or credit note can have
 a process reach its exit mid-render. Exiting there orphans the Chromium it launched, and its
 temporary profile stays on disk. `shutdownInfra` therefore runs every module's `settle` hook, and

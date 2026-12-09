@@ -211,6 +211,10 @@ Mailpit stood in for real SMTP), the hand-written admin grant, login, and a real
 that started from nothing. The checkout needs a customer account: an administrator cannot shop
 (`checkout:Cart` is a shopper's key), so it ran as a customer, not as the promoted admin.
 
+## The money steps need a fresh sign-in {#the-money-steps-need-a-fresh-sign-in}
+
+`POST /cart/checkout` and `POST /payments/{id}/confirm` both sit behind `requireFreshAuth('critical')` (`cart/routes.ts`, `payments/routes.ts`), so the money steps cannot be reached with a merely valid session, nor the pay step skipped by calling confirm directly.
+
 ## Read next
 
 - [`cart`](./cart.md) — the module this belongs to

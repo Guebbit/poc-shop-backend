@@ -345,7 +345,7 @@ flowchart LR
 ```
 
 A seed or a boot logs enough for this to happen within seconds. Spawn asynchronously and `await`
-the result.
+the result: `tests/integration/scenarios/apply.test.ts` is the worked example.
 
 ### A test leaves no files behind
 

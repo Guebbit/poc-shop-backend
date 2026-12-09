@@ -127,6 +127,10 @@ The address PII field list (`fullName`, `street`, `city`, `zip`, `country`, `pho
 
 No demo persona keeps an address book of its own seeding: staff and administrators do not shop, so none needs a billing address to check out. The second customer a two-customer journey needs is `secondUser`, whose book holds one default entry. The orders in the dataset all belong to the customer base; the operator, the staff and the owner own none.
 
+## No PATCH on the default {#no-patch-on-the-default}
+
+`PUT /account/addresses/{id}/default` has no `PATCH`: it sets one flag, and a `PATCH` would say exactly what the `PUT` says.
+
 ## Read next
 
 - [`account`](./account.md) — shares the `/account` URL prefix and the frontend screen

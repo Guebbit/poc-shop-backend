@@ -485,6 +485,14 @@ See [Disputes](#disputes).
 | A refund ledger        | **None.** The service refuses an over-refund with 422 `PAYMENT_REFUND_EXCEEDS_REMAINING` before the provider is called, so a ledger here would guard a path no journey can reach                                      |
 | Wrong amount, refusals | `setFakeReceipt`, `setFakeOutcome`, `setFakeRefundFailure`, keyed by `fake_pi_<paymentId>`                                                                                                                            |
 
+## What it answers {#what-it-answers}
+
+| Case                                                                                               | Answer                                                                                                                               |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /payments` or `POST /orders/{id}/payments` refreshes or converts the order's one payment row | 200, not 201: nothing was created (one payment per order is a database fact)                                                         |
+| the provider's webhook, any authentic event                                                        | 204, even one this module ignores; only an unverifiable body answers 400, so the signature check is the only thing allowed to refuse |
+| a private answer                                                                                   | staff see more fields than the buyer: `staffFieldsOf` (`payments/presenter.ts`) hides them per role                                  |
+
 ## Read next
 
 - [Disputes and writing an adapter](./payments-disputes-and-adapters.md) — a deeper page of this module
