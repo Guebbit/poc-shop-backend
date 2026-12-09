@@ -158,7 +158,9 @@ The auth resolver gives a token whose user no longer exists `undefined`, not a r
 
 One payload field has a closed set of values that is the module's own rule table, the revocation reasons. The code derives its type from that table, and a compile-time check proves it against the generated enum (`REASONS_MATCH_CONTRACT` in `account/domain/revocation.ts`), so the contract and the rules cannot drift apart. See [AsyncAPI workflow](../build/asyncapi-workflow.md).
 
-The Prism contract run for this module sends `POST /account/login` credentials that work, a bogus token for the 401, a duplicate signup for the 409, and repeated requests for the rate limiter. See [Contract fragmentation, other bundles](../build/contract-fragmentation-other-bundles.md).
+## Its client-collection probes
+
+The client-collection bundler's probes for this module send `POST /account/login` credentials that work, a bogus token for the 401, a duplicate signup for the 409, and repeated requests for the rate limiter. See [Contract fragmentation, other bundles](../build/contract-fragmentation-other-bundles.md).
 
 ## Audit and analytics events
 
@@ -549,35 +551,58 @@ Its concurrency suite is `src/modules/account/tests/integration/auth-races.test.
 
 **Patterns it holds.**
 
-| Shape                                                   | What went wrong                          | Fix                                                                       |
-| ------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
-| Check-then-insert against a non-unique index            | Two accounts on one address              | Unique index, after the error interpreter answers 409 for a duplicate key |
-| Read-modify-write of `oauthAccounts` (`push`, `save()`) | Concurrent logins silently lose sessions | Atomic `$push` / `$pull`, evaluated by the database at write time         |
+| Shape                                                   | What went wrong                                                     | Fix                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Check-then-insert against a non-unique index            | Two accounts on one address                                         | Unique index, after the error interpreter answers 409 for a duplicate key |
+| Read-modify-write of `oauthAccounts` (`push`, `save()`) | Concurrent link and unlink silently lose or restore a provider link | Atomic `$push` / `$pull`, evaluated by the database at write time         |
 
 Mongoose records the **change**, not the resulting value. `doc.oauthAccounts.push(entry)` then `save()` sends `$push`, so two writers keep both entries. `doc.oauthAccounts = doc.oauthAccounts.filter(…)` or `= [...doc.oauthAccounts, entry]` sends `$set` of the whole array, so an unlink silently restores a provider link, or a fresh link goes missing. Sessions and one-time tokens are their own rows, one per session, so there is nothing to rebuild.
 
 A closing order matters: adding a unique index **before** the error interpreter knows a duplicate-key error converts a data bug into an availability bug, a 500 on an ordinary signup.
 
-See [Concurrency Testing](../build/concurrency-testing.md).
+Its race file is `tests/integration/auth-races.test.ts` (signup, login, session revocation, one-time reset tokens, the limiter proof), with `tests/support/race.ts`. See [Concurrency Testing](../build/concurrency-testing.md).
 
 ## Naming its operations {#operation-names}
 
 A login step is `POST /account/login/<step>` with the operationId `login<Step>` and no flag: `/account/login/restore`, `loginRestore`. The two writes that make a named thing keep the domain verb on the noun: `POST /account/2fa/backup-codes` is `regenerateBackupCodes`, and `POST /account/password/reset` is `requestPasswordReset`.
 
-The same page says how the session credential is declared: `[{cookieAuth: []}]` names the `__Host-session` cookie (the refresh token in `jwt` mode, the session id in `cookie` mode), required on the two SSE streams, since `EventSource` cannot set a header.
+[OpenAPI Workflow](../build/openapi-workflow.md) also says how the session credential is declared: `[{cookieAuth: []}]` names the `__Host-session` cookie (the refresh token in `jwt` mode, the session id in `cookie` mode), required on the two SSE streams, since `EventSource` cannot set a header.
 
 See [OpenAPI Workflow](../build/openapi-workflow.md).
 
-## What the request-contract walk needs from it
+## Its request bodies in the contract walk
 
 The walk ([Contract request data](../build/contract-request-data.md)) cannot reach a 2xx on `signup`, `changePassword` or `confirmPasswordReset` with generated bodies alone:
 
 - `SignupBody.passwordConfirm` has its own `.min(8)` and no `.refine()` tying it to `password`; the "must match" rule lives in application code. `FIELD_OVERRIDES` relinks `passwordConfirm = payload.password` for those three operations, except in the one case where the confirmation is the field under test.
 - A legal body can still meet a wrong password; those operations are named in `NEEDS_STATE_OR_SIGNATURE`.
 
+## Its export schema and the schemas it owns
+
+- `AccountExportResponse` lives in `account/openapi.yaml` as a stub (`exportedAt`, `profile`); each contributing module adds its part, and the bundler assembles the response ([Contract fragmentation: state](../build/contract-fragmentation-state.md)). The password fields are `account`'s own.
+- It declares two tags, `Auth` and `Account`, over one base path.
+- `access` and `account` both extend `AccountView` (`GET /account`): `access` adds the abilities, `account` the profile.
+- The `x-redirect-query` example is the OAuth callback's `error` (`account/openapi.yaml`, the redirect's `?error=` codes), read by both repos' generated `REDIRECT_QUERY_ENUMS`.
+
+## Its OAuth port and development double
+
+`account/oauth/` is the worked example of a `providers/` folder ([Module lifecycle](../build/module-lifecycle.md)), and the OAuth provider port is one of the ports that closes an import ([Dependency graph](../build/dependency-graph.md)). `account/development.ts` registers the OAuth `fake`, which says "signed in"; it is the one development double the build ships ([Test doubles](../build/test-doubles.md)).
+
+## Removing it
+
+`rm -rf src/modules/{access,account,users}` is the set the removal drill uses, because `account → users`, `account → access` and `users → access` are declared edges ([Module removal](../build/module-removal.md)).
+
 ## Its idempotency
 
 `POST /account/signup` takes the `Idempotency-Key`: a retried signup must not create two accounts, and the memory is keyed by the caller's address while there is no account yet. A refresh, 2FA setup and its backup codes answer a one-time secret, so they take no key (a refresh retried past the rotation grace is read as theft, by design). A password reset, an email change and `DELETE /account` are harmless to repeat, and a mail resend answers its second call 429. See [Idempotency: named exceptions](../understand/idempotency.md#named-exceptions).
+
+## Its manifest and the `account ↔ users` cycle
+
+`account/module.yaml` is the worked example of `dependsOn`: `access` (`rolesOf`, `assignRole`, `assignDefaultRole`) and `users` (the User document, the repo's one shared kernel). `account ↔ users` is the example of a two-module cycle one function creates ([Dependency graph](../build/dependency-graph.md)).
+
+## Its module header
+
+Its header docblock is the worked `@module` example: "Authentication and the account lifecycle", owning the address book, sharing the User document with `users`, reaching far through `POST /account/export` ([Code comments](../build/code-comments.md)).
 
 ## Its rows in the attack tables
 
@@ -686,6 +711,18 @@ Rows of the exceptions table in [API standards](../understand/api-standards.md),
 | `collection-delete` | AIP-135: a Delete names one resource. Deleting many is a custom POST: `:batchDelete` with the names (AIP-235, "POST (not DELETE)"), or `:purge` with a filter and a `force` dry run (AIP-165) | `DELETE` on the collection empties the caller's own rows: `DELETE /account/sessions` (204, every session ends) | RFC 9110 §9.3.5 lets a DELETE target any resource, a collection included, and RFC ranks above AIP. The caller removes all of its own rows, not a named set or a filter over thousands, so neither batch nor purge fits. GitHub's remove-all-labels is the same shape. use an action instead: [DELETE — remove](../understand/write-methods.md#delete-—-remove) | verified 2026-11-08: https://google.aip.dev/135, https://google.aip.dev/165, https://google.aip.dev/235, GitHub labels API, Shopify ajax cart; Solidus from memory |
 
 `GET /account` changes `lastActiveAt` on every read, so its ETag changes on every read: `no-store`, forced read, and nobody polls it.
+
+## Mutation testing its login service
+
+`services/login.ts` is the worked example of blast-radius ordering (a login service at 53% mattered more than a lower-scoring model) and of a fast mutant run ([Mutation testing ratchet](../build/mutation-testing-ratchet.md), [Running mutation tests](../build/mutation-testing-running.md)).
+
+## Its signup-consent checkbox
+
+The mandatory signup-consent checkbox is the example of a rule spanning both repos with one home ([AI auditing](../build/ai-auditing.md)).
+
+## Its dynamic import in tests
+
+`tests/integration/` holds the dynamic `await import(...)` that the `isolatedModules` note protects ([Unit testing](../build/unit-testing.md)).
 
 ## What it adds to the shared extension points and pages
 

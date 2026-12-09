@@ -301,9 +301,17 @@ This module owns no collection and no data a sibling could want, so its barrel i
 
 **In this repo.** `GET /observability/events` streams live process metrics — an initial snapshot, then updates every 5 s and a heartbeat every 15 s. It is an ordinary Express route (`src/modules/observability/services/stream.ts`), so all the usual middleware applies. Event names and payload shapes come from `asyncapi.yaml`.
 
+## Its stream under the Kubernetes drill {#its-stream-under-the-kubernetes-drill}
+
+The rig's drill (`k8s/drill.ts`, [Kubernetes testing](../build/kubernetes-testing.md#the-drill)) checks that a stream held on an old pod gets the drain `retry:`. It opens `/observability/events` with the session cookie of an account it first makes an operator: `grant-role.ts <id> operator platform` runs against Mongo through `kubectl port-forward pod/mongo-0`, because sign-up only makes a customer. `kubectl port-forward pod/A` pins the stream to one pod. The rig needs no Mailpit: sign-up works with an SMTP host and no broker, since the mail falls back inline.
+
 ## Its platform rules
 
 The module's rules are platform rules, a rule with `scope: platform`: the `ObservabilityDisplay` permission set bundles `read:ObservabilitySnapshot`. See [The authorization model](../understand/authorization-model.md).
+
+## Its AsyncAPI server and its mutation cost
+
+It serves the `sseLocal` AsyncAPI server (the SSE stream, public bundle). It is the cheapest module a mutation sweep measured: 49m35s for 421 mutants on 2026-10-22, which is the one real number for the mutate scope. 40% of its mutants were `NoCoverage`, which is why the ratchet's `break` threshold is `null` ([Mutation testing sweeps](../build/mutation-testing-sweeps.md), [Mutation testing ratchet](../build/mutation-testing-ratchet.md), [Running mutation tests](../build/mutation-testing-running.md)).
 
 ## Its rows in the shared pages
 

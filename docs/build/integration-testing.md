@@ -10,7 +10,7 @@ Are the units wired together? The real Express app and a real database, driven o
 The layer that answers: **are the units actually wired together?** A service, its repository and its Mongoose model can each be individually correct (see [Unit Testing](./unit-testing.md)) while the router that's supposed to connect them to the outside world mounts the wrong middleware, or mounts nothing at all. This layer drives the real Express app, and the real database, to check the wiring and the behaviour that only shows up when the pieces meet.
 
 ::: tip These specs are what covers the service layer
-A module's `service.ts` and `repository.ts` are tested mostly here, not in the unit suite.
+A module's service and `repository.ts` are tested mostly here, not in the unit suite.
 
 `stryker.json` runs these specs too, so a service or repository's mutation score reflects what this
 suite actually kills. The mutation score is not a pass rate — every test
@@ -30,7 +30,7 @@ in every suite must pass regardless. See
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 65}}}%%
 flowchart TB
-    App["src/app.ts\ncreateApp() — the fully mounted Express app"] --> Supertest["supertest(app)\ntests/support/http.ts → api()"]
+    App["src/app.ts\ncreateApp() — the fully mounted Express app"] --> Supertest["supertest(app)\napi() in the test support"]
     Supertest --> Integration["tests/integration/**\nsrc/modules/*/tests/integration/**\nrouting · middleware · auth gates · behaviour"]
     Integration --> DB["setupTestDb()\nreal in-memory MongoDB"]
 
@@ -42,7 +42,7 @@ flowchart TB
     class DB note;
 ```
 
-Same harness (`api()` from `tests/support/http.ts`) as [Contract Testing](./contract-testing.md) and [Contract-Derived Request Data](./contract-request-data.md) — the difference is what each layer asserts on the response, not how the request is sent. Integration asks "did the right middleware run" (status code, header presence); contract testing asks "does the _shape_ match `openapi.yaml`".
+Same harness (`api()` from the test support) as [Contract Testing](./contract-testing.md) and [Contract-Derived Request Data](./contract-request-data.md) — the difference is what each layer asserts on the response, not how the request is sent. Integration asks "did the right middleware run" (status code, header presence); contract testing asks "does the _shape_ match `openapi.yaml`".
 
 ## Why `src/app.ts` and not a hand-assembled test app
 

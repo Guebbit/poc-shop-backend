@@ -1629,6 +1629,8 @@ Measured 2026-08-14. The decisive experiment was a **control with one variable c
 `src/modules/orders/repository.ts` (204 lines, whose tests do). Near-identical size, opposite
 database dependency.
 
+The shallow-counter example of this tier is `isRefundable(order)`: a threshold cannot tell it from `add(a, b)`.
+
 ### From `build/ai-auditing-code-shape.md`
 
 #### How to run one
@@ -1645,6 +1647,12 @@ database dependency.
 
 Mounted per-route in `account/routes.ts`, `cart/routes.ts`, `delivery/routes.ts`, `orders/routes.ts`, `payments/routes.ts`, `returns/routes.ts` and `users/routes.ts`; enumerated by
 `tests/cross-cutting/step-up-auth-routes.test.ts` so a new sensitive route cannot quietly skip it.
+
+### From `build/ai-auditing-test-honesty.md`
+
+The first batch of the test-honesty audit ran over six scopes — order lifecycle and money, inventory reservations, cart and checkout, payments, account and auth, and the per-operation `security:` blocks. Expectations were frozen and committed first, one commit per scope.
+
+It produced fixes, not a report nobody read: an order accepting a same-value `paid` write that should have 409'd, a shipping-absence case, account endpoints answering the wrong status, an admin-delete audit action that conflated hard and soft deletes, and a duplicated union-registration check.
 
 ## Read next
 

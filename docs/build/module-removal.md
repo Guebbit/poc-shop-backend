@@ -134,7 +134,7 @@ Deleting a module leaves residue in the shared files. Take it out yourself, then
 - **The module's cookie rows go with its folder.** Its `cookies.yaml` holds the cookies it sets, and
   `npm run regenerate` rebuilds `shared/rules/cookies.yaml` (and so the frontend's privacy table, after
   `sync:frontend`) without them. Code that still reads one of those names stops compiling.
-- **The alert rules on the module's own metrics go**, with their `promtool` cases. A module's own
+- **The alert rules on the module's own metrics go**, with their `promtool` cases (a module that ships its own rules; the host rules are not a module's). A module's own
   `alerts.yaml` and `alerts.test.yaml` go with its folder; <!-- doc-paths:ignore --> clear what the root files
   still read (`docker/observability/prometheus.alert-rules*.root.yaml`), and `npm run regenerate`
   rebuilds the two alert files from them. A metric is the module's when only its folder registers it.
@@ -202,7 +202,7 @@ rsync -a --exclude node_modules --exclude .git ./ "$SB"/
 cp -al node_modules "$SB"/node_modules            # same filesystem, or copy it
 cd "$SB"
 
-rm -rf src/modules/{access,account,users}
+rm -rf src/modules/<module> [...]
 npm run regenerate                                # the registry drops them
 npx tsc --noEmit                                  # THE assertion: 0 errors in scripts/db/**, and none
                                                   # in src/** from a module that did not DECLARE
@@ -214,9 +214,9 @@ npx spectral lint openapi.yaml --ruleset shared/contracts/spectral.yaml
 npm test                                          # everything else: a report, not a verdict
 ```
 
-Pick domains that are **depended upon**, not leaves — deleting a leaf proves very little. The three
-above are the interesting set because `account → users`, `account → access` and `users → access` are
-all declared edges.
+Pick domains that are **depended upon**, not leaves — deleting a leaf proves very little. On a tier
+with dependent modules, the interesting set is the one whose edges are declared in manifests; a
+build whose modules declare none has nothing to remove here.
 
 ### What it finds
 
@@ -231,7 +231,7 @@ number this exercise defends.
 files of the dependent modules go with their modules.
 
 **Residue: central specs using a domain as sample data.** For example a mechanism test that
-imports several modules' `emails.ts` or `analytics.ts` to render or sweep them, or a spec that
+imports several modules' mail or analytics builders to render or sweep them, or a spec that
 drives a race between two deleted modules. Also sibling `tests/` reaches that
 `eslint-plugin-boundaries` permits and only this exercise makes visible.
 
@@ -263,8 +263,8 @@ ones a sweep cannot express:
     annoying. An import that fails loudly when a module goes away is not coupling to design out; it
     is the checklist entry the compiler is holding for you.
 
-- **A whole-word scan for domain names.** Tried and rejected: `observability` and `locales` are
-  module names _and_ infrastructure folder names, and a module's `scenarios/<name>.ts` names
+- **A whole-word scan for domain names.** Tried and rejected: a module name can also be an
+  infrastructure folder name, and a module's `scenarios/<name>.ts` names
   collections forever by design. The false-positive rate makes it unusable.
 
 What the suite does cover is the neighbouring ground: `eslint-plugin-boundaries` holds a

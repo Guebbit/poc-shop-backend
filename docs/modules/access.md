@@ -220,7 +220,7 @@ Full detail: [Protecting people](../understand/authorization-people.md).
 
 ## What it stores
 
-`@modules/access` stores the ASSIGNMENT half of authorization: tenants and memberships, never a role's own permissions. The invariants are refusals: only a holder of `assign:Role` hands out a role, and `customer`, `unverified` and `guest` are never granted because they are computed. Removing a tenant's last administrator is allowed. It also answers the protection of staff accounts (`canChangeAccount`). It is routeless: `account`, `api-keys` and `users` are its consumers. See [Authorization](../understand/authorization.md#where-it-lives).
+`@modules/access` stores the ASSIGNMENT half of authorization: tenants and memberships, never a role's own permissions. The invariants are refusals: only a holder of `assign:Role` hands out a role, and `customer`, `unverified` and `guest` are never granted because they are computed. Removing a tenant's last administrator is allowed. It also answers the protection of staff accounts (`canChangeAccount`). It is routeless: `account`, `api-keys` and `users` are its consumers. Its door is held over the real app by `tests/integration/access.test.ts`. See [Authorization](../understand/authorization.md#where-it-lives).
 
 ## Whose accounts a role may touch
 
@@ -255,6 +255,10 @@ See [Contract Testing](../build/contract-testing.md).
 `access` is the one module with no HTTP surface: headless by design, its manifest declares no `mounts`. Its `openapi.yaml` is components only (`paths: {}`): the abilities schemas `GET /account` carries, and the `roles` section of the data export. A components-only fragment owns no folder in the client collections.
 
 See [Contract fragmentation](../build/contract-fragmentation.md).
+
+## A headless module
+
+It declares no `mounts`, so it publishes no routes of its own: the one shape of a headless module ([Module lifecycle](../build/module-lifecycle.md)). Its contract fragment holds the abilities schemas, and it is one of the three modules whose removal the removal drill uses, with `account → access` and `users → access` as declared edges ([Module removal](../build/module-removal.md)).
 
 ## Its kernel file in Modules and tiers
 
