@@ -75,5 +75,6 @@ boundQueueRetries();
 void runScript(
     job.lease ? undefined : job.name,
     () => execute(job),
-    () => Promise.all([stopDatabase(), stopQueue(), stopPubSub()])
+    // Pub/sub last: a queued consumer that is still draining may publish, and the connection reopens on demand.
+    () => Promise.all([stopDatabase(), stopQueue()]).then(() => stopPubSub())
 );
