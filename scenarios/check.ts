@@ -1,6 +1,6 @@
 /**
  * @module
- * Hold a scenario's DECLARED guarantees (`src/kernel/registry.ts`'s `AppModule.scenario`) equal to
+ * Hold a scenario's DECLARED guarantees (`AppModule.scenario`, added below) equal to
  * the SUBJECTS it actually offers — the id map `scenarios/index.ts`'s `buildScenario` returns and
  * `GET /__test/scenario` serves.
  *
@@ -13,6 +13,26 @@
 
 import { enabledModules, type ModuleName } from '../src/modules';
 import type { moduleFixtures } from './index';
+
+/**
+ * Adds `scenario` to the kernel's module type: only this checker reads it, so a build without
+ * `scenarios/` neither has the field nor the guarantees behind it.
+ */
+declare module '@kernel/registry' {
+    interface AppModule {
+        /**
+         * The states this module GUARANTEES a named scenario offers, keyed by scenario name. Each name
+         * resolves to one row id — pinned in `scenarios/subjects.ts` or
+         * recorded by the flow runner — and `scenarios/check.ts` holds the two lists equal in both
+         * directions. Declared on the module rather than only inside `scenarios/` so deleting a module
+         * deletes its guarantees the same way deleting its own `authorization.yaml` deletes its
+         * permission keys — see `scripts/contracts/authorization-bundle.ts`.
+         *
+         * Absent for a module with nothing to guarantee, which is most of them, on purpose.
+         */
+        scenario?: Readonly<Record<string, readonly string[]>>;
+    }
+}
 
 /**
  * Compile-time twin of the runtime checks below: every `moduleFixtures` entry names a module this

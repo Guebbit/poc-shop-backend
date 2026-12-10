@@ -24,7 +24,7 @@ import { deleteProducts } from './controllers/delete-products';
 import { restoreProducts } from './controllers/post-product-restore';
 import { getProductItem } from './controllers/get-product';
 import { getCatalogFacets } from './controllers/get-catalog-facets';
-import { invalidateCache, searchCache, setCache } from '@infrastructure/http/middlewares/cache';
+import { invalidateCache, setCache } from '@infrastructure/http/middlewares/cache';
 import { routeFlag } from '@infrastructure/http/middlewares/route-flag';
 import { hasAnonymousReadScope } from '@kernel/access/query';
 import { productService } from './services';
@@ -66,17 +66,16 @@ const cacheScopeKey = (request: Request): boolean =>
  * change the answer. `browserRevalidate`: Redis keeps the answer for the hour, a browser checks
  * first and gets a 304 while nothing changed; the POST spelling answers `no-store` regardless.
  */
-const cacheProductsSearch = searchCache(
-    'products',
-    searchProductsKeyParameters,
-    cacheScopeKey,
-    undefined,
-    {
-        keyValues: searchProductsKeyValues,
-        orderedKeyParameters: searchProductsOrderedParameters,
-        browserRevalidate: true
-    }
-);
+const cacheProductsSearch = setCache(HOUR_SECONDS, {
+    tags: ['products'],
+    keyParameters: searchProductsKeyParameters,
+    // One `keyAs` for `GET /products` and `POST /products/search`, so whichever asks first warms the other.
+    keyAs: 'products:search',
+    scopeKey: cacheScopeKey,
+    keyValues: searchProductsKeyValues,
+    orderedKeyParameters: searchProductsOrderedParameters,
+    browserRevalidate: true
+});
 
 // POST /products/search — must come before /:id to avoid matching "search" as an id
 router.post('/search', previewDraftLanguage, cacheProductsSearch, getProducts);

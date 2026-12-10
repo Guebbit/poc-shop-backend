@@ -121,7 +121,7 @@ and `POST /products/search` stay in Redis for an hour, cleared by the global `pr
 staff edit (a product write, a translation save, an image upload). A stock move clears nothing
 here: the answer holds no stock, so a sale cannot make it stale. The browser is sent
 `public, no-cache` (the contract's `x-cache: revalidate`), so it asks every time and gets a `304`
-while the ETag still matches. The one `searchCache` declaration serves both spellings of the list;
+while the ETag still matches. The one `cacheProductsSearch` declaration serves both spellings of the list;
 the `POST` answers `no-store` whatever it is told. The rule behind this is
 [What a cached answer may carry](../understand/api-standards.md#what-a-cached-answer-may-carry).
 
