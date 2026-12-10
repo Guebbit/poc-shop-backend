@@ -90,8 +90,9 @@ updates:
           include: scope
       cooldown:
           default-days: 7
-          # Zammad fixes security bugs on its current stable line only, and its advisories never reach
-          # Dependabot's security updates (no ecosystem), so its pin must not wait out the cooldown.
+          # On a tier that has the `zammad` module: Zammad fixes security bugs on its current stable line only,
+          # and its advisories never reach Dependabot's security updates (no ecosystem), so its pin must not
+          # wait out the cooldown. Harmless where the image is absent.
           # https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference#cooldown-
           exclude:
               - '*zammad/zammad'

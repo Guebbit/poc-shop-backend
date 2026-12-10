@@ -21,11 +21,11 @@ import path from 'node:path';
 const TOOLS: ReadonlyMap<string, string> = new Map([
     ['reencrypt', 'scripts/ops/reencrypt.ts'],
     ['config:check', 'scripts/ops/check-config.ts'],
-    ['access:bootstrap', 'scripts/db/bootstrap-access.ts'],
+    ['access:bootstrap', 'src/modules/access/scripts/bootstrap-access.ts'],
     ['zammad:setup', 'scripts/ops/zammad-setup.ts'],
     ['zammad:replay-erasures', 'scripts/ops/zammad-replay-erasures.ts'],
     ['ops:reapply-erasures', 'scripts/ops/reapply-erasures.ts'],
-    ['refresh:breached-passwords', 'scripts/security/refresh-breached-passwords.ts'],
+    ['refresh:breached-passwords', 'src/modules/account/scripts/refresh-breached-passwords.ts'],
     ['security:zammad-advisories', 'scripts/security/zammad-advisories.ts'],
     ['db:cache:clear', 'scripts/db/cache-clear.ts'],
     ['scenario:images', 'scenarios/tools/generate-seed-images.ts'],
