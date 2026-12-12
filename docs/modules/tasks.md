@@ -243,5 +243,5 @@ The `enqueueEmail` callers are `account/services/mail.ts` (reset, verification, 
 - [Modules overview](./start.md) — the whole context map
 - [Email & PDF Rendering](../understand/email-and-rendering.md) — the triage notification
 - [Security](../understand/security.md) — the rate-limit budgets, including this module's own
-- [Audit logs](./audit-logs.md#every-action) — what a triage action records
+- [Audit logs](../understand/events-and-logging.md#every-action) — what a triage action records
 - [Ops & Assets](../reference/ops.md) — the retention window and why changing it needs `db:sync`
