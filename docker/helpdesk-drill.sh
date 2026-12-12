@@ -58,7 +58,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Compose for client $1, with the rest of the arguments. Every container carries `crew=boilerplate`
-# (CLAUDE.md § Containers), from the override file written below.
+# (so a leftover is traced to its owner), from the override file written below.
 compose() {
     local project="$1"
     shift
