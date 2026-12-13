@@ -1,4 +1,4 @@
-# The warehouse demo account, merged into `shared/scenarios/personas.yaml` after `manager`
+# The warehouse demo account, merged into `shared/scenarios/personas.generated.yaml` after `manager`
 # by `npm run regenerate`. `after` places it and is not written out.
 
 accounts:

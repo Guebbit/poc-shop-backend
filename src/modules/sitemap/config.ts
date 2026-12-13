@@ -16,7 +16,7 @@ const SITEMAP_URL_LIMIT = 50_000;
 
 /**
  * The public pages of the paired frontend that take no id, as paths under `/<locale>/`. `''` is
- * the home page. From `shared/rules/frontend-links.yaml`, which the frontend's router is checked against.
+ * the home page. From `shared/rules/frontend-links.generated.yaml`, which the frontend's router is checked against.
  */
 export const STATIC_PAGES: readonly string[] = FRONTEND_LINK_RULES.staticPages;
 

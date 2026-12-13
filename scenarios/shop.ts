@@ -1,7 +1,7 @@
 /**
  * @module
  * The shop's demo accounts: ids a module owns, so a build without the shop has none of them.
- * `shared/scenarios/personas.yaml` gets the account itself from `src/modules/shop/personas.yaml`.
+ * `shared/scenarios/personas.generated.yaml` gets the account itself from `src/modules/shop/personas.yaml`.
  *
  * @see docs/modules/users.md#the-named-accounts
  */
