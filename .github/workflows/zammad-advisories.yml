@@ -9,8 +9,9 @@ name: Zammad advisories (daily)
 #
 # Exit code 2 means exposed, 1 means the watcher could not decide (network, parse, unreadable range).
 #
-# Each tier is its own repository, and only the shop's carries the Zammad module and its pin: a repository
-# without `src/modules/zammad` is skipped cleanly, not failed. docs/build/fork-tiers.md
+# Only the shop's repository carries the Zammad module and its pin; empty (`main`) and core (`core`) share
+# another repository, where `src/modules/zammad` is absent and the run is skipped cleanly, not failed.
+# docs/build/fork-tiers.md
 #
 # A red run opens (or updates) one tracking issue. The notify job is separate on purpose: it holds
 # `issues: write`, so it never sits next to a job that runs `npm ci` and its install scripts.

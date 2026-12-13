@@ -1,7 +1,7 @@
-# boilerplate-node-api-mongodb-mongoose
+# poc-shop-backend
 
 > Express 5 + TypeScript + Mongoose REST API. Contract-first, modular, observable.
-> Paired with [`boilerplate-vue-frontend`](https://github.com/Guebbit/boilerplate-vue-frontend).
+> Paired with [`poc-shop-frontend`](https://github.com/Guebbit/poc-shop-frontend).
 
 **📚 The documentation is the real reference — this file is only the door.**
 Run `npm run docs:dev` (or open `:3090` once the stack is up), or read `docs/`.
@@ -18,14 +18,14 @@ every upload. [Image processing](docs/understand/image-processing.md) has the wh
 
 ## This repository: the shop
 
-This is the shop tier, `poc-shop-backend` (the name stays open until the move to its own repos).
+This is the shop tier, `poc-shop-backend`.
 It holds every backend module, the shop included: products, cart, orders, payments and the rest.
 It is a working e-commerce demo, seeded with products, users and orders.
 
-The tiers become repos, not branches; their names stay open until that move. Today:
+It builds on `boilerplate-node-backend`: core on its `core` branch, empty on `main`.
 
-- core: the base modules, without the shop (today the `core` branch of this repository).
-- empty: the kernel and the `notes` module (planned).
+- core: the base modules, without the shop.
+- empty: the kernel and the `notes` module.
 
 ---
 

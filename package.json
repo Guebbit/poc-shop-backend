@@ -1,5 +1,5 @@
 {
-    "name": "boilerplate-node-api-mongodb-mongoose",
+    "name": "poc-shop-backend",
     "version": "3.0.0",
     "main": "src/main.ts",
     "license": "AGPL-3.0-or-later",
