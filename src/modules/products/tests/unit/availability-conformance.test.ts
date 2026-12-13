@@ -1,10 +1,10 @@
 /**
  * The cases the PHP twin's availability rule must answer identically:
- * `shared/cases/availability.cases.yaml`, run against `availabilityOf`.
+ * `src/modules/products/cases/availability.cases.yaml`, run against `availabilityOf`.
  */
 
 import { z } from 'zod';
-import { availabilityOf } from '@modules/products';
+import { availabilityOf } from '../../domain/availability';
 import { caseBase, describeCases } from '@tests/cases';
 
 /** The instant every case is judged at. */
@@ -38,7 +38,7 @@ const availabilityCase = caseBase.extend({
     })
 });
 
-describeCases('availability', availabilityCase, ({ terms, counts, expect: expected }) => {
+describeCases('products/availability', availabilityCase, ({ terms, counts, expect: expected }) => {
     const { deleted, ...settings } = terms;
     expect(
         availabilityOf(

@@ -228,7 +228,7 @@ inventory's availability read does both, so the cart does not repeat it.
 | 0     | 10              | `backorder`    | 10                  | 3                                       |
 | 0     | 0               | `out_of_stock` | 0                   | the line cannot be added                |
 
-The judging order itself is pinned for both backends by `shared/cases/availability.cases.yaml`.
+The judging order itself is pinned for both backends by `src/modules/products/cases/availability.cases.yaml`.
 
 Adding a hidden product stays a 404 (`POST /cart/items`, a wishlist add, `PATCH /cart/items/{id}`): a new add
 must not reveal that a hidden product exists. An off-sale product cannot be added either: its
