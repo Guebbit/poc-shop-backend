@@ -180,7 +180,7 @@ platform role only, with no tenant membership, so it holds none of a tenant's ke
 `NODE_SEED_<NAME>_PASSWORD`.
 
 Their logins, roles and starting state (`manager`, `warehouse`, `support`, `operator`) are entries of
-`accounts` in `shared/scenarios/personas.yaml`.
+`accounts` in `shared/scenarios/personas.generated.yaml`.
 
 Why once, and why a copy: see [How a scenario is built](../build/demo-profile-seeded.md#how-a-scenario-is-built).
 
