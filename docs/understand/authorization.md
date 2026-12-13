@@ -67,31 +67,7 @@ freshly proved session is demanded, and whether an API key can be minted with it
 
 ## The role matrix
 
-<!-- role-matrix:start -->
-
-The roles after the evaluator has had them, the `customer` audience folded into every
-signed-in row. This is what a route guard and a listing actually answer.
-
-| Role         | locales     | core | users   | access | audit-logs | webhooks | api-keys | observability | notes            |
-| ------------ | ----------- | ---- | ------- | ------ | ---------- | -------- | -------- | ------------- | ---------------- |
-| `guest`      | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `unverified` | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `customer`   | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `manager`    | RDISPLAYCUD | RU   | —       | —      | —          | RCUD     | —        | —             | rCud             |
-| `support`    | r           | —    | RU      | —      | —          | —        | —        | —             | rCud             |
-| `editor`     | RDISPLAYCUD | RU   | —       | —      | —          | —        | —        | —             | rCud             |
-| `moderator`  | r           | —    | RCUBAND | —      | —          | —        | —        | —             | RCudDISPLAY      |
-| `admin`      | RDISPLAYCUD | RU   | RCUBAND | ASSIGN | R          | RCUD     | RCD      | —             | RCUDDISPLAYADMIN |
-| `operator`   | —           | —    | —       | —      | —          | —        | —        | R             | —                |
-
-UPPERCASE — a rule with no condition, every row · lowercase — narrowed to the caller’s own or the published rows · `r` read · `c` create · `u` update · `d` delete · `display` `ban` `assign` `admin` written out in full · — nothing
-
-Read down a column to see who touches one part of the app; read across a row to see one
-person’s whole job. `operator` is the only row outside the tenant entirely: it runs the
-installation and reads no tenant’s rows, which is why its row is empty everywhere else and
-why `admin` — unrestricted **inside one tenant** — cannot reach observability either.
-
-<!-- role-matrix:end -->
+On the shop the matrix is generated into the shop guide: [What that actually grants](../use-the-shop/start.md#what-that-actually-grants).
 
 ## Where it lives
 

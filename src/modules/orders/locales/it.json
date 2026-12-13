@@ -1,6 +1,7 @@
 {
     "orders": {
         "not-found": "L'ordine richiesto non è stato trovato",
+        "missing-data": "Errore: dati mancanti.",
         "cancel": {
             "not-cancelable": "Questo ordine non può più essere annullato."
         },
@@ -113,11 +114,13 @@
             "fulfillmentStatus": "stato di evasione",
             "held": "Blocco acquisti",
             "items": "articoli",
+            "orderNumber": "numero d'ordine",
             "paidFrom": "pagato dal",
             "paidTo": "pagato fino al",
             "paymentStatus": "stato del pagamento",
             "refund": "rimborso",
             "returnStatus": "stato del reso",
+            "review": "Da controllare",
             "vatNumber": "partita IVA"
         }
     }

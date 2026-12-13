@@ -178,8 +178,7 @@ export const create = async (
         lines: resolvedItems
     });
     if (!outcome.ok) {
-        if (outcome.reason === 'no-lines')
-            return generateReject(422, [t('generic.error-missing-data')]);
+        if (outcome.reason === 'no-lines') return generateReject(422, [t('orders.missing-data')]);
         if (outcome.reason === 'product-missing')
             return generateReject(404, [t('products.not-found')]);
         // Only a `commitWith` step can lose a race, and this door passes none.
