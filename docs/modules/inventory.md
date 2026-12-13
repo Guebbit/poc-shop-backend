@@ -184,7 +184,7 @@ or `BACKORDER_PROMISE_DAYS` from today when it names none.
 open to backorder; only the room for a preorder. It is `0` exactly when the answer is `out_of_stock`
 (not on sale included), and **absent when there is no limit** (an uncapped backorder; `Infinity` is
 never served). The raw `onHand` and `reserved` stay behind `read:StockLevel`. The rule, with the
-judging order, is `availabilityOf` and `shared/cases/availability.cases.yaml`. The cart reads the same
+judging order, is `availabilityOf` and `src/modules/products/cases/availability.cases.yaml`. The cart reads the same
 judgement uncached (`liveAvailabilityOf`), so a clamp never works from a number a stock move has changed.
 
 ```mermaid
