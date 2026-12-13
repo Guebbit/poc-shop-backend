@@ -300,7 +300,7 @@ x-service-secrets: &service-secrets
 #                 own backup service is deliberately absent: up to a day of data lost, runs as root.
 #
 # docs/operate/zammad.md has the runbook.
-x-zammad-image: &zammad-image ghcr.io/zammad/zammad:7.2.3-0017@sha256:5ca0884d5a2ac659210140232b4f4d9da6081ad91410c9edae871b1e86684136
+x-zammad-image: &zammad-image ghcr.io/zammad/zammad:7.2.4-0021@sha256:3d90e053d7429ff7790e7a2b9aa92da82d97020ddc4c73b8f6c0ba07a550c228
 x-zammad-postgres-image: &zammad-postgres-image docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
 
 # What `zammad-init`, `-railsserver`, `-scheduler`, `-websocket` and `-nginx` share (nginx overrides the

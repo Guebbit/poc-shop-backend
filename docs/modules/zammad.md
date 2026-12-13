@@ -262,7 +262,7 @@ Three layers, each answering what the one before cannot:
 
 The last two run with `npm run test:zammad` against a booted Zammad (`NODE_TEST_ZAMMAD_URL`, `NODE_TEST_ZAMMAD_TOKEN`, `NODE_TEST_ZAMMAD_ADMIN_TOKEN`; an unset variable fails the run, it never skips it). `npm test` ignores them. The `zammad` job in `ci.yml` boots the pinned services, runs `npm run tool -- zammad:setup`, mints the two tokens and runs the suites on every push, so a bump of the Zammad pin is proven before it merges ([Upgrade](../operate/zammad.md#upgrade)). The journeys wait for Zammad's own Data Privacy scheduler (a ten-minute tick), so a run takes about ten minutes. `jest.sequencer.zammad.js` runs the GDPR file last: its retention case files a deletion for everything older than its shifted clock.
 
-**What the real Zammad confirmed (7.2.3):**
+**What the real Zammad confirmed (7.2.4):**
 
 | Question                                                                                | Answer                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
