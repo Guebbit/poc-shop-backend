@@ -925,9 +925,8 @@ components:
             format: iso-3166-alpha-2
             description: >-
                 ISO 3166-1 alpha-2 country code, e.g. `IT`. Shape-checked here; which codes a
-                deployment actually ships to is a runtime fact, not a contract one — see
-                `GET /delivery/methods`' `shipToCountries`, the same split `Locale` makes for
-                which language tags a deployment supports.
+                deployment actually accepts is a runtime fact, not a contract one — the same split
+                `Locale` makes for which language tags a deployment supports.
             pattern: '^[A-Z]{2}$'
             example: IT
         # One address, field by field: every address schema and its write bodies `$ref` these, so a
@@ -1141,7 +1140,7 @@ components:
                 # Inlined rather than `$ref`ing `Email`: that schema is shared with WRITABLE
                 # request bodies, and `readOnly` belongs to this field's use here, not to every one
                 # of them. A client shows it as a banner, never writes it — the request body's own
-                # `email` is what starts a change (see docs/modules/account.md#proving-an-address).
+                # `email` is what starts a change.
                 pendingEmail:
                     type: string
                     format: email
