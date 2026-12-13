@@ -90,7 +90,7 @@ const play = async (productIds: readonly string[], steps: readonly Step[]): Prom
         if (current.kind === 'place') {
             counter += 1;
             // A syntactically valid, unique ObjectId per order, derived so a failing run replays.
-            const orderId = counter.toString(16).padStart(24, 'c');
+            const orderId = `c${counter.toString(16).padStart(23, '0')}`;
             const outcome = await inventoryService.reserveForOrder(
                 orderId,
                 current.lines.map(({ product, quantity }) => ({

@@ -82,7 +82,7 @@ const play = async (productId: string, steps: readonly Step[]): Promise<void> =>
      * A syntactically valid, unique ObjectId per hold, derived rather than random so a failing
      * run replays identically.
      */
-    const nextOrderId = () => (++holdCounter).toString(16).padStart(24, 'a');
+    const nextOrderId = () => `a${(++holdCounter).toString(16).padStart(23, '0')}`;
 
     for (const current of steps)
         switch (current.kind) {
