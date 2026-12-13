@@ -627,7 +627,7 @@ services:
     ntfy:
         logging: *container-logging
         profiles: ['observability']
-        image: docker.io/binwiederhier/ntfy:v2.38.1@sha256:038da2be5e668fee6d36a62884eea48975e1b71c29a56964e5298c1b9165a573
+        image: docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
         restart: unless-stopped
         command: ['serve']
         environment:
@@ -682,7 +682,7 @@ services:
     grafana:
         logging: *container-logging
         profiles: ['observability']
-        image: docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+        image: docker.io/grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
         restart: unless-stopped
         environment:
             GF_AUTH_ANONYMOUS_ENABLED: 'true'
@@ -737,7 +737,7 @@ services:
     umami:
         logging: *container-logging
         profiles: ['analytics']
-        image: ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc
+        image: ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
         restart: unless-stopped
         environment:
             DATABASE_TYPE: 'postgresql'
@@ -895,7 +895,7 @@ services:
     mailpit:
         logging: *container-logging
         profiles: ['integrations']
-        image: docker.io/axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+        image: docker.io/axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
         restart: unless-stopped
         environment:
             # Accept any login: the app sends NODE_SMTP_USER/PASS, and a sink has no accounts.
