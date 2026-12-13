@@ -70,9 +70,12 @@ const signInAndRecord = async (
 ): Promise<RecordedRequest[]> => {
     // `--no-sandbox`: this runs in a throwaway drill, often as a container's root, where Chromium's own
     // sandbox cannot start. https://pptr.dev/api/puppeteer.launchoptions
+    // `timeout`: Puppeteer waits 30 s by default for the browser's WS endpoint, and a CI runner already
+    // holding the whole Zammad stack can take longer; the same budget as `page.goto` below.
     const browser = await puppeteer.launch({
         executablePath,
         headless: true,
+        timeout: 120_000,
         args: ['--no-sandbox', '--disable-dev-shm-usage']
     });
     const recorded: RecordedRequest[] = [];

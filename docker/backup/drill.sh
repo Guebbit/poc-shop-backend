@@ -89,6 +89,12 @@ raw_size() {
         | sed -n -E 's/.*"total_size":([0-9]+).*/\1/p'
 }
 
+# How many data blobs (file chunks, not trees) the repository holds.
+# https://restic.readthedocs.io/en/stable/manual_rest.html (restic list blobs)
+data_blobs() {
+    backup_image bash -c 'source /usr/local/lib/backup/common.sh; restic list blobs' | grep -c '^data '
+}
+
 # Root-credentialed mongosh inside the database container.
 mongosh_root() {
     docker exec "$ID-database" mongosh --quiet --tls --tlsCAFile /ca-dir/mongo-ca.crt \
@@ -180,6 +186,7 @@ step 'backup 1 (the backup role, TLS, no gzip, into a local repository)'
 backup_image backup-job
 raw1="$(raw_size)"
 echo "raw data after run 1: $raw1 bytes"
+blobs1="$(data_blobs)"
 
 # Zammad's Postgres is absent here, so `BACKUP_HELPDESK=auto` must skip it: no Zammad snapshot, no failure.
 snapshots_tagged() {
@@ -192,13 +199,18 @@ step "a small change, then backup 2, then backup 3 with nothing changed"
 mongosh_root 'db.getSiblingDB("api").users.insertMany(Array.from({length: 100}, (_, i) => ({ n: 9000 + i, text: "late" })))' >/dev/null
 backup_image backup-job
 raw2="$(raw_size)"
+blobs2="$(data_blobs)"
 # restic cuts the stream into ~1 MiB chunks, so a small change costs about the chunks it touches.
-echo "raw data after run 2: $raw2 bytes (a 2.5% change added $((raw2 - raw1)))"
+echo "raw data after run 2: $raw2 bytes (a small change added $((raw2 - raw1)) bytes, $((blobs2 - blobs1)) data blobs)"
 backup_image backup-job
 raw3="$(raw_size)"
-echo "raw data after run 3: $raw3 bytes (nothing changed, added $((raw3 - raw2)))"
-# Unchanged data must deduplicate completely: this is what the choice of an uncompressed archive buys.
-[ "$((raw3 - raw2))" -lt "$((raw1 / 20))" ] || die "an unchanged database added more than 5% of run 1: restic is not deduplicating"
+blobs3="$(data_blobs)"
+echo "raw data after run 3: $raw3 bytes (nothing changed, added $((raw3 - raw2)) bytes, $((blobs3 - blobs2)) data blobs)"
+# The dump's last chunk is rewritten by every run (the archive ends with the oplog entry that moved), and a
+# chunk boundary may shift with it: two new data blobs at most. Anything more means restic stopped
+# deduplicating, which is what the choice of an uncompressed archive buys. Counted in blobs, not bytes:
+# a byte threshold near one chunk's size (up to 8 MiB) would flap with the dump's size.
+[ "$((blobs3 - blobs2))" -le 2 ] || die "an unchanged database added $((blobs3 - blobs2)) data blobs (2 at most): restic is not deduplicating"
 
 # A fresh throwaway Mongo (a restored one cannot be restored into twice).
 throwaway() {
@@ -351,16 +363,18 @@ run -d --name "$ID-scheduled" --network "$NET" --user 1000:1000 --read-only --ca
     -e BACKUP_HOST=drill -e BACKUP_REPOSITORY=/repo -e 'BACKUP_SCHEDULE=* * * * *' "$IMAGE" >/dev/null
 run -d --name "$ID-dormant" --network "$NET" --user 1000:1000 --read-only --cap-drop ALL --tmpfs /tmp:mode=1777,size=16m \
     "$IMAGE" >/dev/null
+# No `grep -q` in these pipelines: it exits on the first match, `docker logs` dies of SIGPIPE, and `pipefail`
+# turns that into a failure although the text was found.
 for _ in $(seq 1 80); do
-    docker logs "$ID-scheduled" 2>&1 | grep -q 'backup: done' && break
+    docker logs "$ID-scheduled" 2>&1 | grep 'backup: done' >/dev/null && break
     sleep 2
 done
-docker logs "$ID-scheduled" 2>&1 | grep -q 'backup: done' || die "the scheduled container never completed a run"
+docker logs "$ID-scheduled" 2>&1 | grep 'backup: done' >/dev/null || die "the scheduled container never completed a run"
 echo "scheduled run: $(docker logs "$ID-scheduled" 2>&1 | grep 'backup: done' | head -1)"
 for name in scheduled dormant; do
     docker exec "$ID-$name" curl -fsS http://127.0.0.1:9746/health >/dev/null || die "$name container is not healthy"
 done
-docker logs "$ID-dormant" 2>&1 | grep -qi 'fail\|error' && die "the dormant container logged an error"
+docker logs "$ID-dormant" 2>&1 | grep -i 'fail\|error' >/dev/null && die "the dormant container logged an error"
 echo "both containers answer /health; the dormant one ran nothing"
 docker rm -f "$ID-scheduled" "$ID-dormant" "$ID-gatus" >/dev/null
 
