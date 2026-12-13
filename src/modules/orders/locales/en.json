@@ -1,6 +1,7 @@
 {
     "orders": {
         "not-found": "The requested order was not found",
+        "missing-data": "Error: missing data.",
         "cancel": {
             "not-cancelable": "This order can no longer be cancelled."
         },
@@ -113,11 +114,13 @@
             "fulfillmentStatus": "Fulfillment status",
             "held": "Purchase hold",
             "items": "Items",
+            "orderNumber": "Order number",
             "paidFrom": "Paid from",
             "paidTo": "Paid to",
             "paymentStatus": "Payment status",
             "refund": "Refund",
             "returnStatus": "Return status",
+            "review": "Needs review",
             "vatNumber": "VAT number"
         }
     }
