@@ -48,7 +48,8 @@ See: `docs/build/contract-fragmentation.md`, `docs/build/regenerating.md`, `docs
 
 A rule that is a table, list or set of numbers both backends need lives in `shared/rules/*.yaml`,
 checked by a Zod schema under `src/infrastructure/config/shared-rules/`. Logic that must answer
-the same in both lives as `shared/cases/*.cases.yaml`.
+the same in both lives as `shared/cases/*.cases.yaml`. A rule only one module owns lives in that
+module. A module's own cases live in `src/modules/<module>/cases/<topic>.cases.yaml`.
 
 1. Edit the YAML.
 2. `npm run regenerate` (rewrites `shared/rules/schemas/*.generated.schema.json`).
@@ -62,7 +63,6 @@ See: `docs/understand/shared-rules.md`
 `tsc` and ESLint (`strictTypeChecked` plus `scripts/eslint/`) refuse most type mistakes and say
 what to do instead. The rules below are the ones they cannot check:
 
-- MUST use `strict: true` in all TypeScript code.
 - `as X` only **narrows**: it names which type a value already can be, proven by a check the
   compiler cannot follow (`unknown` after a Zod parse, a union after a discriminant, an `Element`
   after a selector check). Say which check, in a comment.
@@ -142,6 +142,17 @@ barrel may not export and a module importing its own barrel. The full rules and 
   - Guard only what would break the app's consistency: a dangling reference, a broken invariant,
     money or stock that no longer adds up.
 
+## Tiers
+
+- Three tiers: empty → core → shop; the shop becomes its own repo, a fork of core. Today they are
+  four branches here: `hand/fork-empty`, `core`, `main` (becomes empty) and `demo-shop` (the shop).
+- Build on the lowest tier that has the code, then pick or merge it up, one commit per tier.
+- A conflict keeps both tiers' lines. Every line the result drops is named with its reason, or put back.
+- The check, after staging a tier merge: `git diff --cached $(git -c merge.directoryRenames=false
+  merge-tree --write-tree -X no-renames HEAD <other side> | head -1)`; for a cherry-pick step add
+  `--merge-base <picked sha>^`. It shows what you changed against git's own merge.
+- A reviewer checks a committed merge with `git show --remerge-diff <sha>`.
+
 ## Async and error handling
 
 - **Prefer promise chaining** (`.then`/`.catch`/`.finally`) when there are only 1–2 awaits.
@@ -178,7 +189,19 @@ See `docs/reference/tests.md`; fakes live outside `src/`: `docs/build/test-doubl
 
 ## Comments
 
-@docs/build/code-comments.md
+ESLint checks the docblocks, the blank line between declarations and the nesting depth.
+The rest, which no tool checks:
+
+- A comment says what (only if the name does not) and why, in that order. Never restate the code.
+- Prose budget: 6 lines for a `@module` header, 8 for any other declaration, 24 in all.
+  Over budget, change form (a list, labelled rows, a table); past 24, a `docs/` page and a link.
+- A page owns its topic: link it with `@see docs/<page>.md#<anchor>`, never retell it.
+- Docs describing flow, architecture or process include Mermaid diagrams.
+- No history ("used to…", "renamed from…"): git log keeps the past.
+- Never name an untracked `.md` (a `.work/` plan): it dangles for everyone else.
+- A call into code we did not write gets 1-3 lines: what it does, odd arguments, a doc link.
+
+See: `docs/build/code-comments.md`
 
 ## Docs kept by hand
 
@@ -196,8 +219,12 @@ a webhook, or a "who is told" flow updates BY HAND, in the SAME change, wherever
 - **Edit only this repository.** When a change belongs in another one, ask the user specifically:
   which repo, what change, why, and how it gets there (that repo's crew, or the user).
   `npm run sync:frontend` is the one standing exception.
-- **The shop is the maintained demo:** keep shared files identical to core; differences only in
-  shop modules.
+- **A fork, kept close to core.** The shop is a fork of core and the maintained demo. It may differ,
+  but strongly prefer changing modules and keeping shared files as core has them.
+  - Before changing kernel or infrastructure here, ask whether it belongs on core: if it does,
+    build it there and merge it up.
+  - If it stays shop-only, put it in a shop-only file where you can, and write the reason in
+    `tier-parity.yaml`.
 
 ## Asking vs. deciding
 
