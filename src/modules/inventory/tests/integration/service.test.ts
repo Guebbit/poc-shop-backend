@@ -65,8 +65,8 @@ const overdueHolds = (): Promise<number> =>
 /** A syntactically valid order id, distinct per call — holds are keyed by one. */
 let orderCounter = 0;
 
-/** A fresh order id; the letter pads the id so files never collide on one. */
-const anOrderId = () => (++orderCounter).toString(16).padStart(24, 'b');
+/** A fresh order id: the file's letter, then a fixed-width counter, so no two ids in the file are equal. */
+const anOrderId = () => `b${(++orderCounter).toString(16).padStart(23, '0')}`;
 
 /** The status of an order's hold, or `undefined` when it has none. */
 const holdStatusOf = (orderId: string) =>

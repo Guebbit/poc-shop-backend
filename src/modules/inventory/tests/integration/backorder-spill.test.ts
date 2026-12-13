@@ -16,8 +16,8 @@ setupTestDb();
 /** A syntactically valid order id, distinct per call — holds are keyed by one. */
 let orderCounter = 0;
 
-/** A fresh order id; the letter pads the id so files never collide on one. */
-const anOrderId = () => (++orderCounter).toString(16).padStart(24, 'f');
+/** A fresh order id: the file's letter, then a fixed-width counter, so no two ids in the file are equal. */
+const anOrderId = () => `f${(++orderCounter).toString(16).padStart(23, '0')}`;
 
 /** A product with `shelf` units on hand and a cap of `limit` (`null` for none). */
 const productWith = async (shelf: number, limit: number | null) => {
