@@ -276,9 +276,12 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 
 `inventory` is worth reading as a shape rather than a node. It sits one level above `products`, and `cart`, `orders`, `delivery`, `returns` and `shop-tasks` depend on it, because it owns the only writes to the three stock counters (`onHand`, `reserved`, `backordered`): `cart` reads what can be sold, `orders` holds, commits (inside `markPaid`), ships and releases units, `returns` puts received goods back, and `delivery` and `shop-tasks` listen to its events.
 
-| Event                           | Emitted by  | Handled by                   |
-| ------------------------------- | ----------- | ---------------------------- |
-| `inventory.reservation_expired` | `inventory` | `orders` (cancels the order) |
+| Event                           | Emitted by  | Handled by                                                                                          |
+| ------------------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| `inventory.reservation_expired` | `inventory` | `orders` (cancels the order)                                                                        |
+| `inventory.backorder_allocated` | `inventory` | `delivery` (releases what it holds beyond `waiting`), `inventory` (forgets the cached availability) |
+| `inventory.stock_retaken`       | `inventory` | `inventory` (forgets the cached availability of the products it took again)                         |
+| `inventory.hold_orphaned`       | `inventory` | `shop-tasks` (opens the work, closes it when the order is canceled or ships)                        |
 
 The sweep releases the units itself; cancelling the order behind the hold belongs to `orders`, which already imports `inventory`. An import back would be the cycle `no-circular` refuses, so it is announced instead. There is deliberately **no** stock event: a ledger row written as a reaction to a counter change would depend on every mover announcing it on every path, rollbacks included.
 

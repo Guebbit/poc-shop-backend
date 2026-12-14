@@ -113,6 +113,14 @@ Reviving that event is complete: after the invoice, `creditSettledRefunds` asks 
 order's settled refunds (`paymentService.settledRefundPayloads`, oldest settlement first) and issues
 one note each. `refundId` is unique, so a repeat issues nothing twice.
 
+**A failing invoice step holds the same order's later events.** The outbox delivers one order's events
+in order, so while `issueInvoice` keeps failing, the order's next events wait behind it, a cancellation's
+`payment.refunded` among them ([Ordered per aggregate](../understand/outbox.md#what-it-guarantees)).
+The wait ends when the invoice event succeeds or is parked as `dead`. With the retry policy of
+`shared/rules/outbox.yaml` (5 seconds, doubling, ten attempts) the nine waits add up to
+5 + 10 + 20 + 40 + 80 + 160 + 320 + 640 + 1280 = 2555 seconds, about 43 minutes, unless
+`NODE_OUTBOX_MAX_ATTEMPTS` is changed.
+
 `issueInvoice` (`services/issue-invoice.ts`) freezes: the order's own lines (title, quantity,
 frozen unit price, frozen VAT rate, frozen rate type), the VAT breakdown `orderTaxBreakdown`
 computes from them, the order's own `billingAddress` as the Art. 226 buyer address (every checkout
