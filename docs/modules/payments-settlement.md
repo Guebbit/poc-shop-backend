@@ -34,7 +34,16 @@ of origin than any cookie this API could ask it for. The delivery is a thin even
 re-reads the payment's state from the provider and settles that, never the body's own claim.
 A provider retries for days, so a redelivery re-reads the provider and settles again; every write in
 the settlement is conditional (the payment's own `succeeded` write is the gate), so a repeat settles
-once and nothing keeps a ledger of event ids.
+once and nothing keeps a ledger of event ids. A settlement that fails rejects, and the provider's
+redelivery is the retry.
+
+The route is deliberately quiet: it answers nothing to anyone, so an event this application cannot
+act on is logged and dropped rather than raised. A provider reads any non-2xx as a failed delivery
+and comes back harder, and there is nothing here a retry would fix.
+
+The event is parsed once, in the settlement itself, whatever adapter produced it: a real adapter
+that skipped its own validation cannot put an operator object (`{ "$ne": null }`) where a
+`providerRef` string belongs, because nothing reaches `findByProviderRef` unparsed.
 
 A payment's payer is the order's own `userId`, copied as it stands. `payments` does not import
 [`users`](./users.md): an account's erasure reaches it through the `personalData.erase` hook it

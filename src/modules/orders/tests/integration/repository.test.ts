@@ -11,6 +11,7 @@ import { createUser } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, makeOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { orderRepository } from '../../repository';
+import type { OrderSort } from '@types';
 import { toMinorUnits } from '@domain-primitives/money';
 import { DEFAULT_SORT } from '@infrastructure/persistence/search';
 
@@ -24,13 +25,13 @@ const storeOrder = async () => {
 };
 
 /** What `search` finds for the wrong-case number under a sort: [rows, total]. */
-const searched = (sort: string[]) =>
+const searched = (sort: OrderSort) =>
     orderRepository
         .search({ orderNumber: 'N-A', sort }, {})
         .then(({ items, meta }) => [items.length, meta.totalItems]);
 
 /** The export's count and the rows its stream yields, for the same filter. */
-const exported = async (sort: string[]) => {
+const exported = async (sort: OrderSort) => {
     const filters = { orderNumber: 'N-A', sort };
     let streamed = 0;
     for await (const _row of orderRepository.streamMatching(filters)) streamed += 1;

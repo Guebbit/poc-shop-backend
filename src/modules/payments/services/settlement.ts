@@ -775,23 +775,13 @@ export const receiveWebhook = (
  * @internal The step beneath {@link receiveWebhook}: it trusts the body, so only the door calls it.
  *
  * The delivery names an intent and nothing else is believed from it: the payment's state is
- * re-read from the provider (`retrieve`) and THAT is settled. A provider does not promise delivery
- * order, so a body that said `succeeded` after a later `declined` would otherwise un-decline a
- * payment; asking costs one provider call per accepted event.
+ * re-read from the provider (`retrieve`) and THAT is settled, since a provider does not promise
+ * delivery order. A repeat settles once, every effect being gated by a conditional write.
  *
- * No ledger of seen event ids: a redelivery re-reads the provider and settles again, and every
- * effect is gated by a conditional write (the payment's own `succeeded` write is the gate, in one
- * transaction with the order and the hold), so a repeat settles once. A settlement that fails
- * rejects, the provider redelivers, and the redelivery is the retry.
+ * Deliberately quiet: an event this application cannot act on is logged and dropped, not raised.
+ * The event is parsed here, once, whatever adapter produced it.
  *
- * Deliberately quiet — it answers nothing to anyone, so an event this application cannot act on is
- * logged and dropped rather than raised. A provider reads any non-2xx as a failed delivery and
- * comes back harder, and there is nothing here a retry would fix.
- *
- * The event is parsed here, once, whatever adapter produced it: a real adapter that skipped its own
- * validation cannot put an operator object (`{ "$ne": null }`) where a `providerRef` string
- * belongs, because nothing reaches `findByProviderRef` unparsed.
- *
+ * @see docs/modules/payments-settlement.md#the-answer-is-not-always-immediate
  * @param delivery - the delivery, already verified and normalised by the provider
  * @param providerName - the provider whose endpoint received it: a delivery naming an intent that
  *   another provider took is authentic but not this one's to settle, so it is logged and dropped

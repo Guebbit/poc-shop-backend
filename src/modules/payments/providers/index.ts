@@ -226,19 +226,9 @@ export interface PaymentProvider {
      * `charge.amount` is what to return THIS time, not what was paid; more than one refund can
      * stand against the same charge until they add up to it.
      *
-     * `idempotencyKey` is what makes a RETRY of this call safe at the provider, not just at this
-     * application: two calls carrying the same key (`refund:{paymentId}:{refundId}`, one per refund record) return the same refund
-     * rather than returning the money twice — Stripe's own idempotency keys work this way. The
-     * caller's own conditional `addRefund` write on `amountRefunded` is the other half, for the case where
-     * this application's two callers never reach the provider at the same time to begin with.
-     *
-     * An adapter must time its request out well inside the refund sweep's lease (10 minutes for
-     * up to 200 payments): a call that hangs holds the whole sweep. A refund sent by staff also
-     * runs inside a request, so the same bound applies to the idempotency ledger's five-minute
-     * lease (`IN_FLIGHT_LEASE_MS`): a call past it makes a retry read a false "outcome unknown".
-     *
-     * Beyond the provider's key window (Stripe v1: 24 h from first use) a reused key makes a NEW
-     * refund, so the adapter must stay idempotent itself.
+     * `idempotencyKey` makes a RETRY safe at the provider: the same key returns the same refund,
+     * never the money twice. Past the key window the adapter stays idempotent itself, and times
+     * out inside the sweep's lease and the ledger's 5-minute `IN_FLIGHT_LEASE_MS`.
      *
      * A refund the provider accepted but has not settled answers `status: 'pending'`; it is
      * finished later with {@link retrieveRefund}, never sent again.
@@ -247,8 +237,8 @@ export interface PaymentProvider {
      * @param providerRef - the provider's reference of the payment to refund
      * @param charge - the amount and currency to give back
      * @param idempotency - `idempotencyKey`: the provider's dedupe key. `refundId`: stamp it on
-     *   the provider's refund (Stripe `metadata.refund_record`). `createdAt`: past the provider's key window, list the payment's
-     *   refunds and adopt the one carrying `refundId` before creating one.
+     *   the provider's refund (Stripe `metadata.refund_record`). `createdAt`: past the provider's
+     *   key window, list the payment's refunds and adopt the one carrying `refundId` first.
      * @throws {PaymentProviderError} a definite code only when the provider answered about THIS
      *   refund. Network error, timeout, 5xx, 429: `provider_unavailable`; anything else: `unknown`
      *   (both retried, never offered for hand settlement). Blocked by a dispute: `disputed`.

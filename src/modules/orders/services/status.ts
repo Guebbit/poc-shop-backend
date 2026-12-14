@@ -129,33 +129,24 @@ const settleRetaken = (
 /**
  * Report that a payment settled.
  *
- * Caller:     `payments`' `settlePayment`, the one place money is reconciled (see that module's
- *             docblock for why).
- * Write:      its own conditional write (`repository.ts`'s `markPaid`), not {@link markSystemMove}:
- *             `paid` is the one destination that stamps an extra fact (`paidAt`) in the same
- *             write, which `markSystemMove`'s shared `$set` has no slot for.
- * Invoice:    `invoicing` subscribes to the `ORDER_STATUS_CHANGED` event emitted below and issues
- *             the order's invoice.
- * Stock:      paid means stock committed, as canceled means stock released: the hold's
- *             `held → committed` claim lands in the same transaction as the status move.
- * Late money: money can land after the hold was released (the window closed, the cancel not yet
- *             run). The units are then taken again before the `paid` write: enough, and the order
- *             is paid as usual; short, it is not written `paid` and this answers `null`, so the
- *             payment is refunded and the late cancel ends the order.
+ * Caller:     `payments`' `settlePayment`, the one place money is reconciled.
+ * Write:      its own conditional write, not {@link markSystemMove}: `paid` stamps `paidAt` in the
+ *             same write, which `markSystemMove`'s shared `$set` has no slot for.
+ * Invoice:    `invoicing` issues the order's invoice from the `ORDER_STATUS_CHANGED` event below.
+ * Stock:      paid means stock committed: the hold's `held → committed` shares its transaction.
+ * Late money: money can land after the hold was released; short of units, this answers `null`.
  *
  * @see docs/modules/invoicing.md#issuing-a-document
  * @see docs/modules/inventory-reservations.md#money-can-land-on-a-released-hold-take-the-units-again
  * @internal Friend-only to `payments` (`friends/payments.ts`): it moves an order to paid unchecked.
  * @param orderId - the order the payment was for
- * @param paymentMethod - `card` when the provider took the money: the order then says so, even if
- *   checkout chose bank transfer (a customer who changed their mind). Offline money leaves the
- *   checkout choice alone — the payment row carries the recorded method
+ * @param paymentMethod - `card` when the provider took the money, even if checkout chose bank
+ *   transfer; offline money leaves the checkout choice alone (the payment row carries the method)
  * @param by - for the timeline: the `actor` who recorded offline money (absent for the provider
  *   and the system) and the `method` the payment row carries, which says how it was really paid
  * @param session - the settlement's transaction, when the move belongs to one; absent, the move
- *   opens its own. Inside one, the caller wakes the outbox relay once it has committed. The stock
- *   cache needs nothing from the caller: a preorder this payment serves announces itself, and
- *   `inventory` refreshes its own copy
+ *   opens its own. Inside one, the caller wakes the outbox relay after commit. The stock cache
+ *   needs nothing: a preorder this payment serves announces itself, `inventory` refreshes its copy
  * @returns the order as it now stands, or `null` if it could no longer be paid
  */
 export const markPaid = (

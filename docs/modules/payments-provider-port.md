@@ -238,6 +238,11 @@ after, and adopts by `refundId` for an old record. Its levers (`scenarios/suppor
 `setFakeRefundFailure`, `setFakeRefundTimeout` (the refund runs, the answer is lost),
 `ageFakeRefundKeys` and `setFakeDispute` (a dispute delivery, see [Disputes](#disputes)).
 
+**Time the request out.** An adapter must time its `refund` request out well inside the refund
+sweep's lease (10 minutes for up to 200 payments): a call that hangs holds the whole sweep. A refund
+sent by staff also runs inside a request, so the same bound applies to the idempotency ledger's
+five-minute lease (`IN_FLIGHT_LEASE_MS`): a call past it makes a retry read a false "outcome unknown".
+
 ## Retiring a provider
 
 1. Unset `NODE_PAYMENT_PROVIDER` to stop new checkouts. Payments already made keep working: they

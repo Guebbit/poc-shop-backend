@@ -64,7 +64,7 @@ export interface OrderExport {
  * @param scope - what the caller may read, when it is narrowed
  */
 async function* csvRows(
-    filters: object,
+    filters: SearchOrdersRequest,
     scope: Record<string, unknown> | undefined
 ): AsyncGenerator<ReturnType<typeof toOrderCsvRow>> {
     for await (const order of orderRepository.streamMatching(filters, scope))

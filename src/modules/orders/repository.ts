@@ -40,8 +40,8 @@ import { ANONYMIZED_EMAIL } from './domain/anonymization';
 import { announceInTransaction } from '@kernel/outbox';
 import { ORDER_REDACTED } from './events';
 import { OrderStatus } from '@types';
-import type { OrderPaymentStatus, OrderReturnStatus, PurchaseHoldReason } from '@types';
-import type { Order, OrderAddress, OrderBillingAddress } from '@types';
+import type { PurchaseHoldReason } from '@types';
+import type { Order, OrderAddress, OrderBillingAddress, SearchOrdersRequest } from '@types';
 import {
     createRepository,
     toObjectId,
@@ -136,10 +136,10 @@ const aggregate = <T = OrderDocument>(
  * does not cast the way `find()` does (see `search` below), so a differently-cased search would
  * otherwise silently match nothing.
  */
-const withNormalizedEmailFilter = (filters: object): object => {
-    const bag = filters as Record<string, unknown>;
-    return typeof bag.email === 'string' ? { ...bag, email: normalizeEmail(bag.email) } : filters;
-};
+const withNormalizedEmailFilter = (filters: SearchOrdersRequest): SearchOrdersRequest =>
+    typeof filters.email === 'string'
+        ? { ...filters, email: normalizeEmail(filters.email) }
+        : filters;
 
 /**
  * The declared filters, plus the two derived statuses mapped back to the stored fields behind
@@ -147,11 +147,10 @@ const withNormalizedEmailFilter = (filters: object): object => {
  *
  * @param filters - the validated filter bag
  */
-const withProjectionFilters = (filters: object): Record<string, unknown> => {
-    const bag = filters as { paymentStatus?: OrderPaymentStatus; returnStatus?: OrderReturnStatus };
+const withProjectionFilters = (filters: SearchOrdersRequest): Record<string, unknown> => {
     const derived = [
-        ...(bag.paymentStatus ? [paymentStatusFilter(bag.paymentStatus)] : []),
-        ...(bag.returnStatus ? [returnStatusFilter(bag.returnStatus)] : [])
+        ...(filters.paymentStatus ? [paymentStatusFilter(filters.paymentStatus)] : []),
+        ...(filters.returnStatus ? [returnStatusFilter(filters.returnStatus)] : [])
     ];
     const declared = base.buildWhere(withNormalizedEmailFilter(filters));
     return derived.length > 0 ? { $and: [declared, ...derived] } : declared;
@@ -165,7 +164,7 @@ const withProjectionFilters = (filters: object): Record<string, unknown> => {
  * `.catch()`.
  */
 const search = async (
-    filters: object = {},
+    filters: SearchOrdersRequest = {},
     scope: Record<string, unknown>
 ): Promise<{ items: Order[]; meta: PaginatedMeta }> => {
     const pagination = normalizePagination(filters);
@@ -211,7 +210,7 @@ const search = async (
  * @param scope - what the caller may read
  */
 const countMatching = (
-    filters: object = {},
+    filters: SearchOrdersRequest = {},
     scope: Record<string, unknown> = {}
 ): Promise<number> =>
     aggregate<{ totalItems?: number }>(
@@ -228,7 +227,7 @@ const countMatching = (
  * @param scope - what the caller may read
  */
 async function* streamMatching(
-    filters: object = {},
+    filters: SearchOrdersRequest = {},
     scope: Record<string, unknown> = {}
 ): AsyncGenerator<Order> {
     const chosen = sortOf(filters, ORDER_SORTABLE);
@@ -920,11 +919,17 @@ export const orderRepository: Omit<Repository<OrderDocument, Order>, 'search'> &
     aggregate: <T = OrderDocument>(pipeline: PipelineStage[]) => Promise<T[]>;
     reencrypt: (spec: ReencryptSpec<OrderDocument>, dryRun?: boolean) => Promise<ReencryptReport>;
     search: (
-        filters: object | undefined,
+        filters: SearchOrdersRequest | undefined,
         scope: Record<string, unknown>
     ) => Promise<{ items: Order[]; meta: PaginatedMeta }>;
-    countMatching: (filters?: object, scope?: Record<string, unknown>) => Promise<number>;
-    streamMatching: (filters?: object, scope?: Record<string, unknown>) => AsyncGenerator<Order>;
+    countMatching: (
+        filters?: SearchOrdersRequest,
+        scope?: Record<string, unknown>
+    ) => Promise<number>;
+    streamMatching: (
+        filters?: SearchOrdersRequest,
+        scope?: Record<string, unknown>
+    ) => AsyncGenerator<Order>;
     findByIdScoped: (
         id: string,
         scope?: Record<string, unknown>
