@@ -1,58 +1,63 @@
 ---
 source: src/modules/orders/tests/integration/cancel.test.ts
-source_sha256: 27e8fdadc590ea84af60c807e98026fdf3dffb518f723cdb9900f707a1f9bfcb
+source_sha256: 9d1eac52d7ad543f4fad2aff16550df28ef92c490b8a700540318a009cb580f9
 context_sha256: 1e12ab9e206b242ea7342be96285a1cdadb657c2a1063d0320ff15547877cb06
-generated_at: 2026-11-22T06:26:44.261346+00:00
+generated_at: 2026-12-14T13:29:28.784932+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/cancel.test.ts
 
 ## Purpose
-Integration tests for the order cancellation entry points: `orderService.cancelOnRequestById` (customer, admin, moderator callers) and the system-actor path `cancelForErasureById`. The tests pin the invariants that make customer-facing cancellation safe: the status gate and the write are one atomic statement, the caller's scope is part of that statement, and the refusal reasons map to distinct HTTP statuses.
+Integration tests for the order cancellation paths, chiefly `orderService.cancelOnRequestById`. They pin down the invariants that make the customer's one order write safe to expose:
+- The status gate and the write are a single statement.
+- The caller's scope is part of that same statement, so "someone else's order" and "no such order" both return 404.
+- A refusal because the order is in the wrong state returns 409, which is a different status from 404.
+
+It runs against a real test database. The mail queue and the audit and analytics ports are mocked.
 
 ## Key elements
-- **Mocks**
-  - `@infrastructure/adapters/mailer` is replaced so `enqueueEmail` is a `jest.fn()` (`mockEnqueueEmail`). The tests assert on the queue, not the email copy.
-  - The audit port is replaced with `auditPortMock()` from `@tests/ports`, not spied on. The file's comment says `jest.spyOn` fails against the non-configurable CommonJS getter under the swc mutation config and in Stryker's sandbox.
-  - `emitAnalyticsEvent` is replaced with `jest.fn()`. The other analytics exports are kept via `requireActual`.
+- **Module mocks**
+  - `@infrastructure/adapters/mailer` is replaced with a `jest.fn()` `enqueueEmail`, exposed as `mockEnqueueEmail`.
+  - The audit port is replaced with `auditPortMock()` from `@tests/ports`. This is a replacement rather than a `jest.spyOn`, because spying fails under the swc mutation transform and in Stryker's sandbox.
+  - The analytics port keeps its real exports, but `emitAnalyticsEvent` is a `jest.fn()`.
 - **Helpers**
-  - `setupTestDb()` sets up the test database.
-  - `afterEach` calls `jest.restoreAllMocks()`.
-  - `seedOrder(user)` creates a product and a one-item order.
-  - `asUser(user)` builds a customer caller.
-- **`describe('cancelOnRequestById')`**
-  - An owner can cancel a pending order.
-  - Another user's order returns 404, the same as a missing order, and the order is left unchanged.
-  - A shipped order returns 409 with the code `ORDER_NOT_CANCELABLE`.
-  - An admin can cancel an order they do not own.
-  - Only an admin can cancel a `processing` order. The customer gets 409 and the admin succeeds.
-  - The system actor (`cancelForErasureById`) cannot cancel a `paid` order and gets 409. The test title refers to this as closing "B21's race".
+  - `seedOrder(user)` creates a product and a one-item pending order.
+  - `asUser(user)` builds a customer caller from the user's id.
+- **`describe('cancelOnRequestById')`** covers these cases:
+  - An owner cancels a pending order.
+  - Another user's order returns 404 and stays `pending`.
+  - A shipped order returns 409 with code `ORDER_NOT_CANCELABLE`.
+  - An admin can cancel an order they don't own.
+  - An operator can cancel a `processing` order, and a customer gets 409 for the same order.
+  - The system actor, through `cancelForErasureById`, cannot cancel a `paid` order (409). The test name refers to "B21's race".
   - A soft-deleted order returns 404 for its owner.
 - **`describe('… who gets their money back')`**
-  - Subscribes to `ORDER_CANCELED` via `onDomainEvent` and collects payloads.
-  - Calls `markDomainEventsWired()` in `beforeEach` and `resetDomainEvents()` in `afterEach`.
-  - Delivery is flushed with `settleOutboxNudges()`.
-  - A customer always gets a refund, even with `refund: false`. The expected payload has `cause: 'customer'` and an `informedAt` string.
-  - An admin can pass `refund: false`, and the payload has `cause: 'operator'`.
-  - An admin who passes no option refunds by default.
-  - A moderator can also skip the refund. The test pins the bug where `update:Order` is held by name rather than through the scope wildcard.
-  - The event is emitted even when no refund is made.
+  - It subscribes to `ORDER_CANCELED` via `onDomainEvent` and calls `settleOutboxNudges()` before asserting on the captured payloads.
+  - A customer is always refunded (`refund: true`, `cause: 'customer'`), even if they pass `refund: false`. That payload also carries `informedAt`.
+  - An admin or moderator can pass `refund: false`, giving `cause: 'operator'`.
+  - Operators refund by default.
+  - The event is emitted either way.
 - **`describe('… audit and analytics')`**
-  - Uses `observePort` on `emitAuditEvent` and `emitAnalyticsEvent`.
-  - The first visible case checks that a customer cancel reports `order_canceled`, audited as the customer. The file is cut off after that.
+  - It uses `observePort` on `emitAuditEvent` and `emitAnalyticsEvent`.
+  - The first case checks that a customer cancel reports `order_canceled`, audited as the customer, with `testCallerContext`.
+  - Beyond that case the file is truncated in the source I was given.
 
 ## Relationships
-- **Code under test:** `orders/services` (`orderService`) and `services/cancel` (`cancelForErasureById`).
-- **Orders module:** `repository` (`orderRepository`, used for seeding and asserting state via `updateStatusIfIn`, `save` and lookups), `model` (`orderModel`), `events` (`ORDER_CANCELED`), `audit` (`ordersAuditActions`), `analytics` (`ordersAnalyticsEvents`), and `module` (`ordersModule`).
-- **Kernel:** `events` (`markDomainEventsWired`, `onDomainEvent`, `resetDomainEvents`), `outbox` (`outboxEventModel`, `settleOutboxNudges`), and `registry` (`registerModules`). The imports of `orderModel`, `outboxEventModel`, `registerModules`, `ordersModule`, `ordersAuditActions`, `ordersAnalyticsEvents`, `userService` and `OrderStatus` are not used in the visible portion.
-- **Infrastructure:** the mocked `adapters/mailer`, and the `observability/audit` and `observability/analytics` ports.
-- **Test support:** `orders/tests/factories` (`createOrder`, `markOrderPaidAt`, `setWithdrawUntil`, `timelineOf`, `toOrderItem`), the users and products factories, `@tests/callers`, `@tests/ports` and `@tests/setup-test-db`.
+- **`services/index` (`orderService`) and `services/cancel`**: the code under test. `cancelForErasureById` is imported directly from `services/cancel`.
+- **`repository`**: `orderRepository` seeds states with `updateStatusIfIn`, saves soft-deleted orders and reads back status.
+- **`model`**: `orderModel` is imported here.
+- **`tests/factories`**: provides `createOrder`, `toOrderItem`, `markOrderPaidAt`, `setWithdrawUntil` and `timelineOf`.
+- **`@kernel/events`**: `markDomainEventsWired`, `onDomainEvent` and `resetDomainEvents` capture the `ORDER_CANCELED` event, which comes from `orders/events`.
+- **`@kernel/outbox`**: `settleOutboxNudges` flushes the outbox so events are delivered. `outboxEventModel` is imported here.
+- **`@kernel/registry` and `orders/module`**: `registerModules` and `ordersModule` are imported, and `registerModules` is not used in the visible portion.
+- **`orders/audit` and `orders/analytics`**: supply `ordersAuditActions` and `ordersAnalyticsEvents` for the assertions.
+- **`infrastructure/observability/audit` and `…/analytics`**: the mocked ports that the assertions observe.
+- **`infrastructure/adapters/mailer`**: `enqueueEmail` is mocked.
 
 ## Notes
-- Cancellation permissions depend on the caller's role:
-  - A customer can cancel only `pending` orders.
-  - An admin can also cancel `processing` orders.
-  - The system actor holds only the `pending → canceled` edge.
-- `updateStatusIfIn(id, [allowedFrom], to)` is used directly to move orders into states such as `shipped`, `processing` and `paid`.
-- In the ownership tests, the owner is created with `username: 'admin'`. This looks like a fixture detail and does not grant admin rights, because the caller role comes from `asAdmin()` and `asUser()`.
+- `jest.restoreAllMocks()` runs after each test. The events describe block also calls `resetDomainEvents()`.
+- Refund and event cases call `markDomainEventsWired()`, because the outbox relay only delivers in a process with subscribed modules.
+- Role scoping matters. `processing → canceled` is admin-only. The system actor holds only the `pending → canceled` edge. Moderators hold `update:Order` by name, not through the wildcard scope.
+- Several tests create the owner with `username: 'admin'`. Admin callers are built with `asAdmin(id?)`, either with a created admin user's id or with no arguments.
+- Some imports are not used in the visible portion: `markOrderPaidAt`, `setWithdrawUntil`, `timelineOf`, `orderModel`, `asRole`, `callerContextAs`, `userService` and `mockEnqueueEmail`. They are probably used in the part of the file that isn't shown.

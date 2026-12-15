@@ -1,34 +1,41 @@
 ---
 source: tests/unit/kernel/permissions.test.ts
-sha256: 320f90aa35de3fd25c8d027ff829d521401f38277b22e5ae94c6b5fb1cf18e1c
-generated_at: 2026-11-08T10:27:48.271682+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e8f5ee3ea31043f55481d6eff2d20d4d52ab8b537d7e8e3194f1fb8b8febd9d2
+context_sha256: b777b16569f6cabc97be9ac869116806a2415afc55a50085efe7fd9f6d92170b
+generated_at: 2026-12-14T16:33:24.836289+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/permissions.test.ts
 
 ## Purpose
-
-Unit tests for the permission and role system defined in `@kernel/permissions`. The file verifies that the Zod schemas correctly reject malformed authorization documents, that the real `shared/authorization-keys.yaml` and `shared/authorization-roles.yaml` files load with their expected invariants (admin completeness, scope isolation, no audience duplication on staff roles), that the `permissionModelVersion` fingerprint behaves correctly, and that the audience/role boundary is enforced.
+Unit tests for `@kernel/permissions`. They check that the Zod schemas for the shared authorization YAML files reject malformed input with clear errors. They also check invariants of the real, already-loaded rules, sets, preset roles and audience roles, and the behavior of the model-version fingerprint and the audience and caller-scope helpers.
 
 ## Key elements
-
-- **`keysDocumentSchema` tests** — confirm the schema accepts a valid keys document and rejects bad actions, missing scopes, unknown `stepUp` tiers, and non-object `conditions`.
-- **`rolesDocumentSchema` tests** — confirm the schema accepts a valid roles document and rejects unknown audience names, missing `sets`, and missing computed audience entries.
-- **"the real shared authorization files" block** — smoke-tests that the YAML files imported at module load actually populated `PERMISSION_RULES`, `PERMISSION_SETS`, `PRESET_ROLES`, and `AUDIENCE_ROLES`; asserts admin holds every tenant rule by name (minus customer audience rules), holds no platform rule, and is unrestricted regardless of `verified`.
-- **`permissionModelVersion` tests** — pin the fingerprint's invariants: changes on rule swap, unchanged on reorder, changes on add/remove, returns a non-negative integer.
-- **Role management tests** — assert `assign:Role` is held only by `admin` and `system`, and no role carries a `level` field.
-- **Audience roles tests** — verify `audienceOf` maps session state to the correct audience name, `isAudienceName` discriminates audiences from staff roles, customer gets `checkout:Cart` while unverified does not, `create:Example` is staff-only, and the customer audience includes every `*Own`/`*Shopping`/`*Storefront` set.
-- **Fixtures** — `validKeysDocument` and `validAudience` serve as minimal valid documents that individual tests mutate to break exactly one field.
+- **`validKeysDocument` / `validAudience`**: minimal valid fixtures. Each negative test breaks exactly one field of them.
+- **`describe('keysDocumentSchema')`**: accepts a well-formed document. Refuses an action outside the declared vocabulary, an `implies` entry naming an undeclared action, a rule with no scope, an unknown `stepUp` tier, and non-object `conditions`.
+- **`describe('rolesDocumentSchema')`**: accepts a well-formed document. Refuses an unknown audience name, a role with no `sets`, and an audience block missing one of the three computed roles.
+- **`describe('the real shared authorization files')`**:
+  - The rules, sets and preset roles are non-empty after import-time parsing.
+  - `admin` holds every tenant rule by name, except those the `customer` audience already grants.
+  - No staff role lists a rule that an audience grants.
+  - `admin` stays `unrestricted` even when `verified` is false.
+  - `admin` holds no platform-scope rule.
+- **`describe('permissionModelVersion')`**: the fingerprint changes when a rule is swapped or added or removed. It ignores reordering. It returns a non-negative integer.
+- **`describe('role management')`**: no preset role has a `level` property.
+- **`describe('audience roles')`**:
+  - `audienceOf` returns `guest`, `unverified` or `customer` from the session and its `verified` flag.
+  - `isAudienceName` tells audiences apart from stored staff roles.
+  - Customers lack `create:Note`, while `editor` has it.
+  - The customer audience includes every set whose name ends in `Own`, `Shopping` or `Storefront`.
+  - The file is cut off in the middle of a test about the `unverified` audience.
 
 ## Relationships
-
-- **`src/kernel/permissions.ts`** — the module under test. Every exported symbol (`AUDIENCE_NAMES`, `AUDIENCE_ROLES`, `audienceOf`, `isAudienceName`, `keysInScope`, `callerInScope`, `staffRoleWithheld`, `SYSTEM_ACTOR`, `keysDocumentSchema`, `rolesDocumentSchema`, `PERMISSION_RULES`, `PERMISSION_SETS`, `PRESET_ROLES`, `permissionModelVersion`) is imported and exercised here. If the YAML files fail schema validation at import, this entire test file fails to load.
-- **`tests/support/callers.ts`** — provides the `asRole` and `callerAs` helpers used to simulate different callers (e.g., `callerAs('admin')`, `asRole('admin')`) in the audience, scope, and role-management assertions.
+- **`src/kernel/permissions.ts`** (imported as `@kernel/permissions`): the module under test. The tests use its schemas (`keysDocumentSchema`, `rolesDocumentSchema`), data (`PERMISSION_RULES`, `PERMISSION_SETS`, `PRESET_ROLES`, `AUDIENCE_ROLES`, `AUDIENCE_NAMES`) and helpers (`audienceOf`, `isAudienceName`, `callerInScope`, `permissionModelVersion`). The imports `staffRoleWithheld`, `SYSTEM_ACTOR`, `isSystemActor` and `systemCallerContext` are likely used in the part of the file that is cut off.
+- **`tests/support/callers.ts`** (imported as `@tests/callers`): provides `callerAs(name)` and `asRole(name)` to build caller contexts for roles and audiences. These are used to check `unrestricted` and `permissions`.
 
 ## Notes
-
-- The "real shared authorization files" block is partly a load-time smoke test: its primary value is that the file would crash at import if the YAML were malformed, so the explicit `length > 0` assertions are the *visible* confirmation that loading succeeded.
-- Admin completeness is guaranteed by *enumeration*, not a wildcard: admin lists every tenant rule by name except those already in the customer audience. A newly declared tenant set will be missing from admin until explicitly added — the tests catch that gap.
-- `permissionModelVersion` tests assert *properties* of the fingerprint (sensitivity to swap, invariance to order) rather than pinning a specific numeric value, so the implementation can evolve.
-- The audience-vs-staff separation test (`no audience rule on a staff role`) exists because the audience is unioned in at runtime; duplicating an audience set on a staff role would cause silent drift.
+- The shared YAML files are parsed with Zod when `@kernel/permissions` is imported. A malformed file therefore makes this whole test file fail to load, rather than fail one test. The "parsed without throwing" test only asserts the result is non-empty.
+- There is no wildcard scope. `admin` is unrestricted only because it lists every tenant set by name, and the test guards against a new set being forgotten.
+- Staff roles must not repeat audience rules, because the audience is unioned into every caller. Listing a rule in both places could drift.
+- Permission rule ids have the form `action:Subject` (for example `read:Note`).

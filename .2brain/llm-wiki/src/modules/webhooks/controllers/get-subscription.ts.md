@@ -1,31 +1,28 @@
 ---
 source: src/modules/webhooks/controllers/get-subscription.ts
-sha256: 5f0fd758554264940bc488117baf62a28eaaa589c71cead4c7beee4d7bb961b7
-generated_at: 2026-11-08T09:01:09.263217+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 1807f8c3ce42a66b679e7d6e44a705ffb0b1c42a904c4cad86200a782e405665
+context_sha256: f9b4f5eff73b0f9924794a121c019165c7f7f4460dc9ee95bb80625ce2c3a942
+generated_at: 2026-12-14T14:51:17.325471+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/controllers/get-subscription.ts
 
 ## Purpose
-
-Defines the single GET-by-ID handler for webhook subscriptions (`GET /webhooks/subscriptions/:id`). It is a thin wrapper that delegates to the webhooks service while enforcing tenant isolation at the HTTP surface.
+Controller for `GET /webhooks/subscriptions/:id`. It returns a single webhook subscription belonging to the caller's tenant, including the caller's `actions`. A missing subscription and one owned by another tenant both produce a 404.
 
 ## Key elements
-
-- **`getWebhookSubscription`** (export) – The route handler produced by `createItemController`. Accepts `{ entity, notFoundKey, fetch }` config:
-  - `entity: 'webhookSubscription'` – identifies the resource type for the framework's item-routing conventions.
-  - `notFoundKey: 'generic.error-item-gone'` – i18n key returned on 404.
-  - `fetch(id, request)` – calls `webhooksService.getSubscription(id, tenantCallerContextOf(request))`.
+- `getWebhookSubscription`: the exported controller, built with `createItemController`. Its configuration is:
+  - `entity: 'webhookSubscription'`
+  - `notFoundKey: 'generic.error-item-gone'`, the message key used for the 404 response
+  - `fetch(id, request)`, which calls `webhooksService.getSubscription(id, tenantCallerContextOf(request))`
 
 ## Relationships
-
-- **`src/infrastructure/http/request.ts`** – Supplies `tenantCallerContextOf`, which extracts the tenant/caller context from the incoming request and passes it as the second argument to the service call.
-- **`src/infrastructure/surfaces/create-item-controller.ts`** – Factory used to build the controller. It handles parameter extraction, the 404 response shape, and any cross-cutting concerns around item retrieval.
-- **`src/modules/webhooks/services/index.ts`** – Exposes `webhooksService.getSubscription`, the actual data-access method that looks up the subscription row.
-- **`src/modules/webhooks/routes.ts`** – The route table that mounts `getWebhookSubscription` on the `GET /webhooks/subscriptions/:id` path.
+- `src/infrastructure/surfaces/create-item-controller.ts`: provides `createItemController`, which builds the controller from the config above. The file itself contains no request or response handling.
+- `src/infrastructure/http/request.ts`: provides `tenantCallerContextOf`, which turns the request into the tenant caller context passed to the service.
+- `src/modules/webhooks/services/index.ts`: provides `webhooksService`, whose `getSubscription` does the lookup.
+- `src/modules/webhooks/routes.ts`: this is where the controller is expected to be wired to the `GET /webhooks/subscriptions/:id` route. That wiring isn't visible in this file.
 
 ## Notes
-
-- A missing ID **and** an ID belonging to another tenant both return **404** (not 403). This is deliberate: it avoids leaking the existence of another shop's subscription.
-- The `notFoundKey` is a *generic* key (`generic.error-item-gone`), not a webhooks-specific one, so the error body is indistinguishable from other item-gone cases.
+- Tenant scoping is passed to the service through the caller context. The controller adds no separate tenant check.
+- The 404 for a miss and for another tenant's id is described in the doc comment. Whether it comes from the service or from `createItemController` isn't visible here.

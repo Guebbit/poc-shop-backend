@@ -1,31 +1,32 @@
 ---
 source: tests/cross-cutting/rate-limit-budgets.test.ts
-sha256: 8c0fd5d818e4693e0cf87b01e957ff29449683d868b2f44fdf25dfa6bb6ae96f
-generated_at: 2026-11-08T09:30:34.099784+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f102a2d53d28699cfcb08328c196543fa4b7ed177a32437e657d36e28d9f706a
+context_sha256: 8cd147c5c9c73b3633a7fd5b10fd25d19d268019ae476361ddf4f2e6ed85a5fc
+generated_at: 2026-12-14T15:28:15.886750+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/rate-limit-budgets.test.ts
 
 ## Purpose
-
-Validates that every rate-limit budget in the application (module-owned and infrastructure-owned) is internally consistent as a set: unique names, unique environment variables, unique Redis namespaces, exclusive ownership between modules and infrastructure, and a controlled list of budgets that fail open during a store outage.
+A cross-cutting Jest test that checks every rate-limit budget in the app, whether module-owned or infrastructure-owned, for consistency as a set. It exists because these collisions fail silently: a duplicate env var leaves one budget unconfigurable, a duplicate namespace merges two budgets into one Redis bucket, and a duplicate name makes rows in the generated table indistinguishable.
 
 ## Key elements
-
-- **`moduleBudgets`** — Flat-maps `enabledModules` to collect every module-declared budget, tagging each with its owning module name.
-- **`allBudgets`** — Concatenates `moduleBudgets` with `INFRASTRUCTURE_RATE_LIMITS` (tagged `owner: 'infrastructure'`), producing the full set under test.
-- **`duplicatesOf(field)`** — Returns the list of values appearing more than once for the given field (`name`, `namespace`, or `environmentVariable`) across `allBudgets`.
-- **Test suite** (`describe('rate-limit budgets, as a set')`) — Five assertions: unique names, unique env vars, unique namespaces, only the `global` namespace uses `onStoreError: 'pass'`, and no env var is declared in both a module and `INFRASTRUCTURE_RATE_LIMITS`.
+- `moduleBudgets`: flattens `rateLimits` (default `[]`) from every module in `enabledModules`, tagging each budget with `owner` set to the module's `name`.
+- `allBudgets`: `moduleBudgets` followed by `INFRASTRUCTURE_RATE_LIMITS`, with `owner: 'infrastructure'`.
+- `duplicatesOf(field)`: counts values of `name`, `namespace` or `environmentVariable` across `allBudgets` and returns the values that occur more than once. An empty array means no duplicates.
+- The `describe('rate-limit budgets, as a set')` block has four tests:
+  - unique `name`
+  - unique `environmentVariable`
+  - unique `namespace` (the Redis key prefix)
+  - no module budget reuses an `environmentVariable` that `INFRASTRUCTURE_RATE_LIMITS` already declares
 
 ## Relationships
-
-- **`src/modules.ts`** — Imports `enabledModules`; the test iterates only over modules that are currently enabled, so a disabled module's budgets are invisible to these checks.
-- **`src/infrastructure/http/middlewares/rate-limit.ts`** — Imports `INFRASTRUCTURE_RATE_LIMITS`; the test treats this array as the single source of infrastructure-owned budgets and asserts no overlap with module budgets.
-- **`src/types/index.ts`** / **`src/types/rate-limit-budget.ts`** — Provides the `RateLimitBudget` type used to shape `moduleBudgets` and `allBudgets` and to define the fields (`name`, `namespace`, `environmentVariable`, `onStoreError`) the assertions inspect.
+- `src/modules.ts`: provides `enabledModules`, the source of module-declared budgets via each module's `rateLimits` and `name`.
+- `src/infrastructure/http/middlewares/rate-limit.ts`: provides `INFRASTRUCTURE_RATE_LIMITS`, the infrastructure-owned budgets (imported through the `@infrastructure` alias).
+- `src/types/rate-limit-budget.ts` and `src/types/index.ts`: the `RateLimitBudget` type, imported type-only from `@types`. It defines the `name`, `namespace` and `environmentVariable` fields the test checks.
 
 ## Notes
-
-- The ownership-exclusivity check compares by `environmentVariable` (not by `name` or `namespace`), so a module *could* in theory reuse an infrastructure budget's name and still pass the other tests but would be caught here.
-- The "fail-open" test hard-codes `['global']` as the expected pass-through namespace; adding a new `onStoreError: 'pass'` budget elsewhere will break this test intentionally.
-- Because `enabledModules` is used (not a static list), the test set shrinks/grows as modules are toggled on/off — a budget on a disabled module is not checked.
+- Only enabled modules are checked. A budget in a module missing from `enabledModules` is not covered.
+- The "declared in exactly one place" test compares by `environmentVariable` only, not by name or namespace. Cross-ownership name and namespace collisions are still caught by the uniqueness tests, which run over the combined set.
+- Failures show the duplicate values themselves, because the assertions compare against `[]`. They do not show which owner declared them.

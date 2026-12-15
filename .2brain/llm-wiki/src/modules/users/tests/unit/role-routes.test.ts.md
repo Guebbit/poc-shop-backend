@@ -1,33 +1,31 @@
 ---
 source: src/modules/users/tests/unit/role-routes.test.ts
-sha256: 58f0259fe93bb4f65b3f07d54860701c6b996a3af20f3f7e6c9511252ddff4d6
-generated_at: 2026-11-14T22:40:25.680869+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 58f0259fe93bb4f65b3f07d54860701c6b996a3af20f3f7e6c9511252ddff4d6
+context_sha256: ac192cce63575ad6c6590fd248f84d89f2ea76bbc57c1c7f5a0cd235fcf7038e
+generated_at: 2026-12-14T14:48:33.413980+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/unit/role-routes.test.ts
 
 ## Purpose
-
-Unit test for the role-door router (`role-routes.ts`). It verifies two invariants: the router exposes exactly the two expected endpoints in mount order, and every endpoint is protected by a **session-only** authentication chain (`getAuth` → `isAuth` → `requirePermissionGuard`) rather than the broader `isAuthOrCredential` path.
+Unit test that pins the route table and auth guard chain of the role door router. Per the module doc, `assign:Role` is `credential: false`, so these endpoints must be reachable by a session only. The test checks that no credential-based auth guard is used and that a permission guard follows session auth.
 
 ## Key elements
-
-- **`ALL`** – Array of the two expected route signatures (`POST /:id/assign-role`, `POST /:id/revoke-role`), used as the source of truth for both test cases.
-- **"mounts exactly the two doors"** – Asserts `routeSignatures(router)` matches `ALL` exactly (order-sensitive), catching accidental extra or missing routes.
-- **"asks a session, never a credential, then the permission"** (`.each`) – For every signature in `ALL`, pulls the guard chain via `guardsOn` and asserts:
-  - `isAuthOrCredential` is absent.
-  - `getAuth` appears before `isAuth`.
-  - `isAuth` appears before `requirePermissionGuard`.
-- **`jest.mock` blocks** – Stub out the `cache`, `route-flag`, and `upload` infrastructure middlewares using shared mock factories so they don't interfere with guard-order assertions.
+- **`ALL`**: the expected endpoint signatures, in mount order: `POST /:id/assign-role` and `POST /:id/revoke-role`.
+- **Test "mounts exactly the two doors"**: asserts `routeSignatures(router)` equals `ALL`, so adding, removing or reordering routes fails the test.
+- **Parameterized test (`it.each(ALL)`)**: for each signature, gets `guardsOn(router, signature)` and asserts:
+  - `isAuthOrCredential` is not in the chain.
+  - `getAuth` is present and comes before `isAuth`.
+  - `isAuth` comes before `requirePermissionGuard`.
+- **`jest.mock` calls**: replace the `cache`, `route-flag` and `upload` middleware modules under `@infrastructure/http/middlewares/` with the mocks `cacheMock()`, `routeFlagMock()` and `storageMock()` from `@tests/routes`.
 
 ## Relationships
-
-- **`src/modules/users/role-routes.ts`** – The module under test; supplies the `router` instance that all assertions inspect.
-- **`tests/support/routes.ts`** – Provides the test helpers imported directly (`routeSignatures`, `guardsOn`) and the middleware mock factories (`cacheMock`, `routeFlagMock`, `storageMock`) referenced inside the `jest.mock` factory functions.
+- **`src/modules/users/role-routes.ts`**: the module under test. Its `router` export is imported after the mocks are registered, and the test inspects its routes and guards.
+- **`tests/support/routes.ts`** (imported as `@tests/routes`): provides the helpers `routeSignatures` and `guardsOn`, plus the mock factories `cacheMock`, `routeFlagMock` and `storageMock`.
 
 ## Notes
-
-- The mock setup uses `jest.requireActual<typeof import('@tests/routes')>` inside each `jest.mock` factory. This is the standard pattern for accessing a helper that itself imports from the mocked module without triggering circular-mock issues.
-- Guard-order assertions use index comparisons rather than exact array equality, so new guards inserted *before* `getAuth` or *after* `requirePermissionGuard` won't break the test — only a reordering or substitution of the three core guards will.
-- The file is marked `@module` (no named exports); it is a pure test entry point.
+- The mocks load the helpers through `jest.requireActual`. This avoids referencing out-of-scope variables inside hoisted `jest.mock` factories.
+- The `router` import comes after the `jest.mock` calls, so the router is built against the mocked middlewares.
+- The guard-order assertions use `indexOf`. Only the relative order of `getAuth`, `isAuth` and `requirePermissionGuard` is checked, not that the chain is exactly these guards.
+- `getAuth` is only checked with `>= 0`. If `isAuth` were missing (index -1), the `getAuth` < `isAuth` assertion would fail.

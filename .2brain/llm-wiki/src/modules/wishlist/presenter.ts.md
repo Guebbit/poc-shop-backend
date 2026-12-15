@@ -1,27 +1,29 @@
 ---
 source: src/modules/wishlist/presenter.ts
-sha256: 5bf59e5ae79552cd16dbcfbb1e9842ce33216d15afeedd70c5f7ee68f7f1fa91
-generated_at: 2026-11-08T09:13:29.587413+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ce281b6ef58c431533e46764d1740d0ce7fc476eaab7086862e2d388dbe692e7
+context_sha256: 132052154e8240734853845d5986d627d093012618f4abb9f7669cab0a1b7ca7
+generated_at: 2026-12-14T15:04:40.093480+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/presenter.ts
 
 ## Purpose
-Presents the internal `WishlistDocument` model into the exact wire shape declared by `openapi.yaml` (`WishlistResponse`). It is the single mapping point between stored wishlist data and the API response, so the client can render everything else from its own product store.
+Converts a stored wishlist document (or its absence) into the response shape that `openapi.yaml` declares as `WishlistResponse`. The output carries only product references; the client renders everything else from its own product store and gets availability from the batch read.
 
 ## Key elements
-- **`WishlistView`** (interface) — The API response shape: an array of `WishlistItem` objects. Built (not serialized) from the domain model.
-- **`savedProductIds`** (function) — Extracts product IDs as strings from a `WishlistDocument`, preserving saved order. Returns `[]` for `null`.
-- **`presentWishlist`** (function) — The main entry point. Takes a `WishlistDocument | null` plus a `ReadonlyMap<string, LineAvailability>` and returns a `WishlistView`. Products with no availability entry default to `'removed'`.
+- `WishlistView` — interface for the response: `items: WishlistItem[]` and an optional `warnings?: CartWarning[]`. The warnings describe what a move into the cart could not add.
+- `savedProductIds(wishlist)` — returns the product ids of a wishlist as strings, in saved order. It returns `[]` when the wishlist is `null`.
+- `presentWishlist(wishlist, warnings?)` — builds a `WishlistView`. Each item is `{ productId }`. `warnings` is copied into the result only when it is non-empty.
 
 ## Relationships
-- **`src/modules/wishlist/model.ts`** — Source of the `WishlistDocument` type; the document shape this presenter reads from.
-- **`src/types/index.ts`** — Source of the `LineAvailability` and `WishlistItem` types used in the response contract.
-- **`src/modules/wishlist/index.ts`** — Module barrel; expected to re-export this file's public API for consumers of the wishlist module.
-- **`src/modules/wishlist/service.ts`** — Expected caller of `presentWishlist`, supplying the document and an availability map to produce the API response.
+- Imports the `WishlistDocument` type from `./model`, which is the stored shape it reads.
+- Imports the `CartWarning` and `WishlistItem` types from `@types` (`src/types/index.ts`).
+- `src/modules/wishlist/service.ts` and `src/modules/wishlist/index.ts` are neighbors in the dependency graph, so they likely consume this presenter. The file itself does not show how.
+- `src/modules/delivery/tests/unit/fulfillment.test.ts` is also a graph neighbor. The file does not show what the connection is.
 
 ## Notes
-- The availability lookup uses `?? 'removed'` as a fallback, so a product that exists in the wishlist but is absent from the availability map is surfaced to the client as removed rather than throwing.
-- `savedProductIds` coerces `productId` via `String()`, meaning the model may store it as a number while the wire format is always a string.
-- The file intentionally does **not** fetch or resolve product details — availability is passed in as a parameter, keeping the presenter pure and synchronous.
+- Both functions are pure and take no I/O.
+- Ids are converted with `String(productId)`, so stored ids need not already be strings.
+- `warnings` is omitted entirely, not set to `[]`, when it is absent or empty. Only a move into the cart supplies it.
+- A `null` wishlist yields `{ items: [] }`.

@@ -1,48 +1,41 @@
 ---
 source: src/modules/products/repository.ts
-source_sha256: d32fc525e44105cb48445b7d76f13f75ebe7e1a81550aa4fb8acc954bf3691e3
+source_sha256: 2d4e7e277a8d68aa8ff533b390e2550ae898aac3768fd6d454734ddbd34c12a5
 context_sha256: 2f4356088792eee688c79ceda11c1cab1c104109d841a757dec9c531c1d2c3c6
-generated_at: 2026-11-22T07:11:52.022112+00:00
+generated_at: 2026-12-14T13:52:07.432167+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/repository.ts
 
 ## Purpose
-Defines `productRepository`, the product catalogue's data-access object. It builds standard CRUD from the shared repository factory and adds catalogue-specific query rules: a public visibility scope, scoped id lookups, a sitemap page query, category/tag facets, and the image-digest writeback. The exported type is written out explicitly because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
+Defines `productRepository`, the data-access layer for the product catalogue. It extends the generic repository from `createRepository` with product-specific query rules: public-visibility scoping, scoped id lookups, a sitemap page query, category/tag facets, translatable-column metadata and the image writeback. The exported type is written out explicitly because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
 
 ## Key elements
-- **`productRepository`**: `Repository<ProductDocument, Product>` extended with the members below. It is built from `createRepository(productModel, …)` with `applyProductTransform` and a `searchable` config:
-  - object-id search on `id`
-  - text search on `title` and `description`
-  - array regex on `category` and `tag`
-  - regex on `title`
-  - booleans `active` and `purchasable`
-  - a `deleted` presence filter on `deletedAt`
-  - a price range (`priceMin`/`priceMax`)
-  - sorting by `createdAt`, `price` and `title`
-- **`PUBLIC_SCOPE`** (module-private): `{ active: true, deletedAt: null }`. It is what non-admin callers may see, and `null` also matches a missing field.
-- **`publicScope()`**: returns a copy of `PUBLIC_SCOPE` for callers outside this file.
-- **`findByIdScoped(id, scope?)`**: finds one product by id and applies the scope in the same query. With no scope it is unrestricted (the admin branch). It is `async` because `toObjectId` throws on a malformed id.
-- **`findByIdRawScoped(id, scope)`**: the same lookup, returning a lean, untransformed object. It is meant for readers that embed a snapshot, such as an order line.
-- **`findPublicById(id)`**: `findByIdScoped` bound to `PUBLIC_SCOPE`.
-- **`listedPage(skip, limit)`**: a page of public products as `ListedProduct` (`id`, `updatedAt`). It sorts by `_id` ascending and projects only `updatedAt`, which suits sitemaps.
-- **`facets()`**: one `$facet` aggregation over `PUBLIC_SCOPE` products. It returns `{ categories, tags }` as `FacetCount[]`, each sorted by count descending, then name.
-- **`translatable`**: `translatableColumnsOf(productModel)`.
-- **`writebackImage`**: `imageWritebackFor(productModel)`, the image pipeline's writeback for the `products` collection.
-- **`ListedProduct`**: the exported interface for sitemap rows.
+- **`PUBLIC_SCOPE`** (private const): `{ active: true, deletedAt: null }`. It is the filter for what non-admin callers may see. `null` also matches a missing field.
+- **`ListedProduct`** (exported interface): `{ id: string; updatedAt?: Date }`, the shape a sitemap needs.
+- **`productRepository`**: the factory's base CRUD, configured with `applyProductTransform` and a `searchable` map, plus:
+  - `publicScope()`: returns a copy of `PUBLIC_SCOPE` for callers outside the file.
+  - `findByIdScoped(id, scope?)`: finds by id and applies the scope in the same query. With no scope it reads unrestricted (the admin branch). Returns a document or `null`. It is `async` so a malformed id, which makes `toObjectId` throw, surfaces as a rejected promise.
+  - `findByIdRawScoped(id, scope)`: the same lookup, but it returns an untransformed lean object. It is meant for readers that embed a snapshot, such as an order line.
+  - `findPublicById(id)`: `findByIdScoped` bound to `PUBLIC_SCOPE`.
+  - `listedPage(skip, limit)`: public products sorted by `_id` ascending, projected to `id` and `updatedAt` only.
+  - `facets()`: a single `$facet` aggregation over public products. It returns `{ categories, tags }` as `{ name, count }[]`, sorted by count descending and then name.
+  - `translatable`: from `translatableColumnsOf(productModel)`.
+  - `writebackImage`: from `imageWritebackFor(productModel)`, the writeback for the image digest pipeline.
 
 ## Relationships
-- **`model.ts`**: supplies `productModel`, `applyProductTransform` and the `ProductDocument` type.
+- **`./model`**: supplies `productModel`, `applyProductTransform` and the `ProductDocument` type.
 - **`create-repository.ts`**: supplies `createRepository`, `toObjectId`, and the `Lean` and `Repository` types.
-- **`translatable-columns.ts`**: supplies `translatableColumnsOf` and the `TranslatableColumns` type.
-- **`image-writeback.ts`**: supplies `imageWritebackFor`.
-- **`image.worker.ts`**: supplies the `ImageWriteback` type, which `writebackImage` is typed as.
-- The `services/` files (`crud`, `lookups`, `read`, `remove`, `search`), `module.ts`, the tests (`api.contract.test.ts`, `factories.ts`, and the cart's `product-removal-protects-orders.test.ts`) and `scenarios/products.ts` are related neighbours. This file's content does not show how each one uses it.
+- **`image-writeback.ts`** and **`image.worker.ts`**: `imageWritebackFor` builds `writebackImage`, and the `ImageWriteback` type comes from the worker.
+- **`translatable-columns.ts`**: `translatableColumnsOf` builds `translatable`.
+- The service files (`src/modules/products/services/crud.ts`, `lookups.ts`, `read.ts`, `remove.ts`, `search.ts`), `module.ts`, the test files and `scenarios/products.ts` are listed as graph neighbors of this file. The file itself shows no call sites for them.
 
 ## Notes
-- The id match and the scope are applied in one query. Checking visibility after the read would leak information.
-- The `active` search clause is admin-effective: a public scope pins `active: true`, so a contradictory clause returns an empty page rather than listing unlisted products.
-- `facets()` uses a single `$facet` so both lists count against the same snapshot. Its `$match` reuses `PUBLIC_SCOPE`, so hidden products never produce facet chips.
-- `writebackImage` is conditional on `pendingImageKey` still matching, so stale or duplicate jobs cannot overwrite a later upload. A hard-deleted product shows up as a detectable miss. It uses `timestamps: false`, so the digest finishing does not count as an admin edit.
-- `PUBLIC_SCOPE` is a standalone `const` because the repository's own members need it, and reading it back off `productRepository` only works through lazy property resolution.
+- **Scoped reads:** `findByIdScoped` applies the id and the scope in one query. Checking visibility after the read would risk leaking information.
+- **Search and the public scope:** the `booleans` filters (`active`, `purchasable`) are effectively admin-only. A stranger's scope already pins `active: true`, so a contradicting clause returns an empty page instead of listing unlisted products.
+- **Searchable config:** it covers id, text search on `title` and `description`, array-regex on `category` and `tag`, title regex, `softDelete: 'deletedAt'`, a price range (`priceMin`/`priceMax`) and sorting by `createdAt`, `price` or `title`.
+- **Facets:** `facets()` uses one pipeline so both lists count against the same snapshot. Its `$match` reuses `PUBLIC_SCOPE`, so categories held only by hidden products never appear.
+- **`listedPage`:** it uses skip/limit over the `_id` index, so the order stays stable while the catalogue grows at the end.
+- **`writebackImage`:** the write only applies if `pendingImageKey` still matches the job's `key`. A stale or duplicate job therefore cannot overwrite a later upload, and a hard-deleted product shows up as a detectable miss. It uses `timestamps: false`, so a finished digest does not bump `updatedAt`.
+- **`PUBLIC_SCOPE` placement:** it is a standalone `const` because three members use it. Reading it back through `productRepository` would only work through lazy property resolution.

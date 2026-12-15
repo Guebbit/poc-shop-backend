@@ -1,39 +1,41 @@
 ---
 source: src/modules/webhooks/services/actions.ts
-sha256: 363a1d7ad617da22d4478087a02706b60c9448c4259a028ce82dc6e79e5dcb8d
-generated_at: 2026-11-14T22:45:11.188088+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 08b8a45d0df2078bb04342a10d4fa12c117ee1e581bbd32627d466097536424f
+context_sha256: 554c44b807a416512f536ea6b117e76617d010694ef02ff602b63615ad9546cf
+generated_at: 2026-12-14T14:55:51.435069+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/services/actions.ts
 
 ## Purpose
-
-Computes the per-caller permission flags ("actions") that the API returns alongside each webhook subscription and delivery. By centralising the rules here, controllers and services simply read a boolean off the payload instead of re-deriving capability checks at the edge.
+Centralises the rules for what a caller may do to a webhook subscription or delivery, so clients don't re-derive them. Each action flag requires the caller to hold the matching permission key (e.g. `update:WebhookSubscription`); without it the flag is `false`. State-dependent conditions are read from the stored subscription row, so list responses get an `actions` block without extra loading.
 
 ## Key elements
-
-- **`Standing` (interface)** — The caller-side half of every rule: `update`, `delete` booleans plus a `reads(eventTypes)` predicate backed by the event catalogue.
-- **`standingOn(caller)`** — Resolves a `TenantCaller` into a `Standing` by calling `holds()` for the two ACL keys and wrapping `unreadableEventTypes` into the `reads` closure.
-- **`withSubscriptionActions(row, standing)`** — Spreads a lean stored list row and attaches a computed `WebhookSubscriptionActions` object. Used on the list path where no extra data is loaded.
-- **`viewSubscription(doc, caller)`** — Builds the full wire shape for a single subscription detail response: calls `presentWebhookSubscription` with actions derived from the document's secrets and event filter.
-- **`deliveryActions(subscriptionEnabled, eventType, standing)`** — Returns a `WebhookDeliveryActions` object; `replay` is gated on `update` + subscription still enabled + caller can read that specific event type.
+- `Standing` (interface): the caller's standing on subscriptions: `update` and `delete` booleans plus `reads(eventTypes)`, which is true when the caller may receive every event in the filter.
+- `standingOn(caller)`: builds a `Standing` from a `TenantCaller`. It uses `holds(...)` for `update`/`delete` and `unreadableEventTypes(...)` for `reads`.
+- `withSubscriptionActions(row, standing)`: takes a `StoredWebhookSubscription` list row and returns a `WebhookSubscription` with `actions` added. State comes from `row.enabled`, `row.secretIds.length` and `row.eventTypes`.
+- `viewSubscription(subscription, caller)`: takes a full `WebhookSubscriptionDocument` and returns the wire form through `presentWebhookSubscription`. It computes `enabled` as `!disabledAt` and the secret count from `liveRingEntries(secrets)`.
+- `deliveryActions(subscriptionEnabled, eventType, standing)`: returns `WebhookDeliveryActions` with `replay`.
+- `subscriptionActions` (internal): the shared rule set over a `SubscriptionState` (`enabled`, `secretCount`, `eventTypes`):
+  - `update` and `delete` follow the caller's permission.
+  - `enable` needs `update` and a disabled subscription.
+  - `disable` needs `update` and an enabled subscription.
+  - `createSecret` needs `update` and the ability to read every event in the stored filter.
+  - `deleteSecret` needs `update` and more than one secret.
+- `deliveryActions` rule: `replay` needs `update`, an existing and enabled subscription, and read access to the delivery's event type.
 
 ## Relationships
-
-- **`src/kernel/ability.ts`** — Imports `holds`, the single permission-check primitive used to evaluate `update:WebhookSubscription` and `delete:WebhookSubscription`.
-- **`src/types/index.ts` / `src/types/auth-context.ts`** — Source of the `TenantCaller`, `WebhookSubscriptionActions`, `WebhookDeliveryActions`, and `WebhookSubscription` type contracts this module implements.
-- **`src/modules/webhooks/repository.ts`** — Supplies the `StoredWebhookSubscription` type (the lean list row) that `withSubscriptionActions` annotates.
-- **`src/modules/webhooks/model.ts`** — Supplies `WebhookSubscriptionDocument`, the full persisted document consumed by `viewSubscription`.
-- **`src/modules/webhooks/presenters.ts`** — Provides `presentWebhookSubscription`, the shape mapper `viewSubscription` delegates to for the non-action fields.
-- **`src/modules/webhooks/secrets.ts`** — Provides `liveRingEntries` to count active secrets for the `deleteSecret` / `createSecret` flags.
-- **`src/modules/webhooks/services/catalog.ts`** — Provides `unreadableEventTypes`, the catalogue rule that feeds the `reads` predicate.
-- **Controllers (`post-subscription.ts`, `post-subscription-enable.ts`, `post-subscription-disable.ts`, `post-subscription-secret.ts`, `update-subscription.ts`)** — Downstream consumers that gate their mutations on the flags this file defines.
-- **`src/modules/webhooks/services/subscriptions.ts` / `deliveries.ts`** — Service-layer orchestrators that call into the action helpers to build responses or enforce preconditions.
+- `src/kernel/ability.ts`: provides `holds`, which checks the permission keys.
+- `src/modules/webhooks/services/catalog.ts`: provides `unreadableEventTypes`, which backs the `reads` check in `Standing`.
+- `src/modules/webhooks/secrets.ts`: provides `liveRingEntries`, which counts live secrets on a document.
+- `src/modules/webhooks/presenters.ts`: provides `presentWebhookSubscription`, which `viewSubscription` calls with the computed actions.
+- `src/modules/webhooks/repository.ts` and `src/modules/webhooks/model.ts`: supply the `StoredWebhookSubscription` and `WebhookSubscriptionDocument` types.
+- `src/types/index.ts`: supplies `TenantCaller`, `WebhookSubscription`, `WebhookSubscriptionActions` and `WebhookDeliveryActions`.
+- The subscription controllers (`post-subscription*.ts`, `update-subscription.ts`) and the sibling services (`subscriptions.ts`, `deliveries.ts`) are neighbors in the graph. This file does not import them.
 
 ## Notes
-
-- The module deliberately splits each rule into a **standing** (caller capability) half and a **state** (record fact) half so the list endpoint can compute flags from the lean stored row without an extra query.
-- `reads` is a *function* rather than a fixed boolean because the catalogue rule is per-event; callers pass whichever event set is relevant (all filter types for `createSecret`, a single type for `replay`).
-- `deleteSecret` requires `secretCount > 1` — a subscription's secret ring is never allowed to become empty (enforced as a 422 elsewhere).
-- `createSecret` requires the caller to pass `reads` for **every** event type in the stored filter, not just one, because a newly minted secret signs for the whole filter.
+- `deleteSecret` encodes that a secret ring never empties (the `deleteSecret` operation returns 422 for the last one), so at least two secrets must exist.
+- `createSecret` depends on the stored event filter, because a newly minted secret signs for the whole filter.
+- `deliveryActions` takes `subscriptionEnabled` from the caller. The file does not look up the subscription itself.
+- The `*` event filter means "all events" for `reads`.

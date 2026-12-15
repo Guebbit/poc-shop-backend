@@ -1,47 +1,55 @@
 ---
 source: src/modules/account/tests/integration/session-modes.test.ts
-source_sha256: c81b05806c673b2a432c25cf0e5cd18e4cac13d0bcae8344d3e675068782528f
-context_sha256: 439efe04760f2b0fcc5142885470cd3e4683af0b98dcef06f681c9d06715e056
-generated_at: 2026-11-22T04:01:58.755186+00:00
+source_sha256: e2be72a30d1d7ec00bf34c396aaf42f95fa5a1c042886d41ef7c0d0fd64eea97
+context_sha256: 23fed8dba73ea613fec86f1ba8a91fe4a27b2ccbd2682276d82517a305d41fd2
+generated_at: 2026-12-14T11:54:48.051912+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/session-modes.test.ts
 
 ## Purpose
-Integration test for the account module's two session modes, `jwt` and `cookie` (selected by `NODE_SESSION_MODE`). It drives the real HTTP routes. The first block, `describe.each(MODES)`, runs the same assertions under both modes, which tests the promise of the session strategy port. Mode-specific blocks and a "switching" block (a session belongs to the mode that issued it) are described in the header comment. They are not visible in the part of the file shown here.
+Integration test that drives the real account routes under both `NODE_SESSION_MODE` values (`jwt` and `cookie`). It checks that the session strategy port behaves the same in each mode, and it also covers the behaviors specific to each mode. Its header comment points to `docs/understand/sessions.md#which-one-to-pick`.
+
+Coverage, per the module header:
+- **Both modes:** login and the "remember me" tiers, logout, logout everywhere, revoking one session, password change or reset, step-up, 2FA login, arming a factor, and provider login.
+- **`cookie` only:** the origin check, `ses_…` bearers end to end, id renewal, and the use stamp.
+- **`jwt` only:** the access/refresh pair.
+- **Switching modes:** a session belongs to the mode that issued it, and neither half crosses over.
 
 ## Key elements
-- **`MODES`**: `['jwt', 'cookie']`, the values the shared block is parameterised over.
-- **`logIn(email, body)`**: `POST /account/login` with the `Origin` header set to `FRONTEND`, the way a browser sends it.
-- **`signIn(email, mode)`**: logs in and returns a `SignedIn` object (`response`, `headers`, `cookie`). In `jwt` mode the headers are the access-token bearer plus the `__Host-session` refresh cookie. In `cookie` mode they are the cookie alone.
-- **`account(mode, email)`**: creates a verified customer and signs it in.
-- **`statusOfSession` / `statusOfCredential`**: check whether a session is still alive. They use `GET /account` in `cookie` mode and `POST /account/refresh` in `jwt` mode. They deliberately avoid the access token, which is stateless and outlives revocation.
-- **`statusOfBearer` / `statusOfCookie`**: status of `GET /account` for a `ses_…` bearer or a bare cookie.
-- **`sessionsOf`, `ownSessionId`**: read `GET /account/sessions` and find the entry marked `current`.
-- **`keepAlive`**: uses the session the way each mode keeps it alive. `cookie` mode calls `GET /account`. `jwt` mode refreshes and returns new headers.
-- **`TIERS`, `maxAgeOf`, `clears`**: the "remember me" tiers (short 1 day, medium 7 days, long 30 days), a `Max-Age` parser, and a check for cookie-clearing `Set-Cookie` lines.
-- **`armTotp`**: sets up and confirms a TOTP factor through the 2FA routes, using `codeFor`. It returns the confirm response and the secret.
-- **`claimedBy`**: reads the `amr` claim. In `jwt` mode it decodes the refresh token with `decodeJwt`. For a `ses_…` id it reads the database row via `sessionRowFor`.
-- **`oauthLogin`**: a full start-to-callback round trip through the `fake` OAuth provider.
-- **`eventually`**: polls for a write that lands after the response.
-- **Visible tests in `describe.each`**: `/config` reports the mode and lifetimes. A login authenticates the next request. The session list has one entry marked current, and its `createdAt` matches the row's `startedAt`. The credential never appears in the list or the database.
+- `setupTestDb()`, plus a `beforeAll` that registers the `fake` OAuth provider. Production never registers it.
+- `beforeEach` sets `NODE_CORS_ORIGIN` to `FRONTEND` (`https://app.example`) and `NODE_MAIL_TRANSPORT` to `outbox`.
+- `MODES`: `['jwt', 'cookie']`. `describe.each(MODES)` sets `NODE_SESSION_MODE` per mode.
+- `logIn(email, body)`: `POST /account/login` with an `Origin` header, as a browser would send it.
+- `signIn(email, mode)`: returns a `SignedIn` object with the response, the headers, and the cookie.
+  - In `jwt` mode the headers hold a Bearer access token plus the `__Host-session` refresh cookie.
+  - In `cookie` mode the headers hold the cookie only.
+- `account(mode, email)`: creates a verified customer user and signs it in.
+- `statusOfSession` and `statusOfCredential`: report whether a session is still alive. They call `GET /account` in `cookie` mode and `POST /account/refresh` in `jwt` mode. They deliberately avoid the stateless access token.
+- `statusOfBearer`, `statusOfCookie`, `ownSessionId`, `sessionsOf`: helpers built on `GET /account` and `GET /account/sessions`.
+- `eventually(read)`: polls up to 40 times at 50 ms for a write that lands after the response.
+- `keepAlive(session, mode)`: uses a session the way each mode keeps it alive. `cookie` mode calls `GET /account`. `jwt` mode refreshes and returns new headers.
+- `TIERS`: the short, medium, and long tiers with their default lifetimes (86,400, 604,800, and 2,592,000 seconds).
+- `maxAgeOf` and `clears`: parse `Set-Cookie` lines for `Max-Age` and for a 1970 expiry.
+- `armTotp(headers)`: runs TOTP setup and confirm with a current code and returns `{ confirm, secret }`.
+- `claimedBy(cookie)`: reads the `amr` claim. In `jwt` mode it decodes the refresh JWT with `decodeJwt`. In `cookie` mode it reads the `amr` field from the session row.
+- `oauthLogin()`: runs a full start-to-callback round trip through the `fake` provider.
+- The first shared tests assert that:
+  - `/config` reports the mode, `lifetimeSeconds`, and `staffLifetimeSeconds`.
+  - A login starts an authenticated session.
+  - The session list has one entry marked `current`.
+  - `createdAt` matches the row's `startedAt`.
+  - The credential never appears in the list or the database.
 
 ## Relationships
-- **`@tests/*` helpers** (`http`, `setup-test-db`, `environment`, `clock`, `cookies`, `stub`, `totp`): provide the HTTP client, DB setup, env overrides, date freezing, cookie parsing and TOTP codes. `tests/support/clock.ts` is the clock source.
-- **`scenarios/support/doubles/oauth-fake.ts`**: supplies `fakeOAuthProvider`. It is registered under `'fake'` through `registerOAuthProvider` from `oauth/providers`, because production never registers it.
-- **`users/tests/factories`**: `createUser`, `userRepository`, and the `PLAIN_PASSWORD` and `REPLACEMENT_PASSWORD` constants.
-- **`../factories`** (account tests): `plantToken`, `sessionRowFor`, `sessionRowsOf`.
-- **`session/strategy`**: `activeStrategy` and the `SessionRequest` type.
-- **`session/mint-guard`**: `SecondFactorRequiredError`.
-- **`session/config`, `session/key-ring`**: `getAccessTokenRing`, `getRefreshTokenAudience` and `keyId`.
-- **`../../repository` and `../../services`**: `sessionRepository` and `accountService`.
-- **`users/friends/account`**: `accountUserService`.
-- **`infrastructure/security/hash-token`**: `hashToken`.
-- **`src/modules/account/tests/unit/family-liveness.test.ts`**: listed as a graph neighbour. No interaction is visible in the shown content.
+- **Test support:** `scenarios/support/doubles/account/oauth-fake.ts` supplies `fakeOAuthProvider`, which is registered through `src/modules/account/oauth/providers/index.ts`. `src/modules/account/tests/factories.ts` supplies `plantToken`, `sessionRowFor`, and `sessionRowsOf`. `src/modules/users/tests/factories.ts` supplies `createUser`, `userRepository`, and the password constants.
+- **Code under test:** the repositories (`src/modules/account/repository.ts` for sessions, `src/modules/users/repository.ts` for users), `accountService` from `src/modules/account/services/index.ts`, `accountUserService` from `src/modules/users/friends/account.ts`, and `hashToken` from `src/infrastructure/security/hash-token.ts`.
+- **Session internals:** it imports `activeStrategy` and `SessionRequest` from `src/modules/account/session/strategy.ts`. It imports `SecondFactorRequiredError` from `src/modules/account/session/mint-guard.ts`. It imports `getAccessTokenRing` and `getRefreshTokenAudience` from `src/modules/account/session/config.ts`, and `keyId` from `src/modules/account/session/key-ring.ts`. These imports are used to sign and inspect tokens, with `SignJWT` from jose. Several of them are used past the visible part of the file.
+- **Not visible in the shown part:** `src/modules/account/session/account-view.ts` and `src/modules/account/tests/unit/family-liveness.test.ts` are graph neighbors. The visible code shows no direct use of either.
 
 ## Notes
-- The shared block calls `setEnvironment({ NODE_SESSION_MODE: mode })`. The file-level `beforeEach` sets `NODE_CORS_ORIGIN` to `https://shop.example` and `NODE_MAIL_TRANSPORT` to `outbox`.
-- In `cookie` mode, writes check `Origin`, so the helpers send it.
-- Access tokens are stateless. Revocation ends the ability to obtain a next session, not the existing access token.
-- `jose` (`SignJWT`, `decodeJwt`) is imported. The `decodeJwt` use is documented as an unverified read of what the app itself signed.
+- The access token is stateless. For up to ten minutes it outlives the session it came from. A revocation ends the ability to get a next token, not the current one. Because of this, liveness checks use the refresh or `GET /account` path.
+- In `cookie` mode, writes check `Origin`, so helpers send `Origin: FRONTEND`. `logIn` sends no transport, so `cookie` mode answers with a cookie.
+- `claimedBy` treats a credential starting with `ses_` as an opaque id. Its claims live only in the database.
+- The `jose` decode is unverified. The tests only read back what the app itself signed.

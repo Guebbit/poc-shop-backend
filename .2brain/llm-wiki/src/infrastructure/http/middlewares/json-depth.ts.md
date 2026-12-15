@@ -1,31 +1,33 @@
 ---
 source: src/infrastructure/http/middlewares/json-depth.ts
 source_sha256: a964e1eb42315566426a1c2aa72365f33268462de2144753d53138657e44d852
-context_sha256: 5eb5e99247874f9b776970e100338c4c4e2ff2313bcef0a6f06e363f42147cd7
-generated_at: 2026-11-22T02:50:18.525554+00:00
+context_sha256: a9ef1d38c252f1212d1414c042811fe20f202931f1883b129ae148128db2ae40
+generated_at: 2026-12-14T11:02:39.958690+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/middlewares/json-depth.ts
 
 ## Purpose
-Guards against deeply nested JSON request bodies. The JSON body parser only caps bytes, so a small body like `[[[…]]]` can be tens of thousands of levels deep and parse fine, then crash the first recursive walker (idempotency fingerprint, cache key, Zod schema) with a `RangeError` and a repeatable 500. This middleware sits right after the parser and returns a 400 for any body nested deeper than `MAX_JSON_DEPTH`, so every downstream walker is protected.
+Express middleware that rejects JSON request bodies nested deeper than `MAX_JSON_DEPTH` (32) with a 400. The body parser only caps bytes, so a small body of `[[[…]]]` can be tens of thousands of levels deep and parse fine, then make a later recursive walk (idempotency fingerprint, cache key, Zod schema) throw `RangeError` and return a repeatable 500. Placing the guard right after the parser closes this for every route behind it.
 
 ## Key elements
-- `MAX_JSON_DEPTH` (32): the deepest nesting allowed for a request body.
-- `JSON_BODY_TYPES`: `application/json` and `application/merge-patch+json` (RFC 7396, for PATCH). These are the media types the JSON body parser handles, and the only ones this guard checks.
-- `exceedsDepth(root, limit)`: returns whether a parsed JSON value nests objects or arrays deeper than `limit`. The root container is depth 1. It is iterative, using an explicit stack, because a recursive check would throw the same `RangeError` it exists to prevent.
-- `limitJsonDepth(request, response, next)`: the Express middleware. If `request.is(JSON_BODY_TYPES)` and the body exceeds the limit, it responds with 400 through `rejectResponse`. Otherwise it calls `next()`.
+- `MAX_JSON_DEPTH`: the deepest nesting allowed (32). The root container counts as depth 1.
+- `JSON_BODY_TYPES`: `['application/json', 'application/merge-patch+json']`. These are the media types the body parser handles, and the guard only inspects these.
+- `exceedsDepth(root, limit)`: returns whether a parsed JSON value nests objects or arrays deeper than `limit`. It is iterative, using an explicit stack of `{ value, depth }`, because a recursive check would hit the same `RangeError` it is meant to prevent. Primitives and `null` are skipped.
+- `limitJsonDepth(request, response, next)`: the middleware. If `request.is(JSON_BODY_TYPES)` matches and the body is too deep, it responds with `rejectResponse(response, 400, …)`. Otherwise it calls `next()`.
 
 ## Relationships
-- `src/app/security.ts`: mounts the JSON body parser using the same `JSON_BODY_TYPES` list (per the doc comment), so the guard and the parser agree on which bodies are JSON.
-- `src/infrastructure/http/response.ts`: provides `rejectResponse`, used to send the 400.
-- `src/infrastructure/i18n/index.ts`: provides `t`, used for the bad-request error message.
-- `src/infrastructure/i18n/context.ts` and `src/infrastructure/http/middlewares/json-object.ts`: listed as graph neighbors, but this file shows no direct interaction with either.
-- `tests/unit/infrastructure/http/middlewares/json-depth.test.ts`: the unit test for this module.
-- Also imports `ERROR_CODES` from `@api/error-codes` for the `BAD_REQUEST` code.
+- `src/app/security.ts` mounts the JSON body parser with `JSON_BODY_TYPES`, so the parser and this guard share one media-type list.
+- `src/infrastructure/http/response.ts` supplies `rejectResponse`, which builds the 400 error response.
+- `src/infrastructure/i18n/index.ts` supplies `t`, used for the bad-request error message. `src/infrastructure/i18n/context.ts` is a graph neighbor, but this file does not use it directly.
+- `docs/understand/defences/denial-of-service.md` describes the threat ("expensive work from a cheap request"), and the file's `@see` points to it.
+- `json-object.ts` is a sibling middleware in the same directory. This file does not import it.
+- `tests/unit/infrastructure/http/middlewares/json-depth.test.ts` holds the unit tests.
 
 ## Notes
-- The error response is a 400 with code `BAD_REQUEST` and `details: { reason: 'body-too-deep', maxDepth: MAX_JSON_DEPTH }`.
-- Scope is JSON only. urlencoded bodies are bounded by `qs`'s own depth limit, and multipart field names by multer's.
-- Only containers are counted: scalars and `null` are skipped, and the check fails when a container sits at a depth greater than the limit.
+- The error body uses the `BAD_REQUEST` error code (imported from `@api/error-codes`) and `details: { reason: 'body-too-deep', maxDepth: 32 }`.
+- The scope is JSON only. The module comment says urlencoded bodies are bounded by `qs`'s own depth limit and multipart field names by multer's.
+- `request.is` returns false when there is no body or the media type differs, so those requests skip the walk.
+- `application/merge-patch+json` (RFC 7396) is included because PATCH requests may use it.
+- The guard must run after the body parser, since it reads the already-parsed `request.body`.

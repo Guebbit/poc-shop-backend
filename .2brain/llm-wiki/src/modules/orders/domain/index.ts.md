@@ -1,38 +1,52 @@
 ---
 source: src/modules/orders/domain/index.ts
-source_sha256: 86b559c799c9466cab69d3d47a2f8d81c25d871e1fdf8639634c0901f10b61ad
-context_sha256: eb4d3904687b403396009d70fa6f3c3d3362efbf1c8e90bd36575ae1ee135b30
-generated_at: 2026-11-22T06:11:51.567309+00:00
+source_sha256: a5af68cc473e51924925db5ebbd3da16cf07d3e53586ef3f898f90bb20f9f19d
+context_sha256: 5224b357ea21f4820b88eab32e03d18299d31fd97f016ed395a7edac48ad0a91
+generated_at: 2026-12-14T13:19:34.293500+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/domain/index.ts
 
 ## Purpose
-Public barrel for the Orders domain layer. The domain layer holds pure rules only: no Express, no Mongoose, no tier dependencies (lint-enforced). Anything testable without a database belongs here. Queries, transactions, HTTP envelopes and translated copy do not. This file re-exports the domain's functions, constants and types so consumers import from one place.
+Barrel file for the orders module's domain layer. It re-exports the pure rules of the module (no Express, Mongoose or tier dependencies; the module doc says this is enforced by lint). Code that can be tested without a database belongs here. Queries, transactions, HTTP envelopes and translated copy do not. Consumers import from this entry point instead of reaching into individual files.
 
 ## Key elements
-The file contains no logic of its own, only re-exports grouped by sibling file:
+Re-exports only. No logic is defined in this file. The re-exports are grouped by sibling file:
 
 - **`totals`**: `sumLineItems`, `orderTotal`.
 - **`deletion`**: `hardDeletable`, `softDeletable`, type `DeletionCandidate`.
-- **`purchase-hold`**: `AUTOMATIC_PURCHASE_HOLD_MAX_DAYS`, `purchaseHoldUntil`.
+- **`purchase-hold`**: `AUTOMATIC_PURCHASE_HOLD_MAX_DAYS`, `activeHoldOf`, `countingSinceOf`, `hasPurchaseHoldToClear`, `purchaseHoldUntil`, and the types `ActivePurchaseHold` and `PurchaseHoldFacts`.
+- **`own-order`**: `ownOrderFlag`, the audit flag of a money step on the caller's own order, read by the money modules.
 - **`backorder`**: `owedLineOf`, type `OwedLine`.
 - **`rules`**: `buyerIdOf`, `checkOrderLines`, `isBuyer`, `isShippedItem`, `isDigitalOnlyOrder`, type `ShippableLineCandidate`.
-- **`lifecycle`**: `ORDER_EVENTS`, `UNDELIVERABLE_EVENT`, `canTransition`, named status predicates (`isPayable`, `canProcessOrder`, `isAwaitingGoods`, `canShip`, `canRecordArrival`, `hasShopStarted`, `paymentSettled`), graph helpers (`statusesReachableFrom`, `statusesLeadingTo`), `orderActionsFor`, override helpers (`canOverrideTo`, `overridableTargetsFrom`), types `OrderActor`, `OrderEvent`, `OrderEventName`.
-- **`tax`**: `orderTaxBreakdown`, `lineTaxFromRateTotals`, and the types `OrderTaxBreakdown`, `LineTaxBreakdown`, `TaxableLineItem`, `TaxRateSummary`. The VAT breakdown is shared by the order response and the invoice, both derived from frozen lines.
+- **`lifecycle`**: the status and event machinery.
+  - `ORDER_EVENTS` and `UNDELIVERABLE_EVENT`.
+  - `canTransition`.
+  - The named predicates `isPayable`, `canProcessOrder`, `isAwaitingGoods`, `canShip`, `canRecordArrival`, `hasShopStarted` and `paymentSettled`.
+  - `statusesReachableFrom` and `statusesLeadingTo`.
+  - `orderActionsFor`, `canOverrideTo` and `overridableTargetsFrom`.
+  - Types `OrderActor`, `OrderEvent` and `OrderEventName`.
+- **`tax`**: `orderTaxBreakdown` and `lineTaxFromRateTotals`, the VAT breakdown that an order's response and invoice both derive from its frozen lines. Types: `OrderTaxBreakdown`, `LineTaxBreakdown`, `TaxableLineItem`, `TaxRateSummary`.
 - **`billing`**: `canCorrectBilling`, `isSameBillingAddress`.
-- **`withdrawal`**: right-of-withdrawal rules. These cover the window (`withdrawalClosesAt`, `withdrawUntilFrom`, `withdrawalRefundDueBy`, `WITHDRAWAL_REFUND_DAYS`, `WITHDRAWAL_SEND_BACK_DAYS`), eligibility (`canWithdraw`, `canCorrectAddress`, `isBeforeDispatch`, `isExcludedFromWithdrawal`, `withdrawalRefusalOf`, `withdrawalStartFor`) and conformity and delivery clocks (`conformityUntilFrom`, `repairedConformityUntil`, `deliveryClockFor`). It also exports candidate and clock types.
-- **`projections`**: `paymentStatusOf`, `returnStatusOf` and their inverse filters `paymentStatusFilter`, `returnStatusFilter`, with the types `StampedPaymentStatus` and `StampedReturnStatus`. These describe the payment and return values stamped beside `status`.
-- **`fulfillment`**: `NO_FULFILLMENT`, `fulfillmentStatusOf`, `fulfillmentStatusFilter`, `shipsAwaitedStock`, `settlementFor`, and the types `FulfillmentSummary`, `FulfillmentFilter`, `SettlementMove`. It covers what `delivery` reports about the goods and what `orders` reads from it.
-- **`status-traits`**: `ORDER_STATUS_TRAITS`, `statusesWhere`, type `OrderStatusTraits`. Status meanings are declared once and are total over the contract's statuses.
-- **`timeline`**: `TIMELINE_AUDIENCE`, `BUYER_VISIBLE_TYPES`, `isBuyerVisible`, and the timeline types.
-- **`export`**: `ORDER_CSV_COLUMNS`, `toOrderCsvRow`, and the types `OrderCsvColumn`, `OrderCsvSource`.
+- **`withdrawal`**: the right of withdrawal.
+  - `canWithdraw`, `canCorrectAddress`, `isBeforeDispatch`, `isExcludedFromWithdrawal`.
+  - Constants `WITHDRAWAL_REFUND_DAYS` and `WITHDRAWAL_SEND_BACK_DAYS`.
+  - Date and clock helpers `conformityUntilFrom`, `repairedConformityUntil`, `deliveryClockFor`, `withdrawUntilFrom`, `withdrawalClosesAt`, `withdrawalRefundDueBy`, `withdrawalRefusalOf` and `withdrawalStartFor`.
+  - Types `AddressCandidate`, `DeliveryClock`, `WithdrawalCandidate`, `WithdrawableLine`, `WithdrawalClockCandidate`.
+- **`projections`**: `paymentStatusOf`, `returnStatusOf` and their inverse filters `paymentStatusFilter` and `returnStatusFilter`, which cover the payment and return state stamped beside `status`. Types: `StampedPaymentStatus`, `StampedReturnStatus`.
+- **`fulfillment`**: what `delivery` reports about the goods, and what `orders` reads off it. Exports `NO_FULFILLMENT`, `fulfillmentStatusOf`, `fulfillmentStatusFilter`, `shipsAwaitedStock`, `settlementFor`, and types `FulfillmentSummary`, `FulfillmentFilter`, `SettlementMove`.
+- **`status-traits`**: `ORDER_STATUS_TRAITS` and `statusesWhere`, with type `OrderStatusTraits`. The per-status meanings are declared once and are total over the contract's statuses.
+- **`timeline`**: `TIMELINE_AUDIENCE`, `BUYER_VISIBLE_TYPES`, `isBuyerVisible`, and types `OrderTimelineEntryAudience`, `OrderTimelineType`, `TimelineEntryInput`. They define what the timeline may say and which audience each entry type is for.
+- **`export`**: `ORDER_CSV_COLUMNS` and `toOrderCsvRow`, which turn one order into one row of the orders CSV. Types: `OrderCsvColumn`, `OrderCsvSource`.
 
 ## Relationships
-- Re-exports from the 14 sibling domain files: `backorder`, `billing`, `deletion`, `export`, `fulfillment`, `lifecycle`, `projections`, `purchase-hold`, `rules`, `status-traits`, `tax`, `timeline`, `totals` and `withdrawal`.
-- `src/modules/orders/controllers/get-order.ts` is a graph neighbor, so it sits in the dependency graph alongside this barrel. The file content does not show how it uses the barrel.
+- Aggregates the sibling domain files `totals`, `deletion`, `purchase-hold`, `own-order`, `backorder`, `rules`, `lifecycle`, `tax`, `billing`, `projections`, `fulfillment`, `status-traits`, `timeline` and `export`. It also re-exports `./withdrawal`.
+- `src/modules/orders/controllers/get-order.ts` is a graph neighbor. This file doesn't show what it imports, so the page only records that it sits on the consuming side of this barrel.
+- A comment says the money modules read `ownOrderFlag`. Sibling modules are meant to ask named lifecycle predicates and never list statuses or read the transition table themselves.
 
 ## Notes
-- Sibling modules are meant to ask a named predicate from `lifecycle` (`isPayable`, `canProcessOrder`, ...) rather than list statuses or read the transition table. `ORDER_EVENTS` is exported only for reading.
-- Types are re-exported with `export type`, separately from the values.
+- `./withdrawal` is re-exported here, but `withdrawal.ts` is not in the listed graph neighbors. Check that it exists when navigating.
+- The lifecycle comment says `ORDER_EVENTS` is published for reading. Callers should use predicates such as `isPayable` and `canProcessOrder` instead of checking statuses.
+- The file mixes `export type { ... }` with inline `type` modifiers (in `purchase-hold`). It uses both forms.
+- The module doc links to `docs/understand/domain-layer.md#_1-the-folder` for the layer's conventions.

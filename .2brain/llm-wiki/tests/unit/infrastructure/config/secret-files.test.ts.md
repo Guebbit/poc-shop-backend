@@ -1,34 +1,46 @@
 ---
 source: tests/unit/infrastructure/config/secret-files.test.ts
-sha256: 8925148aef53f69a5714f734209374bc1f5d919e5f5ca56007f63e5bc3c12f1a
-generated_at: 2026-11-08T10:12:07.169477+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 53e804b274dcf556fdcba9aa8176cda77383acbd2d6d861c6f9a2ca0d7caf0f2
+context_sha256: 7399b056f0e2109242cec60645c919a7248f71b70e270edd66bec2305f53138c
+generated_at: 2026-12-14T16:19:30.162185+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/config/secret-files.test.ts
 
 ## Purpose
-
-Unit tests for `resolveSecretFiles`, the loader that maps `NODE_X_FILE` variables to their `NODE_X` counterparts by reading a file, and that merges a resolved password into its sibling connection URL. The file pins down the loader's contract: file content wins over the plain variable, the input object is never mutated, only `NODE_*` names are touched, secrets never leak into error messages, and no value is written back to `process.env`.
+Unit tests for `resolveSecretFiles` in `src/infrastructure/config/secret-files.ts`. They pin the loader's contract: `NODE_X_FILE` stands in for `NODE_X`, a password variable (or password file) is merged into its connection URL, nothing is written back to `process.env`, and a secret value never appears in an error.
 
 ## Key elements
-
-- **`secretFile(name, content)`** – local helper that writes `content` into the case's temp directory and returns the absolute path.
-- **`describe('resolveSecretFiles')`** – core resolution tests: reading, single-trailing-newline stripping, file-over-env precedence, empty-file-as-unset, blank-value skipping, non-`NODE_` names left alone, error format (name + path, no secret), and input immutability.
-- **`describe('a password merged into its URL')`** – parameterised and single tests covering: password injection for `NODE_DB_URI`, `NODE_REDIS_URL`, `NODE_RABBITMQ_URL`, `NODE_RATE_LIMIT_REDIS_URL`; user preservation; empty-user (`:pass@`) form; replacement of an existing password; percent-encoding of special characters; multi-host Mongo URIs (bypassing WHATWG `URL`); `mongodb+srv://`; unparseable-URL pass-through; no-password / no-URL no-ops; and password-from-file feeding the merge.
-- **`describe('through the config store')`** – one integration-style test that calls `setEnvironment`, then asserts `databaseConfig().NODE_DB_URI` carries the merged password, `currentEnvironment()` exposes it, and `process.env` stays clean.
+- **`directory` / `secretFile(name, content)`**: a per-case temp directory (`mkdtempSync` under `tmpdir()`) and a helper that writes one secret file and returns its absolute path. The `resolveSecretFiles` suite creates and removes the directory in `beforeEach`/`afterEach`.
+- **`describe('resolveSecretFiles')`**: covers `NODE_X_FILE` handling.
+  - It strips exactly one trailing newline and keeps all other whitespace.
+  - The file wins over the variable when both are set.
+  - An empty file is treated as unset, so the variable keeps its own value.
+  - A blank `*_FILE` is ignored.
+  - Variables outside the app namespace, such as `GIT_INDEX_FILE`, are untouched.
+  - An unreadable file throws an error naming the variable, the path and the error code (`ENOENT`), but no value.
+  - The input object is not mutated.
+- **`describe('a password merged into its URL')`**: covers password-into-URL merging.
+  - `it.each` runs over `NODE_DB_URI`, `NODE_REDIS_URL`, `NODE_RABBITMQ_URL` and `NODE_RATE_LIMIT_REDIS_URL` with their matching `*_PASSWORD` variables, checking that the password is percent-encoded.
+  - The existing user is kept, a user-less URL gets an empty user (`redis://:secret@host`), and an existing password is replaced.
+  - Multi-host Mongo URIs, `mongodb+srv`, and AMQP URLs are handled.
+  - Unparseable URLs are returned unchanged.
+  - A URL with no password given is left alone, and a password with no URL does nothing.
+  - The password can come from `NODE_DB_PASSWORD_FILE`.
+- **`describe('through the config store')`**: integration through `setEnvironment`.
+  - A slice (`databaseConfig()`) sees the merged URL, `process.env.NODE_DB_PASSWORD` stays undefined, and `currentEnvironment()` holds the resolved password.
+  - The production boot gate (`assertConfig` over `mailConfig.slice` and `antibotConfig.slice`) judges file-supplied values. A non-empty SMTP password file passes, and an empty one fails with `NODE_SMTP_PASS`.
 
 ## Relationships
-
-- **`src/infrastructure/config/secret-files.ts`** — module under test; provides `resolveSecretFiles`.
-- **`src/infrastructure/config/store.ts`** — provides `currentEnvironment`, used in the config-store test to verify the resolved slice is visible through the store.
-- **`src/infrastructure/runtime/config.ts`** — provides `databaseConfig`, the public accessor whose `NODE_DB_URI` the store test asserts on.
-- **`tests/support/environment.ts`** — provides `setEnvironment`, used to seed `NODE_*` variables for the store test without directly mutating `process.env`.
+- Tests `resolveSecretFiles` from `src/infrastructure/config/secret-files.ts`.
+- `src/infrastructure/config/store.ts`: `currentEnvironment` exposes the resolved environment.
+- `tests/support/environment.ts`: `setEnvironment` is imported as `@tests/environment` and loads the test environment, so files are resolved through the store.
+- `src/infrastructure/config/define.ts`: `assertConfig` is the boot gate exercised against the slices.
+- `src/infrastructure/adapters/config.ts`: supplies `mailConfig` and `antibotConfig` (SMTP and altcha settings).
+- `src/infrastructure/runtime/config.ts`: supplies `databaseConfig`.
 
 ## Notes
-
-- Only **one** trailing `\n` is stripped; any additional newlines or leading/trailing spaces are preserved verbatim in the resolved value.
-- Multi-host Mongo URIs (e.g. `mongodb://a:27017,b:27017/…`) cannot be parsed by `new URL()`; the implementation handles them with its own logic, and the tests lock that in.
-- Error messages are constrained to `NODE_X_FILE: cannot read the secret file <path> (errno)` — the secret value must never appear.
-- The module-level `directory` is managed by `beforeEach`/`afterEach` in the first two `describe` blocks, but the last test in the URL block and the store block each create their **own** `mkdtempSync` directory with a local `try/finally` cleanup, slightly breaking the uniform pattern.
-- Passwords are percent-encoded (`p@ss w/rd:` → `p%40ss%20w%2Frd%3A`) before being inserted into the URL authority.
+- The "through the config store" tests and the "takes the password from a file" test create their own temp directory and remove it in `try/finally`. The first `describe`'s hooks do not apply to them.
+- Multi-host Mongo URIs are tested explicitly because the WHATWG `URL` parser refuses them. The `it.each` case checks the result with `URL.parse`.
+- The boot-gate test treats file-only secrets as the production norm. It checks the altcha secret (32 chars) and the SMTP companion settings.

@@ -1,33 +1,35 @@
 ---
 source: src/modules/returns/tests/integration/repository.test.ts
-source_sha256: 37b2915822269335265b3be73e61b07803cd600b0b6fa259aa509bd997706b9a
+source_sha256: d79a3c2c1104921f689fc2d014ef80c779cb96dfca4c937a16038c08979f175a
 context_sha256: c3bb0bf30087a8ef5bae581cccfc7a785292d9c6071a9081f38e67d202f36558
-generated_at: 2026-11-22T07:36:38.725988+00:00
+generated_at: 2026-12-14T14:07:16.843249+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/tests/integration/repository.test.ts
 
 ## Purpose
-Integration tests for the per-order read methods of `returnRepository`, run against a real test database. They verify that returns come back oldest first regardless of insertion order, and that a read inside a transaction sees that transaction's own uncommitted write.
+Integration tests for the per-order read methods of `returnRepository`, run against a real test database. They check that returns come back oldest first regardless of write order, that a `reason` filter is matched exactly as written, and that a read inside a transaction sees that transaction's own uncommitted write.
 
 ## Key elements
-- `setupTestDb()` is called at module level to prepare the test database.
-- `orderWithWriter()` is a local helper. It creates a user (`repository-reads@example.com`), a product (Shirt, 30.00) and a delivered order. It returns the `orderId` as a string and a `write(reason, createdAt?)` function. `write` inserts a `requested` return through `returnModel.create`, with an optional explicit `createdAt`.
-- Test "lists one order's returns oldest first": writes returns dated 2031-01-03, 2031-01-01 and 2031-01-02, then expects `findByOrderId` to give the reasons `other`, `wrong_item`, `defective`.
-- Test "lists many orders' returns oldest first too, for the account export": the same ordering check for `findByOrderIds([orderId])`.
-- Test "sees, inside a transaction...": inside `withTransaction`, creates a return with the session, then calls `findByOrderId(orderId, session)`. It expects 1 row inside the transaction and 1 row from a read after commit.
+- `setupTestDb()`: called at module level to set up the test database.
+- `orderWithWriter()`: helper that creates a user (`repository-reads@example.com`), a product (Shirt, 30.00), and a delivered order. It returns `{ orderId, write }`, where `write(reason, createdAt?)` creates a `requested` return on that order via `returnModel.create`. The `createdAt` override is optional.
+- `found(reason)`: helper that calls `returnRepository.search({ reason, sort: ['status'] }, {})` and returns `[items.length, meta.totalItems]`.
+- Tests in `describe('reading returns by order')`:
+  - `findByOrderId` returns an order's returns oldest first, even when written out of order (`other`, `wrong_item`, `defective`).
+  - `findByOrderIds([orderId])` also returns oldest first, described in the test as being for the account export.
+  - `search` with `reason: 'defective'` returns `[1, 1]`, and `'DEFECTIVE'` returns `[0, 0]`. The filter is therefore case-sensitive, and the page count and total agree under a status sort.
+  - Inside `withTransaction`, a return created with `{ session }` is visible to `findByOrderId(orderId, session)`. After the transaction commits, a plain `findByOrderId` also returns one row.
 
 ## Relationships
-- `returnRepository` (`../../repository`) is the code under test: `findByOrderId(orderId, session?)` and `findByOrderIds(ids)`.
-- `returnModel` (`../../model`) is used directly to seed return documents.
-- `ReturnReason` (type, `../../domain`) types the `write` helper's reason parameter.
-- `withTransaction` (`@infrastructure/runtime/database`) provides the session for the transaction test.
-- `setupTestDb` (`@tests/setup-test-db`) sets up the database.
-- The user, product and order factories (`createUser`, `createProduct`, `createOrder`, `toOrderItem`) seed the fixtures.
-- `OrderStatus` (`@types`) supplies `delivered` for the order status.
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): provides the DB lifecycle setup.
+- `users`, `products` and `orders` test factories (`createUser`, `createProduct`, `createOrder`, `toOrderItem`): build the fixture order.
+- `src/infrastructure/runtime/database.ts`: supplies `withTransaction`, which gives the session passed to the repository.
+- `src/modules/returns/model.ts`: `returnModel` is used to write return rows directly, bypassing the repository.
+- `src/modules/returns/repository.ts`: `returnRepository`, the unit under test (`findByOrderId`, `findByOrderIds`, `search`).
+- `src/modules/returns/domain/index.ts`: supplies the `ReturnReason` type.
+- `src/types/index.ts`: supplies `OrderStatus` (`delivered` is used).
 
 ## Notes
-- Ordering tests set `createdAt` explicitly, to dates in 2031, so the result is not tied to insertion order.
-- The transaction test creates its return with `lines: []`. The other tests use one line.
-- The transaction test creates the return inside the callback, but `findByOrderId` is called there with the session and without a session afterwards. The final unsessioned read only returns 1 row once the transaction has committed.
+- Ordering tests set explicit `createdAt` dates in 2031 and write them out of chronological order, so the result order comes from the repository's sort and not from insertion order.
+- Rows are written through `returnModel` rather than the repository, so the tests isolate the read paths.

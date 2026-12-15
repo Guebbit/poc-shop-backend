@@ -1,43 +1,40 @@
 ---
 source: tests/integration/language-negotiation.test.ts
-sha256: 51972a49950382e35f67172afb931e65f4d3c7fd3f0a7f3fc3d0d879ed51df2b
-generated_at: 2026-11-08T09:42:18.607794+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c0f3d2268475eb360f22a1c76b57b47a364d6376e72ee47c08e8720c8e88c69a
+context_sha256: 4e09054b79430a10bdfe029271c1dff6c62759defe1d3d98c97c56de5146d88a
+generated_at: 2026-12-14T15:42:30.565920+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/language-negotiation.test.ts
 
 ## Purpose
-
-Integration test that drives real HTTP routes with `Accept-Language` headers and asserts every layer (product text, search results, `Content-Language` header, API error messages, signup locale, admin toggling) agrees on the language a request is answered in. It covers two scenarios — a language that exists only as database rows (Spanish, no deployed dictionary file) and a deployed-but-deactivated language (Italian) — to verify negotiation, fallback, and admin on/off behavior end-to-end.
+Integration test suite checking that one language is chosen per request, from all currently switched-on languages, and that every place following that choice agrees: note text, search, the `Content-Language` header, the API's own messages, the locale a signup saves, and behavior when an admin toggles a locale. It drives the real routes using Spanish (database rows only, no deployed dictionary file) and Italian (deployed file, then switched off). It sits at the top level because it spans locales, notes and account modules. Product-specific language search lives in `src/modules/products/tests/integration/language-search.test.ts`.
 
 ## Key elements
-
-- **`givenSpanishProduct(title, spanishTitle)`** — Registers Spanish via `givenLocale('es')`, creates a product, upserts a Spanish title via `translationRepository.upsertEntityLocale`, then calls `refreshLocaleOverrides()`. Returns the product id.
-- **`ENGLISH_NOT_FOUND`** — Pre-resolved English translation of `products.not-found`, used to assert that API error messages fall back to the default language key-by-key.
-- **`beforeAll` / `afterEach` / `afterAll`** — Registers a locale-override provider that delegates to `localeService.readLocaleOverlay()` (simulating the production refresh timer), resets overrides after each test, and unregisters the provider at the end.
-- **`describe('a language that exists only as database rows')`** — 8 tests: serving localized product text, `Content-Language` label, API messages in default language, search by localized word, signup saving the locale, no cross-language contamination, admin deactivate/activate round-trip, and immediate availability after admin creation (no timer wait).
-- **`describe('a language with a deployed file that an admin switches off')`** — 2 tests: Italian (with a real dictionary file) is served before deactivation and falls back to English after; its dictionary endpoint returns 404 when deactivated.
-- **`describe('an admin and a language that is switched off')`** — 1 test: an authenticated admin still receives the deactivated language when it is the primary `Accept-Language` value, but gets the default language when it appears only with a `q` weight behind another.
+- **Setup hooks**: `setupTestDb()` provisions the DB. `beforeAll` registers a locale override provider (reading the locale overlay from `localeService`). `afterEach` calls `resetLocaleOverrides()`. `afterAll` unregisters the provider.
+- `ENGLISH_NOT_FOUND`: `translator('en')('notes.not-found')`, the expected fallback wording for the 404 message.
+- `publishedNote(title)`: creates a fresh user and a published note owned by them.
+- `givenSpanishNote(title, spanishTitle)`: registers the `es` locale via `givenLocale`, creates a published note, upserts a Spanish `title` translation through `translationRepository.upsertEntityLocale`, then calls `refreshLocaleOverrides()` (simulating the refresh timer). It returns the note id.
+- **`describe('a language that exists only as database rows')`**: tests that:
+  - Spanish note text is served.
+  - `Content-Language` is `es`.
+  - API error messages fall back to English, key by key.
+  - Signup with `Accept-Language: es` saves `locale: 'es'` on the user (checked via `userModel`).
+  - English and Spanish responses don't leak into each other.
+  - Deactivating via `POST /locales/es/deactivate` takes effect immediately.
+  - Reactivating via `/locales/es/activate` takes effect immediately.
+  - `POST /locales` with an active locale takes effect without waiting for the timer.
+- **`describe('a language with a deployed file that an admin switches off')`**: Italian is served before deactivation and falls back to `en` afterwards. `GET /locales/it/dictionary` returns 404 for an inactive locale.
+- **`describe('an admin and a language that is switched off')`**: an admin whose `Accept-Language` lists the disabled `es` first is answered in it. With `en, es;q=0.5`, the admin is answered in the live pick (`en`).
 
 ## Relationships
-
-- **`tests/support/http.ts`** — Provides `api()` (supertest instance) and `authenticateAs()` used for every HTTP request and admin auth.
-- **`tests/support/contract.ts`** — Imported as a side-effect for global test matchers/contracts.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` prepares the test database before the suite runs.
-- **`src/infrastructure/i18n/index.ts`** — Re-exported source of `refreshLocaleOverrides`, `registerLocaleOverrideProvider`, `resetLocaleOverrides`, and `translator`.
-- **`src/infrastructure/i18n/overrides.ts`** — Underlying implementation of the override register/refresh/reset functions the test manipulates.
-- **`src/infrastructure/i18n/context.ts`** — Source of `translator`, used to pre-resolve the English 404 string.
-- **`src/modules/locales/repository.ts`** — `translationRepository.upsertEntityLocale` writes per-locale product titles into the DB.
-- **`src/modules/locales/services/index.ts`** — `localeService.readLocaleOverlay()` feeds the override provider registered in `beforeAll`.
-- **`src/modules/locales/tests/factories.ts`** — `givenLocale` creates locale records in the test DB.
-- **`src/modules/products/tests/factories.ts`** — `createProduct` creates a product fixture.
-- **`src/modules/users/tests/factories.ts`** — `PLAIN_PASSWORD` constant for the signup test.
-- **`src/modules/users/model.ts`** — `userModel` is queried directly to assert the locale a signup stored.
+- Uses `@tests/http` (`api`, `authenticateAs('admin')`), `@tests/contract`, and `@tests/setup-test-db` for request and DB scaffolding.
+- Uses the factories `createUser` and `PLAIN_PASSWORD` (users), `createNote` (notes) and `givenLocale` (locales) to build fixtures, plus the `NoteStatus` enum from `@types`.
+- Reads `userModel` (`src/modules/users/model.ts`) and writes translations via `translationRepository` (`src/modules/locales/repository.ts`) directly.
+- Imports `localeService` from `src/modules/locales/services` to supply the override provider, and uses `registerLocaleOverrideProvider`, `refreshLocaleOverrides`, `resetLocaleOverrides` and `translator` from `@infrastructure/i18n`.
 
 ## Notes
-
-- The file lives in `tests/integration/` rather than inside a module's `tests/` folder because it is intentionally cross-module (locales + products + account).
-- Spanish has **no deployed dictionary file**; this is deliberate so that API error messages must fall back key-by-key to the default language rather than loading a file.
-- `refreshLocaleOverrides()` inside the helper simulates what the production refresh timer would do; the "without a wait for the timer" test verifies that admin creation triggers the refresh synchronously.
-- The `upsertEntityLocale` calls pass `'human'` (author) and `'digest'` (scope/mode) as positional arguments — these are conventions of the repository API, not configurable in the test.
+- Overrides are reset after each test, but the provider stays registered for the whole file and is cleared only in `afterAll`.
+- Tests that need the served language list to include DB-only locales must call `refreshLocaleOverrides()` (done in `givenSpanishNote`). Tests via the admin routes (activate, deactivate, create) assert that these take effect without it.
+- The `it` test seeds a locale and translation but never refreshes before the first request, so it relies on the Italian deployed file being active.

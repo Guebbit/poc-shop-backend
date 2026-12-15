@@ -1,43 +1,38 @@
 ---
 source: src/infrastructure/i18n/overrides.ts
-source_sha256: 85f4f9bff236738a779a7cc13781ef6420de3ee5a087b1fecc4ff5b937a8d8d9
-context_sha256: 582068d17ed59389add28660dcbde108b0bb588e3deda689a58203840f6f0f91
-generated_at: 2026-11-22T02:56:29.635951+00:00
+source_sha256: 8c093845d38775d5e07dce9d3bca5fa9db28c4b0a9225f1024778ee63c89a43d
+context_sha256: 5aa9f9d21c82ab36f9f6b9ed4b2eb681a7edb4e47e5b7a63013f138423ddcf4e
+generated_at: 2026-12-14T11:07:29.922748+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/i18n/overrides.ts
 
 ## Purpose
-Implements the database overlay for i18n: admin-edited copy layered on top of the deployed dictionaries from `./catalog`, plus which registered languages are switched on or off (`./served`). One refresh fills both, so copy and served-language list never come from two different reads. Nothing is awaited on the request path.
+Implements the database overlay for i18n: admin-edited copy layered on top of the deployed dictionaries in `./catalog`, plus which registered languages are switched on or off (via `./served`). A single refresh fills both, so the copy and the served-language list never come from two different reads. Nothing here is awaited on the request path.
 
 ## Key elements
-- `LocaleOverlay` — the shape one refresh returns: `overrides` (nested trees keyed by locale), `activeTags`, `inactiveTags`.
+- `LocaleOverlay` — result of one refresh: `overrides` (already-nested trees keyed by locale), `activeTags`, `inactiveTags`.
 - `LocaleOverrideProvider` — `() => Promise<LocaleOverlay>`; a rejection leaves the last good overlay in place.
-- `registerLocaleOverrideProvider(provider?)` — sets or clears the provider. Unregistered is the valid default.
+- `registerLocaleOverrideProvider(provider?)` — sets (or clears) the provider. Unregistered is the default and valid state; callers get only the deployed files.
 - `isLocaleOverrideAvailable()` — whether a provider is registered.
-- `refreshLocaleOverrides()` — calls the provider and applies the result. Never rejects: failures are logged with `logger.warn` and the last overlay is kept. Resolves immediately if no provider is registered.
-- `resetLocaleOverrides()` — restores the file baseline for every supported locale and calls `resetServedLanguages()`. Meant for shutdown and tests.
+- `refreshLocaleOverrides()` — pulls the overlay and applies it. Never rejects; failures are logged as warnings and the last set is kept. Resolves immediately without a provider.
+- `resetLocaleOverrides()` — restores every supported language to its file baseline and resets served languages. Meant for shutdown and tests, not for failed refreshes.
 - `getOverrideRefreshMs()` — reads `NODE_LOCALE_OVERRIDE_REFRESH_MS` from `localeConfig()`.
-- `startLocaleOverrideRefresh()` / `stopLocaleOverrideRefresh()` — start (idempotent) or clear the interval that calls `refreshLocaleOverrides`. The timer is `unref`'d.
-- Private helpers:
-  - `restoreFileBaseline` — re-adds each supported locale's file dictionary to i18next.
-  - `applyLocaleOverrides` — restores the baseline, then merges each override tree into the `translation` namespace with `addResourceBundle(..., deep=true, overwrite=true)`.
-  - `applyLocaleOverlay` — applies the overrides, then calls `setServedLanguages(activeTags, inactiveTags)`.
+- `startLocaleOverrideRefresh()` / `stopLocaleOverrideRefresh()` — start or stop the interval timer. Start is idempotent and the timer is `unref`'d.
+- Internal: `restoreFileBaseline`, `applyLocaleOverrides`, `applyLocaleOverlay`.
 
 ## Relationships
-- `./catalog` supplies `listSupportedLocales` and `readLocaleDictionary`, the file baseline.
-- `./served` receives `setServedLanguages` and `resetServedLanguages` for the on/off language state.
-- `@infrastructure/i18n/config` provides `localeConfig()` for the refresh interval.
-- `@infrastructure/adapters/logger` is used for the warnings.
-- It mutates the global `i18next` instance's resource bundles directly.
-- The `locales` module (`src/modules/locales/...`) is the expected source of the overlay and the nested override trees, since the code says only that module can safely expand dotted keys. Neighbors such as `src/modules/locales/module.ts` and `src/modules/locales/services/overlay.ts` fit this role, but the file itself only names the `locales` module.
-- Other neighbors (`src/app/boot-rendering.ts`, `src/app/process-boot.ts`, `src/infrastructure/runtime/server-lifecycle.ts`) are in the graph, but this file does not show how they use it.
+- `src/infrastructure/i18n/catalog.ts` supplies `listSupportedLocales` and `readLocaleDictionary`, which define the file baseline and which locales may be overridden.
+- `src/infrastructure/i18n/served.ts` provides `setServedLanguages` and `resetServedLanguages`, which record which registered languages are on or off.
+- `src/infrastructure/i18n/config.ts` supplies `localeConfig()` for the refresh interval.
+- `src/infrastructure/adapters/logger.ts` is used for warnings (skipped locales, failed refresh).
+- Writes into the shared `i18next` instance via `addResourceBundle`.
+- The provider is registered from outside, by the composition root. The locales module (`src/modules/locales/services/overlay.ts`) is the likely supplier of the nested overlay, which the code attributes to the "translation module". The boot and shutdown files (`src/app/process-boot.ts`, `src/infrastructure/runtime/server-lifecycle.ts`) and `src/infrastructure/i18n/index.ts` are likely consumers of the start, stop and refresh functions. Check those files to confirm.
 
 ## Notes
-- Every refresh restores all supported languages to the file baseline before re-applying overrides, so deleting a language's last override reverts it. This is synchronous, so nothing sees a half-reset state.
-- Overrides for a locale with no deployed dictionary file are skipped and logged as a warning; only languages with a deployed file can be overridden.
-- A failed refresh keeps the last good overlay. `resetLocaleOverrides` is deliberately not that path.
-- The refresh deliberately does not use `withLease`. i18next's resource bundle is per process, so every process must apply the update itself. A lease would starve the other copies. Staleness is bounded by the refresh interval (the comment cites 60s).
-- Overrides are expected already nested, because `infrastructure` must not expand dotted keys itself.
-- `// Stryker disable/restore` comments exclude the logging calls from mutation testing.
+- Each refresh first restores the file baseline for every supported locale, then merges overrides with `deep` and `overwrite` both true. Deleting a language's last override therefore reverts it. The restore is synchronous so nothing observes a half-reverted state.
+- Overrides for locales with no deployed dictionary file are skipped, with a warning.
+- Overrides arrive already nested. Only the translation module expands dotted keys safely (it refuses `__proto__` and rejects ambiguous string/group keys), so this layer must not redo it.
+- The refresh timer is deliberately not behind `withLease`. i18next's resource bundle is per-process, so every process must apply the update itself. Leasing would leave the other copies stale.
+- Staleness between workers is bounded by the refresh interval. The code comment mentions a 60s window and suggests a domain-event broadcast as the real fix if that stops being acceptable.

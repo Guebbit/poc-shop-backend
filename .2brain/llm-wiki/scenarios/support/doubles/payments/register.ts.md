@@ -1,24 +1,26 @@
 ---
 source: scenarios/support/doubles/payments/register.ts
-generated_at: 2026-11-22T01:48:17.235725+00:00
+source_sha256: 9ffce5280ee469180ad27980961394396eed61562f1eec3efde1290adc949d2d
+context_sha256: 821996b02874640a6aff63a6adfae5a45d3617382ff5c3ab064ff845588e9906
+generated_at: 2026-12-14T10:09:32.632860+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/support/doubles/payments/register.ts
 
 ## Purpose
-Registers the fake payment service provider (PSP) in the payments registry as a lazy stand-in. Registering loads nothing. The real fake in `./fake` is imported only when something first opens an intent. It sits in its own folder alongside `./fake` because `payments` is a `group: shop` module and `demo:remove` deletes the folder with it. A generated modules file (`../modules.generated.ts`, per the file's own doc comment) is then rebuilt from the folders that remain.
+Registers the fake payment service provider (PSP) in the payments registry as a lazy stand-in. Registering loads nothing. The real fake in `./fake` is dynamically imported only when something first calls a provider method, such as opening an intent. The file sits in its own folder alongside `./fake` because `payments` is a `tier:shop` module. The core tiers carry no such folder, and a generated modules file is rebuilt from the folders that remain.
 
 ## Key elements
 - `registerDouble()` (exported): calls `registerPaymentProvider` with the lazy provider, so the fake is registered under the name `fake`.
-- `lazyFakePaymentProvider` (module-private): a `PaymentProvider` named `'fake'`. Each method forwards to the real fake provider once it has loaded. The methods are `prepare`, `confirm`, `retrieve`, `refund`, `retrieveRefund`, `listRefunds`, `cancel` and `parseWebhook`. Each returns a promise.
-- `loadFakePaymentProvider()` (module-private): runs `import('./fake')` and resolves to its `fakePaymentProvider` export.
+- `lazyFakePaymentProvider` (module-private): a `PaymentProvider` named `'fake'`. It implements `prepare`, `confirm`, `retrieve`, `refund`, `retrieveRefund`, `listRefunds`, `cancel` and `parseWebhook`. Each method loads the real provider and forwards its arguments to the matching method on it.
+- `loadFakePaymentProvider()` (module-private): runs `import('./fake')` and resolves to `fakePaymentProvider`.
 
 ## Relationships
-- `./fake` (`scenarios/support/doubles/payments/fake.ts`): the real fake PSP. It is loaded dynamically and only on first use. This file never imports it statically.
-- `src/modules/payments/providers/registry.ts`: provides `registerPaymentProvider`, which `registerDouble` uses to add the provider.
-- `src/modules/payments/providers/index.ts`: provides the `PaymentProvider` type that the lazy wrapper implements. It is a type-only import.
+- `./fake` (`fake.ts`): the source of the real `fakePaymentProvider`, imported dynamically and never statically.
+- `src/modules/payments/providers/registry.ts`: supplies `registerPaymentProvider`, which `registerDouble` calls.
+- `src/modules/payments/providers/index.ts`: supplies the `PaymentProvider` type, imported as a type only, that the lazy wrapper implements.
 
 ## Notes
-- Each forwarding method reads the method off the loaded provider at call time. A test's `jest.spyOn(fakePaymentProvider, 'refund')` on the real object therefore still intercepts calls made through the registry.
-- `loadFakePaymentProvider()` calls `import('./fake')` on every method call and does not cache the provider itself. This relies on the module system to cache the module after the first load.
+- Each method looks up the target method on the loaded object at call time. A test's `jest.spyOn(fakePaymentProvider, 'refund')` on the real object therefore still intercepts calls made through the registry.
+- Every provider method returns a promise, because each one waits on the dynamic import first. The wrapper itself keeps no cached copy of the provider.

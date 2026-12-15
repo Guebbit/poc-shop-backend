@@ -1,33 +1,32 @@
 ---
 source: tests/unit/infrastructure/runtime/shutdown-infra.test.ts
-sha256: 676f57f3530882252bba6338606ab8906a215b563335577e02c351c20fb632d1
-generated_at: 2026-11-08T10:24:14.624019+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e37f8a707dde8d1d9ee3ab63c7a16262f216d8d7a4b0df50df091db1c315cf99
+context_sha256: 85704e2420e8f362fa6fe342cf9a4a9b50240252eddcb227cfffaf4d69b67120
+generated_at: 2026-12-14T16:30:35.125629+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/runtime/shutdown-infra.test.ts
 
 ## Purpose
-
-Verifies the **shutdown ordering** of `shutdownInfra` (from `server-lifecycle`). Every adapter is stubbed via `jest.mock`, so the test asserts only the *sequence* in which stores are closed and the caller's in-flight work is allowed to settle — not the internal behavior of any individual adapter.
+Unit test for `shutdownInfra` from `server-lifecycle`. It verifies the order in which the stores close during shutdown. All adapters are stubbed with `jest.mock`, because the test targets the sequence and a real adapter would hide it.
 
 ## Key elements
-
-- **`calls: string[]`** — module-level array that records stub invocations in order; reset in each `beforeEach`.
-- **`beforeEach`** — resets `calls` and installs mock implementations on `stopQueue` and `stopDatabase` that push their respective labels into `calls`.
-- **`describe('shutdownInfra')`** — two test cases:
-  - *in-flight work settles first*: passes a `settleInFlight` callback (simulated with a 10 ms `setTimeout`) and asserts the order is `in-flight settled → queue stopped → database stopped`. Also asserts the callback receives a timeout number.
-  - *no in-flight work*: calls `shutdownInfra()` with no callback and asserts the order is simply `queue stopped → database stopped`.
+- **Module mocks**: stubs `queue`, `database`, `cache`, `pubsub`, `idempotency` (`settleIdempotencyMarks` resolves immediately by default), `limits-redis`, `i18n` (`stopLocaleOverrideRefresh`), `observability/analytics` (`shutdownAnalytics`) and `otel-sdk` (`shutdownTracing`).
+- **`calls: string[]`**: a log reset in `beforeEach`. The `stopQueue`, `stopPubSub` and `stopDatabase` mocks push `'queue stopped'`, `'pub/sub stopped'` and `'database stopped'` into it.
+- **Test cases** (`describe('shutdownInfra')`):
+  - The caller's `settleInFlight` callback (second argument) finishes before the queue and database close. It is called with a number.
+  - The `settleModules` callback (third argument) finishes before the queue closes. It is called with `NODE_GRACEFUL_SHUTDOWN_TIMEOUT_MS * SHUTDOWN_SHARES.modules`.
+  - `settleIdempotencyMarks` finishes before the queue, pub/sub and database close.
+  - With no settle callbacks, the order is queue, then pub/sub, then database.
+  - Pub/sub closes after the queue and before the database.
 
 ## Relationships
-
-- **`src/infrastructure/runtime/server-lifecycle.ts`** — provides `shutdownInfra`, the function under test.
-- **`src/infrastructure/adapters/queue.ts`** — provides `stopQueue`, mocked and asserted on for ordering.
-- **`src/infrastructure/runtime/database.ts`** — provides `stopDatabase`, mocked and asserted on for ordering.
-- Several other modules (`cache`, `pdf`, `limits-redis`, `i18n`, `analytics`, `otel-sdk`) are mocked as no-ops to isolate the sequence test from their side effects, but their call order is **not** asserted.
+- Imports `shutdownInfra` and `SHUTDOWN_SHARES` from `server-lifecycle.ts`, the unit under test.
+- Reads `serverConfig().NODE_GRACEFUL_SHUTDOWN_TIMEOUT_MS` from `config.ts` to compute the expected budget passed to the modules settle.
+- Stubs `stopQueue` (`queue.ts`), `stopPubSub` (`pubsub.ts`), `stopDatabase` (`database.ts`) and `settleIdempotencyMarks` (`idempotency.ts`). It records or asserts on their call order.
+- The cache, limits-redis, i18n, analytics and otel mocks are present only so `shutdownInfra` can run. Their calls are not asserted.
 
 ## Notes
-
-- The test deliberately mocks *more* adapters than it asserts on. The extra mocks (cache, PDF, Redis, i18n, analytics, tracing) exist solely to prevent real side effects if `shutdownInfra` calls them internally; they are not part of the contract being verified.
-- `settleInFlight` is expected to receive a numeric timeout argument (`expect.any(Number)`), implying `shutdownInfra` passes a wait-bounds value to the caller.
-- Because all adapters are stubs, this test will pass even if an adapter's real `stop*` function throws or has different semantics — it is a pure sequencing guard.
+- The pub/sub ordering exists because a queue job can still publish a notification while it finishes, so the publish must find its socket open.
+- Calls to the cache, limits-redis, i18n, analytics and tracing stubs are not recorded in `calls`, so the tests do not check their position in the sequence.

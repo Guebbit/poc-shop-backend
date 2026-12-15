@@ -1,50 +1,47 @@
 ---
 source: src/modules/notifications/tests/contract/api.contract.test.ts
-source_sha256: 11157c6a01610e53eeaf932dcccda5f3ad0b517fcc66b84d5f6bf11dcad7765f
-context_sha256: 433b12513194471f2180c6d66262da2a4fc28906ca070fcd5c2cd2a476654d74
-generated_at: 2026-11-22T05:57:09.878155+00:00
+source_sha256: 8700eff6f7df3a5b6d06ae9555ef86f1d3aec5e63ba6019f9dba08877593e32b
+context_sha256: db2fe21bf6034b738cb62dba0d5c735396b4afad978322c69abcf6d625e8dd52
+generated_at: 2026-12-14T13:10:24.924180+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/tests/contract/api.contract.test.ts
 
 ## Purpose
-Contract tests for the `/notifications` HTTP routes. Every route answers either the inbox shape or a 204 with no body, so the tests make sure each contract branch, including the refusals, is reached over HTTP. Ownership and cap rules are covered in the integration suite instead. `GET /notifications/stream` is an endless SSE stream, and the tests read it only as far as the one frame each needs.
+HTTP-level contract tests for the `/notifications` routes. Each route answers either the inbox shape or a 204 with no body, and these tests make sure every contract branch, including the refusals (401, 404, 422), is reached over HTTP. Ownership and cap rules are covered in the integration suite, not here.
 
 ## Key elements
-- `setupTestDb()`: called at module level to set up the test database.
-- `MALFORMED_ID`: an id no ObjectId can be built from. Id-taking routes answer it the same way as an unknown id.
-- `describe` blocks, by route:
-  - `GET /notifications`: covers an empty inbox, an inbox with a read and an unread notification, and each variant of the notification union with its own params.
-  - `GET /notifications for a work notice`: covers staff-audience notices.
-    - A member holding the required sets sees both staff variants. Each item has `audience: 'staff'`, and the response does not leak the set names such as `TaskManagement`.
-    - When the caller no longer holds the sets, the list is empty and fetching the notice by id returns 404.
-  - `POST /notifications/read-all`: returns 204 and sets `readAt` on the caller's notifications.
-  - `DELETE /notifications`: returns 204 and empties the caller's inbox.
-  - `DELETE /notifications?audience=`: `own` empties only that audience and leaves the staff row. An unknown value such as `everyone` returns 422.
-  - `GET /notifications/{id}`: returns 200 for the caller's own notification. It returns 404, never 403, for someone else's notification, an unknown id, or a malformed id.
-  - `DELETE /notifications/{id}`: returns 204 for the caller's own notification and 404 for someone else's or an unknown one.
-- `untilEvent(event, onOpen)`: a supertest response parser for the SSE stream.
-  - It accumulates chunks and destroys the stream once a frame for `event` has fully arrived (text ending in a blank line).
-  - `onOpen` runs once the headers are in, which is when the stream is registered. A notification written from it must be delivered by the stream.
-  - A rejected `onOpen` is passed to the callback as the error.
-- `sessionCookie(identity)`: creates a `customer` user, logs in via `POST /account/login`, and returns the user and the `__Host-session` cookie. This is the credential `EventSource` can carry.
-- `describe('GET /notifications/stream')`: starts with a session-cookie test that expects an event stream carrying a new notification. The prompt cuts the file off partway through this test.
+- `setupTestDb()` is called at module level to provision the test database.
+- `MALFORMED_ID` is `'not-an-object-id'`. Id routes answer it the same way as an unknown id (404).
+- `GET /notifications` covers an empty inbox, a read plus an unread item, and every variant of the notification union with its own params.
+- `GET /notifications` for work notices:
+  - A member holding the required sets sees both staff variants. Each item has `audience: 'staff'`, and the response never exposes the set names, such as `TaskManagement`.
+  - A caller who no longer holds the sets gets an empty list and a 404 on the single-item read.
+- `POST /notifications/read-all` returns 204 and sets `readAt` on the caller's notifications.
+- `DELETE /notifications` returns 204 and empties the inbox.
+- `DELETE /notifications?audience=` removes only the given audience (`own`), leaving `staff` rows in place. An unknown value such as `everyone` gets 422. Counts are checked directly through `notificationModel`.
+- `GET /notifications/{id}`:
+  - Reading your own notification returns 200.
+  - Someone else's notification returns 404, never 403.
+  - An unknown or malformed id returns 404.
+- `DELETE /notifications/{id}` returns 204 for your own notification and 404 for someone else's or a missing one.
+- `GET /notifications/stream`:
+  - With a session cookie it returns 200 with `text/event-stream`. It carries a `notifications.created` event with the new notification's `code`.
+  - Without a session it returns 401.
 
 ## Relationships
-- `tests/support/http.ts`: provides `api()` (the HTTP client) and `authenticateAs(role)`, which returns `bearer` and `user`.
-- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
-- `tests/support/cookies.ts`: `setCookie` reads the `__Host-session` cookie from the login response.
-- `tests/support/ids.ts`: `MISSING_ID` is a well-formed id that matches no record.
-- `tests/support/contract.ts`: imported for its side effects via `@tests/contract`, which presumably registers the contract matchers.
-- `src/modules/notifications/tests/factories.ts`: `createNotification` seeds inbox rows with options such as `userId`, `readAt`, `body` and `staff`.
-- `src/modules/users/tests/factories.ts`: `createUser` and `PLAIN_PASSWORD` create other users and perform logins.
-- `src/modules/notifications/model.ts`: exports `notificationModel`, which the audience-delete test uses to count remaining documents per audience.
-- `src/kernel/access/tenant.ts`: `DEPLOYMENT_TENANT_ID` is used as the tenant on staff notices.
-- `src/modules/notifications/services/index.ts`: `notificationsService` is imported. It is not used in the visible portion, which is presumably the part that writes notifications for the stream tests.
-- `src/infrastructure/adapters/logger.ts`: no use is visible in the shown portion.
+- `tests/support/http.ts` provides `api()` (the HTTP client) and `authenticateAs('user' | 'admin')`, which returns the bearer token and user.
+- `tests/support/contract.ts` is imported for its side effects (`@tests/contract`) and registers the contract checking.
+- `tests/support/setup-test-db.ts` supplies `setupTestDb`.
+- `tests/support/notification-stream.ts` supplies `sessionCookie` and `untilEvent`, which reads the SSE stream only up to the awaited event.
+- `tests/support/ids.ts` supplies `MISSING_ID`, a well-formed id that matches no document.
+- `src/modules/notifications/tests/factories.ts` provides `createNotification`, and `src/modules/users/tests/factories.ts` provides `createUser` (used to create another user's data).
+- `src/modules/notifications/model.ts` provides `notificationModel`, used for direct count assertions.
+- `src/modules/notifications/services/index.ts` provides `notificationsService`, whose `create` method is called to trigger the event during the stream test.
+- `src/kernel/access/tenant.ts` provides `DEPLOYMENT_TENANT_ID`, used in the `staff` option of work-notice fixtures.
 
 ## Notes
-- Cross-user access answers 404 rather than 403, so the existence of other users' notifications is not revealed.
-- The `sessionCookie` doc comment mentions a `jwt` cookie, but the code uses `__Host-session`.
-- A single `describe` titled "GET /notifications" covers several shapes. Within it, `toSorted()` is used to make the union-variant assertion order-independent.
+- The stream is endless, so the test uses `.buffer(true)` with a custom `.parse(untilEvent(...))`. It reads only the frame it needs, and the notification is created from inside that callback.
+- The stream endpoint authenticates with a session cookie (`sessionCookie`), while the other routes use a bearer token.
+- The stream test calls `sessionCookie` with its own email and username, `sse@example.com` and `sse`.

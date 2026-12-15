@@ -1,62 +1,51 @@
 ---
 source: src/modules/account/metrics.ts
-generated_at: 2026-11-22T03:30:40.096513+00:00
+source_sha256: 7bfa9b97557d4989292ce977e9e6d8dbd57ff3c19055b381f325a5268c5f2849
+context_sha256: c2d73640c782fa625d61ed66df1de1f20d06a4ec8d2c6bec1b654ba5c9a210ed
+generated_at: 2026-12-14T11:31:30.044408+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/metrics.ts
 
 ## Purpose
-Declares the Prometheus counters owned by the account/auth domain and registers each on the shared `metricsRegistry`, so a single `/metrics` scrape includes them alongside the HTTP metrics. Nothing imports these counters to read them; `GET /observability/metrics/overview` resolves them by metric name from the registry. The `status` label lets each counter serve as both a volume and a success-ratio signal.
+Declares the account/auth domain's Prometheus counters (via `prom-client`) and registers them on the shared `metricsRegistry`. A single `/metrics` scrape then carries them alongside the HTTP metrics. Nothing imports them to read them. `GET /observability/metrics/overview` finds them by metric name on the registry.
 
 ## Key elements
-All exports are `prom-client` `Counter`s with `registers: [metricsRegistry]` and label names declared `as const`, so `inc({...})` is type-checked.
+Every export is a `Counter` registered on `metricsRegistry`. Most use a `status` label (declared `as const`, so `inc({ status })` is type-checked), which gives both a volume and a success-ratio signal.
 
-- **Login and signup:** `authLoginTotal`, `authSignupTotal`.
-- **Password flows:**
-  - `authPasswordResetTotal` counts the reset *request* only.
-  - `authPasswordResetConfirmTotal` counts the token-spending confirmation.
-  - `authPasswordChangeTotal` counts authenticated, current-password changes.
-- **Session and re-auth:**
-  - `authRefreshTotal` counts refresh-token operations.
-  - `authReauthTotal` counts step-up re-authentication.
-  - `authRefreshReuseTotal` (`auth_refresh_token_reuse_detected_total`) has no labels. It counts a rotated refresh token presented outside the grace window; each increment also revoked the account's whole refresh set.
+- **Login and session:**
+  - `authLoginTotal` (`auth_login_total`)
+  - `authSignupTotal`
+  - `authRefreshTotal`
+  - `authReauthTotal` (step-up re-auth)
+  - `authOauthTotal` (labels `provider` and `status`)
+- **Passwords:**
+  - `authPasswordResetTotal` (counts only the request for a reset link)
+  - `authPasswordResetConfirmTotal` (the token-spending confirmation)
+  - `authPasswordChangeTotal` (authenticated change flow)
 - **Email:**
-  - `authEmailVerifyTotal` counts verification confirmations, not sends.
-  - `authEmailChangeConfirmTotal` counts email-change confirmations.
-  - `authEmailChangeUndoTotal` counts undo attempts from the old address's link.
+  - `authEmailVerifyTotal` (confirmation only; the send is not counted)
+  - `authEmailChangeConfirmTotal`
+  - `authEmailChangeUndoTotal`
 - **Account lifecycle:**
-  - `authAccountDeleteTotal` has statuses `scheduled`, `canceled`, `purged` and `failure`.
-  - `accountExportFailedTotal` counts failed data-export builds. It has no labels.
-- **Two-factor** (`method` + `status` labels unless noted):
-  - `authTwoFactorEnrollTotal`
-  - `authTwoFactorCodeSentTotal`
-  - `authTwoFactorDisableTotal`
-  - `authTwoFactorChallengeTotal` (`status` only)
-  - `authTwoFactorBackupCodesRegenerateTotal` (`status` only)
-- **OAuth:** `authOauthTotal` (labels `provider`, `status`).
-- **One-time tokens:** `authOneTimeTokenRejectedTotal` (label `flow`) counts tokens refused as unknown, expired or used.
+  - `authAccountDeleteTotal` (status values: `scheduled`, `canceled`, `purged`, `failure`)
+  - `accountExportFailedTotal` (data exports whose build failed; no labels)
+- **Two-factor:**
+  - `authTwoFactorEnrollTotal`, `authTwoFactorCodeSentTotal`, `authTwoFactorDisableTotal` (labels `method` and `status`)
+  - `authTwoFactorChallengeTotal` (login-time challenge)
+  - `authTwoFactorBackupCodesRegenerateTotal`
+  - `authTwoFactorSecretUnreadableTotal` (no labels; counts authenticator secrets that could not be decrypted)
+- **Token security:**
+  - `authOneTimeTokenRejectedTotal` (label `flow`)
+  - `authRefreshReuseTotal` (`auth_refresh_token_reuse_detected_total`; no labels)
 
 ## Relationships
-- **`src/infrastructure/observability/metrics-registry.ts`** supplies `metricsRegistry`, the registry every counter here is registered on.
-- **Account controllers** increment these counters. The neighbor list includes:
-  - `get-oauth-callback.ts`: OAuth.
-  - `get-refresh-token.ts`: refresh.
-  - `post-login-2fa.ts` and `post-login-2fa-send.ts`: 2FA challenge and code sent.
-  - `post-2fa-confirm.ts`: enrollment.
-  - `post-2fa-disable.ts`: disable.
-  - `post-2fa-backup-codes.ts`: backup-code regeneration.
-  - `post-2fa-method-remove.ts`: a 2FA method removal controller.
-  - `post-password-change.ts`: password change.
-  - `post-reauth.ts`: re-authentication.
-  - `post-reset-confirm.ts`: reset confirmation.
-  - `post-email-change-confirm.ts` and `post-email-change-undo.ts`: email change.
-  - `delete-account.ts`: account deletion.
-
-  The file content does not show which counter each controller uses, so these pairings are inferred from the names.
+- Imports `metricsRegistry` from `src/infrastructure/observability/metrics-registry.ts` and registers every counter on it.
+- The account controllers in the graph neighbors are the likely increment sites. They cover delete-account, OAuth callback, refresh token, 2FA (confirm, disable, method removal, backup codes, login send and login), email change (confirm and undo), password change, reauth and reset-confirm. The file's own comments confirm several of these mappings, for example `POST /account/2fa/confirm` and `POST /account/login/2fa`. The file does not show the call sites.
 
 ## Notes
-- `authOneTimeTokenRejectedTotal` is pre-initialised to zero for the flows `password_reset`, `email_verify`, `email_change`, `email_change_undo` and `account_restore`. This lets an `increase()` alert see the first refusal after a restart. Flow values must be literals, never request data; the file's comments name `OneTimeTokenFlow` in `services/tokens.ts` as the source of the flow names.
-- Related flows deliberately have separate counters rather than extra labels. Examples are password reset request vs. confirm, email verify vs. email-change confirm vs. undo, and OAuth vs. password login. Merging them would blur what each series measures or force every existing call site to change.
-- Several comments flag security-relevant failure series: login (credential stuffing), reauth, 2FA challenge, 2FA disable and backup-code regeneration (stolen-session probing), and code-sent (send endpoint abused as a mail cannon).
-- Naming follows `<domain>_<subject>_total`. `accountExportFailedTotal` uses the `account_` prefix instead of `auth_`.
+- `authOneTimeTokenRejectedTotal` is pre-initialized to zero for each flow (`password_reset`, `email_verify`, `email_change`, `email_change_undo`, `account_restore`) with `inc({ flow }, 0)`. This lets an `increase()` alert see the first refusal after a restart. The flows mirror `OneTimeTokenFlow` in `src/modules/account/services/tokens.ts`, so a new flow needs adding to this list. Flow values must be literals, never request data.
+- Related flows get separate counters so their series are not mixed. Examples are reset request vs. confirm, verify vs. email-change confirm vs. undo, and OAuth vs. `authLoginTotal`.
+- Several counters are documented as security signals. Examples are login failures (credential stuffing), reauth failures (stolen-session probing), 2FA code-sent spikes without matching challenges (send endpoint abused as a mail cannon), and refresh reuse (token leak; each increment also revoked the account's refresh set).
+- Naming follows `<domain>_<subject>_total`. `authRefreshReuseTotal` is the one whose metric name (`auth_refresh_token_reuse_detected_total`) differs from the export name.

@@ -1,36 +1,27 @@
 ---
 source: tests/unit/app/security-txt.test.ts
-sha256: 9e54d2abcff6762a6d5b7c47a20eda786dafaec887a5819087c17714ef129ade
-generated_at: 2026-11-08T10:03:00.524653+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:09:31.695191+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/security-txt.test.ts
 
 ## Purpose
-
-Unit tests for `buildSecurityTxt`, the pure function that renders the `/.well-known/security.txt` body from environment variables. The tests verify correct field ordering, RFC 9116 compliance (required `Expires` field), expiration logic, and optional-field inclusion.
+Unit tests for `buildSecurityTxt`, the pure function that renders the body of a `security.txt` file (the `/.well-known/security.txt` document defined by RFC 9116) from environment-style settings and a supplied clock. It pins the RFC 9116 rules: the file is only published when a contact and a usable, unexpired `Expires` are present.
 
 ## Key elements
-
-- **`describe('buildSecurityTxt')`** — single test suite; no helper classes or fixtures.
-- **`NOW` constant** — a frozen `Date` (`2026-09-29T00:00:00Z`) passed as the second argument to `buildSecurityTxt` so expiration tests are deterministic and don't depend on the real clock.
-- **Test cases** (one `it` per scenario):
-  - Returns `undefined` when no contact is configured.
-  - Returns `undefined` when `NODE_SECURITY_EXPIRES` is missing or unparseable (`'soon'`).
-  - Emits exactly `Contact`, `Expires` (normalised to ISO 8601), and `Preferred-Languages: en`; omits unset optionals.
-  - Returns `undefined` once `Expires` is in the past, including the boundary case where `Expires === now`.
-  - Demonstrates time-relative behaviour: the same settings yield a body at `T-1s` but `undefined` at `T+1s`.
-  - Includes `Policy` and `Canonical` lines when `NODE_SECURITY_POLICY_URL` and `NODE_URL` are set.
+- `NOW` — fixed `Date` (`2026-09-29T00:00:00Z`) passed to every call so expiry checks are deterministic.
+- Test cases under `describe('buildSecurityTxt')`:
+  - Returns `undefined` when `NODE_SECURITY_CONTACT` is missing.
+  - Returns `undefined` when `NODE_SECURITY_EXPIRES` is missing or unparseable (e.g. `'soon'`).
+  - With only the required settings, output is exactly `Contact: ...\nExpires: <ISO string>\nPreferred-Languages: en\n`. A date-only `2027-01-01` is normalized to `2027-01-01T00:00:00.000Z`, and unset optional fields are omitted.
+  - Returns `undefined` once `Expires` has passed. Expiring at exactly `NOW` counts as expired.
+  - Expiry is judged against the `Date` passed on each call (`2026-09-30T23:59:59Z` publishes, `2026-10-01T00:00:01Z` does not), so a running server stops publishing after expiry.
+  - Sets `Policy:` from `NODE_SECURITY_POLICY_URL` and `Canonical:` from `NODE_URL`. A `NODE_URL` of `https://api.x.test/` yields `https://api.x.test/.well-known/security.txt`.
 
 ## Relationships
-
-- **Imports `buildSecurityTxt` from `@app/security-txt`** (`src/app/security-txt.ts`) — the sole SUT. The function is called with a plain env-var object and an optional `Date`; no other project modules are involved.
+- Imports `buildSecurityTxt` from `@app/security-txt` (`src/app/security-txt.ts`), the only unit under test. The tests pass plain settings objects and a `Date`, so no server, environment, or mocking is involved.
 
 ## Notes
-
-- The second argument to `buildSecurityTxt` (the "now" date) is optional in the API; when omitted the function presumably uses `Date.now()`. All expiration tests supply it explicitly to stay deterministic.
-- An `Expires` value that equals `now` exactly is treated as **expired** (closed-interval check), which is called out in the test comment.
-- `Preferred-Languages: en` appears unconditionally in the output — it is not gated by an env var.
-- `Canonical` is derived from `NODE_URL` by appending `/.well-known/security.txt`; the trailing slash on `NODE_URL` is expected.
-- The function returns `undefined` (not an empty string or HTTP 404 signal) to indicate "do not serve this file" — the caller is responsible for that decision.
+- The function signature used here is `buildSecurityTxt(settings, now)`. It returns a string, or `undefined` when the file should not be served.
+- Tests use the global `describe`/`it`/`expect`, with no explicit imports for them.

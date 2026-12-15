@@ -1,36 +1,28 @@
 ---
 source: src/modules/webhooks/index.ts
-sha256: 3a74afade6274293d41eabce0f37b59ba2c2e2572ecdd546206824769aca5193
-generated_at: 2026-11-08T09:02:58.435331+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e66c7ae21803e2c1d5d112f4711f58d7f6a9655199d853ac8800d229882bcd41
+context_sha256: 209212f5610cacebc363c8c3fdd71676237ebc3dbc925f81c817f52363cbc006
+generated_at: 2026-12-14T14:52:57.495024+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/index.ts
 
 ## Purpose
-
-Public barrel (module façade) for the webhooks module. By strategic-DDD convention (`docs/theory/strategic-ddd.md` §5), this file is the **only** import surface available to sibling modules. It re-exports the public API from `services`, `domain`, and `events`, plus the type definitions from `model`, while deliberately keeping `module.ts` (manifest entry) and `secrets.ts` internal.
+Public barrel for the webhooks module. It is documented as the only surface a sibling module may import, so it re-exports the module's services, domain, events, and model types. Importing it has no side effects.
 
 ## Key elements
-
-- **`export * from './services'`** — re-exports the service-layer functions of the webhooks module.
-- **`export * from './domain'`** — re-exports the domain model / domain services defined in `domain/index.ts`.
-- **`export * from './events'`** — re-exports event definitions (e.g., domain-event types or publishers) from `events.ts`.
-- **`export type * from './model'`** — re-exports *types only* (no runtime values) from `model.ts`, keeping the type surface separate from the value surface.
-
-No logic, side-effects, or runtime code live in this file; it is purely declarative re-exporting.
+- `export * from './services'`: re-exports the service layer.
+- `export * from './domain'`: re-exports the domain layer.
+- `export * from './events'`: re-exports the module's events.
+- `export type * from './model'`: re-exports model types only, with no runtime values.
 
 ## Relationships
-
-- **`src/modules/webhooks/services/index.ts`** — source of the value exports under `./services`.
-- **`src/modules/webhooks/domain/index.ts`** — source of the value exports under `./domain`.
-- **`src/modules/webhooks/events.ts`** — source of the value exports under `./events`.
-- **`src/modules/webhooks/model.ts`** — source of the type-only exports under `./model`.
-- **`src/modules/notifications/module.ts`** — sibling module that imports its webhooks dependencies *through* this barrel (the single allowed entry point).
-- **`src/modules/notifications/tests/integration/staff.test.ts`** — integration test that resolves webhooks symbols via this barrel.
+- `src/modules/webhooks/services/index.ts`, `src/modules/webhooks/domain/index.ts`, `src/modules/webhooks/events.ts`, and `src/modules/webhooks/model.ts` are the four sources this barrel re-exports.
+- `src/modules/notifications/module.ts` is a graph neighbor, but it is not the webhooks module's own manifest. The header comment says the webhooks `module.ts` declares the domain-event subscription and the queue consumer on its own manifest entry, and neither runs at import time. That file is not re-exported here.
+- `src/modules/notifications/tests/integration/staff.test.ts` is also a graph neighbor. The file itself does not show what either notifications file uses. Given the barrel rule, they should reach webhooks only through this file.
 
 ## Notes
-
-- **`module.ts` is intentionally absent.** The domain-event subscription and queue consumer are registered on the module's own manifest entry and do not run at import time. They are not part of the public barrel.
-- **`secrets.ts` is intentionally absent.** Signing/encrypting a delivery secret is an internal concern; no sibling should call it.
-- The `export type *` syntax on `model` ensures consumers cannot accidentally pull runtime values from that file, and tree-shaking can eliminate the module entirely if only types are used.
+- `secrets.ts` is deliberately not exported. Signing and encrypting a delivery secret is internal to the module, and siblings should not call it.
+- The model is exported with `export type *`, so siblings get the types but no runtime model values.
+- The header points to `docs/understand/strategic-ddd.md#_5-published-language-—-the-barrel` for the barrel convention.

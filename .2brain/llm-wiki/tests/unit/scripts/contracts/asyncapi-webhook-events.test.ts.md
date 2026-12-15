@@ -1,30 +1,28 @@
 ---
 source: tests/unit/scripts/contracts/asyncapi-webhook-events.test.ts
-sha256: eac128c8d23af8c17495be31b826bc507537f4cda87dd2be3faf34cad6730c89
-generated_at: 2026-11-08T10:32:38.171907+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b6680c22584471f52a6bbfa7f2d6c6e2562452937a9ca30044ae70066e015f83
+context_sha256: e24a9d21dff0e0d0a9902933d228af5c97c6eb30fb669e1adfa871040c701dfc
+generated_at: 2026-12-14T16:38:18.391079+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/contracts/asyncapi-webhook-events.test.ts
 
 ## Purpose
-
-Unit tests that lock in the public contract of the AsyncAPI webhook event bundle: fragment ordering (shop modules first), channel-name uniqueness and ordering, and the invariant that all monetary fields in payload schemas reference a shared decimal-string schema rather than a raw number.
+Unit tests for the AsyncAPI webhook-event helpers in `scripts/contracts/asyncapi-webhook-events.ts`. They check that fragment discovery matches the modules on disk and that event-name aggregation behaves consistently with the fragment contents.
 
 ## Key elements
-
-- **`describe('webhookEventFragments')`** — asserts that `webhookEventFragments()` returns module directories in the order `orders, delivery, payments, returns, example, users` (shop modules before generic ones).
-- **`describe('webhookEventNames')`** — asserts that `webhookEventNames()` is a duplicate-free list ordered by fragment, and spot-checks specific channel names (`order.created`, `payment.refunded`).
-- **`payloads()` (local helper)** — reads `asyncapi.public.yaml` from `REPO_ROOT`, filters `components.schemas` entries whose key ends with `Payload`, and returns `[schemaName, properties]` pairs.
-- **`describe('the money in a webhook payload')`** — flattens every `amount` / `refundAmount` property across all payload schemas and asserts each references `#/components/schemas/NonNegativeDecimalAmount`. Includes a canary assertion (`money.length > 0`) to fail loudly if the bundle silently loses its money fields.
+- **`webhookEventFragments` suite**: maps each returned fragment path to its owning directory (the second-to-last path segment). It asserts the sorted owners equal `modulesWith(MODULES_ROOT, 'asyncapi.webhooks.yaml')`, so every module shipping that file is found.
+- **`webhookEventNames` suite**: parses the first fragment with `yaml` and reads its `channels` keys. It asserts:
+  - the returned names begin with those channels, in fragment order;
+  - names are unique (no duplicates);
+  - the list includes `'note.published'`.
 
 ## Relationships
-
-- **`scripts/contracts/asyncapi-webhook-events.ts`** — source of the two functions under test: `webhookEventFragments` and `webhookEventNames`.
-- **`scripts/modules-on-disk.ts`** — provides `REPO_ROOT`, which this file uses to resolve the path to `asyncapi.public.yaml` at test time.
+- Tests `webhookEventFragments` and `webhookEventNames` from `scripts/contracts/asyncapi-webhook-events.ts`.
+- Uses `MODULES_ROOT` and `modulesWith` from `scripts/modules-on-disk.ts` as an independent view of which modules have a webhook fragment file, used as the expected value.
 
 ## Notes
-
-- The money test does **not** import the schema from the contract module; it re-parses `asyncapi.public.yaml` from disk. If the YAML is renamed or moved, only this test breaks.
-- The fragment-order assertion is brittle to inserting a new module directory without updating the expected array — it encodes the desired "shop-first" policy.
-- `payloads()` uses a structural cast over the `yaml` parse result rather than a typed AsyncAPI model, so it will silently accept malformed YAML that still has the expected shape.
+- The first test sorts owners (`toSorted()`) before comparing, so it does not check the order of fragments returned.
+- The second test relies on fragment order, since it treats the first fragment's channels as the prefix of the name list.
+- The hard-coded `'note.published'` expectation will fail if that event is removed or renamed.

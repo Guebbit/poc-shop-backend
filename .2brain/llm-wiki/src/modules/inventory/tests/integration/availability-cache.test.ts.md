@@ -1,42 +1,47 @@
 ---
 source: src/modules/inventory/tests/integration/availability-cache.test.ts
-source_sha256: 9160909aa591ad1f1be659b8fdaa6237ddf3e4e3e990b7eda503bfe558a705c6
-context_sha256: 096eb2bd7cf926a8caf1665cf9e1b59f3fcfda62d2224af769d17328c620b553
-generated_at: 2026-11-22T05:25:17.657317+00:00
+source_sha256: c24a34e53ae4cd99125281da8429cd4f370d10e8fbcd52cbf56c9e0ee8fa8450
+context_sha256: 4c12f3a4418ee973028bc2b2bcb1a51f78d702ada67ef420b5a8109760209de7
+generated_at: 2026-12-14T12:42:13.381412+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/integration/availability-cache.test.ts
 
 ## Purpose
-Integration tests for the per-product availability cache (60-second TTL) behind `GET /products/:id/availability`. They verify that every change to a product's stock or sale state clears the entry for the changed product, so the next read returns the new answer instead of a stale `in_stock`. The routes, service, stock funnel, outbox and listeners are real. Only the cache adapter's value functions are replaced.
+Integration test for the per-product availability cache (60-second TTL) behind `GET /products/:id/availability`. It checks that every change to a product's availability reaches the next reader. That means the right key is cleared, an unrelated product's entry is left alone, and the next read shows the new answer. Without this, a sold-out product could be served as `in_stock` for up to a minute.
 
 ## Key elements
-- `mockEntries` and the `jest.mock('@infrastructure/adapters/cache', ...)` block: replace `getCacheValues`, `setCacheValue` and `deleteCacheValues` with a `Map` that records each key's value and TTL. The rest of the adapter stays real (`requireActual`). Without Redis the real adapter returns `undefined` for every read, so every request would miss.
+- `mockEntries`: a `Map` of key to `{ value, ttlSeconds }`. It backs a `jest.mock` of `@infrastructure/adapters/cache`.
+  - `getCacheValues`, `setCacheValue` and `deleteCacheValues` are replaced with Map-backed versions. The rest of the module is the real one (`requireActual`).
+  - The mock is needed because with no Redis the real adapter returns `undefined` for every read, so every request would miss.
 - `keyOf(id)`: builds the cache key `availability:<id>`.
-- `setOnProduct(id, fields)`: changes `purchasable` or `releaseDate` directly in the database, so no event is emitted.
-- `readAs(id, bearer?)`, `statusOf`, `availabilityOf`: read the availability route as a guest or with a bearer token, and return the response, the status or the `availability` string.
-- Test cases:
-  - Stores the entry with TTL 60 on a miss, and a hit does not query the database.
-  - A stock adjustment (`POST /inventory/levels/:id/adjust`) clears only that product's entry.
-  - `PATCH /products/:id` with `purchasable: false` clears the entry via the outbox.
-  - Soft-delete and restore each clear the entry.
-  - `inventoryService.forgetAvailability([id])` clears the entry even when the product has no level row (`removeLevel`).
-  - A payment that serves a preorder: `commitForOrder` inside a transaction leaves the entry alone. Only `nudgeOutbox()` plus `settleOutboxNudges()`, which deliver `inventory.backorder_allocated`, clear it.
-  - After the entry expires (simulated by deleting it), a release date that has passed shows `in_stock`.
-  - A guest never gets a hidden (inactive) product from a cache hit, while an admin still does.
-  - A malformed cached value (`'not json'`) is treated as a miss and rebuilt.
+- `setOnProduct`: edits a stored product directly (`purchasable` or `releaseDate`), so no event is emitted.
+- `readAs`, `statusOf`, `availabilityOf`: helpers that read the availability route as a guest or with a bearer token, and return the response, the status or the `availability` field.
+- Test cases (`describe('the availability entry')`):
+  - The entry is stored with TTL 60 on a miss, and a hit does not touch the database.
+  - A stock adjustment clears only the adjusted product's entry.
+  - Editing a product off sale (`purchasable: false`) clears the entry, via the outbox.
+  - Soft-deleting and restoring a product each clear the entry, via the outbox.
+  - Placing an order with an upper-cased product id clears the entry.
+  - `inventoryService.forgetAvailability([id])` clears the entry, including for a product with no level row.
+  - A preorder payment clears the entry only after the `inventory.backorder_allocated` outbox delivery, not at `commitForOrder`.
+  - An expired entry is rebuilt from the database, so a release date that has since passed shows `in_stock`.
+  - A hit on an entry built by an admin read never exposes a hidden product to a guest (404), while an admin still gets 200.
+  - A non-JSON entry is treated as a miss and rebuilt.
 
 ## Relationships
-- `@tests/setup-test-db` (`setupTestDb`): sets up the test database.
-- `@tests/http` (`api`, `authenticateAs`): perform HTTP requests and authenticate as an admin.
-- `@modules/products/tests/factories` (`createProduct`, `readProduct`, `saveProduct`) and `../factories` (`removeLevel`): create and manipulate test data directly.
-- `@kernel/outbox` (`nudgeOutbox`, `settleOutboxNudges`): drive and await outbox delivery, so event-based cache deletions can be asserted.
-- `inventoryService` (`../../services`): `forgetAvailability`, `setBackorderLimit`, `reserveForOrder`, `receive` and `commitForOrder` are called directly.
-- `@infrastructure/runtime/database` (`withTransaction`): wraps `commitForOrder` in a transaction.
-- `@tests/callers` (`testCallerContext`): the caller context passed to `receive`.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` sets up the test database.
+- `tests/support/http.ts` and `tests/support/api.ts`: `api()` and `authenticateAs('admin')` send real HTTP requests and supply bearer tokens. The file imports them through the `@tests/http` alias.
+- `src/modules/products/tests/factories.ts`: `createProduct`, `readProduct` and `saveProduct` create, read and save products.
+- `src/modules/inventory/tests/factories.ts`: `removeLevel` deletes a product's level row.
+- `src/modules/inventory/services/index.ts` and `levels.ts`: `inventoryService` provides `forgetAvailability`, `setBackorderLimit`, `reserveForOrder`, `receive` and `commitForOrder`.
+- `src/kernel/outbox.ts`: `nudgeOutbox` and `settleOutboxNudges` deliver and wait for outbox events, so the listeners that delete cache entries run.
+- `src/infrastructure/runtime/database.ts`: `withTransaction` provides the session for `commitForOrder`.
+- `tests/support/callers.ts`: `testCallerContext` is passed to `receive`.
 
 ## Notes
-- `mockEntries` is cleared in `beforeEach`.
-- The expiry test does not wait 60 seconds. It deletes the entry by hand, and the TTL value itself is asserted in the first test.
-- Cache deletes cannot be rolled back, so the preorder case checks that the clear happens only after the transaction commits, through the outbox event.
+- Only the cache adapter is faked. The routes, service, stock funnel, outbox and listeners are real.
+- Several tests call `settleOutboxNudges()` before asserting, because product events clear the cache through the outbox.
+- The order test asserts that `id.toUpperCase()` differs from `id`, so the upper-casing is actually exercised. It checks that both the original and the upper-cased key are absent.
+- The preorder test deliberately checks that the entry survives the transaction itself. A cache delete cannot be rolled back, so it must wait for the committed event.

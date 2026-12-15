@@ -1,47 +1,45 @@
 ---
 source: tests/integration/ops-outbox-sweep-job.test.ts
-sha256: 47390e8970c9c2beaedb863da8932d7995af609fe135987c57f5fc2ce2c285f3
-generated_at: 2026-11-15T00:22:36.071372+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a88bffe378b766a1f01b77a5eb712cd7d46dfaa9e4591b66705ca3f6e724406a
+context_sha256: 2bee99042694f4bb1a8f4059ce37cedd7c8d869d695a52e8761092a8d1d426ad
+generated_at: 2026-12-14T15:44:06.642264+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/ops-outbox-sweep-job.test.ts
 
 ## Purpose
-
-Integration test for the `sweep:outbox` backstop job, driven exactly the way `npm run job` drives it (via `prepareJob` / `runJobWork`). It verifies that the backstop correctly builds and sends the buyer's email from a still-pending outbox row, resolving the admin's edited copy and the fallback language when the buyer's own locale has been deactivated.
+Integration test for the `sweep:outbox` backstop job, run the way `npm run job` runs it: the test registers nothing itself and relies only on what `prepareJob` installs. It checks that a `payment.succeeded` outbox row left pending by the web process is turned into a buyer mail using the same copy the app would use: the admin's edited text, and the fallback language when the buyer's own language is switched off.
 
 ## Key elements
-
-- **`settledWithRowPending(locale)`** – Helper that creates a user, product, order, and card payment, then forcibly reverts every outbox row to `pending` (simulating a crash between commit and relay). Also calls `resetDomainEvents()` to model a fresh backstop process.
-- **`sweepOutbox()`** – Looks up the `sweep:outbox` entry from `appJobs`; throws if undeclared.
-- **`paymentReceivedMails()`** – Filters `mockEnqueueEmail` calls to only those for the `payments.payment-received` template.
-- **Test cases (4):**
-  - Admin-edited subject line is used in the sent mail; the outbox row transitions to `published`.
-  - When the buyer's locale is deactivated, the fallback language's default subject is used.
-  - `prepareJob()` registers mail templates so an inline cron send can render them.
-  - A relay failure causes `runJobWork` to reject, letting the runner record the failure.
+- `mockEnqueueEmail`: a jest mock of `enqueueEmail` from the mailer adapter. Only the send is doubled; the mail build (copy, template names) runs for real.
+- `setupTestDb()` and an `afterEach` that calls `resetDomainEvents`, clears the locale override provider, calls `resetLocaleOverrides`, and restores mocks.
+- `sweepOutbox()`: finds the `sweep:outbox` job in `appJobs` and throws if it isn't declared.
+- `settledWithRowPending(locale)`: creates a user, product and order, pays by card, and waits for `settleOutboxNudges`. It then resets the outbox row to `pending` with `nextAttemptAt` set to epoch 0 and no `publishedAt`. This simulates a crash between commit and relay. It also resets domain events and clears the mock to mimic a fresh process.
+- `paymentReceivedMails()`: filters the mock calls for the `payments.payment-received` template.
+- Test cases:
+  - The mail subject uses the admin-edited locale entry ("Paid in full, thank you"), and the outbox row ends up `published`.
+  - With the buyer's `it` locale inactive, the subject is the fallback "Payment received".
+  - `prepareJob` registers the mail templates, so `payments.payment-received` appears in `registeredTemplateNames()` after the registry was emptied.
+  - When the job's `run` rejects (`relay down`), `runJobWork` rejects with the same error.
 
 ## Relationships
-
-- **`scripts/ops/prepare-job.ts`** – Provides `prepareJob` (installs all job wiring) and `runJobWork` (executes a single job's `run`). The test asserts it drives the job identically to production.
-- **`src/app/jobs.ts`** – Source of the `appJobs` array; the test looks up `sweep:outbox` by name.
-- **`src/kernel/outbox.ts`** – `outboxEventModel` is used to patch rows to `pending` and to assert the final `published` status; `settleOutboxNudges` advances retry scheduling before the test reverts rows.
-- **`src/kernel/events.ts`** – `resetDomainEvents` clears the in-memory event bus to simulate a fresh process.
-- **`src/infrastructure/adapters/mailer.ts`** – `enqueueEmail` is the single mock point; the build path (copy lookup, template name resolution) is exercised for real.
-- **`src/infrastructure/adapters/template-registry.ts`** – `registerTemplateDirectories` / `registeredTemplateNames` are used to verify `prepareJob` re-registers templates.
-- **`src/infrastructure/i18n/index.ts`** – `registerLocaleOverrideProvider` / `resetLocaleOverrides` reset i18n state between tests.
-- **`src/infrastructure/i18n/overrides.ts`** – Provides the override-reset helpers used in `afterEach`.
-- **`src/modules/locales/repository.ts`** – The test imports `localeEntryRepository` to seed an admin-edited translation key for the target locale.
-- **`src/modules/locales/apps.ts`** – `backendApp` identifies the app scope for locale entries.
-- **`src/modules/locales/tests/factories.ts`** – `givenLocale` creates/enables locale records.
-- **`src/modules/orders/index.ts`** – The test imports `orderService` to build the order fixture.
-- **`src/modules/orders/services/index.ts`** – Backing service layer exercised when the order is created.
-- **`src/modules/payments/module.ts`** – Registered via `registerCheckoutModules` so the payment flow is available.
-- **`src/modules/payments/tests/factories.ts`** – `payByCard` settles the payment, producing the pending outbox row the backstop must relay.
+- `scripts/ops/prepare-job.ts`: provides `prepareJob` (the setup under test) and `runJobWork` (the runner that executes a job).
+- `src/app/jobs.ts`: supplies `appJobs`, from which the `sweep:outbox` declaration is looked up.
+- `src/infrastructure/adapters/mailer.ts`: `enqueueEmail` is mocked here, and the rest of the module is kept real via `requireActual`.
+- `src/infrastructure/adapters/template-registry.ts`: `registerTemplateDirectories` and `registeredTemplateNames` are used to empty and inspect the template registry.
+- `src/infrastructure/i18n/index.ts`: `registerLocaleOverrideProvider` and `resetLocaleOverrides` are used for cleanup.
+- `src/infrastructure/i18n/overrides.ts`: no direct reference in the file, but it is a graph neighbor of the override mechanism.
+- `src/kernel/events.ts`: `resetDomainEvents` clears handlers to simulate a new process.
+- `src/kernel/outbox.ts`: `outboxEventModel` is used to rewrite and inspect rows, and `settleOutboxNudges` waits for pending nudges.
+- `src/modules/locales/apps.ts`: `backendApp()` supplies the app for the admin-edited entry.
+- `src/modules/locales/repository.ts`: provides the locale entry repository used to create the admin-edited copy.
+- `src/modules/locales/tests/factories.ts`: `givenLocale` sets up the active and inactive locales.
+- `src/modules/orders/index.ts`: provides the order service used to create the order.
+- `src/modules/orders/services/index.ts`: a graph neighbor of the orders module; not referenced directly in the file.
+- `src/modules/payments/module.ts`: `paymentsModule` is registered via `registerCheckoutModules`.
+- `src/modules/payments/tests/factories.ts`: `payByCard` settles the payment.
 
 ## Notes
-
-- Jest globally preloads translation dictionaries and template files for every suite, so a "missing dictionary" scenario cannot be reproduced here. The template-registration test works around this by calling `registerTemplateDirectories([])` to empty the registry, then asserting `prepareJob` repopulates it.
-- Only the *send* (`enqueueEmail`) is mocked; copy resolution, template-name lookup, and i18n fallback all execute for real.
-- The "crash" is simulated by overwriting **all** outbox rows to `pending` with `nextAttemptAt: new Date(0)` *after* `settleOutboxNudges`, then resetting the domain-event bus—modeling the backstop as a separate process that inherits only the DB state.
+- Jest preloads translation files and templates for every suite, so "dictionaries missing" can't be reproduced here. The templates are emptied by hand in one test. According to the header comment, deleting `needs` from the job declarations is the guard for the translation half.
+- The `rejects` test builds a job copy with a failing `run`, so it checks the runner's failure propagation rather than the real relay.

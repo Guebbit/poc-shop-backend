@@ -1,8 +1,8 @@
 ---
 source: scripts/ops/run-job.ts
-source_sha256: f04d55e8c1f5c19c953166d9d5fb816b156d8980f83de30df9942503fd51e492
-context_sha256: d555221a316cd1d8f249ae178271f77676dbd6d0a1529eeb94d7197b69e35652
-generated_at: 2026-11-22T02:12:02.233236+00:00
+source_sha256: 5cdf1f119f8ce4ca7b0ef599efb173936ed920112cd2ebea9b50d02aa599c7fc
+context_sha256: d354a58492d1c1bcf3edcd8b5fdf1522239fede89e7e4b47d1e8e32c7b452341
+generated_at: 2026-12-14T10:28:02.614379+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
@@ -12,30 +12,30 @@ model: claude-code:claude-sonnet-5-5
 The single runner for every scheduled job, invoked as `npm run job <name>` (e.g. `npm run job reap:orders`). It looks up the named job declaration, connects, boots like the app, runs the job (under its lease, if it has one), and records the outcome for `/observability/health`. It is meant to be run from cron (`docker/crontab`, generated from the same declarations), never on boot. With no name or an unknown name it prints the known jobs and exits non-zero.
 
 ## Key elements
-- `allJobs()`: returns every job this build runs. These are `appJobs` (jobs no module owns) followed by `resolveJobs(enabledModules)`.
-- `execute(job)`: runs the job with one of two orderings.
-  - By default it calls `startJob()`, then `prepareJob()`, then `runJobWork(job)`.
-  - If `job.connectFirst === false`, it runs `runJobWork(job)` first and calls `startJob()` afterwards. This suits a sweep that never needs Mongo, and it skips `prepareJob()`.
-- `requestedJob()`: reads one positional argument with `node:util` `parseArgs`. It finds the matching job by `name`, and if none matches it logs `Unknown job ...` plus the known names and calls `process.exit(1)`.
-- Module-level `job`: the job resolved at import time via `requestedJob()`.
-- Entry point: calls `boundQueueRetries()`, then `void runScript(...)`.
-  - The name recorded is `undefined` for leased jobs and `job.name` otherwise.
-  - The work is `execute(job)`.
-  - Cleanup is `Promise.all([stopDatabase(), stopQueue(), stopPubSub()])`.
+- `allJobs()`: returns every job in this build: `appJobs` (jobs no module owns) followed by `resolveJobs(enabledModules)`.
+- `execute(job)`: connects and works in one of two orders. If `job.connectFirst === false`, it runs `runJobWork(job)` and then `startJob()`. Otherwise it runs `startJob()`, then `prepareJob()`, then `runJobWork(job)`.
+- `requestedJob()`: reads the job name from the command line with `parseArgs` (positionals only). It returns the matching `JobDeclaration`, or logs `Unknown job ...` with the list of known names and calls `process.exit(1)`.
+- Module-level `job`: the resolved job, computed at import time.
+- Entry point: `runScript(...)` runs `execute(job)`. It records the outcome under `job.name`, or passes `undefined` when the job has a lease. On both paths it then closes `stopDatabase()` and `stopQueue()` in parallel, followed by `stopPubSub()`.
 
 ## Relationships
-- `src/app/jobs.ts` (`appJobs`) and `src/modules.ts` (`enabledModules`) supply the declarations. `resolveJobs` in `src/kernel/registry.ts` extracts each module's jobs and defines the `JobDeclaration` type.
-- `scripts/ops/prepare-job.ts` provides `prepareJob` (the app-like boot) and `runJobWork` (the work itself).
-- `scripts/run-script.ts` provides `runScript`, which wraps execution and records the outcome.
-- `src/infrastructure/runtime/database.ts` provides `startJob` (connect) and `stopDatabase`.
-- `src/infrastructure/adapters/queue.ts` provides `boundQueueRetries` and `stopQueue`.
-- `src/infrastructure/adapters/pubsub.ts` provides `stopPubSub`.
-- `src/infrastructure/config/dotenv.ts` and `src/infrastructure/runtime/mongoose-boot.ts` are imported for their side effects only.
+- `scripts/ops/prepare-job.ts`: provides `prepareJob` (boot like the app) and `runJobWork` (the work itself).
+- `scripts/run-script.ts`: provides `runScript`, which wraps execution, records the outcome and handles cleanup.
+- `src/app/jobs.ts`: provides `appJobs`, the declarations that belong to no module.
+- `src/modules.ts`: provides `enabledModules`, whose manifests' `jobs` are collected through `resolveJobs`.
+- `src/kernel/registry.ts`: provides `resolveJobs` and the `JobDeclaration` type.
+- `src/infrastructure/runtime/database.ts`: provides `startJob` (connect) and `stopDatabase`.
+- `src/infrastructure/adapters/queue.ts`: provides `boundQueueRetries` and `stopQueue`.
+- `src/infrastructure/adapters/pubsub.ts`: provides `stopPubSub`.
+- `src/infrastructure/config/dotenv.ts` and `src/infrastructure/runtime/mongoose-boot.ts`: side-effect imports that load env and set Mongoose defaults.
+- `tests/unit/scripts/ops/reencrypt.test.ts`: listed as a graph neighbor. The file content shows no direct interaction.
 
 ## Notes
-- Import order matters. `mongoose-boot` must load before any model, because Mongoose defaults are read at schema build.
-- Job processes have no forced-exit deadline, so `boundQueueRetries()` makes them give up on a dead broker instead of retrying forever.
-- Leased jobs record their outcome through their own lease document, so a skipped run is not reported as a success. For these, `runScript` receives `undefined` as the name.
+- Import order matters. `mongoose-boot` must load before any model, because Mongoose defaults are read when schemas are built.
+- `boundQueueRetries()` is called because a job process has no forced-exit deadline. It must give up on a dead broker instead of retrying forever.
+- `runScript` never rejects. Failure is reported via `process.exitCode`.
+- A leased job records its outcome through its own lease document, so a skipped run is not recorded as a success.
+- Pub/sub is stopped last because a still-draining queued consumer may publish, and the connection reopens on demand.
 - Jobs are idempotent, so a missed or overlapping cron run costs nothing.
-- The job lookup happens at module load, so an invalid name exits before anything runs.
-- The `no-floating-promises` ESLint rule is disabled on the `runScript` call because `runScript` never rejects (failure is reported via `process.exitCode`).
+- `connectFirst === false` is for sweeps that never need Mongo. Such a job skips `prepareJob()`, since it has nothing to boot and renders no mail.
+- The job lookup runs at module load, so an unknown name exits before any connection is made.

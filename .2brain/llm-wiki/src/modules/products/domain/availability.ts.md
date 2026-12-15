@@ -1,39 +1,40 @@
 ---
 source: src/modules/products/domain/availability.ts
-source_sha256: 67f10f533c29f28113ca20b894135dc0e6e5e6cc114d0e90e3437d97f6ff22d5
-context_sha256: ca582ed5dc7f7c4711ffeb8e6ea5cd3b835a44af3b5a6b878778664dc7439687
-generated_at: 2026-11-22T07:08:49.816161+00:00
+source_sha256: dffe4d3d440f0a8ea08acf0e82e248707a232045e18eaa76b59e65bddf2c82b1
+context_sha256: 7115de30462dc4cf0de0ddc7281e06dd38d547973cd1b4e6a4cf641cd971e0b8
+generated_at: 2026-12-14T13:50:22.763862+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/domain/availability.ts
 
 ## Purpose
-Pure domain logic that decides what a shopper is told about a product's stock, using Google Merchant's vocabulary: `availability` plus, for `preorder`/`backorder`, an `availabilityDate`. The clock and the shop's backorder promise are passed in as arguments, so the file imports no module. Terms come from the product's own settings; counts come from inventory.
+Pure domain logic that decides what a shopper is told about a product's stock, using Google Merchant's vocabulary (`availability`, `availabilityDate`) plus Shopify-style `quantityAvailable`. It combines the product's own settings (terms) with inventory's counts. The clock and the default backorder promise are passed in, so the module has no side effects and imports no other module.
 
 ## Key elements
-- `Availability` — union `'in_stock' | 'out_of_stock' | 'preorder' | 'backorder'`. `out_of_stock` covers every "cannot be ordered" case.
-- `AvailabilityTerms` — product settings (extends `PreorderFacts`): `allowBackorder`, `restockDate`, `deletedAt`.
-- `AvailabilityCounts` — inventory counts: `available` (on hand minus reserved), `backorderLimit` (`null` = no cap, absent = closed), `backordered`.
-- `AvailabilityFacts` — result: `availability` and optional `availabilityDate` (only with `preorder` or `backorder`).
-- `availabilityOf(terms, counts, now, promiseDays)` — computes the result. Evaluation order:
-  1. Deleted, `active === false` or `purchasable === false` → `out_of_stock`.
-  2. `isPreorder(terms, now)` → `preorder` with `releaseDate` if the allowance has room and `releaseDate` is set, else `out_of_stock`.
-  3. `counts.available > 0` → `in_stock`.
-  4. Allowance left and `isBackorder(terms, now)` → `backorder`, dated `restockDate` or `now + promiseDays` days.
-  5. Otherwise `out_of_stock`.
+- `Availability`: union `'in_stock' | 'out_of_stock' | 'preorder' | 'backorder'`. `out_of_stock` covers every "cannot be ordered" case.
+- `AvailabilityTerms`: extends `PreorderFacts` with `allowBackorder`, `restockDate` and `deletedAt`. These are staff-edited settings.
+- `AvailabilityCounts`: `available` (on hand minus reserved), `backorderLimit` (`null` means no cap, absent means closed) and `backordered` (units already owed).
+- `AvailabilityFacts`: the result, with `availability`, optional `availabilityDate` (only for preorder or backorder) and optional `quantityAvailable`. `quantityAvailable` is `0` exactly when the product is out of stock. When absent it means no limit. `Infinity` is never returned.
+- `roomLeft` (private): units the cap still allows, or `undefined` when there is no cap. Absent counts read as closed.
+- `availabilityOf(terms, counts, now, promiseDays)`: the single entry point. Its decision order is:
+  1. Deleted, `active === false` or `purchasable === false` gives `out_of_stock` with quantity 0.
+  2. If `isPreorder`, it returns `preorder` with `availabilityDate = releaseDate` when the allowance has room and a `releaseDate` exists. Otherwise it returns `out_of_stock`. Quantity is the cap room, or absent when uncapped.
+  3. If `available > 0`, it returns `in_stock`. Quantity is the shelf, plus the cap room when the product is open to backorder. It is absent when open with no cap.
+  4. If the preorder allowance has room and `isBackorder` is true, it returns `backorder`. The date is `restockDate`, or `now + promiseDays * DAY_MS`.
+  5. Otherwise it returns `out_of_stock` with quantity 0.
 
 ## Relationships
-- `src/domain-primitives/time.ts` — supplies `DAY_MS` for the default backorder date.
-- `src/modules/products/domain/preorder.ts` — supplies `isPreorder` and the `PreorderFacts` type that `AvailabilityTerms` extends.
-- `src/modules/products/domain/backorder.ts` — supplies `isBackorder`.
-- `src/modules/products/domain/stock.ts` — supplies `preorderAllowanceLeft`, which is applied to the backorder limit and count.
-- `src/modules/products/domain/index.ts` and `src/modules/inventory/services/availability.ts` — neighbors in the graph; the file's doc comment says the counts come from inventory's level, but this file imports neither.
-- `src/modules/products/tests/unit/availability.test.ts` — unit tests for this logic.
+- `@domain-primitives/time` (`src/domain-primitives/time.ts`): supplies `DAY_MS` for the default backorder date.
+- `./preorder` (`preorder.ts`): supplies `isPreorder` and the `PreorderFacts` type that `AvailabilityTerms` extends. That type is where `active`, `purchasable` and `releaseDate` come from.
+- `./backorder` (`backorder.ts`): supplies `isBackorder`, which tells whether the product is open to backorder at `now`.
+- `./stock` (`stock.ts`): supplies `preorderAllowanceLeft`, used as the gate for both preorder and backorder.
+- `src/modules/inventory/services/availability.ts`: the inventory-side availability reads. Inventory owns the counts that feed `AvailabilityCounts`.
+- `src/modules/products/domain/index.ts`: the domain barrel that groups these exports.
+- `availability.test.ts` and `availability-conformance.test.ts` (under `src/modules/products/tests/unit/`): unit and conformance tests for this logic.
 
 ## Notes
-- The same `preorderAllowanceLeft(backorderLimit, backordered)` check gates both preorders and backorders, so the one cap applies to both.
-- A preorder with a full allowance, or without a `releaseDate`, is `out_of_stock`. It does not fall through to `in_stock` or `backorder`.
-- Preorder is checked before shelf stock, so a product before its release date reads `preorder` even if units are available.
-- `availabilityDate` is an instant. The caller is expected to show it as the shop's calendar day.
-- `promiseDays` is a parameter because the layer imports no module. The doc names `shop`'s `BACKORDER_PROMISE_DAYS` as its source.
+- The backorder branch gates on `preorderAllowanceLeft(...) > 0`, not on `roomLeft`. `roomLeft` is used only to compute `quantityAvailable`, because `preorderAllowanceLeft` returns a 999 999 stand-in for "no cap" that a shopper could read.
+- Cap room is added to `quantityAvailable` only while `isBackorder` is true. A closed product sells only its shelf.
+- `promiseDays` is a parameter because this layer imports no module. The header names the shop's `BACKORDER_PROMISE_DAYS` as the source.
+- `availabilityDate` is an instant. The caller shows it as the shop's calendar day.

@@ -1,39 +1,42 @@
 ---
 source: src/modules/users/tests/integration/model.test.ts
-sha256: 41022d65d443c4f536a3bd4125776687cb577652f98cb94eef4699058b047319
-generated_at: 2026-11-14T22:35:50.178091+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 61855144444e560bee33e7ed0bb2ddff527a3fe91cbedef1727f5aab7409ea86
+context_sha256: 134921a80baaafe8fc2d49767532dfb2687ffdb25e31279730c857aaf2255392
+generated_at: 2026-12-14T14:45:06.620623+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/model.test.ts
 
 ## Purpose
-
-Integration tests that lock down two invariants of the user model: (1) email is stored and matched case-insensitively, and (2) credential data (password hash) can never appear in a serialised response, regardless of whether the document was loaded with `select: false` or retrieved via a `*WithCredentials` finder. A secondary concern is that `toJSON()` emits exactly the OpenAPI `User` contract properties and nothing else.
+Integration tests for the user Mongoose model and its serialization. They assert that credentials (password hash) never reach a response body, using two independent guards: `select: false` on the schema, and `applyUserTransform`'s allowlist at serialization time. The allowlist also covers `.lean()` results, which bypass `toJSON`. The file also covers case-insensitive email handling and the exact shape of the public `User` JSON.
 
 ## Key elements
-
-- **`expectNoCredentials(payload)`** — Asserts `JSON.stringify(payload)` contains neither the literal string `"password"` nor the bcrypt prefix `"$2b$"`. Used as a universal guard on every serialisation path.
-- **`withCredentials()`** — Shorthand for `createUser()`; documents that the seeded user *does* carry a password hash.
-- **`describe("email is case-insensitive")`** — Three tests: lowercasing on write, the login path matching a differently-cased input, and the unique index rejecting a case-only duplicate.
-- **`describe("select: false (the safety net)")`** — Verifies `findById`, `findOne`, and `findAll` (lean) omit `password`, while `findByIdWithCredentials` deliberately returns it.
-- **`describe("applyUserTransform (the contract boundary)")`** — Verifies `toJSON()` strips credentials even from a credentials-carrying document, maps `_id` → `id`, drops `__v`, emits only the `BASE_PROPERTIES` list (plus `verifiedAt` when set), keeps `active` independent of `deletedAt`, defaults `active` to `true`, exposes `deletedAt` on soft-deleted rows, and that the service-layer lookups produce the same contract-shaped output.
-- **`BASE_PROPERTIES`** — Local constant listing the exact keys the OpenAPI `User` contract expects: `active`, `createdAt`, `email`, `id`, `locale`, `updatedAt`, `username`.
+- `setupTestDb()` — called at module level to prepare the test database.
+- `expectNoCredentials(payload)` — stringifies a payload and asserts it contains neither `password` nor `$argon2`.
+- `withCredentials()` — alias for `createUser()` with a default password, used as the seed for the credential-exposure cases.
+- `describe('email is case-insensitive')` — checks that emails are stored lowercased, that `accountUserService.findForLogin` matches a differently-cased address, and that the unique index rejects a case-only duplicate.
+- `describe('select: false ...')` — checks that `findById`, `findOne` and the lean `findAll` do not load `password`. The `*WithCredentials` finders (`findByIdWithCredentials`) still return it.
+- `describe('applyUserTransform ...')` covers:
+  - `toJSON()` strips credentials even from a document that holds them.
+  - `_id` and `__v` are replaced by `id`.
+  - `BASE_PROPERTIES` and `it.each` assert the exact key set for unverified and verified users. Verified users also expose `verifiedAt`.
+  - `active` is independent of `deletedAt`, and defaults to `true`.
+  - `deletedAt` is exposed on soft-deleted accounts as an ISO string, with credentials still stripped.
+  - `userService.search` returns lean items mapped to a 24-hex `id` with no credentials.
+  - `userService.getById` returns a document whose `toJSON()` matches the contract.
 
 ## Relationships
-
-- **`src/modules/users/repository.ts`** — Imports `userRepository`; the primary SUT for the `select: false` and `*WithCredentials` tests.
-- **`src/modules/users/services/index.ts`** — Imports `userService`; exercised to confirm the service layer applies the same transform and emits contract-shaped JSON.
-- **`src/modules/users/friends/account.ts`** — Imports `accountUserService`; used to verify the login path performs a case-insensitive email lookup.
-- **`src/modules/users/tests/factories.ts`** — Imports `createUser`; seeds every fixture and accepts partial overrides (email, `verifiedAt`, `active`, `deletedAt`).
-- **`tests/support/setup-test-db.ts`** — Imports and invokes `setupTestDb()` at module top level to provision the integration database.
-- **`tests/support/stub.ts`** — Imports `asStub`; provides a typed cast for list-item access in the service-layer test.
+- `../../repository` (`userRepository`): the code under test for `findById`, `findOne`, `findAll` and `findByIdWithCredentials`.
+- `@modules/users/services` (`userService`): `search` and `getById` are exercised for serialization of lean lists and single lookups.
+- `../../friends/account` (`accountUserService`): `findForLogin` is used in the case-insensitive login test.
+- `@modules/users/tests/factories` (`createUser`): seeds users with overrides such as `email`, `active`, `deletedAt` and `verifiedAt`.
+- `@tests/setup-test-db`: provides the DB lifecycle via `setupTestDb()`.
+- `@tests/stub` (`asStub`): used to type a search item as `{ id: string }`.
 
 ## Notes
-
-- `setupTestDb()` runs at **module load time** (top-level call), not inside a `beforeAll` hook. Ensure the test runner awaits it before any `describe` block executes.
-- The `it.each` test that asserts the exact key set will **fail if a new field is added to the schema** without either (a) updating `BASE_PROPERTIES` here or (b) adding it to `applyUserTransform`'s allowlist. Keep both in sync.
-- `role` is deliberately absent from the user document; the comments note it belongs to `@modules/access` and is passed as a parameter to `presentUser`, not read from the schema.
-- `active` and `deletedAt` are independent columns. Do not replace one with a derived value; the test matrix explicitly covers all four combinations.
-- `verifiedAt` is **optional** in the output: it appears only when non-null, so the expected-key list is parameterised per state in the `it.each` cases.
-- The bcrypt-prefix check (`'$2b$'`) in `expectNoCredentials` catches hash leakage even if the field name were renamed.
+- `role` is deliberately absent from the emitted keys. It is a membership fact owned by `@modules/access`, never a column on the user document, and `presentUser` takes the role as an explicit parameter.
+- `locale` is public by design. It is part of the `User` contract, and the client displays it and writes it back.
+- `verifiedAt` is informational only. A stored null is omitted from the wire, so unverified users do not emit it.
+- `withCredentials` is just `createUser()`. The `findOne` test relies on the factory's default email being `user@example.com`.
+- The "keeps active independent of deletedAt" test creates its four fixtures concurrently with `Promise.all`.

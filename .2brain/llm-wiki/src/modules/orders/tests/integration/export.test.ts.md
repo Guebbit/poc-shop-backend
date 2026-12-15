@@ -1,43 +1,48 @@
 ---
 source: src/modules/orders/tests/integration/export.test.ts
-source_sha256: 769083489a665a4d35a4de625193ac4136f044498dde058792bcdd0af372d01a
+source_sha256: ee028be3068c55abbefa8bab2d8c05ed0ac3be109e23290df17e87366a268143
 context_sha256: b1fad62b05df5546db06be64568c114570097e140d2e121acb9adc7f0558de76
-generated_at: 2026-11-22T06:27:56.830859+00:00
+generated_at: 2026-12-14T13:29:45.005995+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/export.test.ts
 
 ## Purpose
-Integration test suite (real Mongo) for the orders CSV export, exercised through the orders service's `openOrderExport`. It covers the export's filters and ordering, formula escaping, the row cap, the audit event it emits, and read-scope enforcement.
+Integration tests (real Mongo) for the orders CSV export, exercised through the order service's public `openOrderExport` call. They cover the file's columns, filters and ordering, spreadsheet-formula escaping, the row cap, the audit event, and read-scope limits.
 
 ## Key elements
-- **`staff`**: an admin `callerContextAs('admin', 'admin-1')` used as the actor in every export.
-- **`csvOf(opened)`**: reads the result of `openOrderExport` into a string via `text(opened.source.pipe(opened.csv))`. It throws if the result has a `'success'` key (a refusal).
-- **`orderOf(email, status?, createdAt?)`**: creates a user, a product priced `10.00`, and an order of 2 units for that buyer. The default status is `paid`, and `createdAt` is optional.
+- **`jest.mock('@infrastructure/observability/audit', ...)`**: replaces the audit port with `auditPortMock()` from `@tests/ports`. It is replaced, not spied on, because `jest.spyOn` can't redefine the non-configurable CommonJS namespace getter (reasoning lives in `cancel.test.ts`).
+- **`setupTestDb()`** and an `afterEach` that calls `jest.restoreAllMocks()`.
+- **`staff`**: `callerContextAs('admin', 'admin-1')`, the acting staff member for every export.
+- **`csvOf(opened)`**: throws if the result is a refusal (has `success`). Otherwise it pipes `opened.source` through `opened.csv` and returns the text.
+- **`orderOf(email, status?, createdAt?)`**: creates a user, a product priced `10.00`, and an order with one item of quantity 2.
 - **`describe('the file')`**:
-  - Checks the exact header, spelled out literally from `src/modules/orders/openapi.yaml` rather than imported.
-  - Checks one line per matching order, filtered by `status: 'paid'` and sorted by `createdAt`.
-  - Checks that no address data appears.
-  - Checks that a cell starting with `=` is prefixed with `'`.
-  - Checks that a customer caller only gets their own orders.
-- **`describe('the cap')`**:
-  - With `NODE_ORDER_EXPORT_MAX_ROWS=1`, two orders produce a refusal: `success: false`, status 422, code `ORDER_EXPORT_TOO_LARGE`. The cap value appears in the response, and no audit event is emitted.
-  - An export exactly at the cap succeeds.
-- **`describe('the audit row')`**: expects exactly one `emitAuditEvent` call with action `ordersAuditActions.ADMIN_ORDERS_EXPORTED` and metadata `{ filter: { status: 'paid', email: true }, rowCount: 1 }`. The raw email must not appear anywhere in the call arguments.
+  - The header matches the contract's 13 columns, written out literally.
+  - Only orders matching the filter appear, in `createdAt` sort order.
+  - Date, status, and the `20.00,EUR` total show up in the lines.
+  - No address data is present.
+  - A cell starting with `=` is prefixed with `'`.
+  - A customer caller (`asCustomer`) only gets their own orders.
+- **`describe('the cap')`**: with `NODE_ORDER_EXPORT_MAX_ROWS=1`:
+  - Two orders are refused with `success: false`, status 422, and code `ORDER_EXPORT_TOO_LARGE`. The refusal mentions the cap, and no audit event is emitted.
+  - One order, exactly at the cap, goes through.
+- **`describe('the audit row')`**:
+  - Exactly one `ordersAuditActions.ADMIN_ORDERS_EXPORTED` event is emitted, with metadata `{ filter: { status: 'paid', email: true }, rowCount: 1 }`. The email address never appears in the audit calls.
+  - Under `sort: ['email']`, `rowCount` equals the number of lines in the file.
 
 ## Relationships
-- **`src/modules/orders/services/index.ts`**: provides `orderService`, whose `openOrderExport` is the unit under test.
-- **`src/modules/orders/audit.ts`**: provides `ordersAuditActions`, used to assert the audit action name.
-- **`src/infrastructure/observability/audit.ts`**: replaced in tests with `auditPortMock()` from `tests/support/ports.ts`. `observePort` then watches `emitAuditEvent`.
-- **`tests/support/setup-test-db.ts`** (`setupTestDb`): provides the Mongo lifecycle.
-- **`tests/support/environment.ts`** (`setEnvironment`): sets the cap variable.
-- **`tests/support/callers.ts`** (`asAdmin`, `asCustomer`, `callerContextAs`): provides caller identities.
-- **`tests/support/ports.ts`** (`observePort`, `auditPortMock`): provides audit port observation and the mock.
-- **Factories** in `src/modules/users/tests/factories.ts`, `src/modules/products/tests/factories.ts` and `src/modules/orders/tests/factories.ts`: build the fixture data (`createUser`, `createProduct`, `createOrder`, `toOrderItem`).
-- **`src/types/index.ts`**: provides `OrderStatus`.
+- Calls the order service's `openOrderExport` through `orderService` from `src/modules/orders/services/index.ts`.
+- Uses `ordersAuditActions` from `src/modules/orders/audit.ts`.
+- Intercepts `emitAuditEvent` in `src/infrastructure/observability/audit.ts`, observed through `observePort`.
+- Builds fixtures with the user, product, and order factories, including `toOrderItem`.
+- Uses `OrderStatus` from `src/types/index.ts`.
+- Test support:
+  - `tests/support/setup-test-db.ts` sets up the database.
+  - `tests/support/environment.ts` provides `setEnvironment`.
+  - `tests/support/callers.ts` provides `asAdmin`, `asCustomer`, and `callerContextAs`.
+  - `tests/support/ports.ts` provides `observePort` and `auditPortMock`.
 
 ## Notes
-- The audit port is replaced rather than spied on, because `jest.spyOn` cannot redefine the non-configurable getter of a CommonJS namespace import. The file points to `cancel.test.ts` for the full reasoning.
-- The cap refusal must happen before any row is read, and it must not emit an audit event.
-- `afterEach` calls `jest.restoreAllMocks()`.
+- The header is hard-coded on purpose, so a change to the code's column constant can't silently change the file and the test together. It follows `src/modules/orders/openapi.yaml`.
+- The cap refusal is asserted to happen before any row is read, and with no audit event.

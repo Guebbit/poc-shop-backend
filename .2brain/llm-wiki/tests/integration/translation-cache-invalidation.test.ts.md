@@ -1,34 +1,39 @@
 ---
 source: tests/integration/translation-cache-invalidation.test.ts
-sha256: e44aad0607c3ff429b75e7f68d261de1dddf0570469bd0a44941a4df738caee6
-generated_at: 2026-11-08T09:49:30.817161+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:51:57.191622+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/translation-cache-invalidation.test.ts
 
 ## Purpose
-
-End-to-end integration test verifying that writing a translation (or activating/deactivating a locale) invalidates the `products` cache tag so the next anonymous `GET /products/:id` re-renders rather than serving a stale cached response. It exists because the `locales` module clears the `products` tag through a stringly-typed registry field—no type system links the two modules—so a typo or missing call would silently serve stale data for an hour.
+End-to-end integration test that a translation write reaches the next anonymous reader. `GET /products/:id` is cached under the `products` tag, while `PATCH /locales/translations/product/:id` (in the locales module, which doesn't import `products`) clears that tag via the registry-declared `cacheTag`. Nothing type-checks the two tags against each other, so the test drives the real app and asserts the cached response actually disappears, rather than asserting a mock was called with a string.
 
 ## Key elements
-
-- **`jest.mock('@infrastructure/adapters/cache', …)`** — In-memory cache double. Maintains two maps (`responses`, `tagged`) to emulate tag-based invalidation. Critically re-declares `invalidateCacheTagsLogged` against the same double, because the real implementation resolves `invalidateCacheTags` through a module-local binding that `jest.requireActual` captures before the factory runs.
-- **`FALLBACK`** (`'en'`) — The fallback locale; asserted to exist in every environment via `.env-example`.
-- **`readInItalian(id)`** — Helper that `GET`s a product with `Accept-Language: it` and returns `{ title, cache: 'HIT' | 'MISS' }` parsed from the RFC 9211 `cache-status` header.
-- **Test: "serves a second identical read from cache, then re-renders it after a PATCH"** — Asserts miss → hit → (PATCH translation) → miss with new title.
-- **Test: "does not clear the cache when the write was refused"** — A 422 (unknown locale `xx`) must leave the cached product untouched.
-- **Test: "keeps a draft language out of the cache, serves it once on, and drops it again off"** — Locale activate/deactivate endpoints must each trigger a cache invalidation for affected products.
+- **`jest.mock('@infrastructure/adapters/cache', …)`**: replaces the cache with an in-memory double. It keeps `responses` (key → value) and `tagged` (tag → keys). It overrides `getCacheValue`, `setCacheValue` (skips TTL <= 0, records tags), `invalidateCacheTags` (deletes tagged keys and returns `{ deleted, reachable: true }`), and `invalidateCacheTagsLogged`.
+- **`FALLBACK`**: `'en'`, the default language in the suite's environments (per `.env-example`).
+- **`readInItalian(id)`**: sends an anonymous `GET /products/:id` with `Accept-Language: it`. Returns `{ title, cache: 'MISS' | 'HIT' }`, derived from the `cache-status` header (`fwd=miss` means a miss).
+- **Test 1, "a translation write invalidates the cached product it translated"**:
+  - Seeds the `en` and `it` locales and a product, then PATCHes an Italian title as admin.
+  - The first read is a miss with the Italian title, and the second is a hit.
+  - After a second PATCH, the read is a miss again and returns the new title.
+- **Test 2, "switching a language off or on re-renders the cached products"**:
+  - Starts with `it` inactive.
+  - A draft Italian translation saved via `PATCH /products/:id` returns 200, but readers still get the fallback title, which is cached (MISS then HIT).
+  - `POST /locales/it/activate` makes the next read a MISS with the Italian title, then a HIT.
+  - `POST /locales/it/deactivate` makes the next read a MISS with the fallback title again.
+- **`beforeEach`**: calls `resetServedLanguages()`.
 
 ## Relationships
-
-- **`tests/support/http.ts`** — Supplies `api()` (HTTP client) and `authenticateAs('admin')` used in every request.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` is called at module top-level to prepare a clean database before any test runs.
-- **`src/modules/products/tests/factories.ts`** — `createProduct({ title })` seeds a product record for the suite.
-- **`src/modules/locales/tests/factories.ts`** — `givenLocale(code, opts?)` ensures a locale row exists (optionally with `active: false`) before locale-related assertions.
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb()` sets up the test database.
+- `@tests/http` (`tests/support/http.ts`) and `tests/support/api.ts`: provide `api()` for requests against the real app and `authenticateAs('admin')` for a bearer token. The import comes from `@tests/http`; `api.ts` is a graph neighbor.
+- `src/modules/products/tests/factories.ts`: `createProduct` seeds the product.
+- `src/modules/locales/tests/factories.ts`: `givenLocale` seeds locales, optionally with `{ active: false }`.
+- `src/infrastructure/i18n/index.ts`: `resetServedLanguages` is imported from here.
+- `src/infrastructure/i18n/served.ts`: the process-memory served-language list that the reset clears. The test names no export from it directly.
 
 ## Notes
-
-- The `invalidateCacheTagsLogged` re-declaration in the mock is load-bearing. Removing it causes writes to hit the real (unreachable) Redis, making every assertion about invalidation silently pass. The comment in the source explains the module-local-binding pitfall.
-- Cache state is asserted via the `cache-status` response header (`fwd=miss` vs `hit; ttl=…`), not by inspecting internal store state. This keeps the test aligned with what an anonymous HTTP client would actually observe.
-- The suite assumes `en` is the fallback locale; if a test environment changes that, the first two `describe` blocks will fail on the `expect(first.body.title).toBe('Old title')` assertion.
+- The mock redeclares `invalidateCacheTagsLogged` on purpose. The real one calls `invalidateCacheTags` through a module-local binding captured by `jest.requireActual`, so overriding only `invalidateCacheTags` would not reach it. Without the redeclaration, writes would go to the real, unreachable Redis.
+- The served-language list is process memory, so `resetServedLanguages()` runs before each test. Otherwise a test that switched `it` off would leak into the next.
+- Test 2 asserts that a language switch invalidates cached products for up to an hour of TTL. It checks both the on and the off direction.
+- The header comment says the test follows the same shape as `locales/tests/integration/locale-cache-invalidation.test.ts` (tier-1 dictionary), which is a sibling test and not a dependency of this file.

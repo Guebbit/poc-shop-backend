@@ -1,28 +1,26 @@
 ---
 source: src/modules/audit-logs/module.yaml
-sha256: 7c9fb065c56fdd901c475a3752b8bbf4e5f1cbf26a34ba2a9687feb656059852
-generated_at: 2026-11-14T19:24:36.038032+00:00
-model: ollama:qwen3.8:27b
+source_sha256: bf46d517dd1afb51c3d198a2063f6cba3a3d25e3c49efff4b082afcff69841f4
+context_sha256: 4a177da1d9d4ab507aa312043eb34c31b2a7545f91368472a8b5588d84d7984b
+generated_at: 2026-12-14T12:13:38.004794+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/module.yaml
 
 ## Purpose
-
-Module declaration for the audit-logs domain. It declares the module's ownership boundary (the audit trail itself, including its own read endpoint), classifies it within the platform's taxonomy, and records its upstream dependency.
+Module manifest for the `audit-logs` module. It declares the module's summary, domain classification, tags, and its dependency on another module. The summary says the module owns the audit trail and its own read endpoint, while the platform operator's view lives in observability.
 
 ## Key elements
-
-- **`summary`** — States that this module owns the audit trail and its read endpoint; the platform operator's incident view is explicitly *not* here (it lives in `observability`).
-- **`subdomain: generic`** — Categorises the module under the generic subdomain.
-- **`group: foundation`** — Places the module in the foundation group.
-- **`dependsOn: [access]`** — Declares a dependency on the `access` module. The inline comment specifies the reason: the reasons written onto a refusal row originate there; the operator's incident view omits those details.
+- `summary`: Says the module owns the audit trail. The read endpoint belongs to this module. The platform operator's view is in observability, not here.
+- `subdomain: generic`: Classifies the module as a generic subdomain.
+- `tags: [tier:core]`: Tags the module as `tier:core`.
+- `dependsOn`: Lists one dependency, `access`. The inline comment gives the reason: the module writes reasons on a refusal row, and the operator's incident view leaves those reasons out.
 
 ## Relationships
-
-- **`src/modules/audit-logs/openapi.yaml`** — The OpenAPI specification for this module's endpoints (the "own" read endpoint referenced in the summary). Together they define the module's public surface.
+- `src/modules/audit-logs/module.ts` and `src/modules/audit-logs/openapi.yaml` sit next to this manifest in the same module directory. The manifest doesn't reference either file, so any link between them is by convention only.
+- The summary's mention of a "read endpoint" is the only hint of an API surface. The manifest does not say that `openapi.yaml` defines it.
 
 ## Notes
-
-- The module deliberately excludes the operator/incident view of audit events; that surface belongs to `observability`. Do not add operator-facing endpoints here.
-- The `dependsOn` entry on `access` is narrowly scoped to refusal-row reason data, not a general permission dependency.
+- The only declared dependency is `access`. The manifest does not show whether it is a code or a data dependency.
+- The `dependsOn` comment says refusal rows carry reasons that the observability incident view omits. This is why the module has its own read endpoint rather than relying on observability.

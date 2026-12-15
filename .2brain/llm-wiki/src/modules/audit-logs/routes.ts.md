@@ -1,28 +1,29 @@
 ---
 source: src/modules/audit-logs/routes.ts
-source_sha256: 703b663f2dc9a9d9c47a0db0a40b50476770db0fe29f1d57834ac043b62eae59
+source_sha256: e757ab52855cf2fe61a83d37e30c8f3b7551ce19488c6b49869a469b6813b7b6
 context_sha256: 48566309590b061d99a2c7980f2879e01d4fd7cabb8f99dd9c085b0081bd2c7b
-generated_at: 2026-11-22T04:27:51.527526+00:00
+generated_at: 2026-12-14T12:14:13.909254+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/routes.ts
 
 ## Purpose
-Defines the `/audit` Express router for the audit-logs module. It exposes a single read endpoint, gated on the `read:AuditLog` permission, that returns a shop's own action history to the roles holding that permission. It is not meant for the platform operator.
+Defines the `/audit` Express router for the audit-logs module. It exposes a single read-only endpoint for a tenant's own action history. Access goes to roles holding the `read:AuditLog` permission, not to the platform operator.
 
 ## Key elements
-- `router` — the exported Express `Router`, the tenant-facing audit trail.
-- `router.use(getAuth, isAuthOrCredential, requirePermission('read', 'AuditLog'))` — router-level guard chain applied to every route.
-- `GET /` (mounted as `GET /audit`) — handled by `getAudit`.
+- `router`: the exported Express `Router`.
+- Router-level guard: `router.use(getAuth, isAuthOrCredential, requirePermission('read', 'AuditLog'))`. It applies to every route on the router.
+- `GET /` (mounted as `GET /audit`): handled by `getAudit`.
 
 ## Relationships
-- `src/kernel/middlewares/authorizations.ts` — provides `getAuth`, `isAuthOrCredential` and `requirePermission`, which form the guard chain.
-- `src/modules/audit-logs/controllers/get-audit.ts` — provides the `getAudit` handler bound to `GET /`.
-- `src/modules/audit-logs/module.ts` — a graph neighbor of this file. The router is presumably mounted there under `/audit`, though this file does not show that.
+- `src/kernel/middlewares/authorizations.ts`: supplies `getAuth`, `isAuthOrCredential` and `requirePermission`, which make up the guard chain.
+- `src/modules/audit-logs/controllers/get-audit.ts`: supplies the `getAudit` handler bound to `GET /`.
+- `src/modules/audit-logs/module.ts`: a graph neighbor. The `router` export is presumably mounted there under `/audit`, but this file doesn't show that.
 
 ## Notes
-- `isAuthOrCredential` lets machine callers through, such as compliance or SIEM integrations pulling the trail. `read:AuditLog` is treated as an ordinary tenant key.
-- The guard follows the same pattern the users module's routes use to guard their whole surface.
+- `isAuthOrCredential` lets machine callers through, such as a compliance or SIEM integration using a tenant credential that holds `read:AuditLog`. Interactive users are allowed as well.
+- The guard is applied router-wide with `router.use`, so it covers the whole router rather than a single route.
 - The controller does not read `authContext`.
-- The file's doc comment points to a documentation section on the audit-logs pipeline for more detail.
+- Any route added to this router inherits the `read:AuditLog` requirement.
+- See `docs/modules/audit-logs.md#the-pipeline` for more.

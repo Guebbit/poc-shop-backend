@@ -1,43 +1,40 @@
 ---
 source: src/modules/audit-logs/tests/integration/incidents.test.ts
-source_sha256: 72e8960e26f09ff75564df1ab9dbf9eb1fbf67f88353b0f7567455f20fdceb17
+source_sha256: 5018790a93d0b282c93254e0af793fc547def753507395886f24d1b807a913c8
 context_sha256: ed23ce0b386ec1c0cd7480db174a1199f4ddc67c8e2571b01b868baa9a34e056
-generated_at: 2026-11-22T04:28:35.049238+00:00
+generated_at: 2026-12-14T12:15:04.766258+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/tests/integration/incidents.test.ts
 
 ## Purpose
-Integration tests for the platform operator's audit read (`auditLogService.searchIncidents`). They pin which audit rows the operator sees (an explicit allow-list of incident actions) and which are withheld (anything naming what a shop's customers did), and that IP addresses leave only as a keyed digest. The allow-list is tested by spelling out exact action strings, because a prefix rule would be wrong: failed logins live under `auth.*`, and `system.user.*` carries customer ids.
+Integration tests for the platform operator's audit read, `auditLogService.searchIncidents`. They pin which audit rows the operator sees (an explicit allow-list of action/outcome pairs) and which are withheld (anything naming what a tenant's customers did). They also check that IP addresses leave only as a keyed digest. The allow-list is spelled out action by action because a prefix alone would be wrong. Failed logins live under `auth.*`, and `system.user.*` carries customer ids.
 
 ## Key elements
-- `setupTestDb()` — called at module level to set up the test database.
-- `row(action, outcome, extra)` — builds a partial `AuditLogDocument` with default actor, scope, timestamp and a level derived from the outcome (`warn` for failure, `info` for success).
-- `seed(rows)` — creates one row per `[action, outcome]` pair through `auditLogRepository.create`.
-- `seenByOperator()` — runs `searchIncidents({})` and returns the sorted `action:outcome` strings.
-- **"what it shows"** — these failure rows are visible:
-  - `security.token.invalid_signature`, `security.forbidden`, `security.rate_limit_hit` and `security.reauth_required`.
-  - `auth.login`, `auth.two_factor.challenge_failed`, `auth.oauth.failed` and `auth.refresh_token.reuse_detected`.
-  - `system.webhook_subscription.auto_disabled`.
+- `setupTestDb()`: called at module level to prepare the test database.
+- `row(action, outcome, extra)`: builds a partial `AuditLogDocument`. Defaults are actor `user-1`, role `user`, scope `tenant`, timestamp now, and level `warn` for failures or `info` for successes. `extra` overrides any field.
+- `seed(rows)`: creates one row per `[action, outcome]` pair through the repository.
+- `seenByOperator()`: calls `searchIncidents({})` and returns the sorted `action:outcome` strings.
+- **"what it shows"**: the allowed set is `security.token.invalid_signature`, `security.forbidden`, `security.rate_limit_hit`, `security.reauth_required`, `auth.login` (failure), `auth.two_factor.challenge_failed`, `auth.oauth.failed`, `auth.refresh_token.reuse_detected` and `system.webhook_subscription.auto_disabled`. All are failure outcomes.
 - **"what it withholds"**:
-  - A successful `auth.login` is hidden while the failed one is shown.
-  - Order, payment, admin, `system.user.*`, signup, password-change and role-assignment rows are all hidden.
-  - A `security.forbidden` row with `metadata.reason === 'role_protected'` is hidden. Other reasons and no metadata stay visible.
-  - `meta.totalItems` counts only incidents.
-  - An operator filter such as `action: 'order.created'` is ANDed with the allow-list and returns nothing.
+  - A successful `auth.login`, even though the failed one is shown.
+  - Customer and admin activity: `order.*`, `payment.confirmed`, `admin.*`, `system.user.erased` and `system.user.soft_deleted`, `auth.signup`, `auth.password.changed`, `access.role.assigned`.
+  - A `security.forbidden` row whose `metadata.reason` is `role_protected`. Rows with other reasons, or no metadata, are kept.
+  - Totals: `meta.totalItems` counts only incidents, so it never leaks how much else exists.
+  - Filters: an `until` filter keeps the older incident. An `actor` filter typed in capitals still matches. The operator's own filters (such as `action: 'order.created'`) are ANDed with the allow-list and never widen it.
 - **"addresses"**:
-  - `ip` comes back as `hmac:<12 hex chars>`, identical for the same address and different for different ones.
-  - The raw address does not appear in the output.
-  - A row with no `ip` has no `ip` property.
-  - `auditLogService.search({})` still returns the raw IP.
+  - `ip` comes back as `hmac:` followed by 12 hex characters. The same address gives the same digest, and different addresses give different ones.
+  - A row with no address has no `ip` property.
+  - The admin's `auditLogService.search({})` still returns the raw IP.
 
 ## Relationships
-- `src/modules/audit-logs/service.ts` — the service under test. The file imports `auditLogService` from it and exercises its `searchIncidents` read, plus `search` as the admin-read control.
-- `src/modules/audit-logs/repository.ts` — the file imports `auditLogRepository` from it and uses its `create` to seed rows directly, bypassing the service.
-- `src/modules/audit-logs/model.ts` — supplies the `AuditLogDocument` type used by the row builder.
-- `tests/support/setup-test-db.ts` — provides `setupTestDb` for the database lifecycle.
+- `src/modules/audit-logs/service.ts`: the system under test, through `searchIncidents` (operator read) and `search` (admin read).
+- `src/modules/audit-logs/repository.ts`: the exported `auditLogRepository` is used to seed rows directly, bypassing the service.
+- `src/modules/audit-logs/model.ts`: supplies the `AuditLogDocument` type for the fixture helpers.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`, the shared database setup for the suite.
 
 ## Notes
-- Assertions on lists sort results (`toSorted`) because seeds are created concurrently with `Promise.all`, so insertion order is not guaranteed.
-- Most tests share `actorUserId: 'user-1'`. Rows are told apart by `requestId` when it matters.
+- Timestamps are built relative to `Date.now()`, never as fixed dates, because the TTL index drops rows older than the retention period.
+- Tests that need to tell rows apart use unique `requestId` values.
+- The actor-case test seeds a lowercase hex id and asserts that the uppercased form differs from the original, so the case-insensitive match is actually exercised.

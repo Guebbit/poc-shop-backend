@@ -1,53 +1,51 @@
 ---
 source: src/infrastructure/http/middlewares/cache.ts
-source_sha256: f4655d76068509ef3ff0065f8c53d71ee726a1d9b13d7231b4dcfef63ed2a499
-context_sha256: 671593b9e72b5c45f4459b673f0daf06491e0e5559a5ab474da88f6754329883
-generated_at: 2026-11-22T02:48:56.790637+00:00
+source_sha256: 70b39f01329779018bc5f643be4134c2c8701bb6f02b23644823f1cae1b16e9a
+context_sha256: 5f4ba5df5ec4170c5e3492e7e113016470838c59fcd489c56f71ecc736014966
+generated_at: 2026-12-14T10:57:53.345715+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/middlewares/cache.ts
 
 ## Purpose
-HTTP response caching for the Express API: the stored envelope, the TTL policy and the size gate. The underlying adapter only stores opaque bytes under a key, so the JSON envelope, the development TTL clamp and the per-entry byte limit live here, with the only consumer of all four. A project caching something that is not a response inherits none of them.
+HTTP response caching for the Express API: the stored envelope, the TTL policy, and the per-entry size gate. The Redis adapter only stores opaque bytes under a key. This file holds everything specific to caching a *response*, so a project caching something else inherits none of it.
 
 ## Key elements
-- `CachedResponse` (internal interface): the stored envelope. It holds `status`, `body`, `staleAt` (soft expiry, epoch ms), `savedAt` (becomes the `Age` header on a hit), an optional `etag` (replayed so a miss and a hit send the same tag) and an optional `contentLanguage`.
-- `resolveCacheTtl(seconds)`: returns the route's TTL unchanged in production. Outside production (`isRelaxedEnvironment()`) it caps the TTL at `NODE_REDIS_CACHE_DEV_TTL_MAX`; a value of `0` opts out. It is applied where the TTL enters the system (the `setCache` middleware), so `Cache-Control: max-age` matches what the server actually honours.
-- `serializeCachedResponse(key, value)`: `JSON.stringify`s the envelope and returns `undefined` if it exceeds `NODE_REDIS_CACHE_MAX_BYTES`. It logs a warning in that case. The response is still served, just not cached.
-- `isCachedResponse` / `parseCachedResponse`: field-by-field validation of a stored value. A corrupt or old-shape entry degrades to a cache miss instead of a 500.
-- `CacheTags` (exported type) and `resolveTags`: invalidation tags, either a fixed list or a function of the request.
-- `CacheOptions` (internal interface), per route:
-  - `tags`
-  - `keyParameters` (required; decides which requests share an entry)
-  - `keyValues`
-  - `orderedKeyParameters`
-  - `keyAs`
-  - `languageNeutral`
-  - `browserRevalidate`
-- Constants:
-  - `CACHE_STATUS_NAME` (`'api-redis'`, for the RFC 9211 `Cache-Status` header)
-  - `STALE_WHILE_REVALIDATE_SECONDS` (60)
-  - `STALE_IF_ERROR_SECONDS` (300, advertised only; nothing server-side reads it)
-  - `ENVIRONMENT_CACHE_SECONDS` (60, used by `environmentCache`)
-  - `secondsBetween`, a helper that returns whole seconds with a minimum of 1
-- The visible text also references `setCache`, `getCacheKey`, `armCacheWrite`, `invalidateCache`, `searchCache` and `environmentCache`. Their bodies are not part of the shown excerpt.
+- **`CachedResponse`** (internal interface): the stored envelope. Fields are `status`, `body`, `staleAt` (soft expiry, epoch ms), `savedAt` (becomes the `Age` header), and optional `etag` and `contentLanguage`, which are replayed on a hit.
+- **`resolveCacheTtl(seconds)`** (exported): returns the route's declared TTL unchanged in production. In relaxed (non-production) environments it caps the TTL at `NODE_REDIS_CACHE_DEV_TTL_MAX`. A value of `0` or less opts out of the cap.
+- **`serializeCachedResponse(key, value)`**: `JSON.stringify`s the envelope once and checks its byte length against `NODE_REDIS_CACHE_MAX_BYTES`. If the payload is too large it logs a warning and returns `undefined`, so the response is served but not cached.
+- **`isCachedResponse` / `parseCachedResponse`**: field-by-field validation of a stored value, parsed with `getJson`. A corrupt or old-shaped entry is treated as a cache miss instead of throwing.
+- **`CacheTags`** (exported type): a fixed `readonly string[]`, or a function of the request that returns tags. `resolveTags` turns it into a concrete list.
+- **`CacheOptions`** (internal interface): per-route options.
+  - `keyParameters` is required and decides which requests share an entry.
+  - Optional fields: `tags`, `keyValues`, `orderedKeyParameters`, `keyAs`, `languageNeutral` and `browserRevalidate`.
+  - The remaining members of this interface are cut off in the source I was given.
+- **Constants**:
+  - `CACHE_STATUS_NAME` is `api-redis`, used in the RFC 9211 `Cache-Status` header.
+  - `STALE_WHILE_REVALIDATE_SECONDS` is 60.
+  - `STALE_IF_ERROR_SECONDS` is 300. It is advertised only; nothing server-side reads it.
+  - `ENVIRONMENT_CACHE_SECONDS` is 60, used by `environmentCache`.
+- **`secondsBetween`**: whole seconds between two instants, minimum 1.
+
+The file also references `setCache`, `invalidateCache`, `getCacheKey`, `armCacheWrite`, `environmentCache` and `rejectResponse`. Their definitions are not in the visible portion.
 
 ## Relationships
-- `@infrastructure/adapters/cache`: supplies `getCacheValue`, `setCacheValue`, `claimCacheRefresh` and `invalidateCacheTagsLogged`, the raw storage, refresh-claim and tag-invalidation primitives.
-- `@infrastructure/http/config` (`responseCacheConfig`): supplies `NODE_REDIS_CACHE_DEV_TTL_MAX` and `NODE_REDIS_CACHE_MAX_BYTES`.
-- `@infrastructure/runtime/config`: `isRelaxedEnvironment()` decides whether the dev TTL clamp applies.
-- `@infrastructure/adapters/logger`: used for the oversize-skip warning.
-- `@infrastructure/observability/metrics-cache`: provides `cacheRequestsTotal`.
-- `@infrastructure/http/request`: provides `bodyRecordOf`.
-- `@domain-primitives/time`: provides `HOUR_SECONDS`.
-- `src/kernel/middlewares/locale-preview.ts` and the global `attachLocale`: `languageNeutral` routes must also be in the `isLanguageNeutral` registry, and a test keeps the two lists equal.
-- Route modules (`account`, `addresses`, `delivery`, `example`, `inventory/availability-routes`, `locales`) are graph neighbors that consume these middlewares.
-- `scripts/docs/generate-role-matrix.ts` is also a graph neighbor; no interaction is visible in the shown content.
+- **`src/infrastructure/adapters/cache.ts`**: supplies `getCacheValue`, `setCacheValue`, `claimCacheRefresh` and `invalidateCacheTagsLogged`, the byte-level storage and refresh-claim primitives.
+- **`src/infrastructure/adapters/logger.ts`**: its `logger` reports skipped oversized writes via a warning.
+- **`src/infrastructure/http/config.ts`**: `responseCacheConfig()` provides `NODE_REDIS_CACHE_DEV_TTL_MAX` and `NODE_REDIS_CACHE_MAX_BYTES`.
+- **`src/infrastructure/runtime/config.ts`**: `isRelaxedEnvironment()` decides whether the dev TTL clamp applies.
+- **`src/infrastructure/http/request.ts`**: `bodyRecordOf` is imported, presumably for reading body values for keys.
+- **`src/infrastructure/observability/metrics-cache.ts`**: `cacheRequestsTotal` is imported for cache metrics.
+- **`src/kernel/middlewares/locale-preview.ts`**: a graph neighbor. The visible code shows no direct interaction with it.
+- **Route files** (`src/modules/account/routes.ts`, `src/modules/addresses/routes.ts`, `src/modules/audit-logs/account-routes.ts`, `src/modules/delivery/routes.ts`, `src/modules/inventory/availability-routes.ts`): graph neighbors, presumably the consumers that declare cache options.
+- **Docs**: `docs/understand/defences/http-and-caches.md` and `docs/understand/defences/disclosure.md` cover related design. `scripts/docs/generate-role-matrix.ts` is also a neighbor.
 
 ## Notes
-- `keyParameters` is required. A wrong declaration means requests that should differ share an entry, which is a correctness bug rather than a missed optimisation.
-- Only scalars, or arrays of scalars, feed the cache key. Anything else skips the cache. Non-ordered arrays are sorted into the key, so `?id=a&id=b` and `?id=b&id=a` are one entry.
-- Redis' TTL is `ttl + grace`, longer than `staleAt`, so stale bytes remain available for refresh-ahead serving.
-- `browserRevalidate` applies to GET only; a POST answer is always `no-store`.
-- Errors on language-neutral routes are still translated and never cached.
+- `keyParameters` is a correctness decision. A wrong list makes requests that should differ share a cached response.
+- `languageNeutral` routes must also be registered in the global `attachLocale` registry (`isLanguageNeutral`). A test keeps the two lists equal.
+- The TTL clamp runs when the TTL enters via `setCache`, so `Cache-Control: max-age` matches what the server actually honours.
+- The Redis TTL is `ttl + grace`, while `staleAt` falls before it. This lets stale bytes still be served during the grace window (refresh-ahead).
+- `browserRevalidate` keeps Redis serving for the full TTL while the browser revalidates via ETag and `304`. It applies to GET only, and POST answers are `no-store`.
+- Oversized entries are bounded to stop unauthenticated callers from creating unbounded cache state.
+- Keys accept only scalar values or arrays of scalars. Array parameters are sorted into the key as sets unless they are listed in `orderedKeyParameters`.

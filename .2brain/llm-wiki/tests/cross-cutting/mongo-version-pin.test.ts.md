@@ -1,30 +1,35 @@
 ---
 source: tests/cross-cutting/mongo-version-pin.test.ts
-sha256: 91b432f87cc8644bb5b0389dd6c9fe0893378b6746419a2302ab89c814ef5406
-generated_at: 2026-11-14T23:05:13.574090+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 963eaacab057ac3d9ad753582e194ca2a45f800c664658ada9a3a4172923f10a
+context_sha256: d77041d204eb8b97ac1dd8cedd06475c56150f39d49f1f3541168f88612e0ec0
+generated_at: 2026-12-14T15:26:48.240815+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/mongo-version-pin.test.ts
 
 ## Purpose
-
-Cross-cutting guard that asserts every `mongo:` image tag in the Docker Compose files matches the version pinned under `config.mongodbMemoryServer.version` in `package.json`. Because Dependabot cannot see that config key, a compose-file version bump would otherwise land green while production tests run a different `mongod` than CI ever exercised. This test forces the pin to move in the same PR as the compose change.
+A guard test that keeps the `mongod` version run by the compose stacks and the Kubernetes base identical to the version the tests run. The test pin lives in `package.json` at `config.mongodbMemoryServer.version`. Dependabot cannot see that pin, so without this test a compose bump could pass CI while production runs a mongo version no test touched. A mongo patch PR therefore stays red until the pin moves in the same PR.
 
 ## Key elements
-
-- **`COMPOSE_FILES`** – constant array of the three compose files that declare a MongoDB service (`docker-compose.yml`, `docker-compose.test.yml`, `docker-compose.production.yml`).
-- **`ComposeFile`** (interface) – minimal structural type for the YAML: `services` → `Record<string, { image?: string }>`.
-- **`mongoTags(file: string): string[]`** – reads a compose file, filters services whose image matches `/mongo:` (anchored to avoid false positives), and extracts the version tag that sits between `:` and `@sha256`.
-- **`pin`** – single value read from `package.json` → `config.mongodbMemoryServer.version`; the source of truth for the test binary.
-- **`describe('compose MongoDB version')`** – two assertions: (1) at least one mongo image was discovered across all compose files, and (2) for each compose file, every mongo tag equals `pin`.
+- `COMPOSE_FILES`: `compose.yaml` (shared base) and `compose.production.yaml`.
+- `K8S_FILE`: `k8s/base/mongo.yaml`, a multi-document manifest holding a StatefulSet and an init Job.
+- `mongoTags(file)`: parses a compose file with `yaml` (`maxAliasCount: 1000`). It selects services whose image matches `mongo:` and returns the tag between `:` and `@sha256`, or `''` if none is found.
+- `isRecord(value)`: type guard for non-null, non-array objects.
+- `containerImages(document)`: reads `spec.template.spec.containers[].image` from one parsed K8s document. It returns `[]` for documents without that path, such as a Service.
+- `k8sMongoTags(file)`: uses `parseAllDocuments` over every document in the manifest and returns the tag of each mongo container image.
+- `pin`: the version read from `package.json`.
+- Test suite `compose MongoDB version`:
+  - Compose tags are non-empty, so the comparison is not vacuous.
+  - The K8s manifest yields exactly 2 mongo tags (StatefulSet and Job), which proves the parse reached both.
+  - Every K8s mongo tag equals `pin`.
+  - Every mongo tag in each compose file equals `pin` (`it.each`).
 
 ## Relationships
-
-- **`tests/support/paths.ts`** – provides `REPO_ROOT` so all file reads (compose files, `package.json`) are anchored to the repository root regardless of the test runner's working directory.
+- Imports `REPO_ROOT` from `@tests/paths` (`tests/support/paths.ts`) and uses it to resolve every file path the test reads.
+- Does not import application code.
 
 ## Notes
-
-- The image-tag regex `/:([^@]+)@/` assumes every pinned mongo image carries a `@sha256…` digest. If an image ever drops the digest, `mongoTags` returns an empty string and the equality check will fail (intentional fail-closed).
-- The `/(?:^|\/)mongo:/` filter is deliberately anchored so a service image like `my-registry/mongo-extended:1` would *not* be picked up; only a segment that is exactly `mongo:` qualifies.
-- The test is a pure file-reading check (no `mongod` spawned); it runs in the unit/fast lane, not the integration lane.
+- The tag extraction regex expects an image of the form `mongo:<tag>@sha256...`. An image without a digest yields `''` and fails the equality check.
+- The `maxAliasCount: 1000` override exists because production's shared YAML blocks are aliased by more services than the default limit of 100 allows.
+- The compose and K8s tests only compare against `pin`. Only the compose-specific test checks that at least one image is found; the K8s test checks that exactly two are found.

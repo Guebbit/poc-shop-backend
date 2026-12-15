@@ -1,36 +1,36 @@
 ---
 source: src/modules/inventory/tests/integration/cache-invalidation.test.ts
-source_sha256: 921cd7a1d76311821a38ff6b4fb9088dda6a0389f8a2c75937d59aee29574d2c
-context_sha256: 53dcaaa0e75762e7990042832a153b3316f23dd56cd3228184d996bb9926612f
-generated_at: 2026-11-22T05:26:21.805222+00:00
+generated_at: 2026-12-14T12:43:11.610872+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/integration/cache-invalidation.test.ts
 
 ## Purpose
-Integration test asserting which cache entries inventory stock writes invalidate. Stock writes (receive, adjust, return restock, sweep) must not clear the `products` cache tag, since product responses carry no stock. They must delete the per-product availability cache entry for every product they move, including every line of a multi-line checkout.
+Integration tests that pin down what stock writes do to the cache. A stock write (receipt, adjustment, sweep, return restock) must not clear the `products` cache tag, because the product response carries no stock. A write must delete the per-product availability cache entry of every product it moved, including every line of a multi-line checkout.
 
 ## Key elements
-- `jest.mock('@infrastructure/adapters/cache', ...)`: keeps the real module but replaces `invalidateCacheTagsLogged` and `deleteCacheValues` with resolved-promise `jest.fn`s. The module is replaced rather than spied on because a CommonJS namespace import exposes a non-configurable getter that `jest.spyOn` can't redefine.
-- `setupTestDb()`: sets up the test database. `beforeEach` clears the two mocks and `afterEach` calls `jest.restoreAllMocks()`.
-- `anOrderId()`: returns a unique 24-character hex-like order id (counter in hex, left-padded with `c`).
-- `entryKeyOf(product)`: builds the expected key, `availability:<id>`.
-- Describe "the products cache tag, left alone by stock writes": an `it.each` over `receive`, `adjust`, and `restockReturnedLines` (inside `withTransaction`, followed by `forgetAvailability([id])`). Each case asserts `invalidateCacheTagsLogged` was not called with `['products']`.
-- Describe "a multi-line checkout clears the availability entry of every line":
-  - Reserving three products via `reserveForOrder` returns `held: true`. The keys passed to `deleteCacheValues` include every product's availability key, and the last product's `reserved` counter is 1 (checked with `countersOf`).
-  - When the rollback fails, `reservationRepository.claimStatus` is mocked to reject. The refused product has been adjusted to zero stock, so `reserveForOrder` returns `held: false`. The availability key of the product that was already taken is still deleted.
+- **`jest.mock('@infrastructure/adapters/cache', …)`**: spreads the real module and replaces `invalidateCacheTagsLogged` and `deleteCacheValues` with `jest.fn` stubs that resolve. The file replaces them instead of using `jest.spyOn` because a CommonJS namespace import exposes a non-configurable getter, which `spyOn` can't redefine. The comment points to `tests/support/ports.ts`.
+- **`setupTestDb()`**: sets up the test database for the suite.
+- **`beforeEach` / `afterEach`**: clear the two cache mocks before each test and call `jest.restoreAllMocks()` after each.
+- **`anOrderId()`**: returns a syntactically valid, unique order id. It is the letter `c` followed by a 23-digit zero-padded hex counter.
+- **`entryKeyOf(product)`**: builds the availability cache key, `availability:<productId>`.
+- **"products cache tag" test (`it.each`)**: stock is received, adjusted, or restocked by a return. For each case it asserts `invalidateCacheTagsLogged` was not called with `['products']`. The return case runs `restockReturnedLines` inside `withTransaction`, then calls `forgetAvailability([id])`.
+- **"multi-line checkout" tests**:
+  - Reserving three products in one `reserveForOrder` call holds the order. The availability keys of all three are passed to `deleteCacheValues`, and the last product's `reserved` counter is 1.
+  - If releasing already-taken lines fails, the key of the taken line is still cleared. The test mocks `reservationRepository.claimStatus` to reject. It drains the stock of the line that sorts higher by id, so that line is refused while the lower-id line is taken. The outcome is `held: false`.
 
 ## Relationships
-- `src/infrastructure/adapters/cache.ts`: its `invalidateCacheTagsLogged` and `deleteCacheValues` exports are mocked and asserted on.
-- `src/modules/inventory/services/index.ts`: `inventoryService` (`receive`, `adjust`, `restockReturnedLines`, `forgetAvailability`, `reserveForOrder`) is the code under test.
-- `src/modules/inventory/repository.ts`: exports `reservationRepository`, whose `claimStatus` method is spied on (made to reject) to simulate a failed release.
-- `src/infrastructure/runtime/database.ts`: `withTransaction` supplies the session for `restockReturnedLines`.
-- `src/modules/products/tests/factories.ts`: `createProduct` seeds products with `onHand` stock, and `countersOf` reads their counters.
-- `tests/support/callers.ts`: `testCallerContext` is passed to `receive` and `adjust`.
+- `src/infrastructure/adapters/cache.ts`: the module partly mocked. Its `invalidateCacheTagsLogged` and `deleteCacheValues` are what the assertions inspect.
+- `src/modules/inventory/services/index.ts` (`inventoryService`): the system under test. The tests call `receive`, `adjust`, `restockReturnedLines`, `forgetAvailability` and `reserveForOrder`.
+- `src/modules/inventory/repository.ts` (`reservationRepository`): `claimStatus` is spied on to simulate a failure.
+- `src/infrastructure/runtime/database.ts` (`withTransaction`): supplies the session for the return restock.
+- `src/modules/products/tests/factories.ts`: `createProduct` seeds products, and `countersOf` reads their stock counters.
 - `tests/support/setup-test-db.ts`: provides `setupTestDb`.
+- `tests/support/callers.ts`: provides `testCallerContext`, passed to `receive` and `adjust`.
 
 ## Notes
-- In the rollback test, lines are taken in product-id order, so the test sorts the two products by id to decide which is taken and which is refused.
-- The test clears the `deleteCacheValues` mock after its setup `adjust`, so only the checkout's deletions are inspected.
-- The file imports from `@modules/products/tests/factories` in two separate statements, and uses both `@tests/...` alias paths and relative paths.
+- Lines in a checkout are taken in product-id order. The failure test sorts the products by id with `localeCompare(..., 'en')` to know which line is taken and which is refused.
+- The failure test calls `mockClear` on `deleteCacheValues` after its setup `adjust`, so only the checkout's deletions are inspected.
+- The first checkout test uses `arrayContaining`, so extra deleted keys don't fail it.
+- `cache` and `factories` are each imported twice, from separate import statements (the factories import is split across two lines).

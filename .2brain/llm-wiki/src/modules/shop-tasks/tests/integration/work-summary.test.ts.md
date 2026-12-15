@@ -1,36 +1,45 @@
 ---
 source: src/modules/shop-tasks/tests/integration/work-summary.test.ts
-source_sha256: ec6f07e00d8bd9dc6778a3f7b8770e8dcf15addb114f5e8ce3f8c85be3b8ed29
-context_sha256: 5cd96dda78cb766b129421e51d4d071325c17dd77f17c10ef17c08b86e42cdc8
-generated_at: 2026-11-22T07:45:52.528085+00:00
+source_sha256: cb9fb486607bda0bf48778021d4fe480272bf82617298bc553690d641c171cbf
+context_sha256: 6c8c4d1415198cfed726f62180e446583e4cba06a8f6f54f062e0a252505922f
+generated_at: 2026-12-14T14:13:18.345332+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/tests/integration/work-summary.test.ts
 
 ## Purpose
-Integration test for `GET /shop-tasks/summary` running against the real app and a test database. It checks that each count equals the total of the list its screen shows, that callers only see keys for screens their role may open, that an order leaving the work leaves the count, and that zero is returned as zero rather than omitted.
+Integration tests for `GET /shop-tasks/summary` against the real app and test database. They check that each count equals the total of the list its screen shows, that callers only get keys for screens their role may open, that an order leaving the work also leaves the count, and that zero is returned as `0` rather than omitted.
 
 ## Key elements
-- `summaryFor(bearer)`: calls the summary endpoint with an Authorization header.
-- `listTotal(bearer, url)`: fetches a list endpoint and returns `meta.totalItems`, used as the expected value for the matching summary key.
-- `orderIn(status, extras)`: creates an order in a given status for a fresh buyer (unique email/username via a module-level `buyers` counter), with one product item.
-- `afterEach(resetDomainEvents)`: clears domain events between tests; `setupTestDb()` sets up the database.
-- Tests:
-  - Admin: each key (`salesOrders`, `salesPayments`, `returns`, `salesPreorders`, `inventory`) equals the corresponding list total. It seeds paid, processing, pending and soft-deleted orders, a requested return and a zero-stock product. It also asserts `salesOrders` is 2 and `inventory` is above 0, so the agreement isn't trivially empty.
-  - One cash payment with a hand-paid refund still owed counts as 1 in `salesPayments`. One paid preorder whose `expectedAt` is in the past counts as 1 in `salesPreorders`.
-  - A fresh database returns all five keys as `0` for an admin.
-  - Moving a paid order to `shipped` drops `salesOrders` from 2 to 1.
-  - A `warehouse` caller gets exactly `inventory`, `returns`, `salesOrders` and `salesPreorders`, with no `salesPayments`.
+- `summaryFor(bearer)`: calls the summary endpoint with an `Authorization` header.
+- `listTotal(bearer, url)`: calls a list endpoint and returns `body.meta.totalItems`, so the summary can be compared with what the screen displays.
+- `orderIn(status, extras)`: creates an order in the given status for a new, uniquely named buyer (module-level `buyers` counter), with one product item. `extras` is merged into the order, e.g. `deletedAt`.
+- `afterEach(resetDomainEvents)`: clears domain events between tests.
+- Test cases in `describe('GET /shop-tasks/summary')`:
+  - **Admin parity**: seeds paid, processing, pending and soft-deleted paid orders, a requested return and a zero-stock product. Asserts that `salesOrders`, `returns`, `salesPreorders` and `inventory` equal the totals of `/orders?fulfillmentStatus=awaiting_shipment`, `/returns?status=requested`, `/delivery/fulfillment-orders?late=true` and `/inventory/levels?lowOnly=true`. `salesPayments` is expected to be `0`. It also asserts `salesOrders` is 2 and `inventory` is above 0, so the parity check isn't trivially empty.
+  - **Payments and preorders**: one cash payment with a refund still owed gives `salesPayments` of 1. One paid preorder with a past `expectedAt` gives `salesPreorders` of 1.
+  - **Zero case**: an admin on an empty database gets all five keys with value `0`.
+  - **Shipping**: forcing one of two paid orders to `shipped` drops `salesOrders` from 2 to 1.
+  - **Role scoping**: a `warehouse` caller gets exactly `inventory`, `returns`, `salesOrders` and `salesPreorders`, with no `salesPayments`.
 
 ## Relationships
-- `@tests/setup-test-db`, `@tests/http` (`api`, `authenticateAs`, `authenticateAsRole`) and `@tests/callers` (`asAdmin`, `callerContextAs`) provide the DB setup, HTTP client, authentication and caller contexts.
-- Factories from the users, products, orders (`createOrder`, `forceOrderStatus`, `toOrderItem`), inventory (`forceStockLevel`), returns (`insertBareReturns`), delivery (`paidPreorderOrder`, `fulfillmentOrdersOf`, `setFulfillmentOrderState`) and payments (`refundOrderPayment`) modules seed the data.
-- `paymentService` from `@modules/payments` records the offline cash payment directly (`recordOfflinePayment`).
-- `resetDomainEvents` from `@kernel/events` is called after each test.
-- `OrderStatus` from `@types` supplies the status values.
-- The list endpoints it compares against are `/orders`, `/returns`, `/delivery/fulfillment-orders` and `/inventory/levels`.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` provides the database lifecycle.
+- `tests/support/http.ts`: provides `api`, `authenticateAs` and `authenticateAsRole` for HTTP calls and bearer tokens.
+- `tests/support/callers.ts`: `asAdmin` and `callerContextAs` build the actor and context passed to the payment calls.
+- `src/kernel/events.ts`: `resetDomainEvents` is called after each test.
+- `src/modules/payments/index.ts`: exports `paymentService`, whose `recordOfflinePayment` records the cash payment directly, without HTTP.
+- `src/modules/payments/tests/factories.ts`: `refundOrderPayment` creates the owed refund.
+- Other module factories seed data:
+  - users: `createUser`
+  - products: `createProduct`
+  - orders: `createOrder`, `forceOrderStatus`, `toOrderItem`
+  - inventory: `forceStockLevel`
+  - returns: `insertBareReturns`
+  - delivery: `paidPreorderOrder`, `fulfillmentOrdersOf`, `setFulfillmentOrderState`
+- `src/types/index.ts`: supplies the `OrderStatus` enum.
 
 ## Notes
-- `salesPayments` is only compared against a literal `0` in the first test. It is verified as non-zero in the separate payment-and-preorder test.
-- Date offsets of ±86,400,000 ms (one day) are used to make the preorder's release date future and its expected date past.
+- The expected totals come from the list endpoints with `pageSize=1`, so only `meta.totalItems` is used.
+- The payments test creates its own late preorder with `expectedAt` set one day in the past, after a release date set one day ahead.
+- The soft-deleted paid order is in the admin parity test to check that deleted orders are not counted.

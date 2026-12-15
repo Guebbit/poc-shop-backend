@@ -1,36 +1,34 @@
 ---
 source: tests/cross-cutting/api-key-security.test.ts
-sha256: f208b33f4fc6e6f2b540a2b7be71ee878c7356ec86ced34615828c2b1fdd0657
-generated_at: 2026-11-08T09:23:18.209887+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 428fc06d10c2aeb0f39ac9afc675d062048c5e10d4cb318d2965ea65efc4a633
+context_sha256: 0a4f3c0cb9100f5356fc03140fd4505cf9291c3f1f7b16ca4845bc73eeca6091
+generated_at: 2026-12-14T15:22:06.346446+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/api-key-security.test.ts
 
 ## Purpose
-
-Cross-checks the OpenAPI contract (`openapi.yaml`) against the actual mounted route guards to verify that `apiKeyAuth` appears in an operation's `security` **exactly** when the route mounts `isAuthOrCredential` and carries no step-up permission. Also pins a small hand-maintained list of anonymous-readable product operations that grant API keys a wider view. The test fails in either direction: a route gaining or losing the guard, or the spec drifting from the code.
+A contract test that checks the OpenAPI spec lists `apiKeyAuth` in an operation's `security` exactly when the mounted route would admit an API key. The expectation is derived from the mounted routers, so a route that gains or loses the guard fails here until the spec is updated.
 
 ## Key elements
-
-- **`Security`** — local type for an operation's `security` array (`Record<string, string[]>[]`).
-- **`KEY_AWARE_OPTIONAL_READS`** — a `Set` of three product-read operations (`GET /products`, `POST /products/search`, `GET /products/{id}`), populated only when `isDeployed('products')` is true. These mount no identity guard, so the guard-based check cannot name them; they are asserted separately.
-- **`specSecurity()`** — parses `openapi.yaml` and returns a `Map<operation, Security | undefined>` keyed as `"METHOD /spec/path"`.
-- **`listsApiKey(security)`** — returns `true` if any security requirement names `apiKeyAuth`.
-- **`mounted`** — every mounted route whose normalized operation string exists in the spec, mapped to `{route, operation}`.
-- **Test: "reads a route table and a spec, rather than comparing two empty lists"** — sanity guard: expects >100 mounted routes and >20 operations listing `apiKeyAuth`.
-- **Test (it.each): per-route `apiKeyAuth` match** — for each mounted route, asserts `listsApiKey(spec) === (route has isAuthOrCredential && no step-up) || operation ∈ KEY_AWARE_OPTIONAL_READS`.
-- **Test: "keeps the hand-listed optional reads real"** — verifies every operation in `KEY_AWARE_OPTIONAL_READS` appears among spec operations with an empty security requirement (i.e. truly optional/anonymous), and that no *other* optional operation lists `apiKeyAuth`.
+- `Security`: type alias for an operation's security requirements (an array of scheme-to-scopes records).
+- `KEY_AWARE_OPTIONAL_READS`: hand-maintained set of operations that mount no identity guard (`getAuth` only) but still give a key a wider view. It holds the `products` reads and the inventory availability reads, each included only if `isDeployed(...)` returns true for that module.
+- `specSecurity()`: reads and parses `openapi.yaml` from `REPO_ROOT` and returns a `Map` of `"METHOD /spec/{path}"` to that operation's `security`. It covers get, post, put, patch and delete.
+- `listsApiKey(security)`: true if any requirement includes `apiKeyAuth`.
+- `mounted`: every route from `everyMountedRoute()` that has a spec operation. Express-style `:param` is rewritten to `{param}` and the trailing slash is stripped, to match the spec's spelling.
+- Test suite `apiKeyAuth in the contract matches the routes that admit a key`:
+  - Sanity test: more than 100 mounted operations and more than 20 operations that list `apiKeyAuth`, so the comparison can't pass on two empty lists.
+  - Per-operation `it.each`: a route admits a key if its guards include `isAuthOrCredential` and none of its permissions has a `stepUp` rule. The spec's `listsApiKey` must equal `admitsKey || KEY_AWARE_OPTIONAL_READS.has(operation)`.
+  - Canary test: every hand-listed optional read must be optional in the spec (an empty requirement `{}`). Among the spec's optional operations, those that list `apiKeyAuth` must equal the hand list exactly, so the check holds in both directions.
 
 ## Relationships
-
-- **`src/kernel/permissions.ts`** — imports `findRule` and `ruleId` to resolve each route permission and check whether it declares a `stepUp` (which would exclude API keys from that operation).
-- **`tests/support/contract-routes.ts`** — imports `everyMountedRoute()` to obtain the full list of mounted routes with their `guards` and `permissions` arrays.
-- **`tests/support/paths.ts`** — imports `REPO_ROOT` (to locate `openapi.yaml`) and `isDeployed('products')` (to conditionally populate `KEY_AWARE_OPTIONAL_READS`).
+- `src/kernel/permissions.ts`: provides `findRule` and `ruleId`. They look up each route's permission rule to see whether it has `stepUp`, which keys can't satisfy.
+- `tests/support/contract-routes.ts`: provides `everyMountedRoute()`, the route table with each route's `method`, `path`, `guards` and `permissions`.
+- `tests/support/paths.ts`: provides `REPO_ROOT`, used to locate the spec file, and `isDeployed`, used to gate the optional-read list.
 
 ## Notes
-
-- **Path normalization:** route params `:word` are rewritten to `{word}` and a trailing `/` is stripped before matching against the spec key. If a route path doesn't normalize cleanly, it silently drops out of `mounted` and is never tested.
-- **"Optional" detection in the spec:** an operation is considered anonymous-optional when its security entry is an array containing an object with *zero* keys (e.g. `security: [{}]`). This is the only way the test identifies such operations—there is no separate `required: false` flag.
-- **Deployment gate:** when `products` is not deployed, `KEY_AWARE_OPTIONAL_READS` is empty. The per-route test still passes (the `||` clause is false), and the hand-list test passes vacuously (the set has no members to check). This is intentional: the products-specific assertions are skipped rather than failing in environments without the product.
-- **Two-directional canary:** the test asserts both "route admits key → spec says so" *and* "spec says so → route admits key (or is in the optional list)." A spec that adds `apiKeyAuth` to a route lacking the guard will fail, not just the reverse.
+- Operations with step-up permissions (the four `users` deletes) are deliberately not offered to API keys, because a key can't re-authenticate.
+- The optional reads can't be detected from guards, so adding a new key-aware anonymous read means updating `KEY_AWARE_OPTIONAL_READS` by hand. The canary fails if the list and spec disagree.
+- Operations missing from the spec are skipped, not failed.
+- The header links to `docs/understand/security.md#machine-to-machine-credentials`.

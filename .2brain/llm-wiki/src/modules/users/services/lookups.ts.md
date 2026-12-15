@@ -1,35 +1,30 @@
 ---
 source: src/modules/users/services/lookups.ts
-sha256: 18bb28f468ad2a58147e016a7996b78b36d48684ad7a1394405be40b7ab9c55d
-generated_at: 2026-11-14T22:28:33.450498+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 50d7c701a87365cf35aadf0aba8827f812470d96146cffc030a3222349db7b38
+context_sha256: e29424f15907571204793518e687e1909c6fb506459c8677c6ff506c8643d256
+generated_at: 2026-12-14T14:40:03.339528+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/lookups.ts
 
 ## Purpose
-
-Read-side named lookups for the `account` domain (the shared-kernel "account" end described in `docs/theory/strategic-ddd.md` §5). Every function is a thin, single-purpose pass-through over `userRepository`, named for the question it answers. Writes are deliberately excluded: the design intent is that a sibling importing from the barrel can never obtain a raw `save`, `build`, `create`, or arbitrary-filter `findOneWithCredentials` handle through this module.
+The read side of the `account` end of the shared kernel. It exposes named, thin pass-through lookups over `userRepository`. Each function is named for the question it answers (login, OAuth link, email collision, and so on). It deliberately exposes no raw `save`, `build`, `create` or arbitrary-filter read, so a sibling module can't use the barrel as a general-purpose write handle.
 
 ## Key elements
-
-- **`findAuthenticatableById(id)`** — Returns an active, non-soft-deleted account by id.
-- **`findByIdWithCredentials(id, session?)`** — Hydrates the full document including `select: false` fields (password hash, tokens, 2FA). Joins a Mongoose transaction session when provided.
-- **`findForLogin(email)`** — Retrieves the credentialed account for an email/password sign-in. Excludes deactivated/soft-deleted accounts, *except* an owner-scheduled deletion still within its grace window (caller must distinguish via `isAuthenticatable` / `isRestorable`).
-- **`findByOAuthIdentity(provider, providerId)`** — Same semantics as `findForLogin` but keyed on a federated identity; returns the account already linked to that provider + providerId.
-- **`findByIdWithPendingEmail(id)`** — Hydrates the document with the pending-email-change field loaded.
-- **`emailOrPendingEmailTaken(email, excludingId)`** — Checks whether an email (or its pending-change counterpart) is already in use by another account.
-- **`emailTaken(email)`** — Simple duplicate-email pre-check used during signup.
+- `findAuthenticatableById(id)`: returns an authenticatable account by id. The query already excludes inactive and soft-deleted accounts.
+- `findByIdWithCredentials(id, session?)`: returns the hydrated document with every `select: false` field loaded (password, tokens, 2FA). If a Mongoose `ClientSession` is passed, the read joins that transaction.
+- `findForLogin(email)`: returns the account attempting an email/password login, including the password hash. It calls `userRepository.findForSignInByEmail` with `new Date()`.
+- `findByOAuthIdentity(provider, providerId)`: returns the credentialed account already linked to a federated identity. It loads `select: false` fields so a 2FA login challenge can be built from `user.twoFactorMethods`. It calls `userRepository.findForSignInByOAuthIdentity` with `new Date()`.
+- `findByIdWithPendingEmail(id)`: loads the `select: false` `pendingEmail`. It is used by `GET /account`, the email-change view and the sign-in views.
+- `emailOrPendingEmailTaken(email, excludingId)`: a request-time collision check. The unique indexes do the check at swap time.
+- `emailTaken(email)`: returns `Promise<boolean>`. It is signup's duplicate-email pre-check.
 
 ## Relationships
-
-- **`src/modules/users/repository.ts`** — Direct dependency. Every exported function delegates to a corresponding `userRepository` method; this file adds no query logic of its own.
-- **`src/modules/users/services/index.ts`** — Barrel for the `services` folder; re-exports these lookups so callers import from the barrel rather than reaching into the file directly.
-- **`src/modules/users/friends/account.ts`** — The `account` domain consumer. These lookups are the read operations that `account`-side code (auth, OAuth linking, 2FA, email change) calls.
-- **`src/modules/users/module.ts`** — Module wiring; registers the services (including this file's exports) so they are available to the rest of the app.
+- Imports `userRepository` from `../repository` (`src/modules/users/repository.ts`). Every function delegates to it, and the file holds no query logic of its own.
+- It sits in `services/`, alongside `index.ts` (the barrel these lookups are published on) and `export-profile.ts`. This file's content doesn't show how those two use it.
+- `src/modules/users/friends/account.ts` is the `account` end of the shared-kernel relationship this file documents. The file's content doesn't show what that file imports.
 
 ## Notes
-
-- **No write operations here by design.** The JSDoc explicitly warns that publishing a raw `save`/`build`/`create` or an unparameterised `findOneWithCredentials(where)` on the barrel would give any future sibling an arbitrary-mutation handle. Each function in this file takes *only* the fields its single caller actually has and performs *only* the one read its name promises.
-- **Grace-window deletion is returned, not filtered.** Both `findForLogin` and `findByOAuthIdentity` intentionally return an account that is inside its owner-scheduled deletion grace period. The caller is responsible for telling it apart from a normal active account using `isAuthenticatable` / `isRestorable`.
-- **`new Date()` is injected at call time** inside `findForLogin` and `findByOAuthIdentity` (passed as the "now" argument to the repository), so the grace-window check is anchored to the moment of the lookup, not to a fixed timestamp.
+- `findForLogin` and `findByOAuthIdentity` pass the current time to the repository. Deactivated or soft-deleted accounts are excluded, except an owner-scheduled deletion still inside its grace period. That account is returned so sign-in can offer a restore, so callers must tell the two cases apart with `isAuthenticatable` and `isRestorable`.
+- The file's doc comment states that write operations are not exposed as repository pass-throughs. Each write takes only the fields its one caller has and does only the one mutation its name promises.

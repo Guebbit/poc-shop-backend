@@ -1,28 +1,29 @@
 ---
 source: src/modules/access/module.ts
-generated_at: 2026-11-22T03:16:33.004575+00:00
+source_sha256: 8309664ec322269fed87a96e65a235cad4e3a6eb0e7506d706ba56aaa7c929e8
+context_sha256: ba3151fb4e970aeba9fa199d391aade7c792f003b339b5be0a1c202e0008e7fc
+generated_at: 2026-12-14T11:23:07.627866+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/access/module.ts
 
 ## Purpose
-Manifest entry for the `access` module, which owns the tenant and membership collections (the identity-and-access domain that `src/kernel/permissions.ts` and `src/kernel/ability.ts` query). It is deliberately routeless: nothing exposes shop creation or role grants over HTTP, so there is no URL to mount. Its only declared contribution is a personal-data section for data export and erasure.
+Manifest entry for the `access` module, which owns tenants and memberships (the identity-and-access domain that `src/kernel/permissions.ts` and `src/kernel/ability.ts` query). It is deliberately routeless: nothing in the boilerplate creates a site or grants a role over HTTP, so there is no URL to mount. The file only declares the module and its personal-data handling.
 
 ## Key elements
-- **Default export** — an object typed with `satisfies AppModule` (from `@kernel/registry`), with `name: 'access'` and a single `personalData` entry.
-- **`personalData` section `'roles'`**
-  - `collect(subject)` — calls `accessService.membershipsOf(subject.userId)` and returns only `{ role, scope }` per membership. The tenant id is intentionally omitted: this deployment ships one shop, so the id adds nothing a data subject would recognise, and role/scope answer the Art. 15 "what can this account do" question.
-  - `erase({ userId }, session)` — delegates to `accessService.eraseMemberships(userId, session)`, so erasure runs inside the caller's own hard-delete transaction.
+- **Default export** — an object `satisfies AppModule` with `name: 'access'` and a single `personalData` entry. It declares no routes.
+- **`personalData[0]` (section `'roles'`)**
+  - `collect(subject)` calls `accessService.membershipsOf(subject.userId)` and maps each membership to `{ role, scope }`. It leaves out the tenant id on purpose. The deployment ships one site, so the id means nothing to a subject, and role and scope already answer "what can this account do" for Art. 15.
+  - `erase({ userId }, session)` delegates to `accessService.eraseMemberships(userId, session)`. It runs inside the caller's hard-delete transaction.
 
 ## Relationships
-- **`src/kernel/registry.ts`** — supplies the `AppModule` type that the manifest must satisfy.
-- **`src/modules/access/services/index.ts`** — provides `accessService`, used for both `membershipsOf` and `eraseMemberships`. Other modules also consume access only through this barrel.
-- **`src/modules.ts`** — the module list that registers this manifest.
-- **`src/modules/account/module.ts`**, **`src/modules/api-keys/module.ts`**, **`src/modules/audit-logs/module.ts`** — sibling module manifests in the same registry.
-- **`src/modules/access/authorization.yaml`** — the module's authorization definition, a graph neighbor of this module. This file doesn't reference it directly.
-- **`tests/integration/erasure.test.ts`** — integration test covering erasure, which exercises the `erase` hook.
+- **`src/kernel/registry.ts`** — supplies the `AppModule` type that the manifest is checked against.
+- **`src/modules/access/services/index.ts`** — supplies `accessService` (the barrel), which provides `membershipsOf` and `eraseMemberships`.
+- **`src/modules/account/module.ts`, `src/modules/tasks/module.ts`, `src/modules/users/module.ts`** — peer module manifests. The header says every module that reads or assigns a role consumes access through the services barrel, not over HTTP.
+- **`tests/integration/erasure.test.ts`** — an integration test that is probably related to the erasure hook. The file content doesn't show what it asserts.
 
 ## Notes
-- The header names `account`, `api-keys`, `example`, `orders`, `payments`, `returns` and `users` as consumers of this module, all via the services barrel.
-- `./model.ts` explains why a routeless domain is still a module rather than kernel code. The header also points to `docs/understand/authorization.md#where-it-lives` for further background.
+- Tenant and membership collections are owned outright by this module. Nothing is shared over HTTP.
+- `erase` takes the caller's `session`, so membership removal commits or rolls back with the surrounding hard-delete.
+- Rationale for being a module rather than kernel code lives in `./model.ts`. Authorization background is in `docs/understand/authorization.md#where-it-lives`.

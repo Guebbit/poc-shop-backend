@@ -1,34 +1,65 @@
 ---
 source: tests/unit/scripts/mutation/baseline.test.ts
-sha256: bea73b8faa56b3a3d8c814f39fd32031b7e028ca5315d3a0583349e1ec80bb81
-generated_at: 2026-11-08T10:38:10.962760+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:46:25.012083+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/mutation/baseline.test.ts
 
 ## Purpose
-
-Unit tests for the per-file mutation-score ratchet in `scripts/mutation/baseline.ts`. The ratchet is a gate: improvements move the baseline up, regressions never move it down. Tests are driven against synthetic Stryker-shaped reports so the logic is verifiable without a multi-minute mutation run.
+Unit tests for `scripts/mutation/baseline.ts`, the per-file mutation-score ratchet used as a gate. The tests pin its central asymmetry: improvements move the baseline up, regressions never move it down. They run against synthetic Stryker-shaped reports (and temp directories) so no real mutation run is needed.
 
 ## Key elements
-
-- **`scoresFromReport`** — verifies scoring rules: timeouts count as killed; `CompileError`/`RuntimeError`/`Ignored` are excluded from the denominator; a file with zero viable mutants scores 100 (not 0); all-survived files score 0.
-- **`compareToBaseline`** — verifies verdict assignment (`regressed`, `improved`, `held`, `new`, `removed`) and that drops within `SCORE_TOLERANCE` do not fail.
-- **`nextBaseline`** — pins the core ratchet invariant: a regressed file keeps its prior (higher) score; improvements are recorded; new files are recorded at first-measured value; files no longer in scope are dropped; the result is monotonic across sequential runs.
-- **`formatRegressions`** — checks the human-readable failure message names the file, both scores, the report path, and the `mutation:check` escape hatch.
-- **`compareMerged`** — verifies that a sharded/partial run does not flag unmeasured files as `removed`, while still catching regressions among measured files.
-- **`mergeIntoBaseline`** — ratchet behavior across a sharded sweep: unmeasured files stay untouched, regressions keep the higher value, new files are added.
-- **`readReportsUnder`** — reads `mutation.json` shards from a temp directory tree and merges them into per-file scores (uses `mkdtempSync`/`rmSync` in `beforeEach`/`afterEach`).
-- **`missingFromReport`** — the partial-run guard: returns the list of baseline files absent from the current report so a partial run can be refused rather than silently rebuilding the baseline from a subset.
+- **Fixture helpers**
+  - `report(...[file, statuses][])` builds a Stryker-shaped report.
+  - `scores(...)` builds per-file score maps.
+  - `baselineOf(...)` builds a `MutationBaseline` with a fixed `generatedAt`.
+  - Fixtures use tuples rather than object literals, to avoid tripping the naming-convention lint rule on path keys.
+  - Constants: `FILE`, `OTHER`, `NEWCOMER` (in run, not in baseline), `GONE` (in baseline, not in run).
+- **`scoresFromReport`**
+  - Score is killed as a percentage of viable mutants.
+  - `Timeout` counts as killed.
+  - Non-viable statuses (`CompileError`, `RuntimeError`, `Ignored`) are excluded from the denominator.
+  - A file with no viable mutants scores 100.
+  - An all-survived file scores an explicit 0.
+  - Files are scored independently.
+- **`compareToBaseline`**
+  - Verdicts: `regressed`, `improved`, `held`, `new`, `removed`.
+  - A drop within `SCORE_TOLERANCE` is not a regression.
+  - With no baseline, every file is `new`.
+- **`nextBaseline`**
+  - Records improvements and new files, including 0.
+  - Keeps the higher value on regression.
+  - Drops files no longer mutated.
+  - Is monotonic across repeated runs.
+  - Stamps `generatedAt` with a parseable timestamp.
+- **`formatRegressions`**
+  - Returns `''` when nothing regressed.
+  - Otherwise names the file and both scores formatted to two decimals (`90.00`, `40.00`).
+  - Mentions `tmp/reports/mutation/index.html` and `mutation:check`.
+- **`compareMerged`**
+  - Grades a partial (sharded) round.
+  - Baseline files not measured this round are not reported as `removed`.
+  - It still detects regressions and `new` files.
+- **`mergeIntoBaseline`**
+  - Leaves files outside the round untouched.
+  - Keeps the higher value on regression.
+  - Records new files.
+  - Stamps `generatedAt`.
+- **`readReportsUnder`**
+  - Finds the Stryker report files named `mutation.json` anywhere under a directory (for example `shard-00/mutation`, `shard-01/mutation`). These are generated shard artifacts written by the test itself, not files in the repository.
+  - Merges them into a single score map.
+  - Uses a temp dir created in `beforeEach` and removed in `afterEach`.
+- **`missingFromReport`** (partial-run guard)
+  - Imported and tested in a `describe` block.
+  - The comment explains the guard: a report from a single-file `stryker run --mutate` must not be recorded as a whole baseline.
+  - The test bodies are not shown here.
 
 ## Relationships
-
-- **`scripts/mutation/baseline.ts`** — the module under test; all functions and the `MutationBaseline` type are imported from it. The tests exercise every exported function.
+- Imports `SCORE_TOLERANCE`, `compareToBaseline`, `compareMerged`, `missingFromReport`, `formatRegressions`, `mergeIntoBaseline`, `nextBaseline`, `readReportsUnder`, `scoresFromReport` and the `MutationBaseline` type from `scripts/mutation/baseline.ts`, the module under test.
+- `tests/unit/scripts/mutation/ci/waves.test.ts` is a graph neighbor. Nothing in this file's visible content references it, so the link is only that both test the mutation tooling.
 
 ## Notes
-
-- Fixtures are built from `[file, statuses]` / `[file, number]` **tuples** rather than object literals because string-literal file-path keys trip a naming-convention lint rule; disabling the rule per line was judged noisier than the helper.
-- The `SCORE_TOLERANCE` constant is described in comments as a measurement error bar for the timeout/survivor race, not as deliberate slack — a gate that fails on machine load gets removed.
-- The test named "KEEPS the higher value when a file regressed" (in both `nextBaseline` and `mergeIntoBaseline`) is flagged in comments as the single most important case: if a regression could rewrite the baseline downward, `--update` would launder every drop.
-- `missingFromReport` exists because `stryker run --mutate '<single-file>'` produces a report with only that file; recording from it would silently drop all other baseline entries and let subsequent full runs re-record current scores as if they were always the baseline.
+- The `removed` verdict is only meaningful behind a full run. Partial or sharded rounds must use `compareMerged` and `mergeIntoBaseline`, not `compareToBaseline` and `nextBaseline`.
+- `SCORE_TOLERANCE` is described in the tests as a measurement error bar for the timeout/survivor race, not slack.
+- The "KEEPS the higher value" cases (in both `nextBaseline` and `mergeIntoBaseline`) are the key guard against `--update` laundering regressions.

@@ -1,28 +1,30 @@
 ---
 source: src/modules/account/two-factor/index.ts
-source_sha256: ca76179db48d27ce8516de9e3dbd086aa03e475d219fe899173f6a1b9656ff81
-context_sha256: 2cbccfd61545305ca03e40e81b127fd0282f60f156d1bff2bed040bf309f8637
-generated_at: 2026-11-22T04:10:59.755052+00:00
+source_sha256: 32e4fd3c656c88a34dd7047a9318ca24c2fd8d25089ea08d72685c804b7574f8
+context_sha256: d7608346bd0d310ba6bc5cda3a5bfe90f138b2f05e1aa1ee8b1c8361779c42c4
+generated_at: 2026-12-14T12:01:20.002726+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/two-factor/index.ts
 
 ## Purpose
-Barrel file for the two-factor module. Per its doc comment, it exposes the method registry that the account services drive, plus the pure crypto helpers that unit suites and the admin recovery path import directly. It contains no logic of its own, only re-exports.
+Barrel file for the two-factor module. It re-exports the method registry that the account services drive, plus the pure crypto and policy helpers (backup codes, delivered codes, lockout constants, TOTP) that unit tests and the admin recovery path import directly.
 
 ## Key elements
-- **Registry** (from `./registry`): `availableTwoFactorMethods`, `orderedEntries`, `twoFactorMethod`, and the types `MethodEligibility` and `TwoFactorMethodHandler`.
-- **Backup codes** (from `./backup-codes`): `BACKUP_CODE_COUNT`, `generateBackupCodes`, `generateBackupCodeSalt`, `hashBackupCode`, `hashBackupCodes`.
-- **Delivered codes** (from `./delivered-codes`): the constants `DELIVERED_CODE_MAX_ATTEMPTS`, `DELIVERED_CODE_RESEND_SECONDS` and `DELIVERED_CODE_TTL_MS`. The functions `armDeliveredCode`, `checkDeliveredCode`, `deliveryCooldownRemaining`, `generateDeliveredCode` and `hashDeliveredCode`. The type `DeliveredCodeVerdict`.
-- **Delivered code verification** (from `./delivered-code-verify`): `verifyDeliveredCode`.
-- **Lockout** (from `./lockout`): the constants `MFA_LOCK_MS` and `MFA_MAX_FAILURES`.
-- **TOTP** (from `./totp`): `buildOtpauthUri`, `decryptTotpSecret`, `encryptTotpSecret`, `verifyTotpCode`, and the type `TotpVerification`.
+- **Registry** (`./registry`): `availableTwoFactorMethods`, `orderedEntries`, `twoFactorMethod`, and the types `FactorCheck`, `MethodEligibility`, `TwoFactorMethodHandler`.
+- **Backup codes** (`./backup-codes`): `BACKUP_CODE_COUNT`, `generateBackupCodes`, `generateBackupCodeSalt`, `hashBackupCode`, `hashBackupCodes`.
+- **Delivered codes** (`./delivered-codes`): `DELIVERED_CODE_MAX_ATTEMPTS`, `DELIVERED_CODE_RESEND_SECONDS`, `DELIVERED_CODE_TTL_MS`, `armDeliveredCode`, `checkDeliveredCode`, `deliveryCooldownRemaining`, `generateDeliveredCode`, `hashDeliveredCode`, and the type `DeliveredCodeVerdict`.
+- **`verifyDeliveredCode`** (`./delivered-code-verify`): verifies a delivered code.
+- **`cleanTypedCode`** (`./typed-code`): cleans or normalizes a typed code.
+- **Lockout** (`./lockout`): `MFA_LOCK_MAX_MS`, `MFA_LOCK_MS`, `MFA_LOCK_POLICY`, `MFA_MAX_FAILURES`, `MFA_MAX_TOTAL_FAILURES`, `lockLengthMs`.
+- **TOTP** (`./totp`): `buildOtpauthUri`, `decryptTotpSecret`, `encryptTotpSecret`, `verifyTotpCode`, and the type `TotpVerification`.
 
 ## Relationships
-- Re-exports from the sibling files `registry.ts`, `backup-codes.ts`, `delivered-codes.ts`, `delivered-code-verify.ts`, `lockout.ts` and `totp.ts`. Those files hold the implementations.
-- The services `two-factor-enrollment.ts`, `two-factor-lockout.ts`, `two-factor-outcomes.ts` and `reauth.ts` are graph neighbors. The doc comment says the services drive the registry. This file does not show which exports each service uses.
-- The unit tests (`two-factor.test.ts`, `two-factor-outcomes.test.ts`) and integration tests (`two-factor.test.ts`, `two-factor-concurrency.test.ts`) are also neighbors. The doc comment says the unit suites use the pure helpers directly.
+- Re-exports from `registry.ts`, `backup-codes.ts`, `delivered-codes.ts`, `delivered-code-verify.ts`, `lockout.ts`, `totp.ts` and `typed-code`. These are the module's implementation files.
+- The services in `src/modules/account/services/` (`reauth.ts`, `two-factor-enrollment.ts`, `two-factor-lockout.ts`, `two-factor-outcomes.ts`) are neighbors in the dependency graph. The file's doc comment says the registry is what the services drive.
+- The unit and integration tests in `src/modules/account/tests/` (including `two-factor.test.ts`, `two-factor-outcomes.test.ts`, `two-factor-concurrency.test.ts` and `code-normalization-conformance.test.ts`) are also graph neighbors. The doc comment says the unit suites use the crypto helpers directly.
 
 ## Notes
-- From `./lockout`, only the constants `MFA_LOCK_MS` and `MFA_MAX_FAILURES` are exported through the barrel.
+- The file contains no logic of its own. It only re-exports, so behavior lives in the underlying files.
+- `./typed-code` is re-exported here, but it is not in the listed graph neighbors.

@@ -1,44 +1,37 @@
 ---
 source: tests/support/schema.ts
-sha256: a61d0192512910fa95864448745f16994f771ba8e97e76f932d5fed87ed4a71a
-generated_at: 2026-11-08T09:59:21.796293+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0ec2ff3d286ec6437322ce201a42dc08a983981dd9f4e590de74002bdcae8253
+context_sha256: c77158276e22c2792f80954294140fd270db4350293afd7af38738491797ce0b
+generated_at: 2026-12-14T16:05:15.979245+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/schema.ts
 
 ## Purpose
-
-Test-support module that reads a Mongoose schema's declarative contract (required fields, indexes, defaults, enums, nested schemas, schema-level options) directly off the schema object—no database needed. It exists so unit tests can assert *what the schema declares* rather than only what a persisted document looks like, catching silent regressions (dropped `required`, lost `_id: false`, renamed indexes, removed `timestamps`) that integration tests through documents would miss.
+Test helpers that read a Mongoose schema's contract (required paths, indexes, defaults, enums, options, refs, subschemas) straight off the schema object, with no database. They let each module assert things that integration tests cannot see: a dropped `required`, a lost `_id: false`, a changed or renamed index, or a removed `timestamps`. These checks run as fast unit tests alongside the module.
 
 ## Key elements
-
-- **`IntrospectableSchema`** — Structural interface (no generics) that any `new Schema<…>` satisfies. Deliberately avoids Mongoose's eleven generic parameters to sidestep assignability breakage (TS7056-class issues).
-- **`pathNames`** — All declared path names (including Mongoose-added `_id`, `__v`, timestamps), sorted.
-- **`requiredPaths`** — Subset of path names where `isRequired` is true; tests assert the full set.
-- **`indexSpecs`** — Every declared index rendered as `"name: field+1, field-1"`, sorted. Keeps direction (load-bearing on compound indexes) and the Mongo index name (what `db:sync` / `dropIndex` reference).
-- **`indexBehaviour`** — Index options (unique, sparse, TTL, …) keyed by index name, excluding the `name` key itself.
-- **`indexOptionSpecs`** — Same data as `indexBehaviour` but rendered as sorted `"name: key=value, …"` strings; `(none)` when an index has no options. Exists so tests can assert the full set without object keys that violate naming-convention lint.
-- **`pathOptions`** — Raw `options` object for a single path (min, max, lowercase, trim, etc.). Centralises the cast so tests don't repeat double-casts.
-- **`defaultOf`** — Declared default for a path; calls the value if it is a function (mirrors Mongoose).
-- **`enumOf`** — `enumValues` array for a string path, or `undefined`.
-- **`subSchema`** — Returns the nested `IntrospectableSchema` on an embedded-array or subdocument path. Throws with a helpful message (listing valid paths) if the path has none.
-- **`optionsOf`** — Schema-level options object (`timestamps`, `_id`, `collection`, …).
-- **`refOf`** — Target model name from `ref`, or `undefined`.
-- **`typeOf`** — Mongoose type name (`String`, `Number`, `ObjectId`, `Array`, `Embedded`, …).
-- **`refuses`** — Casts a candidate value the same way a write would, then runs `doValidateSync`; returns `true` if the path's own validators reject it (covers `min`-as-validator on non-numeric types).
-- **`indexName`** (internal) — Resolves the Mongo index name: uses the declared `name` option if present, otherwise derives `field_direction` joined by `_` (matching Mongoose's build-time derivation for path-level `unique`).
+- `IntrospectableSchema`: a structural interface (`path()`, `indexes()`, `paths`, `options`) that stands in for Mongoose's `Schema`. Any schema satisfies it, whatever its generic parameters.
+- `pathNames(schema)`: all path names, sorted, including Mongoose-added ones (`_id`, `__v`, timestamps).
+- `requiredPaths(schema)`: sorted paths with `required`. Intended to be asserted as a whole set, so both additions and removals fail the test.
+- `indexSpecs(schema)`: sorted `name: field+1, field-1` strings. Keeps direction and name.
+- `indexBehaviour(schema)`: a map of index name to its non-name options (unique, sparse, TTL, ...).
+- `indexOptionSpecs(schema)`: sorted `name: key=value, ...` strings, with `(none)` for an index with no options. The string form avoids index names as object keys, which would trip the naming-convention lint rule.
+- `pathOptions(schema, path)`: the raw options object a path was declared with (`min`, `max`, `trim`, ...), or `{}`.
+- `defaultOf(schema, path)`: the declared `default`. Function defaults are called.
+- `enumOf(schema, path)`: the `enumValues` of a path, or `undefined`.
+- `subSchema(schema, path)`: the nested schema of an embedded array or subdocument path. It throws an `Error` listing the paths that do have one when the path has none.
+- `optionsOf(schema)`: the schema's own options (`timestamps`, `_id`, `collection`, ...), cast to a record.
+- `refOf(schema, path)`: the `ref` model name of a path.
+- `typeOf(schema, path)`: the Mongoose type name (`String`, `ObjectId`, `Array`, `Embedded`, ...).
+- `refuses(schema, path, value)`: casts the value, then runs the path's sync validator. It returns true if validation fails, for types like money that have a validator rather than `min`.
 
 ## Relationships
-
-- **Consumed by** `schema-contract.test.ts` in every feature module (account, addresses, api-keys, audit-logs, cart, delivery, example, inventory, invoicing, locales, notifications, orders, payments, products). Each test imports the reader functions and asserts its module's schema contract in isolation.
-- **Consumed by** `src/modules/account/tests/unit/auth-schemas.test.ts`, which uses the same introspection helpers for auth-specific schema assertions.
-- **Depends on** Mongoose's `Schema` instance API (`path()`, `indexes()`, `paths`, `options`) at runtime; no database connection or model compilation required.
+Imported by the unit tests in the module `tests/unit` folders listed as neighbors. These are `schema-contract.test.ts` for account, addresses, api-keys, audit-logs, cart, delivery, inventory, invoicing, locales, notes, notifications, orders, payments and products (all under `src/modules/<module>/tests/unit/`), plus `src/modules/account/tests/unit/auth-schemas.test.ts`. Each passes in its module's schema and asserts the contract using these readers.
 
 ## Notes
-
-- All readers return **sorted** arrays (`.toSorted()`) so test assertions are order-independent and diff-friendly.
-- `IntrospectableSchema` is intentionally loose (`unknown`, `object`); the narrowing cast happens once inside each reader, not at the call site. Passing a concretely-typed `Schema<F, M, …>` is safe regardless of generic arguments.
-- `indexName` replicates Mongoose's naming rule for path-level `unique: true` indexes (`field_1`). If you rename a declared index, `db:sync` must drop the old name before the new one is created—asserting the name here is what catches that drift.
-- `refuses` calls `cast()` before `doValidateSync()`, matching how Mongoose processes a write; skipping the cast would validate against the raw JS type rather than the stored type.
-- `subSchema` throws (rather than returning `undefined`) when the path is not an embedded path, and the error message lists every path that *does* carry a nested schema—reduces copy-paste typos in test fixtures.
+- The helpers take `IntrospectableSchema` rather than `Schema` on purpose. A concretely parameterised `Schema<...>` is not reliably assignable to a generically written `Schema`. `indexes()` and `options` are typed loosely for the same reason, and each reader narrows them internally (`optionsOf` has to widen `options` to a record).
+- Index names that are not declared are derived as `field_direction` joined by `_`, matching what Mongoose builds. Tests therefore see the name the database will use, which is what `db:sync` and `dropIndex` need.
+- Several helpers exist to avoid double casts in tests, which the project's `no-restricted-syntax` lint rule bans.
+- The helpers inspect the schema declaration only. They do not create indexes or touch a database.

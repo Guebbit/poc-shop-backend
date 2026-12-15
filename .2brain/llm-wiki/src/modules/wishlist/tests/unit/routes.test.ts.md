@@ -1,30 +1,26 @@
 ---
 source: src/modules/wishlist/tests/unit/routes.test.ts
-sha256: d8edec929b39c83c4958a02a6e5c81270e6a0c7a8293859f07e3ec1d201f72f8
-generated_at: 2026-11-08T09:15:39.896526+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 306dcf57807bfc7f82b983b966cd081080cc8231e77a302ccb94698f38ed6eb2
+context_sha256: bee50b4e87df9caa1c0381978898e3cff140cf6d793344554b7c42b2fb31e711
+generated_at: 2026-12-14T15:06:41.181857+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/tests/unit/routes.test.ts
 
 ## Purpose
-
-Unit tests that lock down the wishlist router's public contract: the exact set of endpoints, their order, the presence of session authentication on every route, and the absence of any admin/permission guard. They exist to catch unintended route additions or guard changes before they reach review.
+Unit test that pins the wishlist router's route table: which endpoints are mounted, in what order, and which guards protect them. It asserts the wishlist is fully authenticated, has no admin surface, and uses no permission keys.
 
 ## Key elements
-
-- **`describe('wishlist routes')`** — top-level suite; no setup/teardown hooks.
-- **`it('mounts exactly the documented endpoints…')`** — asserts `routeSignatures(router)` equals the four known signatures in order (`GET /`, `POST /items`, `POST /items/:productId/move-to-cart`, `DELETE /items/:productId`).
-- **`it.each([...])('%s requires a session')`** — parameterized check that every route carries the `isAuth` guard.
-- **`it('is admin-free by design…')`** — filters all routes for `requirePermissionGuard` and expects the result to be empty; a deliberate canary so that any future admin surface fails the suite and forces a design discussion.
+- **Route table test**: `routeSignatures(router)` must equal, in order: `GET /`, `POST /items`, `POST /items/:productId/move-to-cart`, `DELETE /items/:productId`.
+- **Session test (`it.each`)**: each of the four signatures must have `isAuth` among its guards (`guardsOn(router, signature)`).
+- **Admin-free test**: filters all signatures for any guarded by `requirePermissionGuard` and expects an empty list.
 
 ## Relationships
-
-- **`src/modules/wishlist/routes.ts`** — the system under test. This file imports its `router` export and introspects it exclusively through the two helpers below.
-- **`tests/support/routes.ts`** — provides the introspection helpers `routeSignatures` (extracts method + path pairs from a router) and `guardsOn` (lists guard names attached to a given signature). No other test-specific logic lives in this file.
+- Imports `router` from `@modules/wishlist/routes` (`src/modules/wishlist/routes.ts`), the router under test.
+- Imports `routeSignatures` and `guardsOn` from `@tests/routes` (`tests/support/routes.ts`), helpers that list a router's `METHOD path` signatures and the guard names on a given route.
 
 ## Notes
-
-- Route **order** is part of the contract (Express-style matchers are positional); reordering routes in `routes.ts` will break the first assertion even if the set of endpoints is unchanged.
-- The "admin-free" test is intentionally self-documenting: its comment states the *why* (no operator view of another user's wishlist) so that removing or weakening the assertion is a visible, reviewable decision.
-- No HTTP calls are made — the tests are pure structural assertions on the router definition.
+- The ordered `toEqual` means adding, removing, or reordering a route fails the test and forces the table to be updated.
+- The third test fails if any route gains `requirePermissionGuard`. Its comment says no operator view of other users' wishlists exists, and that moving an item to the cart needs no key because every account shops.
+- Tests inspect the router's structure only. No requests are made and no handlers are run.

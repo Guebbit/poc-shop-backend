@@ -1,35 +1,31 @@
 ---
 source: tests/unit/scenarios/waves.test.ts
-sha256: c6a3c382fecee6dc044a5b308c6edc387ed38462f3274779bf2be6b0a2a5f84f
-generated_at: 2026-11-08T10:31:03.328562+00:00
-model: ollama:qwen3.8:27b
+source_sha256: cf1c16b2f6a0e8185afdf63da9ecaf20f6881b8492a1bf6e0e04aa66b4276831
+context_sha256: 73969c7a52d4757000adc3145ded742113bfd2432403514701260caa55fdb0f3
+generated_at: 2026-12-14T16:36:39.156314+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scenarios/waves.test.ts
 
 ## Purpose
-
-Unit tests for the wave-scheduler API exported by `scenarios/waves.ts`. Verifies both the pure ordering logic (`waveOrder`) and the async execution semantics (`runInWaves`) using hand-made entries with no database or external I/O.
+Unit tests for `scenarios/waves.ts`, the generic `after`-graph scheduler that `scenarios/module-fixtures.ts` uses to seed `products` after `locales`. The tests use no database: they exercise a pure ordering function over hand-made entries, in the same spirit as `check.test.ts` feeding `check.ts` a hand-made subject map.
 
 ## Key elements
-
-- **`recording(log, name, after?)`** — local helper that builds a `WaveEntry<string>` whose `run` pushes `name` into a caller-supplied shared `string[]` log, then resolves with `name`. Used by every test to observe execution order.
-- **`describe('waveOrder')`** — tests the synchronous wave-partitioning function:
-  - No-dep entry lands in wave 0.
-  - A dependent entry is placed in the wave *after* its dependency.
-  - Independent entries share the same wave.
-  - An `after` name absent from the table is silently satisfied (not a missing-reference error).
-  - A cycle throws an error whose message names every stuck entry.
-- **`describe('runInWaves')`** — tests the async runner:
-  - Later waves start only after earlier waves settle (order verified via shared log).
-  - Resolves to a flat array of all results in wave order.
+- `recording(log, name, after?)`: test helper that builds a `WaveEntry<string>`. Its `run` pushes `name` onto a shared `log` array and resolves to `name`. The optional `after` lists dependencies.
+- `describe('waveOrder')`: checks the grouping of entries into waves:
+  - An entry with no dependencies lands in the first wave.
+  - A dependent entry lands in the wave after its dependency (`[['locales'], ['products']]`).
+  - Independent entries share one wave.
+  - An `after` name that is not in the table is ignored.
+  - A cycle throws an error naming every entry stuck in it (matches `/a, b|b, a/`).
+- `describe('runInWaves')`:
+  - A later wave runs only after the earlier one has settled, verified through the order of the shared log.
+  - Results from all waves are flattened into one array in wave order (`['locales', 'products']`).
 
 ## Relationships
-
-- **`scenarios/waves.ts`** — the module under test. Imports `runInWaves`, `waveOrder`, and the `WaveEntry` type. All assertions target these three exports.
+- Imports `runInWaves`, `waveOrder` and the `WaveEntry` type from `@scenarios/waves` (`scenarios/waves.ts`), the only module under test.
 
 ## Notes
-
-- The test file intentionally mirrors the pattern used by `check.test.ts` (hand-made inputs, no DB) — the scheduler is a pure ordering/execution function over caller-supplied entries.
-- The "absent `after` name" test encodes a deliberate design contract: removing an entry from the table never breaks a dependent's `after` list. This is not an edge case; it's the expected deletion-safety guarantee.
-- Cycle-detection error message is asserted with a regex (`/a, b|b, a/`) rather than an exact string, allowing either ordering of the stuck names.
+- The "absent `after` name" case is the property the tests call out: removing `locales`' own entry must not require editing `products`' entry. A dependency on a name missing from the table counts as satisfied, not as a broken reference.
+- The cycle test accepts either name order in the error message, so it does not depend on ordering.

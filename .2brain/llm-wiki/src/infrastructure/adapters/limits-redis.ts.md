@@ -1,36 +1,38 @@
 ---
 source: src/infrastructure/adapters/limits-redis.ts
-generated_at: 2026-11-22T02:38:48.752801+00:00
+source_sha256: d2c6500517b87030d7e87cb3903ac7f63a289ed5a6ebc826989a53cbc976d4e5
+context_sha256: 62d649441ad18dba0b35cd6cbf5359052995f7210aecd6803e90bc5e7b5d4fe7
+generated_at: 2026-12-14T10:49:43.194269+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/limits-redis.ts
 
 ## Purpose
-Manages the connection to the dedicated `limits` Redis instance, which holds data that must not be evicted: rate-limit counters and single-use claims (e.g. spent ALTCHA solutions). The cache Redis runs `allkeys-lru` and could drop these keys under pressure, resetting budgets or making solutions replayable. So these live on a separate `noeviction` instance.
+Manages the connection to the `limits` Redis, a separate `noeviction` instance that holds rate-limit counters and single-use claims (e.g. spent ALTCHA solutions). It is kept apart from the `allkeys-lru` response-cache Redis so cache pressure can never evict a counter (a budget reset) or a claim (a replayable solution). There is no fallback to the cache's URL: if `NODE_RATE_LIMIT_REDIS_URL` is unset, callers use in-process stores.
 
 ## Key elements
-- `limitsKeyPrefix()` — key namespace from `rateLimitConfig().NODE_RATE_LIMIT_REDIS_PREFIX`, separate from the cache prefix.
-- `limitsRedisUrl()` — `NODE_RATE_LIMIT_REDIS_URL` or `undefined`. It never falls back to the cache's URL.
-- `buildLimitsClient(url)` — creates, but doesn't connect, a client via `createRedisClient`. It attaches a no-op `'error'` listener, because an unhandled error event would crash the process.
-- `connectionFor(url)` (private) — lazily builds and memoises a `ManagedConnection<RedisClient>` through `manageConnection`. It logs an `error`-level "unreachable" message and an `info` message on recovery. It keeps its own `redisClient` handle so a half-handshaken client is reused rather than reconnected. On connect failure the client is destroyed and cleared. `forget` is wrapped to clear that handle too.
-- `sendToLimits(url, command)` — sends a raw command via `sendCommand<RedisReply>`. It rejects if Redis is unreachable. On a command failure it destroys the client, forgets the connection and reports it unavailable, then rethrows.
-- `stopLimitsRedis()` — closes the connection on shutdown; it does nothing if no connection was made.
-- `claimLimitsKey(key, seconds)` — atomic `SET NX EX` under `<prefix>:claim:<key>`. Returns `'claimed'`, `'taken'` or `'unavailable'`.
-- `isLimitsKeyClaimed(key)` — read-only `EXISTS`. Returns `true` only if Redis says the claim exists, and `false` on a miss, with no URL, or on error.
+- `limitsKeyPrefix()`: returns `NODE_RATE_LIMIT_REDIS_PREFIX` from `rateLimitConfig()`. It is separate from the cache prefix, so rotating or flushing the cache doesn't affect limits.
+- `limitsRedisUrl()`: returns `NODE_RATE_LIMIT_REDIS_URL`, or `undefined` when unset. It never falls back to the cache URL.
+- `buildLimitsClient(url)`: creates a client via `createRedisClient` without connecting it. It attaches a no-op `'error'` listener, because an unhandled node-redis `'error'` event would crash the process.
+- `sendToLimits(url, command)`: sends a raw command, opening the shared connection on first use. It resolves a `RedisReply`. On failure it destroys the client, forgets the connection, reports unavailability, and rethrows.
+- `stopLimitsRedis()`: closes the connection on shutdown. It is a no-op if none was opened.
+- `claimLimitsKey(key, seconds)`: runs `SET NX EX` under `<prefix>:claim:<key>`. It resolves `'claimed'` for the single winner, `'taken'` for later callers, and `'unavailable'` if there is no URL or the command fails (it logs a warning).
+- `isLimitsKeyClaimed(key)`: runs a read-only `EXISTS`. It returns `true` only if Redis confirms the claim. It returns `false` on a miss, no URL, or any failure.
+- Internal `connectionFor(url)` builds a single memoised `ManagedConnection<RedisClient>` via `manageConnection`. `claimKey` namespaces claim keys.
 
 ## Relationships
-- Uses `redis.ts` (`createRedisClient`, `closeRedisClient`, `RedisClient`) for the client.
-- Uses `managed-connection.ts` (`manageConnection`) for memoised handle, deduped connect and warn-once behaviour.
-- Reads `rateLimitConfig` from `src/infrastructure/http/config.ts` for the URL and prefix.
-- Logs through `logger.ts`.
-- The `rate-limit-store.ts` middleware and `altcha-store.ts` are the consumers named by the file's purpose (rate-limit counters, spent ALTCHA solutions). The file does not show how they call it.
-- `server-lifecycle.ts` is the likely shutdown caller of `stopLimitsRedis`.
-- Covered by `tests/unit/infrastructure/adapters/limits-redis.test.ts`. The `rate-limit-store*.test.ts` files and `scripted-environment.ts` are also related through the graph.
+- Uses `src/infrastructure/adapters/redis.ts` (`createRedisClient`, `closeRedisClient`, `RedisClient`) for client construction and teardown.
+- Uses `src/infrastructure/adapters/managed-connection.ts` (`manageConnection`) for the memoised handle, deduped connect, and warn-once unavailability reporting.
+- Reads its URL and prefix from `src/infrastructure/http/config.ts` (`rateLimitConfig`).
+- Logs through `src/infrastructure/adapters/logger.ts`: an error when Redis is unreachable, an info when it recovers, and warnings on failed claim commands.
+- Presumably consumed by `src/infrastructure/http/middlewares/rate-limit-store.ts` (Redis-backed rate-limit store, via `sendToLimits`) and `src/infrastructure/adapters/antibot-providers/altcha-store.ts` (single-use claims). Neither file's contents are shown here.
+- `src/infrastructure/runtime/server-lifecycle.ts` is a graph neighbor, likely the caller of `stopLimitsRedis` on shutdown.
+- The unit tests `tests/unit/infrastructure/adapters/limits-redis.test.ts`, `tests/unit/infrastructure/http/middlewares/rate-limit-store.test.ts` and `tests/unit/infrastructure/http/middlewares/rate-limit-store-selection.test.ts` cover this module and its consumers. `scenarios/support/demo.ts` and `scenarios/support/scripted-environment.ts` are also linked neighbors.
 
 ## Notes
-- With no URL configured, the claim helpers return `unavailable`/`false` and callers use their in-process stores. This is deliberate and must not be swapped for the cache Redis.
-- Unlike the cache adapter, `getOrThrow` rejects instead of resolving `undefined`, so each caller picks its own fallback. The claim helpers swallow errors, log a warning and return the "unavailable" value.
-- A single client is shared per process and is not recreated per attempt. node-redis rejects a second `connect()` that races the first with `Socket already opened`.
-- `isEnabled` is always `true`, because a connection is only created when a URL exists.
-- The `limitsConnection` module singleton is built with the first `url` passed in. Later URLs are ignored.
+- Unlike the cache adapter, `getOrThrow` rejects rather than resolving `undefined`, so each caller picks its own safe fallback. The claim helpers fall back to `'unavailable'` or `false`, so callers keep their in-process floor.
+- The connection keeps its own `redisClient` across connect attempts instead of creating a fresh client each time. node-redis rejects a second `connect()` racing the first with `Socket already opened`. The client is dropped and destroyed only when `connect()` fails, or on `forget()` or `close`.
+- `isEnabled` is hardcoded to `true`. The decision to use Redis is made by whoever builds a Redis-backed store.
+- While Redis is down, budgets count per process and claims are per process. The unavailable message is logged at `error` level.
+- `// Stryker disable` comments exclude the logger calls from mutation testing.

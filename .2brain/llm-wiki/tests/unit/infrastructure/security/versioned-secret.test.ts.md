@@ -1,34 +1,43 @@
 ---
 source: tests/unit/infrastructure/security/versioned-secret.test.ts
-sha256: 7723c3e61e4e9fb2337442f5fc23fa29dbdccf3dd67a50eaf34372589c5b5c3f
-generated_at: 2026-11-08T10:25:11.590303+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7aa0823bcb536a8332e361712ef12dc405f12ae851212981773de017d9721b68
+context_sha256: 84e43389972f110eea86b243654f23433922986ac3655b7fefd405607c9e514b
+generated_at: 2026-12-14T16:31:12.645793+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/security/versioned-secret.test.ts
 
 ## Purpose
-
-Single source of truth for the AES-256-GCM at-rest encryption contract in `versioned-secret.ts`. It verifies round-trip correctness, key-version stamping, tamper/auth-tag rejection, key-rotation semantics, key-ring parsing, and AAD/purpose binding enforcement. Downstream consumers (`account/two-factor/totp.ts`, `webhooks/secrets.ts`) only test their own thin wrappers and rely on this file for the underlying crypto behaviour.
+Unit tests for `src/infrastructure/security/versioned-secret.ts`, the AES-256-GCM, key-versioned encryption layer for secrets at rest. Per the header comment, per-module wrappers only test a round trip. The crypto, ring lookup and version-mismatch behaviour are tested once, here.
 
 ## Key elements
-
-- **`encryptVersionedSecret` / `decryptVersionedSecret` tests** – round-trip fidelity, no plaintext leakage into ciphertext, `version:iv:tag:data` format (4 colon-delimited segments), fresh-IV guarantee (same plaintext → different ciphertexts), unknown-version rejection, data-tamper and truncated-tag rejection.
-- **Rotation tests** – encryption always targets the newest (first) ring entry; old rows decrypt against the entry they were written under; a key dropped from the ring causes a loud error rather than silent misread.
-- **`parseVersionedKeyRing` tests** – `undefined` → empty ring; bare unversioned string defaults to `v1` (no env change needed for existing single-key deployments); explicit `v2:new,v1:old` string parsed newest-first.
-- **`keyVersionOf` tests** – reads back the stamped version prefix from a ciphertext.
-- **`rewrapVersionedSecret` tests** – moves a value onto the newest key, preserves plaintext and binding; idempotent (returns the identical string if already on the newest key); refuses a mismatched binding instead of silently re-encrypting.
-- **Binding enforcement (AAD + purpose)** – a ciphertext is rejected when decrypted under a different `aad` or a different `purpose` (HKDF label), even with the correct key.
-- **`SecretBinding` / `VersionedKey` types** – used as test fixtures (`BIND`, `KEY`, `RING`) to construct deterministic inputs.
+- **Fixtures**: `KEY` (`{ version: 'v1', key: 'test-key-material' }`), `RING` (a ring holding only `KEY`), and `BIND` (`{ purpose: 'pii', aad: 'tests:field:1' }`).
+- **`encryptVersionedSecret` / `decryptVersionedSecret`** tests:
+  - Round trip works, and the plaintext never appears in the ciphertext.
+  - The ciphertext format is `version:iv:tag:data` (4 colon-separated parts, starting with `v1:`).
+  - Each encryption uses a fresh IV, so the same plaintext gives different ciphertexts.
+  - An unknown key version throws `Unknown <label> key version: <v>`.
+  - A tampered body or tag throws `unable to authenticate data`.
+  - A truncated auth tag is refused (`authentication tag length`).
+  - Rotation: new writes use the first ring entry, old rows still decrypt against the entry they were written under, and a row whose key was dropped from the ring fails loudly.
+- **`parseVersionedKeyRing`** tests:
+  - An unset value gives an empty ring.
+  - Each key's version is a 16-character hex fingerprint of the key. It is stable for the same key, differs between keys, and never contains a colon.
+  - Keys are read newest first.
+  - A written `name:` prefix is ignored, so `v2:new,v1:old` parses the same as `new,old`.
+  - Two keys written with the same prefix no longer collide.
+- **Binding tests** (they sit in the `parseVersionedKeyRing` block): a ciphertext fails to authenticate under a different `aad` or a different `purpose` (HKDF label).
+- **`keyVersionOf` / `rewrapVersionedSecret`** tests:
+  - `keyVersionOf` reads the stamped version.
+  - Rewrap moves a value onto the newest key with the same plaintext and binding.
+  - A value already on the newest key is returned byte for byte unchanged.
+  - A wrong binding is refused rather than re-encrypted.
 
 ## Relationships
-
-- **`src/infrastructure/security/versioned-secret.ts`** – the sole production import. This test file exercises every exported function and type from that module: `encryptVersionedSecret`, `decryptVersionedSecret`, `parseVersionedKeyRing`, `rewrapVersionedSecret`, `keyVersionOf`, and the `SecretBinding` / `VersionedKey` types.
+Tests only the public API of `src/infrastructure/security/versioned-secret.ts`, imported via the `@infrastructure/security/versioned-secret` alias. That includes the `SecretBinding` and `VersionedKey` types. Nothing is mocked.
 
 ## Notes
-
-- The test file deliberately avoids testing `totp.ts` or `webhooks/secrets.ts` wrapper logic; those modules own their own integration-level tests.
-- Ciphertext wire format is fixed as `version:iv:tag:data` (exactly four colon-delimited parts); tests assert both the count and the `v1:` prefix.
-- `parseVersionedKeyRing` silently defaults a bare env value to version `v1` — a backwards-compatibility shortcut, not a configurable option.
-- `rewrapVersionedSecret` is byte-for-byte idempotent when the value is already on the newest key; this matters for callers that call rewrap unconditionally on read.
-- Binding is two-dimensional: `purpose` feeds the HKDF key-derivation label, `aad` feeds the GCM authenticated-data slot. A mismatch on *either* dimension causes decryption to throw.
+- The 4th argument to decrypt and rewrap (`'test'`, `'widget'`, `'TOTP'`) is a label that appears in error messages, as in `Unknown widget key version`.
+- The tamper test flips a character near the end of the data segment. It asserts Node's GCM error text, `unable to authenticate data`.
+- The test titled "opens the rows of two keys the operator wrote with the same prefix" shows that the ring's version labels come from key fingerprints, not from the written prefix.

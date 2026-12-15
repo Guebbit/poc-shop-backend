@@ -1,47 +1,52 @@
 ---
 source: src/modules/orders/services/crud.ts
-source_sha256: b64bfb50060c1fc8484188d0b48260001017a4a45dd27cb4147e95e144d0150e
-context_sha256: 93d494ea4f91ea98559256a9e3235eb5a9911e9b36a21a7a6ea30c6e2b56958a
-generated_at: 2026-11-22T06:19:39.766144+00:00
+source_sha256: 3d0437b57415fab2ce549f745b371f2048a3895304d8859b75e7ed4a8f18935a
+context_sha256: 32e08e0a1b309999cd00270fcdd290f8a521e3b0c580e87b9b9d72b06eba8306
+generated_at: 2026-12-14T13:25:18.986729+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/crud.ts
 
 ## Purpose
-Admin-side write operations for orders: creating an order and amending it (email only). `create` validates input, resolves the buyer and products, and delegates the actual write to `placeOrder`. It then records audit and analytics. Reads, deletes and cancellation live in sibling files (`./read`, `./remove`, `./cancel`).
+Admin-side write operations for orders: creating an order and amending one. `create` validates the buyer and products, then delegates the actual write to `placeOrder` (`./place`). It also exports `recordCreated`, which is shared with the customer checkout path. Reads, deletes and cancellation live in other files (`./read`, `./remove`, `./cancel`).
 
 ## Key elements
-- `create(userId, email, items, context)`: async. Steps:
-  - Rejects with 422 if the items exceed the operator's line limits.
-  - Looks up the buyer, with 404 if `userId` is given but not found. No `userId` means a walk-in order.
-  - Takes the locale from the buyer's stored language, falling back to `getDefaultLocale()`, not the caller's locale.
-  - Resolves each product through `productService.findByIdRawScoped`, scoped by `callerScope`.
-  - Rejects with 409 (`ORDER_PRODUCT_UNAVAILABLE`) if any product has `deletedAt`.
-  - Calls `placeOrder` and maps its failure reasons to rejects: `no-lines` → 422, `product-missing` → 404, otherwise 409 `ORDER_INSUFFICIENT_STOCK`.
-  - On success, calls `recordCreated` and returns a 201.
-- `recordCreated(order, context)`: exported. Emits the `ORDER_CREATED` audit record and analytics event only. It is shared with the customer checkout path (`@modules/cart`'s `orderConfirm`).
-- `update(order, data)`: raw write that sets `email` if provided and saves through `orderRepository`. Marked `@internal`.
-- `updateById(id, data, context)`: loads the order (404 if missing), computes `auditChanges`, calls `update`, and on success records `ORDER_UPDATED` in the audit.
-- `lineLimitRefusal` (private): checks the item count and per-line quantity against `maxAdminOrderLines()` and `maxAdminOrderLineQuantity()`. Both limits reject with 422 `ORDER_LINE_LIMIT_EXCEEDED`.
-- `resolveItemProducts` (private): `Promise.all` over the items, pairing each with its scoped product lookup.
+- **`create(userId, email, items, context)`**: async. Builds an order from `{ productId, quantity }` items and returns `ResponseSuccess<OrderDocument>` (201) or a `ResponseReject`. Steps, in order:
+  1. Apply operator line limits (422 if exceeded).
+  2. If `userId` is given, load the buyer via `userService.getById` (404 if missing, 409 `ORDER_BUYER_UNAVAILABLE` if the account has `deletedAt`). A missing `userId` means a walk-in order.
+  3. Use the buyer's stored locale for the snapshot, or the default locale for a walk-in.
+  4. Resolve each product through `productService.findByIdRawScoped`, scoped by `productService.callerScope(context.caller)`.
+  5. Refuse with 409 `ORDER_PRODUCT_UNAVAILABLE` if any product is removed (`deletedAt`). The response lists every affected product id.
+  6. Call `placeOrder` and map its failure reasons: `no-lines` gives 422, `product-missing` gives 404, and anything else (insufficient stock) gives 409 `ORDER_INSUFFICIENT_STOCK` with per-line `shortfalls`. A `superseded` outcome throws.
+  7. Call `recordCreated`.
+- **`recordCreated(order, context)`**: exported. Records the `ORDER_CREATED` audit entry and emits the `ORDER_CREATED` analytics event. It does nothing else.
+- **`update(order, data)`**: the raw write. It sets `email` only, then saves through the order repository. Marked `@internal`.
+- **`updateById(id, data, context)`**: loads the order (404 if missing), computes audit metadata with `auditChanges` before the mutation, calls `update`, and records an `ORDER_UPDATED` audit entry on success.
+- **`lineLimitRefusal` (private)**: checks the item count and per-line quantity against `maxAdminOrderLines()` and `maxAdminOrderLineQuantity()`. It returns a 422 `ORDER_LINE_LIMIT_EXCEEDED` reject with a localized message, or `undefined`.
+- **`resolveItemProducts` (private)**: pairs each item with its scoped product lookup via `Promise.all`.
 
 ## Relationships
-- `./place` (`placeOrder`): performs the real order write, invoice allocation, stock hold and the webhook-facing `ORDER_CREATED` event, with its own rollback.
-- `../repository` (`orderRepository`): `save` and `findById`.
-- `../model`: `OrderDocument` type.
-- `../config`: the operator's line limits.
-- `../audit` and `../analytics`: action and event name constants.
-- `@infrastructure/observability/audit` (`recordAudit`), `audit-changes` (`auditChanges`) and `analytics` (`emitAnalyticsEvent`, `buildAnalyticsBase`): observability emits.
-- `@infrastructure/http/response`: `generateSuccess` and `generateReject`, plus the response types.
-- `@infrastructure/i18n`: `t` for messages and `getDefaultLocale`.
+- **`src/modules/orders/services/place.ts`**: `create` delegates the write, snapshot freeze, invoice allocation and stock hold to `placeOrder`. This door passes no payment method, shipping or `commitWith` step.
+- **`src/modules/orders/repository.ts`**: `orderRepository` is used to find an order by id and to save it.
+- **`src/modules/orders/config.ts`**: supplies the operator limits `maxAdminOrderLines` and `maxAdminOrderLineQuantity`.
+- **`src/modules/orders/model.ts`**: the source of the `OrderDocument` type.
+- **`src/modules/orders/audit.ts` and `src/modules/orders/analytics.ts`**: the action and event constants (`ordersAuditActions`, `ordersAnalyticsEvents`).
+- **`src/infrastructure/observability/audit.ts`, `src/infrastructure/observability/audit-changes.ts` and `src/infrastructure/observability/analytics/index.ts`**: `recordAudit`, `auditChanges`, and `emitAnalyticsEvent` with `buildAnalyticsBase`.
+- **`src/infrastructure/http/response.ts`**: `generateSuccess` and `generateReject` build all return values.
+- **`src/infrastructure/i18n/index.ts`**: `t` for messages and `getDefaultLocale` for walk-in orders.
+- **`@modules/products` and `@modules/users`**: product lookup and buyer lookup.
+- **`@modules/cart`** (by its doc comment): its `orderConfirm` calls `recordCreated`.
+- **`src/modules/orders/services/index.ts`** and **`src/modules/orders/tests/integration/service-crud.test.ts`**: these are the file's neighbors in the graph. The file itself doesn't show how they use it.
 
 ## Notes
-- `create` does not emit `ORDER_CREATED` to other listeners. `placeOrder` does that, and `recordCreated` covers audit and analytics only.
-- Stock shortfall details include `available` only when `canSeeStock(context.caller)` is true, so a refusal does not widen the caller's read.
-- Staff may sell hidden or off-sale products. Only removed (`deletedAt`) products are refused.
-- `create` is `async` so that a malformed `userId` surfaces as a rejected promise rather than a throw.
-- A `superseded` outcome from `placeOrder` throws an error, because this path passes no `commitWith` step and so cannot lose that race.
-- `updateById` returns a 404 reject instead of throwing, so a miss is not confused with a database error. The email is audited by name only, not value, because it is personal data.
-- `update` cannot change `status`, because `UpdateOrderByIdRequest` does not declare it.
-- Siblings that edit an order should go through `updateById` so the audit row is not skipped.
+- `create` is `async` so a malformed `userId` surfaces as a rejected promise rather than a synchronous throw.
+- `recordCreated` covers audit and analytics only. The `ORDER_CREATED` event that webhooks hear is emitted by `placeOrder`.
+- The audit records the buyer's real role. An admin placing their own order is audited as `admin`.
+- The snapshot locale comes from the buyer, not `context.locale`, because an admin may be placing the order for someone else.
+- Product lookups are scoped to what the caller may see, so a product outside that scope returns a plain 404.
+- Staff may sell hidden or off-sale products. Only removed products are refused.
+- `update` changes `email` only. `UpdateOrderByIdRequest` has no `status`, so there is no admin status change here.
+- `updateById` audits `email` by name only, not by value, because it is personal data. The audit metadata is computed before `update` mutates the document.
+- `updateById` returns the 404 rather than throwing it, so a miss can be told apart from a database error.
+- Code that edits an order should go through `updateById` rather than `update`, so the audit row is always written.

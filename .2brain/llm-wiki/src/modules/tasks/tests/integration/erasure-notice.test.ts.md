@@ -1,44 +1,39 @@
 ---
 source: src/modules/tasks/tests/integration/erasure-notice.test.ts
-sha256: f2f5dbaac8267219903ac634e27eaedb2c0de72e6d524f69dc5cb79d37212077
-generated_at: 2026-11-14T22:14:24.242176+00:00
-model: ollama:qwen3.8:27b
+source_sha256: adf0ccedd71bb2eee6975f6d74d067bf6c21a4c0e4632fef485155c6f48df22c
+context_sha256: 853e5fd715dd5c7a03a5bae1970eee0784dda21476459bb62d54a0dd17a87016
+generated_at: 2026-12-14T14:28:18.469155+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/erasure-notice.test.ts
 
 ## Purpose
-
-Integration test that verifies, across all four user-erasure paths, that a single support-mailbox notice is enqueued containing only the deleted messages' `[#ref]` identifiers—and that no sensitive fields (sender email, subject, body, username) leak into the envelope or payload. It confirms the notice survives the erasure transaction and any deferred event flush.
+Integration test proving that when an account erasure deletes a user's contact messages (tasks), the support mailbox is told exactly once, identifying the deleted messages by `[#ref]` only. Erasure is driven through the real erasure paths of the `users` module, so the test shows the notice survives the transaction and the deferred step.
 
 ## Key elements
-
-- **`doors`** — Array of four `[label, fn]` tuples, each a distinct way to erase an account: admin hard-delete, scheduled purge, inactivity reaper, and erasure-ledger replay.
-- **`messageFrom(userId, email, subject)`** — Helper that creates a task/message bound to the user via `taskService.create`.
-- **`notices()`** — Filters `mockEnqueueEmail` calls to only those using the `'tasks.erasure-notice'` template.
-- **`describe.each(doors)`** — Parametrized block running both assertions against every erasure door.
-- **Test 1** ("mails the support mailbox…"): asserts tasks are gone, exactly one notice is sent, the subject contains both `taskRef`-formatted IDs, and no secret string appears anywhere in the serialized envelope+data.
-- **Test 2** ("sends nothing…"): asserts zero notices when the erased account owned no messages.
-- **Mailer mock** — `enqueueEmail` is replaced at module level; the real adapter is never invoked.
+- `mockEnqueueEmail`: the mocked `enqueueEmail` from the mailer adapter (`jest.mock` replaces the module). It stands in for the mail queue, and tests assert on what was enqueued.
+- `messageFrom(userId, email, subject)`: creates a task through `taskService.create`, attached to the given account. The body is a fixed private message.
+- `notices()`: filters the mock's calls to those using the `tasks.erasure-notice` template.
+- `doors`: four erasure paths, run through `describe.each`:
+  - an admin hard-deleting via `userService.removeById(..., true, callerContextAs('admin'))`
+  - the scheduled purge, via `eraseAsScheduled`
+  - the inactivity reaper, via `eraseAsInactive`
+  - the erasure ledger replayed, via `accountUserService.eraseAgain` with `systemCallerContext('User')`
+- Per-door cases:
+  - Two messages are created, then the account is erased. The test expects no tasks to remain and exactly one notice. The notice subject must contain both `[#ref]` values (built with `taskRef`). The serialized envelope and data must not contain the user's email, the subject text, message content or username. The recipient must be `desk@example.com`.
+  - An account with no messages sends no notice.
+- Help-desk case: when `registerContactDelivery` reports `mailboxIsHelpdesk: () => true`, the tasks are still deleted but no notice is sent, because it would arrive as a ticket. Cleanup calls `registerContactDelivery(undefined)`.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/mailer.ts`** — `enqueueEmail` is the mocked dependency; all assertions read from its call log.
-- **`src/modules/tasks/emails.ts`** — Provides `taskRef`, the function used to build the expected `[#…]` identifier in assertions.
-- **`src/modules/tasks/services/index.ts`** — Source of the `taskService` import used to seed test messages before erasure.
-- **`src/modules/tasks/tests/factories.ts`** — `findAllTasks` confirms the messages were actually removed.
-- **`src/modules/users/tests/factories.ts`** — Supplies `createUser`, `eraseAsScheduled`, `eraseAsInactive`.
-- **`src/modules/users/index.ts`** — Exports `userService` (admin hard-delete door) and the `UserDocument` type.
-- **`src/modules/users/friends/account.ts`** — Source of the `accountUserService` import used as the ledger-replay erasure door.
-- **`src/kernel/permissions.ts`** — `callerContextAs('admin')` and `systemCallerContext('User')` provide the auth context for each door.
-- **`src/kernel/events.ts`** — `resetDomainEvents` isolates the in-memory event bus between tests.
-- **`src/kernel/registry.ts`** + **`src/modules.ts`** — `registerModules(enabledModules)` wires the full module graph so cross-module events fire.
-- **`tests/support/environment.ts`** — `setEnvironment` sets `NODE_SUPPORT_EMAIL`, the recipient the test asserts on.
-- **`tests/support/callers.ts`** — `callerContextAs` builds the admin caller identity.
+- `src/infrastructure/adapters/mailer.ts`: mocked, so the test observes `enqueueEmail` calls.
+- `src/kernel/events.ts`, `src/kernel/registry.ts`, `src/modules.ts`: `resetDomainEvents()` runs before and after each test, and `registerModules(enabledModules)` re-registers the module handlers each time. This wiring is what lets the erasure events reach the tasks module.
+- `src/kernel/permissions.ts`: provides `systemCallerContext` for the ledger replay.
+- `tests/support/callers.ts`: provides `callerContextAs('admin')`.
+- `src/modules/tasks/services/index.ts`, `src/modules/tasks/emails.ts`, `src/modules/tasks/contact-delivery.ts`: provide `taskService`, `taskRef`, and `registerContactDelivery` (which sets the help-desk behavior).
+- `src/modules/tasks/tests/factories.ts`: provides `findAllTasks`.
+- `src/modules/users/index.ts`, `src/modules/users/model.ts`, `src/modules/users/services/index.ts`, `src/modules/users/friends/account.ts`, `src/modules/users/tests/factories.ts`: provide `userService`, `UserDocument`, `accountUserService`, and the `createUser`, `eraseAsInactive` and `eraseAsScheduled` helpers.
 
 ## Notes
-
-- The test intentionally does **not** mock the users or tasks modules—only the mailer adapter—so the full event/transaction lifecycle is exercised.
-- The single-notice invariant (exactly one email for N messages) is the core contract under test; a second call would indicate a duplicate side-effect.
-- `NODE_SUPPORT_EMAIL` must be set before any erasure runs; the recipient assertion (`desk@example.com`) would silently pass against `undefined` if the env step were removed.
-- `resetDomainEvents` in both `beforeEach` and `afterEach` is deliberate: it guards against event bleed from a failing test into the next one.
+- `setupTestDb()` provides the database. `setEnvironment({ NODE_SUPPORT_EMAIL: 'desk@example.com' })` sets the support address before each test.
+- The privacy assertion is the core check. The notice may carry refs but nothing that identifies the user or reveals the content of the messages.

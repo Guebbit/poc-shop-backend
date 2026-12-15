@@ -1,46 +1,45 @@
 ---
 source: src/modules/wishlist/service.ts
-sha256: 4afc3366ecef43241cdb0f6e724053a02375e0a041b182767484f8a8a7eb302b
-generated_at: 2026-11-14T22:54:21.967122+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:05:31.249455+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/service.ts
 
 ## Purpose
-
-Service layer for all wishlist operations. It owns the business rules (validity checks, idempotency, ordering guarantees, limit enforcement) and orchestrates calls to the repository, cart service, product service, analytics, and domain events. Controllers and sibling modules interact exclusively through the single exported `wishlistService` object.
+Business-logic layer for the wishlist module. It reads, adds, removes and moves saved products, and cleans up lists when users or products are deleted. Every endpoint answers with the same ids-only view (`{ items: [{ productId }] }`), so the client renders from its own product store.
 
 ## Key elements
-
-- **`present`** (private) — Enriches a `WishlistDocument` with live product availability by asking `cartService.productAvailabilityFor`, then delegates to `presentWishlist`. Guarantees wishlist and cart never disagree about a product's state.
-- **`get`** — Fetches a user's wishlist as a `WishlistView`. Absence and emptiness are the same state (empty view, never 404).
-- **`exportLines`** — Returns only `{ productId }[]` with no availability, for personal-data export.
-- **`add`** — Validates the product exists and is publicly visible, inserts the line (idempotent via `$addToSet`), enforces `WISHLIST_LIMIT_REACHED` (409), and fires `WISHLIST_ITEM_ADDED` analytics only on a true add.
-- **`remove`** — Deletes a saved line; returns 404 if the line is absent. Fires `WISHLIST_ITEM_REMOVED` analytics.
-- **`moveToCart`** — The wishlist's exit path. Checks the line exists (404), delegates cart-add to `cartService`, and only on success removes the wishlist line. Passes through cart-specific errors (422 quantity limit, 409 cart full) instead of converting them to 404.
-- **`removeByUserId`** — Hard-delete cleanup hook; joins the caller's Mongoose session transaction.
-- **`removeByProductId`** — Product-deletion cleanup; removes the product from all wishlists and emits a `WISHLIST_ITEMS_REMOVED` domain event (with localized titles) only if at least one user was affected.
-- **`wishlistService`** — The single exported object; the module's one door.
+- `wishlistService`: the module's single exported object. Controllers and sibling modules call through it, never the bare functions.
+- `get(userId)`: returns the presented wishlist. A missing list and an empty list are the same state: an empty view, never a 404.
+- `exportLines(userId)`: returns the saved `{ productId }` lines as stored, for the personal-data export. It carries no availability.
+- `add(userId, productId, context)`:
+  - Requires the product to be publicly visible (`productService.findPublicById`), otherwise 404.
+  - Adding an already-saved product is idempotent: it returns 200 and fires no second analytics event.
+  - Returns 409 `WISHLIST_LIMIT_REACHED` when a new product would exceed the list cap (`NODE_WISHLIST_MAX`).
+  - Emits `WISHLIST_ITEM_ADDED` only when the line was newly added.
+- `remove(userId, productId, context)`: returns 404 if the line is absent, so a client with a stale view finds out. Otherwise it emits `WISHLIST_ITEM_REMOVED`.
+- `moveToCart(userId, productId, context)`: moves a saved product into the cart. See Notes for the flow.
+- `removeByUserId(userId, session)`: the `personalData.erase` hook. It deletes the user's wishlist inside the caller's hard-delete transaction.
+- `removeByProductId(productId, titles)`: removes the product from every list. If any list held it, it emits the `WISHLIST_ITEMS_REMOVED` domain event with `{ userIds, productId, titles }`. Nothing is emitted when no list held it.
 
 ## Relationships
-
-- **`src/infrastructure/http/response.ts`** — Uses `generateSuccess` / `generateReject` and the `ResponseSuccess` / `ResponseReject` types for all HTTP envelope construction.
-- **`src/infrastructure/i18n/index.ts`** — Imports `t` for localized error messages in every reject response.
-- **`src/infrastructure/i18n/context.ts`** — Provides the i18n context consumed by the `t` calls above.
-- **`src/infrastructure/observability/analytics/index.ts`** — Calls `emitAnalyticsEvent` and `buildAnalyticsBase` in `add`, `remove`, and `moveToCart`.
-- **`src/kernel/events.ts`** — Calls `emitDomainEvent(WISHLIST_ITEMS_REMOVED, …)` from `removeByProductId`.
-- **`src/modules/cart/index.ts`** — Imports `cartService` from here; the wishlist delegates availability queries and cart-add operations to this service.
-- **`src/modules/cart/services/index.ts`** — The underlying cart service implementation that `cartService` resolves to, providing availability lookups and item-add.
-- **`src/modules/products/index.ts`** — Imports `productService` from here; the wishlist uses it to validate that a product is public before allowing a save.
-- **`src/modules/products/services/index.ts`** — The underlying product service implementation that `productService` resolves to, providing the public-visibility lookup.
-- **`src/modules/wishlist/analytics.ts`** — Imports `wishlistAnalyticsEvents` for the three analytics event names.
-- **`src/modules/wishlist/controllers/get-wishlist.ts`** / **`src/modules/wishlist/controllers/delete-wishlist-item.ts`** — Consumers that call through `wishlistService`.
+- **`./repository` and `./presenter`** (imported here, not in the neighbor list): the repository does all persistence (`findByUserId`, `addLine`, `removeLine`, `deleteByUserId`, `removeProductFromAll`). The presenter builds `WishlistView` and extracts saved ids.
+- **`src/modules/products/index.ts`**: exposes `productService`, whose `findPublicById` is the visibility check in `add`.
+- **`src/modules/cart/index.ts`**: exposes `cartService`, whose `addItemById` is how `moveToCart` delegates the "may this go in a cart" rule to the cart.
+- **`src/infrastructure/http/response.ts`**: `generateSuccess` and `generateReject` build the response envelopes.
+- **`src/infrastructure/i18n/index.ts`**: `t` supplies localized error messages.
+- **`src/infrastructure/observability/analytics/index.ts`** and **`src/modules/wishlist/analytics.ts`**: `emitAnalyticsEvent` and `buildAnalyticsBase`, plus the `wishlistAnalyticsEvents` names.
+- **`src/kernel/events.ts`**: `emitDomainEvent`, used for `WISHLIST_ITEMS_REMOVED`.
+- **Callers**: `src/modules/wishlist/controllers/get-wishlist.ts` and `src/modules/wishlist/controllers/delete-wishlist-item.ts` call into the service. The cart integration test (`product-restored-meanwhile`), the delivery fulfillment test and the shop-tasks notices test also touch the wishlist.
+- The file's comments reference a `module.ts` manifest (not shown) that wires `removeByUserId` as the erase hook and `removeByProductId` as a product-deletion subscription.
 
 ## Notes
-
-- **One-door convention:** Controllers and siblings must call `wishlistService`, never the bare function bindings. This is stated explicitly in the file's comment.
-- **Availability is never stored.** It is always re-derived from `cartService` at read time, so a soft-deleted or off-sale product simply shows as unavailable in the wishlist view without the line being removed.
-- **`moveToCart` ordering is deliberate:** cart-add happens *before* wishlist-remove. A failed cart write leaves the line intact (retryable); the reverse order could lose the line irrecoverably.
-- **`add` idempotency:** A repeated save of the same product returns 200 with the same view but fires *no* second analytics event (guarded by the `added` flag from the repository).
-- **`removeByProductId` event guard:** The `WISHLIST_ITEMS_REMOVED` domain event is emitted only when `userIds.length > 0`; a product no one had saved produces no event.
+- `moveToCart` writes to the cart first and removes the wishlist line second, deliberately. If the cart write fails, the line stays saved and the user can retry. The reverse order could drop the line and then fail to add it, which the shopper cannot repair.
+- When the cart add fails:
+  - `CART_QUANTITY_LIMIT` (422) and `CART_LINE_LIMIT_REACHED` (409) pass through unchanged.
+  - Any other failure becomes this module's 404 `wishlist.product-not-found`. The line stays saved.
+- If the cart add succeeds but returns `warnings` (nothing was actually added), the product stays saved. The call returns 200 with the warnings attached to the view.
+- `moveToCart` returns 404 if the product is not in the user's list before it touches the cart.
+- Mutating operations take a `CallerContext`, used only to build the analytics base.
+- Product visibility and cart eligibility are not re-derived here. They are delegated to the products and cart services.

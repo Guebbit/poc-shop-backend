@@ -1,48 +1,49 @@
 ---
 source: src/modules/account/tests/integration/mail-recipient-budget.test.ts
-source_sha256: cc0aff6482e5621dc9c2b40609ebfef04cf895903da0e2bbfb9d247c915b3c5d
+source_sha256: b6cf1c0fbabf8f0b4031c0b27a9202f23634923d8243edd451c1011e626fb35c
 context_sha256: ba5331194d3a891aa12ff1b64814efaf99802da2519e7bb86ba00ec43f76894d
-generated_at: 2026-11-22T03:57:07.300966+00:00
+generated_at: 2026-12-14T11:50:27.782448+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/mail-recipient-budget.test.ts
 
 ## Purpose
-Integration tests for the per-recipient mail budget, which caps how much mail can be pointed at a single mailbox per day. This bounds the victim of a mail bomb, which a budget on the caller cannot do. The tests cover every path that can send mail to a third party: two routes whose request body names the address (signup, reset), and three services where the server chooses the recipient (verification resend, pending-email resend, email change).
+Integration tests for the per-recipient mail budget, which caps how much mail one mailbox can receive per day. The budget protects the victim of a mail bomb, which a per-caller budget can't do. The tests cover every path that can send mail to a third party. Two are routes whose body names the address (signup, reset). Three are services that pick the recipient themselves (verification resend, pending-email resend, email change). The budget key is the canonical mailbox, so the key cases use `+tag`, casing and Gmail-dot variants of one inbox.
 
 ## Key elements
-- `refusals()`: reads the `rate_limit_refusals_total` metric for the `mail-recipient` budget label, returning 0 if there is none.
-- `withBudget(limit, body)`: runs `body` with `NODE_MAIL_RECIPIENT_RATE_LIMIT_MAX` overridden to `limit`, via `withEnvironmentOverrides`.
-- `routeBehindLimiter()`: calls `jest.resetModules()`, dynamically imports `mailRecipientLimiter`, and returns an Express app with `POST /mail` behind it that answers 200 when allowed.
-- `post(app, body)`: sends a request and returns only the status code.
-- `describe('the route door …')`: covers the following behaviours.
-  - Refusal with 429 once a mailbox has spent its budget.
-  - `+tag` and case variants count as one inbox.
-  - Gmail dot variants collapse, but only for gmail.com.
-  - Other mailboxes are unaffected.
-  - A refusal carries `Retry-After`, a `RATE_LIMITED` error body with `details {policy, retryAfter}`, and a `RateLimit` header of the form `"mail-recipient";r=0;t=<retry-after>`. `RateLimit-Policy` is absent.
+- `refusals()` reads the `rate_limit_refusals_total` metric value for the `mail-recipient` budget label, or 0 if absent.
+- `withBudget(limit, body)` runs `body` with the `NODE_MAIL_RECIPIENT_RATE_LIMIT_MAX` environment override set to `limit`.
+- `routeBehindLimiter()` imports `mailRecipientLimiter` from `@modules/account/mail-budget` inside `jest.isolateModulesAsync`. This gives it fresh limiter state. It mounts the limiter on an Express app at `POST /mail`, which answers 200 when the request passes.
+- `post(app, body)` sends a request with supertest and returns the status code.
+- `describe('the route door — signup and reset')` checks these behaviors:
+  - Mail is refused with 429 once a mailbox's budget is spent.
+  - `+tag` and casing variants count as the same inbox.
+  - Gmail dots are collapsed, but dots at other providers are not.
+  - A refusal carries a `Retry-After` header, a `RATE_LIMITED` error whose `details` are `{policy: 'mail-recipient', retryAfter}`, and a `RateLimit` header of the form `"mail-recipient";r=0;t=…`. It has no `ratelimit-policy` header.
+  - Another mailbox is unaffected.
   - Allowed requests carry no `RateLimit` header.
-  - Bodies without a usable address (`{}`, `email: 5`) pass through for validation to handle.
-- `describe('the service doors …')`: covers the following behaviours.
-  - `accountService.requestEmailVerificationFor` is charged to the account's own mailbox, and its 429 has the same body shape as the route.
-  - A refusal from the service increments the refusal metric.
+  - A body with no address, or a non-string address, passes through (200) for validation to handle.
+- `describe('the service doors — the recipient is chosen by the server')` checks these behaviors:
+  - `accountService.requestEmailVerificationFor` is charged to the account's own mailbox. The refusal is 429 `RATE_LIMITED` with the same `details` shape as the route door.
+  - A service-side refusal increments the refusals metric.
   - `resendPendingEmailVerificationFor` is charged to the pending mailbox.
-  - `requestEmailChange` is refused with 429 and saves no `pendingEmail`.
-  - An email change to the current or already-pending address returns 409, not 429.
+  - `requestEmailChange` to a spent mailbox returns 429 and leaves `pendingEmail` unset.
+  - Changing to the current or already-pending address returns 409, not 429.
 
 ## Relationships
-- `src/modules/account/mail-budget.ts`: supplies `mailRecipientLimiter`, the unit under test. It is imported dynamically after a module reset.
-- `src/modules/account/services/index.ts`: supplies `accountService`, whose methods are exercised for the service doors.
-- `src/infrastructure/observability/metrics-rate-limit.ts`: supplies `rateLimitRefusalsTotal`, read to check that refusals are counted.
-- `src/modules/users/tests/factories.ts`: supplies `createUser` and `userRepository`. The repository's `findByIdWithCredentials` is used to confirm that nothing was persisted.
-- `src/modules/users/repository.ts`: the underlying user repository, reached through the factories re-export rather than imported directly.
-- `tests/support/setup-test-db.ts`: `setupTestDb()` prepares the database.
-- `tests/support/environment.ts`: `withEnvironmentOverrides` sets the per-test limit.
-- `tests/support/callers.ts`: `testCallerContext` is the caller context passed to the services.
-- `tests/support/response.ts`: `asReject` narrows service results to the rejection shape.
+- `src/modules/account/mail-budget.ts`: the unit under test (`mailRecipientLimiter`).
+- `src/modules/account/services/index.ts`: provides `accountService`, whose resend and change methods are exercised directly.
+- `src/infrastructure/observability/metrics-rate-limit.ts`: `rateLimitRefusalsTotal` is read to check that refusals are counted.
+- `src/modules/users/tests/factories.ts`: `createUser` seeds users. The file also takes `userRepository` from here and uses it to confirm that nothing was saved on a refused change.
+- `src/modules/users/repository.ts`: the repository behind `userRepository`.
+- `tests/support/*`:
+  - `setup-test-db.ts` provides `setupTestDb()`.
+  - `environment.ts` provides `withEnvironmentOverrides`.
+  - `callers.ts` provides `testCallerContext`.
+  - `response.ts` provides `asReject`.
 
 ## Notes
-- `afterEach(() => jest.resetModules())`, along with a reset inside `routeBehindLimiter`, is needed because the store the budget counts in lives in module state. Each test therefore starts with a fresh budget.
-- Service-door tests share one budget across different accounts by using `+tag` variants of the same mailbox (e.g. `resend+a@` and `resend+b@`). The second request is the one that gets refused.
-- The pending-email resend test spends the budget through two `requestEmailChange` calls before the resend is refused, because the limit is 2.
+- The limiter's store lives in module state, so each route test builds a fresh module through `jest.isolateModulesAsync`. This keeps counts from leaking between tests.
+- The service-door tests use distinct accounts that share one canonical mailbox. For example, `resend+a@` and `resend+b@` both count against `resend@example.com`.
+- The email-change tests call `createUser` with `verifiedAt: new Date()`.

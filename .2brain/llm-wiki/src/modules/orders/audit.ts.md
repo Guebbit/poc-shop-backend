@@ -1,33 +1,35 @@
 ---
 source: src/modules/orders/audit.ts
-source_sha256: 24b0c1aa74008877fb3d13f2dba537e7d931addd9686a52cf34c23a224bd396a
-context_sha256: aa833ae6b96b01a81e5354abf5e3788b5c25a566c15aad0e57ac47682f83fd30
-generated_at: 2026-11-22T06:07:44.776500+00:00
+source_sha256: 8060aa8995313ce5ceffca83e2ae172f4a16408b100bfb57aebbf8fe55721653
+context_sha256: e5b5046bdf77b2fe4c38945a1447a73df573eb751067b141240a684fb2b40b41
+generated_at: 2026-12-14T13:17:58.792332+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/audit.ts
 
 ## Purpose
-Declares the audit actions the orders module emits and registers them into the app-wide audit action union through TypeScript module augmentation, rather than a shared enum. Action names carry no `admin.`/`user.` prefix by default, because `actorRole` on each audit record already says who acted (e.g. `order.created` fires for both admin writes and customer checkouts). The only exceptions are actions that only staff can produce.
+Declares the audit actions the orders module emits, as a const object, and registers them into the app-wide `AuditActionMap` through TypeScript module augmentation instead of a shared enum. Action names have no `admin.`/`user.` prefix (except where only an admin or the system can produce the event), because `actorRole` on each audit record already says who acted. For example, `order.created` is the same action for an admin write and a customer checkout. These actions are separate from the `cartCheckoutTotal`/`orderCreatedTotal` metrics, which count route requests.
 
 ## Key elements
-- `ordersAuditActions` – a `const` object mapping constant names to action strings:
+- `ordersAuditActions`: a `const` object mapping keys to action strings.
   - Order lifecycle: `ORDER_CREATED` (`order.created`), `ORDER_UPDATED`, `ORDER_DELETED`, `ORDER_RESTORED`.
-  - `ORDER_CANCELED` (`order.canceled`) – the one order write a customer performs. `metadata` carries `cause`, `refund` and `paid`.
-  - `ORDER_STATUS_OVERRIDDEN` (`order.status_overridden`) – an admin skipped or corrected the normal lifecycle. `metadata` carries mode/from/to/reason.
-  - Admin reads and exports: `ADMIN_ORDER_VIEWED` (`admin.order.viewed`), `ADMIN_ORDERS_EXPORTED` (`admin.orders.exported`). The export's `metadata` carries the filter and the row count, never a row.
-  - Admin corrections: `ADMIN_ORDER_ADDRESS_CORRECTED`, `ADMIN_ORDER_BILLING_CORRECTED`.
-  - Admin notes: `ADMIN_ORDER_NOTE_ADDED`, `ADMIN_ORDER_NOTE_DELETED`.
-- `declare module '@infrastructure/observability/audit'` – augments `AuditActionMap` with an `orders` key. Its type is the union of the values of `ordersAuditActions`.
+  - `ORDER_CANCELED` (`order.canceled`): the one order write a customer performs. `metadata` carries `cause`, `refund` and `paid`.
+  - `ORDER_STATUS_OVERRIDDEN`: an admin skipped or corrected the normal lifecycle. `metadata` carries mode/from/to/reason.
+  - Admin reads and exports: `ADMIN_ORDER_VIEWED` (staff opened someone else's order) and `ADMIN_ORDERS_EXPORTED`. `metadata` carries the filter and row count, never a row.
+  - Admin corrections: `ADMIN_ORDER_ADDRESS_CORRECTED` and `ADMIN_ORDER_BILLING_CORRECTED`. `metadata` never carries the address or VAT number.
+  - Admin notes: `ADMIN_ORDER_NOTE_ADDED` and `ADMIN_ORDER_NOTE_DELETED`. `metadata` carries the entry id and the text's length, never the text.
+  - Purchase holds: `ADMIN_ORDER_PURCHASE_HOLD_SET` and `ADMIN_ORDER_PURCHASE_HOLD_LIFTED` (`metadata.inForce` distinguishes ending a hold from clearing a review flag with no hold in force). `SYSTEM_ORDER_PURCHASE_HOLD_SET` pauses checkout after repeated cancellations. `SYSTEM_ORDER_PURCHASE_HOLD_FLAGGED` flags an account for staff review without pausing it (paid cancellations).
+- `declare module '@infrastructure/observability/audit'`: adds an `orders` entry to `AuditActionMap`, typed as the union of the action values.
 
 ## Relationships
-The neighbors listed are the files tied to this vocabulary:
-- Services (`src/modules/orders/services/address.ts`, `billing.ts`, `cancel.ts`, `crud.ts`, `export.ts`, `override.ts`, `remove.ts`, `timeline.ts`) and `src/modules/orders/controllers/get-order.ts` are the order write, read and export paths that relate to these actions. The page does not show which service emits which action.
-- Integration tests under `src/modules/orders/tests/integration/` (`billing-address`, `cancel`, `create-audit`, `delete-restore-audit`, `export`, `notes`) cover the audit behavior of these flows.
-- Augments `@infrastructure/observability/audit`; the file's header refers to the same declare-by-augmentation pattern in another module's audit file.
+The file has no imports. It only augments `@infrastructure/observability/audit`. The module's services, controller and tests are its neighbors, and the file doesn't reference them. They presumably use these action constants when writing audit records, but that isn't visible here.
+- Services: `address.ts`, `billing.ts`, `cancel.ts`, `crud.ts`, `export.ts`, `override.ts`, `purchase-hold-records.ts`, `remove.ts` and `timeline.ts`.
+- Controller: `src/modules/orders/controllers/get-order.ts`.
+- Wiring: `module.ts`.
+- Tests: `billing-address.test.ts`, `cancel.test.ts`, `create-audit.test.ts` and `delete-restore-audit.test.ts`.
 
 ## Notes
-- Privacy convention in `metadata`: it never carries addresses, VAT numbers, export rows or note text. Notes record the entry id and the text's length only.
-- `ADMIN_ORDER_VIEWED` has the `admin.` prefix because only the wide (staff) read produces it.
-- These audit actions are distinct from the `cartCheckoutTotal`/`orderCreatedTotal` metrics, which count route requests, not audit-trail orders.
+- The pattern follows `src/modules/account/audit.ts`. Each module declares its own actions and adds them to the shared union.
+- The `admin.` and `system.` prefixes are used only when the actor is necessarily staff or the system. Otherwise the prefix is omitted and `actorRole` decides who acted.
+- Several actions deliberately keep sensitive data (addresses, VAT numbers, note text, exported rows) out of `metadata`. They record only ids, lengths or counts.

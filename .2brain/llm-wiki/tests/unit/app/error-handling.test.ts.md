@@ -1,38 +1,48 @@
 ---
 source: tests/unit/app/error-handling.test.ts
-sha256: a21489aa2b63873645fb84e2395409ec9f6b8511bba3613f508d9e3d664b996c
-generated_at: 2026-11-08T10:02:40.772679+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e9906a6d642d0174ad837f5285132fb29729035a6f1522d58f7c21a9be204496
+context_sha256: c2237035b565b40248700cf651faf55edb68578bbf172bd18ef16a8fb28f59e8
+generated_at: 2026-12-14T16:08:51.015491+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/error-handling.test.ts
 
 ## Purpose
-
-Unit-tests `handleUncaughtError` and `handleUnhandledRejection` by calling them directly with hand-built error objects, bypassing the Express middleware layer. Covers status-code resolution, response-body error-code mapping, log sanitization (no secrets in logs), log-level selection, and the unhandled-rejection counter.
+Unit tests for `handleUncaughtError` and `handleUnhandledRejection` from `@app/error-handling`. The handler is driven directly, with no HTTP layer, to test the status-resolution branching (`resolveStatus` / `clientErrorStatus`), response codes, log content and level, span status, and the rejection counter. The express-level behaviour (a synchronous throw reaching the handler, real body-parser errors) is covered separately in `tests/integration/auth-hardening.test.ts`.
 
 ## Key elements
-
-- **`requestStub()`** — returns a minimal `Request` stub (`requestId`, `path`, `method`) via `asStub`.
-- **`describe('handleUncaughtError')`** — asserts status resolution precedence (`status` over `statusCode`), 4xx/5xx fallback, CastError code parity with `rejectDatabaseError`, and the Mongo/Redis outage 503 + `Retry-After` branch.
-- **`describe('handleUncaughtError log content')`** — verifies that body-parser errors log only `{ type }`, Mongo errors log only `{ name, code }`, and generic errors log the full object; in each case the original message is absent.
-- **`describe('handleUncaughtError log level')`** — 4xx → `logger.warn`, 5xx → `logger.error`; never both.
-- **`loggedCall(error)`** (helper) — spies on `logger.warn` and `logger.error`, invokes the handler, returns the single captured call.
-- **`describe('handleUnhandledRejection')`** — confirms the Prometheus counter increments per call and the function never throws (process stays alive).
-- **`rejectionsCounted()`** (helper) — reads `processUnhandledRejectionsTotal` from the metrics registry to get the current counter value.
+- **`requestStub()`**: a stub `Request` with `requestId`, `path` and `method`. The handler reads `requestId` for the log line.
+- **`NEXT`**: a shared `jest.fn()` `NextFunction`. Cases assert it is not called, except the mid-stream case, which uses its own `next`.
+- **`describe('handleUncaughtError')`**: covers status and body behaviour:
+  - `statusCode` is used as a fallback when `status` is absent.
+  - `status` wins when both fields are present.
+  - A `statusCode` outside the accepted 4xx range falls through to 500.
+  - A declared client status yields that status's catalogue code, e.g. `CONTENT_TOO_LARGE` for 413. Uncatalogued statuses such as 416 yield `CLIENT_ERROR`.
+  - A `CastError` gets the same `UNPROCESSABLE_CONTENT` code whether `rejectDatabaseError` handled it or it escaped to the handler.
+  - A thrown non-Error gets a generic 500 that does not echo the thrown value.
+  - If `headersSent` is true, the error is passed to `next` and no status is set.
+  - A nested block for a Mongo/Redis outage (`MongoServerSelectionError`) checks for 503, a `Retry-After` header, and no driver message in the body.
+- **`loggedCall(error)`**: a helper that spies on `logger.warn` and `logger.error` and returns the first call's `[headline, meta]`.
+- **`describe('… log content')`**: covers what gets logged:
+  - A body-parser error logs only its `type`, never the quoted body.
+  - A Mongo error is named by class in the headline, and the logger's `serializeError` scrubs the details.
+  - Any other error is logged whole, with the headline `Error: boom`.
+- **`describe('… log level')`**: a client error logs at `warn`, and a server error logs at `error`.
+- **`spanAfter(error)`**: stubs the active OpenTelemetry span with a fake span and runs the handler.
+- **`describe('… span status')`**: a 4xx leaves the span status unset, and a 5xx calls `setStatus` with `code: 2`.
+- **`rejectionsCounted()`**: reads the current value of `processUnhandledRejectionsTotal` from the registry.
+- **`describe('handleUnhandledRejection')`**: checks that every rejection is counted (including a non-Error) and that the handler does not throw.
 
 ## Relationships
-
-- **`src/app/error-handling.ts`** — imports `handleUncaughtError` and `handleUnhandledRejection`; the primary SUT.
-- **`src/infrastructure/adapters/logger.ts`** — imports `logger` and spies on `.warn` / `.error` to assert level and content.
-- **`src/infrastructure/http/errors.ts`** — imports `rejectDatabaseError` to compare the escaped-CastError code against the controller-caught code.
-- **`src/infrastructure/observability/metrics-process.ts`** — imports `processUnhandledRejectionsTotal` to read the counter value in assertions.
-- **`tests/support/stub.ts`** — uses `asStub` to create the `Request` mock.
-- **`tests/support/express.ts`** — uses `makeResponseStub` for all `Response` mocks (including adding `setHeader` for the 503 branch and `headersSent` for the mid-stream test).
+- **`src/app/error-handling.ts`**: the module under test.
+- **`src/infrastructure/http/errors.ts`**: `rejectDatabaseError` is used as the "controller caught it" path, to compare codes with the escaped path.
+- **`src/infrastructure/adapters/logger.ts`**: `logger` is spied on, and `serializeError` is used to assert scrubbing.
+- **`src/infrastructure/observability/metrics-process.ts`**: `processUnhandledRejectionsTotal` is read to verify counting.
+- **`tests/support/express.ts`**: provides `makeResponseStub`.
+- **`tests/support/stub.ts`**: provides `asStub`, which builds the typed `Request` and `Span` stubs.
 
 ## Notes
-
-- The file intentionally does **not** exercise Express middleware; integration tests (`tests/integration/auth-hardening.test.ts`) cover the "synchronous throw reaches this handler" property.
-- The Mongo/Redis outage tests need `setHeader` added to the response stub because that branch sets `Retry-After` in addition to `status`/`json`.
-- `loggedCall` always returns exactly one log entry (first of `warn` or `error` calls); the handler is contractually single-call.
-- The non-Error thrower test (`'boom'` string) asserts the handler itself does not throw and that the raw value never appears in the JSON body.
+- Only the log-content, log-level and span-status suites call `jest.restoreAllMocks()` in `afterEach`. The `handleUncaughtError` suite does not spy on anything and has no cleanup.
+- `loggedCall` and `spanAfter` mock the logger's `warn` and `error` methods, so no real log output occurs.
+- The counter test compares against a "before" value rather than assuming zero, because the metric registry is shared across tests.

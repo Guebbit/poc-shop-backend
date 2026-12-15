@@ -1,29 +1,26 @@
 ---
 source: src/modules/webhooks/controllers/get-events.ts
-sha256: bce78f9a7947f85e427efbc6bf6812a8df1533a3bc438ceee9092d0730c78d51
-generated_at: 2026-11-14T22:41:22.143086+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 293e76078a5b07ab638d4afdbcb2bb362632b37bdd1d124a445711538ff1e919
+context_sha256: 2d2f7226a1656bf90286704a349065b5ff74955ed06d2e98284a2f6ba1086431
+generated_at: 2026-12-14T14:51:12.577659+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/controllers/get-events.ts
 
 ## Purpose
-
-Express controller that serves `GET /webhooks/events`, returning the catalogue of all events a subscription may filter on, annotated with whether the authenticated caller holds the read rule needed to subscribe to each one.
+Express controller for `GET /webhooks/events`, the public webhook event catalogue. It returns every event a subscription may filter on, each flagged with whether the calling tenant user may subscribe to it.
 
 ## Key elements
-
-- **`listWebhookEvents(request, response)`** — the sole export. An Express handler that extracts the caller via `tenantCallerContextOf`, delegates to `webhooksService.listWebhookEventCatalog(caller)`, and wraps the result in a `successResponse` with shape `{ items: WebhookEventCatalogEntry[] }`.
+- `listWebhookEvents(request, response)`: the only export. It reads the caller from the request and asks the webhooks service for the event catalogue as seen by that caller. It then sends `{ items: WebhookEventCatalogEntry[] }` through `successResponse`.
 
 ## Relationships
-
-- **`src/infrastructure/http/request.ts`** — imports `tenantCallerContextOf` to pull the caller's identity from the Express `Request`.
-- **`src/infrastructure/http/response.ts`** — imports `successResponse` to emit the standard JSON success envelope.
-- **`src/modules/webhooks/services/index.ts`** — imports `webhooksService` and calls its `listWebhookEventCatalog` method to fetch the filtered catalogue.
-- **`src/modules/webhooks/routes.ts`** — (upstream consumer) wires `listWebhookEvents` to the `GET /webhooks/events` route.
-- **`src/types/index.ts`** — provides the `WebhookEventCatalogEntry` type that describes each item in the returned array.
+- `src/infrastructure/http/request.ts`: provides `tenantCallerContextOf(request)`. The controller uses its `.caller` to identify who is asking.
+- `src/infrastructure/http/response.ts`: provides `successResponse`, which wraps the payload in the standard success response.
+- `src/modules/webhooks/services/index.ts`: provides `webhooksService`. `listWebhookEventCatalog(caller)` builds the catalogue, and the controller contains no business logic of its own.
+- `src/types/index.ts`: provides the `WebhookEventCatalogEntry` type, used as the generic parameter for the response payload.
+- `src/modules/webhooks/routes.ts`: the neighbor that wires this handler to the `GET /webhooks/events` route.
 
 ## Notes
-
-- The handler is intentionally thin: all authorization (per-event read-rule checks) and catalogue construction live in the service layer, so the controller never inspects rules directly.
-- The response shape is always `{ items: [...] }`; there is no pagination or filtering query-parameter handling visible here.
+- Per the doc comment, `actions.subscribe` on each entry is true when the event is `public` or the caller holds its read rule. That logic lives in the service, not in this file.
+- The handler is synchronous. It does no `await` and no explicit error handling.

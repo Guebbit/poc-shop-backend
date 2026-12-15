@@ -1,46 +1,48 @@
 ---
 source: src/modules/payments/tests/integration/transfer.test.ts
-source_sha256: f5b2dfccc00333544f1671e891aac30715cfe766841ac044631a9960cd76bc8a
+source_sha256: 0e8d1c547d2397cea05aa9a330f138aaca62e0cd3b9e3171614939311a7b3a25
 context_sha256: 3852ef593fa15268a127af0ae45a71b7131c2fb40e0647690aa38d6611e1ace6
-generated_at: 2026-11-22T07:03:52.282234+00:00
+generated_at: 2026-12-14T13:46:48.983478+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/transfer.test.ts
 
 ## Purpose
-Integration test suite for the bank-transfer payment lifecycle. It covers a payment opened when an order is placed (`order.created` creates a `requires_action` row carrying the RF reference and deadline), the instructions shown on it (`nextAction`) and mailed once, money recorded onto the same row, closure on lapse or cancel, and a late transfer matched by its reference and owed back. It runs against real Mongo; only the mailer is mocked.
+Integration test suite for the bank-transfer payment lifecycle. It runs against a real Mongo database and replaces only the mailer. It covers how `order.created` opens a `requires_action` payment carrying an RF reference and a deadline, how the instructions are presented, how the money is recorded, and how expiry, cancellation and late-arriving transfers are handled.
 
 ## Key elements
-- **`jest.mock('@infrastructure/adapters/mailer')`** / **`mockEnqueueEmail`**: replaces `enqueueEmail` so tests can assert which mail was queued.
-- **`setupTestDb()`**, plus `beforeEach` (registers `paymentsModule` via `registerCheckoutModules`, clears the mock) and `afterEach` (`resetDomainEvents`).
+- **Mailer mock**: `jest.mock` replaces `enqueueEmail` with `mockEnqueueEmail`. Tests assert on which mail templates were queued.
+- **Setup/teardown**: `setupTestDb()` provides the database. `beforeEach` calls `registerCheckoutModules([paymentsModule])` and clears the mailer mock. `afterEach` calls `resetDomainEvents()`.
 - **Helpers**:
   - `templatesSent()` returns the queued mail templates in order.
-  - `paymentOf()` reads a payment by order id.
-  - `paymentStatusOf()` reads a payment's status.
-  - `orderStatusOf()` reads an order's status.
-  - `lapse()` expires the order's reservation through `orderService.expireReservationById`, then settles outbox nudges.
-- **`describe` groups**:
-  - *opening the transfer payment*: the payment's fields, idempotent open with a single mail (`payments.transfer-instructions`), no payment for card, method-less or non-payable orders, and an existing payment left untouched.
-  - *the instructions on the payment*: `presentPayment(...).nextAction` carries the beneficiary, IBAN (grouped in fours), reference and `payBy`. BIC appears only if `NODE_BANK_TRANSFER_BIC` is set. The instructions disappear after a switch to card and when the beneficiary is unconfigured.
-  - *what the buyer may still do*: `actions.pay` is true for an open transfer, false when `NODE_PAYMENT_PROVIDER` is unset.
-  - *recording the money*: `recordOfflinePayment` settles the same payment row (status 200, order becomes `paid`).
-  - *a transfer nobody sent*: expiry cancels the payment and sends `payments.transfer-expired`. The buyer's own cancel sends only `orders.order-canceled`.
-  - *a transfer that lands after cancel*: found via `listPayments({ transferReference })`, recorded as `succeeded` with `amountRefunded` equal to the full amount. The refund record stays non-succeeded because an operator pays it off-system. An audit entry is captured through `registerAuditSink`. The file continues beyond what is documented here.
+  - `paymentOf`, `paymentStatusOf` and `orderStatusOf` read state back.
+  - `lapse(orderId)` expires the order's reservation through `orderService.expireReservationById`, then calls `settleOutboxNudges()`.
+- **`transferOrder(...)`**: imported from `../factories`. It returns `{ order, payment, reference }`.
+- **Test groups** (`describe`):
+  - *Opening the transfer payment*: creates a `requires_action` / `bank_transfer` / `manual` payment for the order total, with the reference and `payBy` copied from the order. `openTransferPayment` is idempotent and sends the mail once. It opens nothing for card orders, orders with no payment method, or orders already paid. It leaves an existing payment untouched.
+  - *The instructions on the payment*: checks `presentPayment(...).nextAction` (beneficiary, grouped IBAN, reference, `payBy`). The BIC appears only when `NODE_BANK_TRANSFER_BIC` is set. The instructions disappear once the buyer switches to a card, but `transferReference` stays on the payment. They are omitted when the beneficiary env var is empty.
+  - *What the buyer may still do*: `actions.pay` is true for an open transfer and false when `NODE_PAYMENT_PROVIDER` is unset.
+  - *Recording the money*: `recordOfflinePayment` settles the same payment row (status 200, not 201). The payment becomes `succeeded` and the order becomes `paid`.
+  - *A transfer nobody sent*: expiry cancels the payment and sends `payments.transfer-expired`. A buyer's own cancel sends only `orders.order-canceled`.
+  - *A transfer that lands after cancellation*: the payment is found by `transferReference` through `listPayments`. It is recorded onto the closed payment as `succeeded` with the full amount in `amountRefunded`, and one refund entry is added that is not `succeeded`. An audit entry is captured through `registerAuditSink`. The visible part of the file ends partway through this case.
 
 ## Relationships
-- **`payments/services`** (`paymentService`): the unit under test (`openTransferPayment`, `createIntent`, `getForOrder`, `recordOfflinePayment`, `listPayments`).
-- **`payments/model`** (`paymentModel`) and **`payments/repository`** (`paymentRepository`): used to read back payment state directly, as counts and lookups by order id.
-- **`payments/presenter`**: `presentPayment` computes `nextAction`.
-- **`payments/module`**: registered via `registerCheckoutModules` so its event handling is active.
-- **`orders`** (`orderService`) and **`orders/tests/factories`**: order expiry and cancel, plus `createOrder`, `readOrder` and `toOrderItem`.
-- **`payments/tests/factories`** (`../factories`): `transferOrder`, which sets up an order with its transfer payment and reference.
-- **`users` and `products` test factories**: seed buyers and products.
-- **`kernel/events`** (`resetDomainEvents`) and **`kernel/outbox`** (`settleOutboxNudges`): reset events between tests and flush async outbox delivery.
-- **`infrastructure/adapters/mailer`**: mocked.
-- **`infrastructure/observability/audit`**: `registerAuditSink` and `AuditEntry` capture audit rows.
+- **`@modules/payments/*`** (`services`, `model`, `repository`, `presenter`, `module`): the code under test.
+  - `paymentService` supplies `openTransferPayment`, `createIntent`, `getForOrder`, `recordOfflinePayment` and `listPayments`.
+  - `paymentModel` is used for `countDocuments`.
+  - The payments repository module is imported and used to read payments back by order id.
+  - `presentPayment` builds `nextAction`.
+  - `paymentsModule` is registered for the tests.
+- **`@modules/orders`** (`orderService`) and `orders/tests/factories`: create and read orders and drive the cancel and expiry paths (`expireReservationById`, `cancelOnRequestById`).
+- **`users`/`products` test factories**: seed `createUser` and `createProduct`.
+- **`@kernel/events`**: `resetDomainEvents` between tests.
+- **`@kernel/outbox`**: `settleOutboxNudges` waits for outbox-driven handlers before assertions.
+- **`@infrastructure/adapters/mailer`**: mocked.
+- **`@infrastructure/observability/audit`**: `registerAuditSink` and `AuditEntry` capture audit rows.
+- **`@tests/*` helpers**: DB setup, environment overrides, caller contexts and response unwrappers.
 
 ## Notes
-- `lapse()` simulates the reservation sweep, not a user action. Cancel and expiry are deliberately distinguished by which mail is sent.
-- Environment-dependent behavior is tested with `withEnvironmentOverrides`, covering BIC, beneficiary and payment provider.
-- The card take-over goes through `POST /payments`, which answers 409 without a provider, hence `actions.pay` is false when none is configured.
+- Deployment config is toggled per test with `withEnvironmentOverrides` (`NODE_BANK_TRANSFER_BIC`, `NODE_BANK_TRANSFER_BENEFICIARY`, `NODE_PAYMENT_PROVIDER`).
+- The card-form test notes that taking over a transfer goes through `POST /payments`, which answers 409 when no provider is configured.
+- For a transfer, the expiry notice comes from payments (`payments.transfer-expired`), not orders. The comments say `orders` stays quiet because the deadline belongs to the payment.

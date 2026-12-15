@@ -1,44 +1,53 @@
 ---
 source: src/modules/tasks/tests/integration/workflow.test.ts
-sha256: 4bcf48cd568934ef0a1479c030fbb745167f58d007856f9a7e6423453cdac0e5
-generated_at: 2026-11-14T22:17:33.586706+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b53711660c346f73494dfffd098a2b734cb0a8feb5fd1696c8fba2b1834ba439
+context_sha256: ec748c1062de2e7ff378a19401ab6271c10630d855976074a7695a38c19ae9ae
+generated_at: 2026-12-14T14:30:42.343430+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/workflow.test.ts
 
 ## Purpose
-Integration test suite that exercises the full task lifecycle moves — resolve, markSpam, reopen, assign, unassign — against a real database. It pins the state stamps each move writes (`closedAt`, `resolution`, `respondedAt`, `openKey`), the 409/404/422 error codes and their codes, jurisdiction (route-set) enforcement, dedup-key release/restoration, and outbox event emission. It exists so regressions in any of those contracts are caught at the integration boundary.
+Integration tests for the doors that move a task through its lifecycle: resolve, markSpam, reopen, assign, unassign, note, plus the staff badge. They pin the stamps each move owes (`closedAt`, `resolution`, `respondedAt`, the dedup `openKey`), the 409 returned on repeats, the reopen collision, jurisdiction (out-of-set tasks are 404), and the audit row each move writes.
 
 ## Key elements
-- **`admin` / `support`** — caller-context fixtures built with `callerContextAs`; `admin` holds every route set, `support` holds contact-message sets but not `UserBanning`.
-- **`fileContact()`** — creates a visitor contact-message task through `taskService.create`.
-- **`openReviewTask(link?)`** — creates a system `account_review` task directly via `taskRepository.create`, carrying an `openKey` and `dueAt`.
-- **`stored(id)` / `storedField(id, key)`** — read a task (or one field) back from the repository to assert persisted state.
-- **`describe('resolve')`** — asserts `closedAt`/`respondedAt` stamps, dedup-key release, 409 `TASK_ALREADY_RESOLVED` on repeat, spam→resolve preserves original `closedAt`, single-winner under concurrent resolve, 404 on unknown id.
-- **`describe('markSpam')`** — asserts `resolution: 'spam'`, `respondedAt` untouched, 409 `TASK_ALREADY_SPAM`.
-- **`describe('reopen')`** — asserts status transitions (new vs in_progress), `closedAt`/`resolution` cleared, dedup key restored, `dueAt` preserved, 409 `TASK_ALREADY_OPEN`, and 409 `TASK_SUPERSEDED` when a newer task holds the key.
-- **`describe('jurisdiction')`** — verifies a caller outside the task's route set gets 404 on read and write, and that search results exclude out-of-set tasks.
-- **`describe('assign and unassign')`** — verifies the outbox row is written atomically with the assign state change; self-assignment via direct auth emits no outbox row while the same action via `actorCredentialId` (key) does; 422 for a worker outside the route set.
-- **`jest.mock('@infrastructure/observability/audit', …)`** — replaces the audit port module wholesale with `auditPortMock()` from `tests/support/ports.ts` (replaced, not spied on).
+- **Setup**: `setupTestDb()` provisions the DB; `afterEach` calls `jest.restoreAllMocks()`. The audit port module is replaced via `jest.mock` with `auditPortMock()` from `@tests/ports`.
+- **Callers**: `admin` (holds every set) and `support` (works contact messages but is outside the account-review jurisdiction), both built with `callerContextAs`.
+- **Helpers**:
+  - `fileContact()` creates a visitor contact message via `taskService.create`.
+  - `openFailedExportTask(link)` creates an open system task (`export_failed`, route set `UserErasure`) with an `openKey` and `dueAt` through `taskRepository.create`.
+  - `stored(id)` and `storedField(id, key)` read the task back from storage.
+- **`resolve` tests**:
+  - Sets status `resolved`, `resolution: 'staff'`, and stamps `closedAt` and `respondedAt`.
+  - Releases `openKey`.
+  - A repeat returns 409 `TASK_ALREADY_RESOLVED` and leaves `closedAt` unchanged.
+  - Spam can be resolved while keeping the original `closedAt`.
+  - Of two concurrent resolves, exactly one succeeds.
+  - An unknown id returns 404.
+- **`markSpam` tests**: A resolved task becomes spam without touching `respondedAt`; a repeat returns 409 `TASK_ALREADY_SPAM`.
+- **`reopen` tests**:
+  - An unassigned task reopens as `new`, clearing `closedAt` and `resolution`.
+  - An assigned task reopens as `in_progress`.
+  - The `openKey` is restored and `dueAt` kept.
+  - An open task returns 409 `TASK_ALREADY_OPEN`.
+  - If a newer task holds the key, 409 `TASK_SUPERSEDED` with `details.taskId` naming the newer task.
+- **Race-loss block**: With `taskRepository.moveFrom` mocked to return `null`, `resolve`, `markSpam` and `reopen` each answer the app-wide 409 `CONFLICT`. `moveFrom` is called 3 times (first read plus two re-reads).
+- **`jurisdiction` tests**: `support` gets 404 on read and resolve of a system task, and the task stays `new`. System tasks are hidden from `support`'s `search` but visible to `admin`. `support` can work contact messages.
+- **`assign and unassign` tests** (visible portion):
+  - Assigning writes a `task.assigned` outbox row with `assigneeId` in the payload.
+  - Self-assignment by a person announces nothing.
+  - A key-based assignment (`actorCredentialId: 'key-1'`) is announced when made for the person who minted it.
 
 ## Relationships
-- **`src/modules/tasks/services/index.ts`** — `taskService` is the system under test; every action under assertion flows through it.
-- **`src/modules/tasks/repository.ts`** — `taskRepository` is used to seed system tasks and to read persisted state (`stored`, `storedField`).
-- **`src/modules/tasks/model.ts`** — `TaskDocument` type parameterises the `storedField` helper.
-- **`src/modules/tasks/audit.ts`** — `tasksAuditActions` is imported (referenced by the service under test); the audit port it calls into is mocked at the module level.
-- **`src/infrastructure/observability/audit.ts`** — replaced at module load time by `auditPortMock()` from `tests/support/ports.ts`; tests assert audit rows written per move.
-- **`src/kernel/outbox.ts`** — `outboxEventModel` is queried to verify the outbox event rows for the assign action (or their absence).
-- **`src/modules/users/tests/factories.ts`** — `createUser` creates test workers with specific roles.
-- **`src/types/index.ts`** — provides `TaskKind`, `TaskLinkType`, `TaskSource`, `TaskStatus` enum values used in fixtures and assertions.
-- **`tests/support/callers.ts`** — `callerContextAs` builds the admin/support caller objects.
-- **`tests/support/ports.ts`** — `auditPortMock` supplies the mock audit port; `observePort` is imported (available for port-level assertions).
-- **`tests/support/response.ts`** — `asSuccess` / `asReject` unwrap the result envelope for clean assertions.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb` provisions a real MongoDB for the test run.
+- Drives `taskService` (`@modules/tasks/services`) and uses `taskRepository` for fixtures, stored-state reads and the `moveFrom` spy.
+- Reads `outboxEventModel` from `@kernel/outbox` to check the outbox rows written by assignment.
+- Imports `tasksAuditActions` (`@modules/tasks/audit`) and the mocked `@infrastructure/observability/audit` port for the audit-row assertions; that part of the file is not visible here.
+- Uses `createUser` from `@modules/users/tests/factories` to make support workers.
+- Uses `setupTestDb`, `observePort`, `callerContextAs`, and `asReject`/`asSuccess` from `tests/support/*`.
+- Types and enums come from `@modules/tasks/model` (`TaskDocument`) and `@types` (`TaskKind`, `TaskLinkType`, `TaskSource`, `TaskStatus`).
 
 ## Notes
-- The audit port is **replaced**, not spied on. The `jest.mock` factory calls `auditPortMock()` from `tests/support/ports.ts`, so any code path that imports the real port module receives the mock. If you add new audit assertions, use the port-mock API from `ports.ts`, not `jest.spyOn`.
-- `stored` uses a non-null assertion (`found!`); it will throw at runtime if the id is missing rather than returning a typed error.
-- The concurrent-resolve test (`Promise.all` of two resolves) relies on the service's internal guard, not on DB-level constraints. If the service's guard changes, this test is the canary.
-- Self-assignment (caller id === assignee, no `actorCredentialId`) intentionally produces **no** outbox row. The key-mediated path (same user, with `actorCredentialId`) **does** emit. This is a deliberate product distinction, not an oversight.
-- `setupTestDb()` is called at module scope (not in `beforeAll`), so the database is ready before any `describe` block registers its hooks.
+- The audit port is replaced with a mock, not spied on (see `tests/support/ports.ts`).
+- Lost-race handling must surface the generic `CONFLICT` code, never a task-state code.
+- Tests use `String(task._id)` throughout, since ids are ObjectIds.

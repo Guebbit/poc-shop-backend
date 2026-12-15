@@ -1,33 +1,31 @@
 ---
 source: src/modules/tasks/views.ts
-sha256: d0d3199b72cffcd1ad8c4f664ee34777cc2c46763c71e196c3fc06d20119a214
-generated_at: 2026-11-08T08:42:39.857341+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d0d3199b72cffcd1ad8c4f664ee34777cc2c46763c71e196c3fc06d20119a214
+context_sha256: 4de84312f8744de6738bd10c38db6ee653c504d8984d4755112c2262a5dcea55
+generated_at: 2026-12-14T14:31:58.012816+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/views.ts
 
 ## Purpose
-
-Projects raw task data into what a reader (the caller) actually sees: resolves assignee usernames in a single batch query and computes the set of available actions based on the caller's standing. The caller is resolved once per page of rows, not once per row, keeping the cost at one ability check and one user lookup per page.
+Builds the reader-facing "view" of a stored task: the assignee's username and the list of `actions` the caller's standing allows. It batches the assignee lookup into one query per page and resolves the caller's standing once, so rendering a page of rows doesn't cost one lookup or ability per row.
 
 ## Key elements
-
-- **`Viewable`** (interface) — Minimal shape of a task that can be projected: `source`, `routeSet`, `status`, and optional `assigneeId`. Accepts both plain-string and object-with-`toString()` assignee identifiers.
-- **`assigneeNamesOf`** (function) — Batch-resolves a list of assignee IDs to usernames via `userService.search`. Deduplicates, skips `undefined` entries, and returns a `Map<string, string>`. IDs with no matching account are simply absent from the map.
-- **`viewerOf`** (function) — Takes a `Caller` and a pre-resolved name map, returns a factory `{ of(task: Viewable): TaskView }`. Each call to `.of` maps status + permissions (`mayWork`, `mayDelete`) into an `actions` array via `actionsOf` and attaches `assigneeName` when present.
+- `Viewable` (interface): the minimal task facts a viewer needs: `source`, `routeSet`, `status`, and an optional `assigneeId` (string or any object with `toString()`). It works for stored documents and wire objects alike.
+- `assigneeNamesOf(ids)`: dedupes the defined ids, then makes a single `userService.search` call with `pageSize` equal to the number of unique ids. It returns a `Map<id, username>`. It skips undefined ids, and an id with no account is simply absent from the map. If no ids are given it resolves to an empty map without querying.
+- `viewerOf(caller, names)`: returns `{ of(task) }`. For each task, `of` returns a `TaskView` containing:
+  - `actions`, from `actionsOf({ status, mayWork, mayDelete, assigned })`. `mayWork` and `mayDelete` are computed for the caller and task. `assigned` is true when `assigneeId` is defined.
+  - `assigneeName`, included only when the assignee's name is found in `names`.
 
 ## Relationships
-
-- **`./access`** — Imports `mayDelete` and `mayWork` to gate which actions a caller is permitted on a given task.
-- **`./domain`** (via `domain/index.ts`) — Imports `actionsOf` to turn the permission booleans and status into the concrete action list.
-- **`./presenter`** — Imports the `TaskView` type, which is the output shape of `viewerOf.of`.
-- **`@modules/users`** (via `users/index.ts`) — Calls `userService.search` for the batch username lookup.
-- **`@types`** (via `types/index.ts`) — Consumes `Caller`, `TaskStatus`, and `TaskSource` type definitions.
+- `@modules/users` (`userService`): used to look up usernames by id in `assigneeNamesOf`.
+- `./domain` (`actionsOf`): computes the allowed actions from status and permission flags.
+- `./access` (`mayWork`, `mayDelete`): the permission checks on the caller and task.
+- `./presenter`: supplies the `TaskView` type that `of` returns.
+- `@types`: supplies `Caller`, `TaskStatus` and `TaskSource`.
 
 ## Notes
-
-- `assigneeId` is typed as `string | { toString(): string }`, accommodating non-string ID objects (e.g. Mongo ObjectIds). Always `String()` it before use.
-- `viewerOf` is a closure factory: the caller and name map are captured once, so callers should create it per page rather than per row.
-- A missing assignee account is silently omitted (no error, no placeholder); the `assigneeName` key is excluded from the output object entirely via a conditional spread.
-- The module is side-effect-free and pure apart from the single async lookup in `assigneeNamesOf`; it holds no state.
+- The intended usage is to call `assigneeNamesOf` once for a page, pass the result to `viewerOf`, then call `.of` on each row.
+- `assigneeNamesOf` stringifies ids, so object ids such as ObjectId work and are matched by their string form.
+- `assigneeId` is only a presence check for `assigned`. A task counts as assigned even if its name isn't found in `names`.

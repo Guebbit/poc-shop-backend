@@ -1,36 +1,45 @@
 ---
 source: src/modules/tasks/openapi.yaml
-sha256: e0dc0175c4c4f20ec5453c642f9b61a9dabc5597b0e3066ce11c949ed34f53a9
-generated_at: 2026-11-14T22:09:18.612487+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c06f6e718ce24591a5e15664c04476bd803dbe5ed8215ee9b3bff1812e82c7ac
+context_sha256: 9d6be43e56b7c74752d63a3ffe7ae5895450ccf6df7f9309d82039c243665f61
+generated_at: 2026-12-14T14:24:10.775043+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract for the **Tasks** module. It declares every public endpoint the module exposes (create, list, search, summary, read, and the truncated write operations), the module-specific error vocabulary, the tag taxonomy, and the personal-data sections the bundler injects into `POST /account/export`. It exists as the single source of truth for the tasks API surface consumed by clients, staff tooling, and the shared contract bundler.
+OpenAPI 3.1 contract for the `tasks` module (version `0.1.0`). It declares the module's HTTP operations, error codes, tag, and its contribution to the account data export. Tasks are "situations someone must take and close": messages visitors send to the team, and work the system opens for staff.
 
 ## Key elements
-- **`tags`** — Declares the single `Tasks` tag (family `Core`) under which all operations file themselves.
-- **`x-error-codes`** — Module-level error catalogue: `TASK_ALREADY_RESOLVED`, `TASK_ALREADY_SPAM`, `TASK_ALREADY_OPEN`, `TASK_SUPERSEDED`, `TASK_NOT_OPEN`, `TASK_ALREADY_ASSIGNED`, `TASK_NOT_ASSIGNED` (all 409) and `TASK_ASSIGNEE_INVALID` (422).
-- **`x-personal-data`** — Declares the `tasks` and `systemTasks` arrays the bundler adds to `AccountExportResponse` (schema refs `ExportTask`, `ExportSystemTask`).
-- **`paths./tasks.post`** (`createContactTask`) — Public contact submission; optional bearer for `subjectId`; antibot + idempotency guards; 202 with no body.
-- **`paths./tasks.get`** (`listTasks`) — Authenticated listing with query-param filters (status, category, source, kind, assignee, overdue, sort, text, email, pagination).
-- **`paths./tasks/search.post`** (`searchTasks`) — Body-based equivalent of the GET list; tagged `x-alias-of: listTasks`.
-- **`paths./tasks/summary.get`** (`getTaskSummary`) — Per-caller open/overdue/unassigned counts; never cached.
-- **`paths./tasks/{id}.get`** (`getTask`) — Single task with notes, assignee, and related earlier tasks; audited for visitor tasks.
-- **Truncated section** — Additional per-task write operations (resolve, assign, reopen, etc.) are present but cut off in the provided excerpt.
+- **`tags`**: a single `Tasks` tag (`x-family: Core`).
+- **`x-error-codes`**: module-level codes with their HTTP status:
+  - 409: `TASK_ALREADY_RESOLVED`, `TASK_ALREADY_SPAM`, `TASK_ALREADY_OPEN`, `TASK_SUPERSEDED` (`details.taskId` names the newer task), `TASK_NOT_OPEN`, `TASK_ALREADY_ASSIGNED`, `TASK_NOT_ASSIGNED`.
+  - 422: `TASK_ASSIGNEE_INVALID` (the person does not exist, or lacks the permission set that works the task plus `update:Task`).
+- **`x-personal-data`**: adds two required array sections to `AccountExportResponse` (from `POST /account/export`). `tasks` uses `ExportTask` and holds contact messages the person owns, with staff notes stripped of their author. `systemTasks` uses `ExportSystemTask` and holds tasks the system opened about the person. Both are always present, and empty when there are none.
+- **`POST /tasks`** (`createContactTask`): submit a contact request.
+  - Open to anyone; a valid bearer token records the sender as `subjectId`.
+  - A token naming no live session is refused with 401.
+  - Returns a bodiless `202`, so a spam catch looks the same as a stored message.
+  - Takes the antibot and idempotency headers, and is rate-limited (429).
+  - Extra errors: `ANTIBOT_VERIFICATION_FAILED` (403), `IDEMPOTENCY_IN_FLIGHT` (409), `IDEMPOTENCY_KEY_MISMATCH` (422).
+- **`GET /tasks`** (`listTasks`): requires `read:Task` via bearer or API key.
+  - Returns the tasks the caller may work: all visitor messages, plus system tasks in the caller's route set.
+  - Query filters: paging, `sort`, text, `email`, `status`, `category`, `source`, `kind`, `assignee` (`me`, `none`, or a user id), `overdue`.
+  - Marked `x-cache: private-no-cache`.
+- **`POST /tasks/search`** (`searchTasks`): the body-based equivalent of `listTasks` (`x-alias-of: listTasks`), taking `SearchTasksRequest`.
+- **`GET /tasks/summary`** (`getTaskSummary`): counts for the staff badge (open, own, overdue, unassigned), scoped to the caller's jurisdiction and never cached.
+- **`GET /tasks/{id}`** (`getTask`): one task with its notes, assignee and earlier related tasks.
+  - Staff reads are audited.
+  - An unknown, malformed or out-of-jurisdiction id returns 404.
+- **Schemas referenced**: `CreateContactTaskRequest`, `SearchTasksRequest`, `TasksResponse`, `TaskSummary`, `TaskSort`, `TaskStatus`, `TaskCategory`, `TaskSource`, `TaskKind`, `TaskAssigneeFilter`, `ExportTask`, `ExportSystemTask`, all under `#/components/schemas`.
 
 ## Relationships
-- **`shared/contracts/openapi.root.yaml`** — Every cross-module parameter (`IdPathParam`, `PageParam`, `PageSizeParam`, `TextParam`, `AntibotChallengeTokenHeader`, `IdempotencyKeyHeader`), the `Email` schema, and the shared response objects (`Unauthorized`, `Forbidden`, `Conflict`, `ValidationError`, `TooManyRequests`) are `$ref`-imported from this file. This file depends on it for those definitions.
-- **`src/modules/tasks/authorization.yaml`** — The security schemes (`bearerAuth`, `apiKeyAuth`) and scopes (`read:Task`, `update:Task`) referenced throughout this spec are defined there.
-- **`src/modules/tasks/module.yaml`** — Module manifest that names this OpenAPI file as the module's contract; the bundler reads it to discover the spec.
-- **`src/modules/tasks/module.ts`** — Runtime module entry that registers the routes defined here and wires up the `x-personal-data` sections into the account export endpoint.
+- `src/modules/tasks/module.yaml` is the module's sibling descriptor. This file is its API contract. Nothing in the visible content shows how the two reference each other.
+- Shared parameters, responses and the `Email` schema (paging, text, id path, antibot and idempotency headers, and the standard error responses) are `$ref`'d from a shared root contract outside this file's graph neighbors.
+- The bundler merges `x-personal-data` into `AccountExportResponse`.
 
 ## Notes
-- The `x-cache: private-no-cache` extension on list/get endpoints signals per-caller caching semantics; the summary endpoint explicitly states it is never cached.
-- `POST /tasks/search` is annotated `x-alias-of: listTasks` — treat it as a body-shaped twin, not a separate resource.
-- The `GET /tasks` description explicitly documents *why* filters are query-only (RFC 9110 §9.3.1, Fetch spec body-on-GET rejection, and `setCache` keying on declared params). Do not move filters to a body without updating the cache-key logic.
-- `x-error-codes` at the module root is a catalogue; individual operations may additionally reference shared error codes (e.g. `ANTIBOT_VERIFICATION_FAILED`, `IDEMPOTENCY_IN_FLIGHT`) via their own `x-error-codes` block.
-- The `202` response on `createContactTask` deliberately has **no body** so that a spam-rejected submission is indistinguishable from a stored one.
-- Security on `POST /tasks` uses `- {}` (no auth) alongside `bearerAuth` to allow anonymous submission; a token that names no live session yields 401, prompting a client refresh.
+- `GET /tasks` is query-only on purpose. A GET body has no defined semantics and browsers reject it. `setCache` keys on the declared query parameters, so a body-borne filter would let different filters share one cache entry. `POST /tasks/search` exists for the DTO form.
+- `POST /tasks` declares `security: [{}, bearerAuth]`, so the token is optional. A comment says a rate limiter (`contactLimiters`) sits in front of this route.
+- Removing the module removes its export sections.

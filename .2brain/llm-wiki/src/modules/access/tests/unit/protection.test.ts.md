@@ -1,43 +1,45 @@
 ---
 source: src/modules/access/tests/unit/protection.test.ts
-source_sha256: e54862f8fa8b9caf0fe8ab235cda972070900c0cc067b828098c5d3ad699a777
-context_sha256: db71d25e499218a7d20fee185875cd9dca316296d37988e7b59df27cf31d745c
-generated_at: 2026-11-22T03:19:03.179607+00:00
+source_sha256: c332ffcbecd35d73af4396ea022bc439ad02891eeb23f9ca2f81b13b43264214
+context_sha256: ddeded13a5156db8ba54b51975c3a0233e4aed93711d8695fec0ffd372bedd5b
+generated_at: 2026-12-14T11:25:23.739093+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/access/tests/unit/protection.test.ts
 
 ## Purpose
-Unit tests for the protection of staff accounts in the access module. They cover how `accessService` decides whether an account holds a staff role and whether a caller may change that account (only a holder of `assign:Role` may change a staff account). Membership rows are a mocked in-memory table, so each case is pure. The same rule through real routes and a database is covered by the integration users suite.
+Unit tests for staff-account protection in isolation. They cover how `holdsStaffRole` reads a role off an account's memberships, and how `canChangeAccount` and `roleProtectedRefusal` let only a holder of `assign:Role` change a staff account. Membership rows are an in-memory table, so each case is pure. The same rule is tested through real routes and a real database in the integration users suite.
 
 ## Key elements
-- `Row` / `memberships` map: the shape of a membership row and the table the mocked `membershipRepository` (`findByUserId`, `findByUserIds`) reads. `tenantRepository` is mocked as an empty object.
-- `recorded`: collects the fields passed to the mocked `recordAudit`, which is the only part of the audit module replaced. The rest comes from `jest.requireActual`.
-- `hold(userId, tenant, platform?)`: seeds a tenant-scope row (under `DEPLOYMENT_TENANT_ID`) and/or a platform-scope row (`tenantId: null`).
-- `beforeEach`: clears `memberships` and `recorded`.
-- Test groups:
-  - `holdsStaffRole`: `manager`, `warehouse`, `support`, `editor`, `moderator` and `admin` count as staff. A platform `operator` with no shop role also counts. A user with no membership does not.
-  - `staffHoldersAmong`: returns a `Set` of the staff holders in a list, across both scopes.
-  - `mayChangeAccount` (domain): truth table over (account holds staff role, caller holds `assign:Role`).
-  - `canChangeAccount`: table of caller role against account role.
-    - Support cannot change moderator or admin accounts.
-    - A moderator cannot change an admin or a platform-only operator.
-    - An admin can change anyone.
-    - A caller's own account is judged like any other.
-    - `systemCallerContext('User')` skips the check.
-    - An anonymous `testCallerContext` is refused for staff accounts.
-  - `roleProtectedRefusal`: returns `undefined` for a customer account. For a protected account it returns a 403 with code `ROLE_MANAGEMENT_REQUIRED` and records a failed `security.forbidden` audit row with `metadata.reason: 'role_protected'`.
-  - `ownOrderFlag` (domain): returns `{ ownOrder: true }` only when the caller context's user id matches the order owner. It returns `{}` for another user, an undefined owner, an undefined context, or the system actor.
+- **`Row` / `memberships`**: a membership row shape (`userId`, `tenantId`, `role`, `scope`) and a `Map` keyed by user id. The mocked repository reads from this map.
+- **`jest.mock('../../repository')`**: replaces `membershipRepository.findByUserId` and `findByUserIds`. The second filters by scope and tenant id. `tenantRepository` is stubbed as `{}`.
+- **`jest.mock('@infrastructure/observability/audit')`**: keeps the real module but replaces `recordAudit` with a function that pushes the audit fields into `recorded`.
+- **`hold(userId, tenant, platform?)`**: test helper that gives a user a tenant role (under `DEPLOYMENT_TENANT_ID`) and optionally a platform role (`tenantId: null`).
+- **`beforeEach`**: clears `memberships` and `recorded`.
+- **`holdsStaffRole` tests**:
+  - Every preset tenant-scoped role with `assignable !== false` counts as staff.
+  - A platform-only `operator` counts as staff.
+  - A user with no membership does not.
+- **`staffHoldersAmong` test**: given a page of user ids, returns the set of those holding a role in either scope.
+- **`mayChangeAccount` table**: a pure domain check. A non-staff account can be changed by anyone. A staff account can be changed only if the caller holds `assign:Role`.
+- **`canChangeAccount` tests**:
+  - A table of caller role against owner role. Support and moderator callers are refused for staff, admin and platform-only accounts. Admin callers are allowed.
+  - The caller's own account is judged like any other.
+  - The system actor skips the check.
+  - An unprivileged `testCallerContext` is refused for a staff account.
+- **`roleProtectedRefusal` tests**:
+  - Returns `undefined` and records no audit row when the account is a customer.
+  - Otherwise returns a 403 with `ROLE_MANAGEMENT_REQUIRED`. It also records an audit row with `action: 'security.forbidden'`, `outcome: 'failure'`, `targetType: 'user'`, `targetId: 'owner'` and `metadata.reason: 'role_protected'`.
 
 ## Relationships
-- Exercises `accessService` from `../../services` and `mayChangeAccount` / `ownOrderFlag` from `../../domain`. The protection logic lives in `src/modules/access/domain/protection.ts`.
-- Uses `callerContextAs` and `testCallerContext` from `tests/support/callers.ts` to build callers.
-- Uses `systemCallerContext` from `src/kernel/permissions.ts` for the system actor.
-- Uses `DEPLOYMENT_TENANT_ID` from `src/kernel/access/tenant.ts` to scope tenant-level membership rows.
-- Mocks `../../repository` and `@infrastructure/observability/audit`, so no database or audit write happens.
-- `src/modules/inventory/services/allocate.ts` and `src/modules/users/services/purchase-hold.ts` are graph neighbors, but this file does not reference them directly.
+- **`src/modules/access/services/index.ts`**: provides `accessService`, the system under test (`holdsStaffRole`, `staffHoldersAmong`, `canChangeAccount`, `roleProtectedRefusal`).
+- **`src/modules/access/domain/index.ts`** (and `src/modules/access/domain/protection.ts`): provides `mayChangeAccount`, the pure rule tested directly.
+- **`src/kernel/permissions.ts`**: provides `PRESET_ROLES`, which drives the parameterised staff-role cases, and `systemCallerContext`.
+- **`src/kernel/access/tenant.ts`**: provides `DEPLOYMENT_TENANT_ID`, used for tenant-scope rows.
+- **`tests/support/callers.ts`**: provides `callerContextAs(role, userId)` and `testCallerContext` for building callers.
+- `src/modules/inventory/services/allocate.ts` and `src/modules/orders/services/purchase-hold-records.ts` are not referenced in this file.
 
 ## Notes
-- The `jest.mock` factories read `memberships` and `recorded` lazily, at call time, so the module-level variables are safe to use inside them.
-- In the `canChangeAccount` table, the owner role `'operator'` is seeded as a platform-only membership. Any other owner role is seeded as a tenant role, and `null` means the owner has no membership.
+- The repository is mocked at `../../repository`, so these tests never touch a database.
+- The `'operator'` owner role is special-cased in the `canChangeAccount` table. It is held as a platform-scope membership with no tenant role.

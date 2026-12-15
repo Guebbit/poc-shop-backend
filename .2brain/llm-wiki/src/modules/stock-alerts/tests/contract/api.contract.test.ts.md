@@ -1,34 +1,38 @@
 ---
 source: src/modules/stock-alerts/tests/contract/api.contract.test.ts
-source_sha256: dfbdbda1939def04bda1429457c6fda6325e4d96843cb373e254371da5fdbcac
-context_sha256: 9fdd99d01ce9b058b6a03a6896390ff789d0e0555b2321afa70a99080e5bf49c
-generated_at: 2026-11-22T07:55:54.302783+00:00
+source_sha256: 2fbab63ee1b93bcda0af36b6b27a033094f82c5f1b24db82a72a65f1f06cd4cc
+context_sha256: a7bf147cd5cd1ae79b0deb17125376e0a9d2f80a0176af48bad2214d8601ea5f
+generated_at: 2026-12-14T14:20:17.317000+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/stock-alerts/tests/contract/api.contract.test.ts
 
 ## Purpose
-Contract tests for the `/stock-alerts` HTTP API. Every route returns the same `StockAlertsResponseEnvelope`, and these tests make sure each declared response branch (200, 401, 404, 409, plus 405/422 cases) is actually hit over HTTP and checked against the spec. How stock alerts are wired to the inventory signal is covered elsewhere, in `src/modules/stock-alerts/tests/integration/stock-alerts.test.ts`.
+HTTP-level contract tests for the `/stock-alerts` routes. Every route answers with the same `StockAlertsResponseEnvelope`, and these tests make sure each declared branch (200, 401, 404, 409) is actually reached over HTTP and checked against the spec. Wiring to the inventory signal is covered elsewhere, in `src/modules/stock-alerts/tests/integration/stock-alerts.test.ts`.
 
 ## Key elements
-- `soldOut()`: local helper that creates a product with `onHand: 0` through `createProduct` and returns its `_id` as a string. A sold-out product is the only kind a request can be made for.
-- `describe('GET /stock-alerts')`: expects 200 with `items: []` for a caller with no open request, and 200 with `items` containing the caller's `productId` after one POST.
-- `describe('POST /stock-alerts')`:
-  - Two identical POSTs for a sold-out product both return 200, and the second response still has exactly one item, so the call is idempotent.
-  - A product with `onHand: 5` returns 409 with error code `STOCK_ALERT_PRODUCT_BUYABLE`.
+- `setupTestDb()` is called once at module level to prepare the test database.
+- `soldOut()` is a local helper that creates a product with `onHand: 0` and returns its `_id` as a string. A sold-out product is the only kind a request can be made for.
+- `describe('GET /stock-alerts')` covers two cases. A caller with no open request gets 200 and empty `items`. A caller with one gets 200 and `items` matching `[{ productId }]`.
+- `describe('POST /stock-alerts')` covers these cases:
+  - Posting twice for the same sold-out product returns 200 both times, and the second response has exactly one item.
+  - An uppercased product id is treated as the same product.
+  - A product with `onHand: 5` returns 409 with code `STOCK_ALERT_PRODUCT_BUYABLE`.
   - A nonexistent product (`MISSING_ID`) returns 404.
   - A malformed or missing `productId` returns 422.
-  - `POST /stock-alerts/{id}` (the old product URL) returns 405 with `Allow: DELETE, OPTIONS`.
-- `describe('DELETE /stock-alerts/{productId}')`: cancelling the caller's own request returns 200 with `items: []`. A request the caller does not hold (`MISSING_ID`) returns 404.
+  - A POST to `/stock-alerts/{id}` returns 405 with `Allow: DELETE, OPTIONS`.
+- `describe('DELETE /stock-alerts/{productId}')` covers two cases. Cancelling the caller's own request returns 200 with empty `items`. Cancelling a request the caller does not hold returns 404.
 
 ## Relationships
-- `@tests/contract` (`tests/support/contract.ts`): imported for its side effects only, which is presumably what validates responses against the spec.
-- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb()` is called at module level to provide the test database.
-- `@tests/http` (`tests/support/http.ts`): provides `api()`, the HTTP client, and `authenticateAsRole('customer')`, which returns the `bearer` token used in each request.
-- `@tests/ids` (`tests/support/ids.ts`): provides `MISSING_ID`, an ID that matches no record, used for the 404 and 405 cases.
-- `@modules/products/tests/factories` (`src/modules/products/tests/factories.ts`): `createProduct` builds the products with the stock levels these tests need.
+- `@tests/contract` is imported for its side effects. Per the file header, it checks responses against the spec.
+- `tests/support/setup-test-db.ts` supplies `setupTestDb`.
+- `tests/support/http.ts` supplies `api()` (the request builder) and `authenticateAsRole('customer')` (returns the `bearer` token used for the `Authorization` header).
+- `src/modules/products/tests/factories.ts` supplies `createProduct`, used to build sold-out and in-stock products.
+- `tests/support/ids.ts` supplies `MISSING_ID`, a well-formed id for a nonexistent resource.
+- `tests/support/api.ts` is a graph neighbor, but this file does not import it directly.
 
 ## Notes
-- All tests authenticate as a `customer`. There is no test for the 401 branch, even though the header comment lists it, and there are no tests for other roles.
-- Each test authenticates a fresh caller. Alert state is read back from the response `items`.
+- Every test authenticates as a `customer`. No test in this file sends an unauthenticated request, even though the header mentions 401 as a declared branch.
+- The capitals test first asserts that `productId.toUpperCase()` differs from the original. A letterless id would pass unchanged and prove nothing.
+- Some tests also assert the 422 and 405 behaviors, which the header's list of branches does not mention.

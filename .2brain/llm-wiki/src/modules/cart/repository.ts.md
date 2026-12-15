@@ -1,50 +1,46 @@
 ---
 source: src/modules/cart/repository.ts
-source_sha256: a953a0f4c8d7ff603a8a66e06bb7b829eea5bcecda1f9d9b870a321f7a0ba784
-context_sha256: 908ffc81e6784dad461c600b5f1ef3f66f8b70e4463fc9edb3b12c53ae1b0a41
-generated_at: 2026-11-22T04:34:48.248445+00:00
+source_sha256: 7ca738c90863578650b20a1f449cf10ef93460db2110644ddde7a5f084545d55
+context_sha256: daf387602fcbd78c2d377f418437cf7d7b140efeeb00bbba05d88c297ee7febd
+generated_at: 2026-12-14T12:20:14.157640+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/repository.ts
 
 ## Purpose
-Cart repository: the standard CRUD from the repository factory, plus the cart-specific writes. These are upserting a line, replacing all lines under a version guard (merge, reorder), removing a line, clearing all lines (plain, and version-guarded for checkout), and the two cleanup writes owed to product and user deletion. Concurrency conditions are pushed into Mongo filters so they are evaluated atomically by mongod.
+Cart repository: the repository factory's standard CRUD plus the writes a cart actually takes. These are upserting a line, replacing all lines under a version guard (merge, reorder), removing a line, clearing all lines (plain and version-guarded for checkout), and two cleanup writes for product and user deletion. Concurrency conditions live in the Mongo filters, so they're checked atomically by mongod.
 
 ## Key elements
-- `CartLineMode` — `'set' | 'add' | 'update'`. `'update'` is `'set'` for a line that must already exist and never creates one.
-- `LineWrite` — `{ cart, created }`: the cart after the write, and whether the write created the line.
-- `QUANTITY_LIMIT`, `LINE_LIMIT`, `NO_LINE` — string sentinels returned instead of a write.
-  - `QUANTITY_LIMIT`: an `'add'` would push a line past `cartLineMax()`.
-  - `LINE_LIMIT`: a new line would exceed `cartMaxLines()`.
-  - `NO_LINE`: `'update'` on a line the cart does not hold.
-- `pushNewLine` — `findOneAndUpdate` with `upsert`, `$push` and `$inc: { __v: 1 }`.
-  - The filter requires `items.productId` to be absent and `items.<max-1>` not to exist, which enforces the line cap atomically.
-  - On a duplicate-key error it reads the cart once. A full cart resolves to `LINE_LIMIT`; any other case rethrows the error.
-- `unchangedOrPushed` — the `'set'` miss path. If the line already holds exactly `quantity`, it returns the cart untouched (no version bump). Otherwise it calls `pushNewLine`.
-- `unchangedOrMissing` — the `'update'` miss path. It returns the cart untouched if the quantity is identical, `NO_LINE` if the line is absent, or `RETRY` if a concurrent write moved the line.
-- `resolveAddMiss` — the `'add'` miss path. One more read settles whether to push a new line, return `QUANTITY_LIMIT`/`LINE_LIMIT`, or `RETRY`.
-- `RETRY` — internal symbol meaning "run the whole call again".
-- `upsertLine(userId, productId, quantity, mode, attemptsLeft = 3)` — sets or increments one line, creating the cart if needed.
-  - The first attempt is an atomic `findOneAndUpdate` on the existing line.
-    - `'add'` filters on `$elemMatch` with `quantity <= lineMax - quantity`.
-    - `'set'` and `'update'` filter on `quantity !== quantity`.
-  - Each write includes `$inc: { __v: 1 }`.
-  - On a miss it dispatches to the matching resolver above.
-  - It retries up to `attemptsLeft` times, then throws `cart: exhausted retries resolving a contended write`.
-- The rest of the repository (replace-lines, remove-line, clear and `clearLinesIfUnchanged`, and the product/user deletion cleanups) is described in the header comment, but its code is not shown here.
+- `upsertLine(userId, productId, quantity, mode, attemptsLeft = 3)`: sets or increments one cart line, creating the cart if the user has none. It resolves to a `LineWrite` or to `QUANTITY_LIMIT`, `LINE_LIMIT` or `NO_LINE`.
+  - Each mode's condition sits in the `findOneAndUpdate` filter, using `$elemMatch` on `productId` plus a quantity condition.
+  - `'add'` matches only if `quantity <= lineMax - quantity`.
+  - `'set'` and `'update'` match only if the stored quantity differs.
+  - Every write also does `$inc: { __v: 1 }`.
+  - A duplicate-key error on the unique `userId` index is retried, bounded by `attemptsLeft`. It throws `cart: exhausted retries resolving a contended write` when attempts run out.
+- `CartLineMode`: `'set' | 'add' | 'update'`. `'update'` is `'set'` for a line the cart must already hold, and never creates one.
+- `LineWrite`: `{ cart, outcome: 'created' | 'changed' | 'unchanged' }`.
+- `QUANTITY_LIMIT`: returned when an `'add'` would push a line past `cartLineMax()`, or when a new line's quantity alone exceeds it.
+- `LINE_LIMIT`: returned when a write would add a new line to a cart already holding `cartMaxLines()`. Existing lines are never refused.
+- `NO_LINE`: returned in `'update'` mode when the cart holds no such line.
+- `pushNewLine` (internal): `$push`es a new line with upsert.
+  - The filter requires `items.<max-1>` to not exist, which enforces the line cap atomically.
+  - On a duplicate-key error it does one extra read. It returns `LINE_LIMIT` if the cart is full, and rethrows otherwise so `upsertLine` can retry.
+- `unchangedOrPushed`, `unchangedOrMissing`, `resolveAddMiss` (internal): resolve a filter miss with one extra read. They decide between no-op, push, limit, `NO_LINE` and a `RETRY` sentinel.
+- Imports: `createRepository`, `toObjectId`, `Repository` and `Wire` come from the repository factory. Their use further down the file is not visible here.
 
 ## Relationships
-- `./config` supplies `cartLineMax()` and `cartMaxLines()`, which are read per call.
-- `./model` provides `cartModel`, `applyCartTransform` and the `CartDocument` type.
-- `@infrastructure/persistence/create-repository` provides `createRepository`, `toObjectId`, and the `Repository` and `Wire` types.
-- `@infrastructure/persistence/mongo-errors` provides `isDuplicateKey`, used to detect unique-`userId`-index collisions.
-- The services (`checkout.ts`, `cleanup.ts`, `items.ts`, `merge.ts`) call these writes. The header names checkout (version-guarded clear), merge (replace lines), and cleanup (deletion writes).
-- The integration tests (`backorder`, `checkout-interleavings`, `checkout-stock-moved`, `checkout-version`, `line-availability`, `merge-atomic`) exercise these concurrency and version-guard behaviors.
+- `src/modules/cart/model.ts`: supplies `cartModel`, `applyCartTransform` and the `CartDocument` type. All queries here go through `cartModel`.
+- `src/modules/cart/config.ts`: `cartLineMax()` and `cartMaxLines()` supply the per-line quantity ceiling and the maximum line count. They are read per call.
+- `src/infrastructure/persistence/create-repository.ts`: provides `createRepository` (the standard CRUD), `toObjectId` and the `Repository` and `Wire` types.
+- `src/infrastructure/persistence/mongo-errors.ts`: `isDuplicateKey` identifies the unique-index collisions that trigger retries.
+- `src/modules/cart/services/items.ts`, `src/modules/cart/services/merge.ts`, `src/modules/cart/services/checkout.ts`, `src/modules/cart/services/cleanup.ts`: the cart services sit alongside this repository. Based on the header, the line writes serve items and merge, the version-guarded clear serves checkout, and the cleanup writes serve cleanup.
+- Integration tests (`backorder`, `checkout-interleavings`, `checkout-stock-moved`, `checkout-version`, `item-analytics`, `line-availability` under `src/modules/cart/tests/integration/`): exercise these writes.
+- `src/infrastructure/adapters/logger.ts`: listed as a neighbor, but no use is visible in the shown portion.
 
 ## Notes
-- Every line write bumps `__v`. Checkout clears the cart only if the version is unchanged (`clearLinesIfUnchanged`), so a write that skips the `$inc` would be silently dropped by an in-flight checkout.
-- An identical `'set'` or `'update'` deliberately does not bump `__v`. Repeating the same PUT mid-checkout therefore does not fail it with `CART_CHANGED`.
-- The existing-line filter uses `$elemMatch` rather than two top-level `items.*` conditions. The positional `items.$` is only guaranteed to bind to the element that matched both conditions when they are joined this way.
-- The line cap is checked inside the filter, so concurrent adds cannot overshoot it. An existing line is never refused by `LINE_LIMIT`.
-- Duplicate-key errors from a contended upsert are retried, not surfaced.
+- **`__v` is the checkout guard.** Checkout reads the cart's version and later empties it with `clearLinesIfUnchanged`. Any line write that skips `$inc: { __v: 1 }` would be invisible to that guard, and a line added mid-checkout would be silently dropped.
+- **No-op writes must not bump `__v`.** An identical `'set'` returns `outcome: 'unchanged'` and writes nothing. Bumping the version would make a repeated PUT fail an in-flight checkout with `CART_CHANGED`.
+- **Use `$elemMatch`, not separate `items.x` conditions.** Two separate conditions can match different array elements, so the positional `items.$` can update the wrong line.
+- **The `.then<...>` generics are explicit on purpose.** Without them, TypeScript infers the callback's return type from the outer function's declared type and drops the `QUANTITY_LIMIT` branch.
+- A filter miss is ambiguous: the line may be absent, or a concurrent write may have changed it. That is why each miss is settled with one more read.

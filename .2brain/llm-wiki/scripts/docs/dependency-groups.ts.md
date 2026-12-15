@@ -1,29 +1,29 @@
 ---
 source: scripts/docs/dependency-groups.ts
-source_sha256: 67201ef25bfc229f7b356d0766c3127f16f83d9d9f48c6fbf0f22d79c2ac7c2c
+source_sha256: 02167c27333e07557de2d1054c461aa5af416e76aae2c63f465f53abdef56262
 context_sha256: 13284e95a708187dfbfeb85b2b8eee1dc709608b99af0c0d93733832119490b1
-generated_at: 2026-11-22T02:02:04.766679+00:00
+generated_at: 2026-12-14T10:22:08.679217+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/docs/dependency-groups.ts
 
 ## Purpose
-The hand-maintained half of the package-dependencies reference page: it declares which family each npm package belongs to, why it's there, and where to read more. Everything else on that page (which packages exist, who imports each) is derived by `generate-dependency-map.ts`, so it is not duplicated here.
+Holds the hand-maintained half of `docs/reference/package-dependencies.md`: which family each npm package belongs to, why it's there, and where to read more. The other half of that page (which packages exist and which modules import them) is derived by `generate-dependency-map.ts`, so it is deliberately not typed here.
 
 ## Key elements
-- `DependencyGroup` (interface): `name` (table heading), `purpose` (one-line description), `readMore` (docs link), `match` (exact package names or `prefix*` globs).
-- `RUNTIME_GROUPS`: families for code that runs in production: HTTP core, Security and auth, Persistence, Cache and messaging, Email/rendering/media, Observability, i18n, Declared config.
-- `DEV_GROUPS`: build, lint, test and docs tooling that is never shipped: TypeScript toolchain, Type definitions, Testing, Deeper testing, Linting and formatting, Architecture, Code-shape audit, Commit hygiene, Contracts and codegen, Docs site, Maintenance.
-- `matchesGroup(packageName, patterns)`: returns true if the name equals a pattern exactly, or starts with the prefix of a pattern ending in `*`.
+- `DependencyGroup` (interface): `name` (table heading), `purpose` (one line), `readMore` (docs link text), `match` (package names or `prefix*` globs).
+- `RUNTIME_GROUPS`: families of code that runs in production. These are HTTP core, Security and auth, Persistence, Cache and messaging, Email/rendering/media, Observability, i18n, and Declared config.
+- `DEV_GROUPS`: build, lint, test and docs tooling that is never shipped. These are TypeScript toolchain, Type definitions, Testing, Deeper testing, Linting and formatting, Architecture, Code-shape audit, Commit hygiene, Contracts and codegen, Docs site, and Maintenance.
+- `matchesGroup(packageName, patterns)`: returns true if the name equals a pattern exactly, or starts with the prefix of a pattern ending in `*`. Only a trailing `*` is supported.
 
 ## Relationships
-`generate-dependency-map.ts` is the companion script. It derives the package and importer data, and this file supplies the grouping and rationale text. The comments here describe how the generator treats unmatched packages (see Notes).
+- `generate-dependency-map.ts` is the consumer. It uses these group lists and `matchesGroup` to sort packages into the generated tables, and adds the import data itself.
+- A package that matches no group and is imported by more than one module appears in the page's "Ungrouped" table. It does not fail anything.
+- A package that matches no group and is imported by exactly one module is intentionally left out of the groups. The generator lists it under that module instead.
 
 ## Notes
-- Matching is only exact name or trailing `*` prefix. There are no other glob forms.
-- A package that matches no group and is imported by more than one module appears in the page's "Ungrouped" table. It does not fail anything.
-- A package that matches no group and is imported by exactly one module is deliberately left out of these lists. The generator lists it under that module.
-- Some entries are narrow on purpose, and their `purpose` text says why. For example, `mongodb` is imported only as a type, and `tsx` is a runtime dependency because production runs the TS entrypoints directly.
-- Several `readMore` values are `'—'` where no docs page exists.
-- The file has a `#!/usr/bin/env tsx` shebang but only exports data and one helper.
+- To add a package, add its exact name, or a glob like `@opentelemetry/*` or `@types/*`, to the right group's `match` array.
+- `purpose` strings often record why an unusual dependency is present. Examples are `mongodb` being imported only as a type, `tsx` running in production, and `semver` comparing Zammad advisory ranges.
+- Some `readMore` values are `—` where there is no docs page.
+- The file has a `#!/usr/bin/env tsx` shebang but only exports data and a helper. Nothing runs when it is executed.

@@ -1,42 +1,41 @@
 ---
 source: src/modules/webhooks/tests/integration/event-read-rule.test.ts
-sha256: 9a10ec3f33fd81dfb490808b3c8d0f65ddee699ec63557e85bf50819998316dc
-generated_at: 2026-11-14T22:50:02.253778+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b1fb7b8c7119c685b8d20e9c8e4f001437f33a61c267c181abb239fbc23dba12
+context_sha256: 0c45dbb07a4f27287e0035e747f09555160a676174a07a05d75b4d1670c9ff45
+generated_at: 2026-12-14T14:59:21.609125+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/integration/event-read-rule.test.ts
 
 ## Purpose
-
-Integration test that enforces the **event-read rule**: a caller may not create, mutate, replay, or process a webhook subscription/delivery for an event type their role cannot read. It exercises every mutation surface (create, update, secret rotation, replay, job processing) to confirm the `WEBHOOK_EVENT_READ_REQUIRED` refusal fires and that no partial state is written.
+Integration tests for the webhook "event read rule": a subscription hands an event stream to a machine, so writing one requires the caller to be allowed to read every event it carries. The file exercises every path that could take over a stream the caller may not read: create, update, secret rotation, delivery replay, and the delivery job itself. Narrowing and redirecting a stream, which needs an event a manager may read, is covered in `public-event.test.ts`.
 
 ## Key elements
-
-- **`asManager` / `asAdmin`** – Fixed caller fixtures. Manager reads `orders` but not `accounts` (i.e. `user.*` events); admin reads both.
-- **`adminSubscription(eventTypes)`** – Creates a subscription as admin and returns the stored row; throws if the service call fails.
-- **`codeOf(result)`** – Extracts `errors[0].code` from a failed service result, or returns `undefined` on success.
-- **`deliveryOf(subscription, eventType)`** – Inserts a pending delivery row directly via `webhookDeliveryRepository.create`, bypassing the service layer.
-- **`describe('create')`** – Manager is refused 403 for `user.updated` and `*`; succeeds for `order.paid`. Admin succeeds for `*`.
-- **`describe('update')`** – Manager cannot change the URL or narrow-then-redirect an admin's stream; a description-only PATCH is allowed.
-- **`describe('createSecret')`** – Manager is refused secret rotation; `list` exposes `actions.createSecret: false` for the manager but `true` for admin.
-- **`describe('a delivery')`** – Manager cannot replay a delivery of an event they can't read; `processDeliveryJob` marks a delivery `exhausted` with "Event no longer matches the subscription filter" when the subscription no longer names the event.
+- **Setup**: `setupTestDb()` for the DB; `registerWebhookCatalog(['users'])` in `beforeAll`, reset to `[]` in `afterAll`.
+- **`asManager` / `asAdmin`**: service contexts (`{ caller, analyticsConsent: false }`). The manager writes subscriptions but reads no accounts; the admin reads them.
+- **`adminSubscription(eventTypes)`**: creates an admin-owned subscription at `https://hooks.example.com/admin` and returns the stored row. It throws if creation is refused.
+- **`codeOf(result)`**: extracts the first error code of a refusal, or `undefined` on success.
+- **`deliveryOf(subscription, eventType, subjectId?)`**: inserts a pending delivery directly through `webhookDeliveryRepository`.
+- **`create` tests**: a manager subscribing to `user.updated` or `*` gets 403 `WEBHOOK_EVENT_READ_REQUIRED`. An admin can subscribe to `*` and gets 201.
+- **`update` tests**: a manager changing the url of an admin's `user.updated` stream is refused, and the stored url is unchanged. A description-only update succeeds.
+- **`createSecret` tests**: a manager rotating the secret is refused, and the row keeps one secret. `list` reports `actions.createSecret` as `false` for the manager and `true` for the admin.
+- **`a delivery` tests**:
+  - `replay` by a manager is refused and leaves the status `pending`.
+  - An admin sees `subjectId` in both `listDeliveries` and `get`.
+  - A manager still gets the delivery, but with `subjectId` omitted, in both the list and `get`.
+  - `processDeliveryJob` on a delivery whose event is no longer in the subscription's `eventTypes` marks it `exhausted` with the error `Event no longer matches the subscription filter`.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/modules/webhooks/services/subscriptions.ts` | Calls `create`, `update`, `createSecret`, `list` — the SUTs under test. |
-| `src/modules/webhooks/services/deliveries.ts` | Calls `replay` to verify authorization on the replay path. |
-| `src/modules/webhooks/services/attempt.ts` | Calls `processDeliveryJob` to verify the delivery-abandonment guard. |
-| `src/modules/webhooks/services/catalog.ts` | Calls `registerWebhookCatalog` in `beforeAll`/`afterAll` to seed and tear down the event-type registry. |
-| `src/modules/webhooks/repository.ts` | Imports `webhookSubscriptionRepository` and `webhookDeliveryRepository` to assert no side-effect was written and to seed delivery rows directly. |
-| `tests/support/callers.ts` | Provides `callerAs` to build the manager/admin caller objects. |
-| `tests/support/setup-test-db.ts` | Called once at module top to provision the test database. |
+- `services/subscriptions`: provides `create`, `update`, `createSecret` and `list`, which are the write paths under test.
+- `services/deliveries`: provides `get`, `list` (imported as `listDeliveries`) and `replay`.
+- `services/attempt`: provides `processDeliveryJob`, which is run directly to check that a delivery is abandoned.
+- `services/catalog`: `registerWebhookCatalog` registers the `users` catalog so `user.*` event types are valid.
+- `repository`: `webhookSubscriptionRepository` and `webhookDeliveryRepository` seed deliveries and check that stored rows were not changed after a refusal.
+- `tests/support/callers` (`callerAs`) builds the manager and admin callers.
+- `tests/support/setup-test-db` (`setupTestDb`) sets up the test database.
 
 ## Notes
-
-- The catalog is hard-coded to `['orders', 'users', 'example']`. Any change to the event-type taxonomy in production must be mirrored here or the `*` wildcard assertions will shift.
-- The "narrow-then-redirect" test (`update` with both `eventTypes` and `url` in one call) guards against a two-step bypass where a caller narrows the stream to an event they *can* read, then pivots the URL. Both mutations are rejected atomically.
-- `deliveryOf` writes directly to the repository, so it tests the *processing* path's guard, not the delivery-creation path's guard (which is covered by the create/update tests).
-- The `analyticsConsent: false` field is present on every caller object; omitting it would cause a type error but is not under test here.
+- Refusals are asserted both on the result (`WEBHOOK_EVENT_READ_REQUIRED`) and on the unchanged stored row, so a refusal that still mutated state would fail.
+- A manager can still see a delivery without its subject. The subject is withheld rather than the delivery being hidden.
+- The delivery job is checked against the subscription's current filter. It does not re-check the read rule.

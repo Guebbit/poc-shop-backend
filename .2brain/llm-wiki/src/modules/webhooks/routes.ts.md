@@ -1,35 +1,57 @@
 ---
 source: src/modules/webhooks/routes.ts
-sha256: d8502c98f450a779e96a794313007c25bb687b22eb9b818fe7b6cf2bc28067eb
-generated_at: 2026-11-08T09:04:44.679167+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 23680524efa01d974a3ac0023046fa444021d3b13b79644ebf15056b3ced32a8
+context_sha256: 551607e027bb28cbcea4f04ef1278e7b35168665ddad4099a66403c581127832
+generated_at: 2026-12-14T14:55:03.350522+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/routes.ts
 
 ## Purpose
-Defines the Express router for the `/webhooks` admin surface. It wires every subscription CRUD action, the delivery log, delivery replay, and the public event catalogue to their respective controller handlers, each gated behind a fine-grained `requirePermission` check.
+Defines the Express router for the `/webhooks` admin surface: webhook subscriptions (CRUD, enable/disable, secret rotation), the delivery log with replay, and the event catalogue. Every route is gated by a `<action>:WebhookSubscription` permission, and there are no public routes.
 
 ## Key elements
-- **`router`** — The sole export. An Express `Router` instance with all `/webhooks/*` routes attached.
-- **Route groups:**
-  - *Subscriptions* — list, create, get, replace (PUT), patch, delete, enable, disable, add/remove secrets.
-  - *Deliveries* — list log, get one delivery, replay a delivery.
-  - *Events* — list the event catalogue available for subscription filters.
-- **Auth chain (module-level `router.use`)** — `getAuth` followed by `isAuthOrCredential`, meaning both session tokens and `sk_…` API keys are accepted.
+- `router` (exported): the Express `Router`. All routes are registered on it.
+- `router.use(getAuth, isAuthOrCredential)`: module-wide authentication. It accepts a user session or an `sk_...` API credential.
+- Subscription routes:
+  - `GET /subscriptions` lists subscriptions (`read`).
+  - `POST /subscriptions` creates one (`create`).
+  - `GET /subscriptions/:id` fetches one (`read`).
+  - `PUT /subscriptions/:id` replaces one (`update`).
+  - `PATCH /subscriptions/:id` partially updates one (`update`).
+  - `DELETE /subscriptions/:id` removes one (`delete`).
+- State routes:
+  - `POST /subscriptions/:id/enable` re-enables a subscription, whatever disabled it (`update`).
+  - `POST /subscriptions/:id/disable` pauses it manually (`update`).
+- Secret routes:
+  - `POST /subscriptions/:id/secrets` adds a ring secret while the old one stays active (`update`).
+  - `DELETE /subscriptions/:id/secrets/:secretId` drops one ring secret, ending a rotation (`update`).
+- Delivery routes:
+  - `GET /deliveries` returns the delivery log, newest first (`read`).
+  - `GET /deliveries/:id` returns one delivery (`read`).
+  - `POST /deliveries/:id/replay` re-sends a delivery now (`update`).
+- `GET /events`: the event catalogue a subscription can filter on (`read`).
 
 ## Relationships
-- **`src/kernel/middlewares/authorizations.ts`** — Provides `getAuth`, `isAuthOrCredential`, and `requirePermission`; applied to every route in this file.
-- **`src/modules/webhooks/module.ts`** — Registers `router` with the Express app under the `/webhooks` prefix.
-- **Controllers (13 files under `src/modules/webhooks/controllers/`)** — Each imported function is the terminal handler for one route:
-  - `listWebhookSubscriptions`, `createWebhookSubscription`, `getWebhookSubscription`, `replaceWebhookSubscription`, `updateWebhookSubscription`, `deleteWebhookSubscription`
-  - `enableWebhookSubscription`, `disableWebhookSubscription`
-  - `createWebhookSubscriptionSecret`, `deleteWebhookSubscriptionSecret`
-  - `listWebhookDeliveries`, `getWebhookDelivery`, `replayWebhookDelivery`
-  - `listWebhookEvents`
+- `@kernel/middlewares/authorizations` supplies `getAuth`, `isAuthOrCredential` and `requirePermission`. They provide the authentication and per-route permission checks.
+- Each route is handled by one controller in `./controllers/`:
+  - `get-subscriptions`
+  - `post-subscription`
+  - `update-subscription` (provides both `replaceWebhookSubscription` and `updateWebhookSubscription`)
+  - `get-subscription`
+  - `delete-subscription`
+  - `post-subscription-enable`
+  - `post-subscription-disable`
+  - `post-subscription-secret`
+  - `delete-subscription-secret`
+  - `get-deliveries`
+  - `get-delivery`
+  - `post-delivery-replay`
+  - `get-events`
+- `module.ts` is a graph neighbor. The router is presumably mounted at `/webhooks` there, but that wiring is not visible in this file.
 
 ## Notes
-- **Auth choice is deliberate:** the comment explicitly calls out `isAuthOrCredential` (not `isAuth`) so that machine consumers using `sk_…` keys can manage their own subscriptions.
-- **Permission model is uniform:** every route maps to one of four verbs (`read`, `create`, `update`, `delete`) on the `WebhookSubscription` resource. Secret rotation and delivery replay are treated as `update`, not as their own resource.
-- **No public/open routes exist here.** The module doc-block contrasts this with the `tasks` module's `/contact`, which does expose a public endpoint.
-- **PUT vs PATCH on subscriptions:** PUT (`replaceWebhookSubscription`) replaces the entire subscription; PATCH (`updateWebhookSubscription`) changes only the sent-fields. Both require `update` permission.
+- It uses `isAuthOrCredential` rather than `isAuth` on purpose. Machine consumers with an API key may manage subscriptions.
+- All permissions use the single subject `WebhookSubscription`, including for deliveries and events. Reading deliveries and events needs `read`, and replaying a delivery needs `update`.
+- Secret add and remove, and enable and disable, all require `update`, not `create` or `delete`.

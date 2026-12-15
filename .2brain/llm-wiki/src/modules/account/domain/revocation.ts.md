@@ -1,37 +1,37 @@
 ---
 source: src/modules/account/domain/revocation.ts
-generated_at: 2026-11-22T03:28:55.718742+00:00
+generated_at: 2026-12-14T11:30:12.088678+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/domain/revocation.ts
 
 ## Purpose
-A pure, I/O-free table describing every way an account's sessions end (each "cause"), what each cause does, and whether it is announced to subscribers. `src/modules/account/services/revocation.ts` reads it to act. The type of reasons an `account.sessions_revoked` event can carry is derived from this table rather than restated elsewhere.
+Defines, as a pure table with no I/O, every cause that ends an account's sessions. The table records what each cause does and whether it notifies subscribers. `src/modules/account/services/revocation.ts` reads the table to act. The type of the reasons an `account.sessions_revoked` event can carry is derived from it, so the list is never restated.
 
 ## Key elements
-- `RevocationRow` — the shape of one cause's behavior:
-  - `epoch`: `'with-write'` (the credential's own write moves the session epoch) or `'own'` (`revokeFor` moves it in its own transaction).
-  - `pending`: also purge one-time links and challenges issued under the old credential.
-  - `announce`: notify `account.sessions_revoked` subscribers.
+- **`RevocationRow`**: the shape of one row. Every cause ends every session of the account. The fields are:
+  - `epoch`: `'with-write'` means the credential's own write moves the session epoch. `'own'` means `revokeFor` moves it in its own transaction.
+  - `pending`: also purge the one-time links and challenges issued under the old credential.
+  - `announce`: tell `account.sessions_revoked` subscribers.
   - `callerKeeps`: the acting caller is re-minted in the same response.
   - `modes`: `'both'` or `'jwt'`.
-- `REVOCATION` — the table, declared `as const satisfies Record<string, RevocationRow>` to keep literal types. Causes: `password-change`, `password-reset`, `logout-all`, `email-change-confirm`, `email-change-undo`, `two-factor-change`, `deactivation`, `deletion-scheduled`, `refresh-reuse`.
-- `RevocationCause` — `keyof typeof REVOCATION`.
-- `SessionsRevokedReason` — type derived from the table: the causes whose `announce` is literally `true`. Currently `password-reset`, `logout-all` and `email-change-undo`.
-- `REASONS_MATCH_CONTRACT` — a compile-time assertion (a `true` constant typed with `SameMembers`) that `SessionsRevokedReason` equals the contract's `SessionsRevokedReason` imported from `@types` (the `reason` enum in `asyncapi.domain-events.yaml`). Drift in either direction fails `tsc`.
-- `announces(cause)` — runtime type guard returning `REVOCATION[cause].announce`, narrowing to `SessionsRevokedReason`.
+- **`REVOCATION`**: the table, declared `as const satisfies Record<string, RevocationRow>` so the literal types survive. Its causes are `password-change`, `password-reset`, `logout-all`, `email-change-confirm`, `email-change-undo`, `two-factor-change`, `deactivation`, `deletion-scheduled` and `refresh-reuse`.
+- **`RevocationCause`**: `keyof typeof REVOCATION`.
+- **`SessionsRevokedReason`**: a mapped type holding the causes whose `announce` is literally `true`. These are `password-reset`, `logout-all` and `email-change-undo`.
+- **`REASONS_MATCH_CONTRACT`**: a compile-time check, typed `SameMembers<SessionsRevokedReason, ContractedReason>` and set to `true`. It ties the derived reasons to the contract's `reason` enum in `asyncapi.domain-events.yaml`, and `tsc` fails if they drift in either direction.
+- **`announces(cause)`**: a type guard that returns `REVOCATION[cause].announce` and narrows the cause to `SessionsRevokedReason`.
 
 ## Relationships
-- `src/types/index.ts` — supplies the contracted `SessionsRevokedReason` that the compile-time check compares against.
-- `src/modules/account/services/revocation.ts` — the consumer that reads the table to perform revocation.
-- `src/modules/account/events.ts` and `src/modules/api-keys/emails.ts` — neighbors in the graph. The file's comments say `api-keys` revokes what was minted when `account.sessions_revoked` is announced.
-- `src/modules/account/domain/index.ts` — neighbor in the graph. The file itself doesn't show what it re-exports.
-- `src/modules/account/services/password.ts` — neighbor in the graph. The file itself doesn't show how it uses the table.
-- `src/modules/account/tests/unit/revocation-table.test.ts` and `src/modules/account/tests/integration/revocation-causes.test.ts` — neighbors that cover the table and its causes.
+- Imports `SameMembers` and `SessionsRevokedReason` (aliased `ContractedReason`) from `@types`, which maps to `src/types/index.ts` and `src/types/same-members.ts`.
+- `src/modules/account/services/revocation.ts` reads the table to decide what each cause does.
+- The doc comment says the `api-keys` module revokes what was minted when it receives `account.sessions_revoked`. `src/modules/api-keys/emails.ts` is a graph neighbor, but this file doesn't show how it uses the table.
+- The tests `src/modules/account/tests/unit/revocation-table.test.ts` and `src/modules/account/tests/integration/revocation-causes.test.ts` are neighbors, so they likely cover the table and its causes.
+- `src/modules/account/domain/index.ts`, `src/modules/account/events.ts` and `src/modules/account/services/password.ts` are neighbors. This file doesn't show how they use it.
 
 ## Notes
-- `refresh-reuse` is the only cause limited to `jwt` mode.
-- `deactivation` and `deletion-scheduled` use `with-write`: the epoch is moved by `users`' own save (a ban, or `scheduleOwnDeletion`). These causes only purge the leftover pending links. `deletion-scheduled` deliberately announces to nobody, because the owner requested it and the suspended keys return with the account.
-- Adding a cause with `announce: true` requires the contract enum to list it too, or `tsc` fails. The same applies in reverse.
-- The `as const` literals matter: widening `announce` to `boolean` would break the derived `SessionsRevokedReason`.
+- `deactivation` and `deletion-scheduled` use `epoch: 'with-write'`, but `users` moves the epoch in its own save (a ban, or `scheduleOwnDeletion`). The `deactivation` cause only purges the links the ban leaves behind.
+- `deletion-scheduled` deliberately does not announce. The owner asked for the deletion, and the suspended keys come back with the account.
+- `refresh-reuse` is the only cause limited to `jwt` mode, because refresh-token reuse exists only there.
+- `callerKeeps` is `true` only for `password-change` and `two-factor-change`.
+- To add a cause or change `announce`, edit `REVOCATION`. If the announced set changes, the contract enum must change with it or the build fails.

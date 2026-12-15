@@ -1,35 +1,33 @@
 ---
 source: scripts/eslint/comment-links.ts
-source_sha256: 6ce228977886a0a241a523e96ff5a3b1ca0540106ad9b58118fec482eeb623db
+source_sha256: 0c92a6a30bfa73efa2786bf80fdda036847209522a20c6d8aed670c3d165a045
 context_sha256: daff9a26dfeb1145749d4cfc829951355cbc799c840941a7fef335ecadad5cdd
-generated_at: 2026-11-22T02:05:43.242471+00:00
+generated_at: 2026-12-14T10:24:35.666725+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/eslint/comment-links.ts
 
 ## Purpose
-Defines a custom ESLint rule, `commentLinks`, that flags comments citing a `.ts`/`.tsx` file that no longer exists. It keeps comment references from rotting after renames or removals. ESLint's AST does not include comments, so the rule walks the token stream via `context.sourceCode.getAllComments()`.
+Defines an ESLint rule, `commentLinks`, that flags stale file references in comments. Any comment that cites a `.ts`/`.tsx` file which does not exist is reported, so a renamed or removed file does not leave a comment pointing at nothing. Comments are not in the AST, so the rule scans the comment token stream from `context.sourceCode.getAllComments()`.
 
 ## Key elements
-- `commentLinks`: the exported rule, built with `ESLintUtils.RuleCreator.withoutDocs`. It is a `problem`-type rule with no options and a single message id, `stale`. On `Program`, it scans every comment and reports any unresolved reference at the comment's location.
-- `URL_LIKE`: regex used to blank out URLs (`scheme://…`, `www.…`) before scanning, so external links are never checked.
-- `TS_SEGMENT` / `TS_REFERENCE`: regexes that match a `.ts`/`.tsx` path. A segment is either an ordinary word or a `<placeholder>`. Placeholders are built into the regex, so a path whose segments include a placeholder (for example a module path with a `<name>` segment) is captured whole rather than leaving a dangling trailing filename.
-- `targets()` / `targetsCache`: lazily calls `trackedTargets(ROOT)` once per lint run and caches the result (the tracked-file set plus its roots).
+- `commentLinks`: the exported rule, built with `ESLintUtils.RuleCreator.withoutDocs`. It has type `problem`, takes no options, and reports a single message ID, `stale`. On `Program`, it scans every comment and reports each unresolved reference at the comment's location. The report data holds the offending `reference`.
+- `URL_LIKE`: a regex that matches URLs (`scheme://…`, `www.…`). URLs are blanked out of the comment text before scanning, so links to external `.ts` files are exempt.
+- `TS_SEGMENT` / `TS_REFERENCE`: build the regex that matches a `.ts`/`.tsx` path. A path segment is either an ordinary word or a `<placeholder>`. Placeholders are part of the regex, so a path like `src/modules/<name>/module.ts` is captured whole rather than split.
+- `targets()` / `targetsCache`: a lazy, module-level cache of `trackedTargets(ROOT)`. The repo's tracked files are read once per lint run.
 - `resolvesTsReference(reference, filename)`: decides whether a reference is valid:
-  - A reference containing `<` is always valid.
-  - A `./` or `../` reference is resolved against the directory of the file the comment lives in, using `existsSync`.
-  - Anything else is valid if the path doesn't claim a repo path (`claimsAPath`), is on the allowed gitignored-but-real list (`allowedPathPrefix`), or matches a tracked file by suffix (`resolves`).
+  - A reference containing `<` always passes.
+  - A `./` or `../` reference is resolved with `existsSync` against the directory of the file being linted.
+  - Anything else passes if `claimsAPath` says it does not claim a path, if `allowedPathPrefix` allows it, or if `resolves` finds it among the tracked files.
 
 ## Relationships
-- `scripts/docs/repo-references.ts`: supplies the shared resolution machinery (`allowed`, `trackedTargets`, `resolves`, `claimsAPath`), which the file's own comments say is also used to check references in `docs/*.md`.
-- `scripts/modules-on-disk.ts`: provides `REPO_ROOT`, which is passed to `trackedTargets`.
-- `scripts/eslint/index.ts`: a sibling in the ESLint scripts folder. It is presumably where this rule is registered; that is not visible in this file.
+- `scripts/docs/repo-references.ts`: supplies the shared matching machinery (`allowed`, `trackedTargets`, `resolves`, `claimsAPath`). The same machinery is used to check citations in `docs/*.md`, per the file's header.
+- `scripts/modules-on-disk.ts`: provides `REPO_ROOT`, passed to `trackedTargets`.
+- `scripts/eslint/index.ts`: a graph neighbor of this file, presumably where the rule is registered. The file content does not show this.
 - `tests/unit/scripts/eslint/comment-links.test.ts`: the unit test for this rule.
 
 ## Notes
-- External URLs are exempt, because a link to a `.ts` file elsewhere is what the third-party-code rule asks for and the repo can't control whether it rots.
-- Markdown or plan-doc references are deliberately not checked. `.gitignore` keeps such docs out of the repo, and a pattern that caught every way a doc can be named would refuse ordinary prose.
-- The `stale` message tells authors to fix the reference or wrap the varying part in `<angle-brackets>`.
-- The matching path is a suffix match against tracked files, not an exact path, except for `./`/`../` references, which are resolved against the actual file on disk.
-- The cache is module-level and never invalidated, so it is not refreshed during a long-lived process such as an editor ESLint server.
+- Markdown or plan-doc references in comments are deliberately not checked. The header explains that a pattern broad enough to catch every way a doc can be named would refuse ordinary prose, and one matching a filename would miss a bare name.
+- Relative references are resolved against the linted file, but all other references are matched by suffix against git-tracked files. A gitignored-but-real file is accepted only if the shared `allowed` exceptions list it (for example a generated client).
+- The tracked-file cache is never invalidated within a process, so files added mid-run are not seen.

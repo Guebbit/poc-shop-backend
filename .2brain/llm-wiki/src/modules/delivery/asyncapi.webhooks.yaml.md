@@ -1,34 +1,33 @@
 ---
 source: src/modules/delivery/asyncapi.webhooks.yaml
 source_sha256: ba146c9d1626308be8a2e7cdeae47563e287928893e99f15985ba164e80131fc
-context_sha256: d452085699d5313907b2a710b920c325b4b36b39cb4f920f8fde58abb0bdf502
-generated_at: 2026-11-22T04:44:35.828144+00:00
+context_sha256: e1d6eca2b9b4ea3d0bf4af0278387ed25393e178b31597c53758b7bcd3213e6f
+generated_at: 2026-12-14T12:28:21.045472+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/asyncapi.webhooks.yaml
 
 ## Purpose
-AsyncAPI fragment declaring the delivery module's outbound webhook events: `shipment.shipped`, `shipment.delivered` and `shipment.lost`. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders` (declared in `src/modules/webhooks/asyncapi.yaml`). The bundler merges it into the `webhooks` section only while the module exists (`scripts/contracts/asyncapi-section-fragments.ts`). `GET /webhooks/events` lists these events only while the module is registered, so deleting the module removes them from the contract.
+AsyncAPI fragment declaring the delivery module's outbound webhook events: `shipment.shipped`, `shipment.delivered` and `shipment.lost`. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders`, which the webhooks module's root document declares. The bundler (`scripts/contracts/asyncapi-section-fragments.ts`) merges it into the `webhooks` section only while the delivery module exists. `GET /webhooks/events` lists these events only while the module is registered. Deleting the module removes its events from the contract.
 
 ## Key elements
-- **Channels** (`shipment.shipped`, `shipment.delivered`, `shipment.lost`): each has `address` equal to the name, `x-read-rule: display:Order`, the shared `subscriberEndpoint` server, and one message.
-- **Operations** (`action: send`): `webhookShipmentShipped`, `webhookShipmentDelivered`, `webhookShipmentLost`. Each is one-to-one with a domain event, produced by `src/modules/delivery/services/ship.ts`, `deliver.ts` and `lost.ts` respectively.
-- **Messages**: `ShipmentShippedEvent`, `ShipmentDeliveredEvent` and `ShipmentLostEvent`. Each uses `WebhookHeaders` as headers and its own envelope schema as payload.
-- **Envelope schemas** (`ShipmentShippedEnvelope`, `ShipmentDeliveredEnvelope`, `ShipmentLostEnvelope`): the Standard Webhooks shape `{ type, timestamp, data }`. `type` is a single-value enum with a `title` (e.g. `ShipmentShippedEventType`), `timestamp` is a date-time string, and `additionalProperties` is false.
-- **`ShipmentPayload`**: `orderId`, `shipmentId`, `fulfillmentOrderId` and `lines[]` (`productId`, `quantity` ≥ 1). It is used by the shipped and delivered envelopes.
+- **Channels** `shipment.shipped`, `shipment.delivered`, `shipment.lost`: each has `address` equal to its name, `x-read-rule: display:Order`, the `subscriberEndpoint` server, and one message.
+- **Operations** `webhookShipmentShipped`, `webhookShipmentDelivered`, `webhookShipmentLost`: all `action: send`. Each is one-to-one with the domain event of the same name, implemented in `src/modules/delivery/services/ship.ts`, `deliver.ts` and `lost.ts`.
+- **Messages** `ShipmentShippedEvent`, `ShipmentDeliveredEvent`, `ShipmentLostEvent`: headers use `WebhookHeaders`, and payloads use the matching envelope schema.
+- **Envelope schemas** `ShipmentShippedEnvelope`, `ShipmentDeliveredEnvelope`, `ShipmentLostEnvelope`: the Standard Webhooks shape `{ type, timestamp (date-time), data }`. `type` is a single-value enum, and `additionalProperties: false` applies throughout.
+- **`ShipmentPayload`**: used as `data` by the shipped and delivered envelopes. It has `orderId`, `shipmentId`, `fulfillmentOrderId` and `lines[]` (`productId`, `quantity` ≥ 1).
 - **`ShipmentLostPayload`**: the same fields plus a required `reason` enum (`lost` | `damaged`).
 
 ## Relationships
-- `src/modules/delivery/asyncapi.domain-events.yaml`: the sibling contract for the internal domain events. Each webhook here is described as one-to-one with a `shipment.*` domain event.
-- `src/modules/example/asyncapi.webhooks.yaml`: another module's webhook fragment, merged by the same mechanism.
+- Neighbor `src/modules/delivery/asyncapi.domain-events.yaml` holds the internal domain events of the same names. This file's operations are described as one-to-one with them.
+- It refs `Id`, `WebhookHeaders` and `subscriberEndpoint`, which are not defined here. They come from the webhooks module's root AsyncAPI document.
+- Per the header comment, the delivery module's `publicEvents` is what actually fires these events.
+- The `title` on the envelope `type` properties names the generated model. A comment points to the orders module's webhooks fragment for the convention.
 
 ## Notes
-- A comment in the file points to another module's webhook fragment (the orders module's) for the convention that `title` on the envelope `type` names the generated model.
-- The module's `publicEvents` is what actually fires these events.
-- Shipped fires once per shipment, so an order shipped in two goes fires it twice. The order reaching `shipped` is the last one.
-- Forced shipments from a status-only override fire nothing, because no parcel was recorded as leaving.
+- `shipment.shipped` fires once per shipment, so an order shipped in two goes fires it twice. The order reaching `shipped` is the last one.
+- A status-only override's forced shipments fire nothing.
 - A digital fulfillment fires `shipment.delivered` right after `shipment.shipped`.
-- After `shipment.lost`, the units return to the fulfillment order. A replacement `shipment.shipped` follows, and the order may step back `shipped → processing` (an `order.status_changed`).
-- The lost payload carries only the reason code, never staff's note or the buyer-facing sentence.
-- `ShipmentLostEvent` is declared first in `components.messages` and the schemas, unlike the shipped/delivered order. This is cosmetic.
+- On `shipment.lost`, the units return to the fulfillment order, so a replacement `shipment.shipped` follows. The order may step back `shipped → processing`, which emits an `order.status_changed`.
+- `shipment.lost` carries only the reason code. It never includes staff's note or the buyer-facing sentence.

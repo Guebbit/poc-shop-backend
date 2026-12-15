@@ -1,32 +1,34 @@
 ---
 source: tests/unit/infrastructure/adapters/managed-connection.test.ts
-sha256: c8d3e9171b4d16f8b8fa504217928c9ee9bca6eab46576a905cf729d9d50ae6a
-generated_at: 2026-11-08T10:09:25.275760+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 03cab0256477167344136291a626093fdd5d0a601cd0f2e5b9a87789e297149d
+context_sha256: c892999bda70ee055635f25679ac6412d3df54ed772fed6c106ffef7d34b0e59
+generated_at: 2026-12-14T16:16:48.505951+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/managed-connection.test.ts
 
 ## Purpose
-
-Unit tests for the `manageConnection` adapter, exercising its full lifecycle — state transitions, handle reuse, failure tolerance, shutdown — against a `FakeHandle` with no real Redis or AMQP dependency. The file exists so that the single set of state-machine rules (never reject, never double-connect, warn once per outage, close on exit) is verified once and shared by every optional dependency that reports through the adapter.
+Unit tests for `manageConnection`, the shared lifecycle used by optional dependencies (e.g. a Redis cache and an AMQP queue). The rules are tested once against a fake handle, with no real Redis or broker, so each dependency doesn't restate (and drift from) its own health-state logic. Four properties are covered: never rejecting, never opening a second connection while one is in flight, warning once per outage, and closing cleanly on shutdown even mid-connect.
 
 ## Key elements
-
-- **`FakeHandle`** — minimal interface (`id`, `live`) standing in for a Redis client or AMQP channel; only needs to be identifiable and toggleable for readiness.
-- **`deferred<T>()`** — returns a promise plus `resolve`/`reject` handles so tests can hold a connect in-flight and control its settlement.
-- **`setup()`** — builds a `manageConnection<FakeHandle>` instance with jest-mocked `connect`, `close`, and `isEnabled` callbacks; returns the connection and all mocks for assertions.
-- **`mockedLogger`** — the jest-mocked `logger` singleton used to assert warning-latch behaviour.
-- **Test suites** — `when the dependency is switched off`, `the reported state`, `the handle`, `a connect that fails`, `a connect that declines to build a handle`, `stop()`. Each suite pins one load-bearing property of the adapter.
+- `mockedLogger`: `jest.mocked` view of the mocked `logger` (`info`/`warn`/`error`/`debug` are `jest.fn()`), used to assert warnings.
+- `FakeHandle`: `{ id, live }` stand-in for a client or channel. Tests flip `live` to simulate death.
+- `deferred<T>()`: helper returning a promise with `resolve`/`reject`, used to hold a connect open mid-flight.
+- `setup()`: builds a `manageConnection<FakeHandle>` with observable `connect` (fresh live handle per call, `id` increments), `close`, and `isEnabled` (default `true`) mocks, and `isReady` reading `handle.live`. Returns `{ connection, connect, close, isEnabled }`.
+- Test groups:
+  - **Switched off**: `state()` is `disabled`, nothing is opened, and it stays `disabled` even after a handle was opened while enabled.
+  - **Reported state**: walks `unavailable → connecting → ready → unavailable`. `connecting` means an attempt is in flight.
+  - **The handle**: opened once and reused; replaced when no longer ready; re-opened after `forget()` without calling `close`; concurrent `get()` calls share one connect.
+  - **Failed connect**: `get()` resolves `undefined` instead of rejecting; the next call retries; one warning per outage; the warning re-arms after a successful connect; `reportUnavailable()` shares the same latch.
+  - **Connect returning `undefined`**: state is `unavailable` with no warning.
+  - **`stop()`**: closes and forgets the handle (a later `get()` reconnects); waits for an in-flight connect before closing; calls `close(undefined)` when there is no handle; resolves even if `close` rejects.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/managed-connection.ts`** — the module under test; the test imports and calls `manageConnection` with a `FakeHandle`-typed config object.
-- **`src/infrastructure/adapters/logger.ts`** — mocked at the module boundary; the test asserts call counts on `warn` to verify the once-per-outage latch and its re-arm after a successful connect.
+- Tests `manageConnection` from `src/infrastructure/adapters/managed-connection.ts`. Its options exercised here are `unavailableMessage`, `isEnabled`, `connect`, `isReady` and `close`. Its API is `get()`, `state()`, `forget()`, `reportUnavailable()` and `stop()`.
+- Mocks `src/infrastructure/adapters/logger.ts` (replacing its `logger` export) so tests can assert how many warnings the connection logs.
 
 ## Notes
-
-- `disabled` is treated as a distinct, non-error state; the test explicitly asserts it is *not* reported as `unavailable` to avoid training health-payload readers to ignore the field.
-- `connect` resolving `undefined` (vs. rejecting) is a different scenario: it means "cannot be built" and must **not** emit a warning.
-- The `stop()` suite includes a case where `close` is called with `undefined` rather than skipped, because real adapters (e.g. the queue adapter) may hold resources beyond the handle itself.
-- The warning latch is shared between `connect` failures and `reportUnavailable` calls — both are treated as the same outage by the test.
+- The logger mock is never reset in the file. Warning-count assertions rely on `setup()` creating a fresh connection per test. They also rely on the Jest config clearing mocks between tests (not visible here).
+- `disabled` is deliberately not a failure state: a deployment without Redis is supported.
+- Comments reference `queue.ts` and the cache adapter as consumers. In `stop()`, `close` is called with `undefined` so an adapter can release resources beyond the handle, such as a TCP connection beneath its channel.

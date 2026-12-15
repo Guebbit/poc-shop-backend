@@ -1,23 +1,28 @@
 ---
 source: src/modules/account/two-factor/lockout.ts
-source_sha256: 7bd903b71239d6a1e0b9ae6b7a42c10418572d04c1bf7b0bee17d2e7455c7aa5
-context_sha256: a3cf1ac58861b0b67c6f525f7e9d277172084a4f42d1efa738771b9052f649bf
-generated_at: 2026-11-22T04:11:07.993440+00:00
+generated_at: 2026-12-14T12:01:33.818404+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/two-factor/lockout.ts
 
 ## Purpose
-Defines the per-account wrong-code policy for two-factor authentication. The `users` module stores the failure counter. This file supplies the thresholds: how many wrong codes lock an account, and for how long. Per the file's doc comment, `account` owns that decision and passes the values to the users door on every reservation.
+Defines the per-account wrong-code policy for two-factor authentication. The `users` module stores the failure counters. This file holds the policy: how many misses cause a lock, how long locks last, and when app and emailed codes stop working. The policy is passed to the users door on every reservation.
 
 ## Key elements
-- `MFA_MAX_FAILURES` (`number`): the number of wrong codes an account may have reserved against its armed 2FA before it locks. It comes from `twoFactorRules.lockout.maxFailures`. The doc comment says NIST SP 800-63B allows at most 100, and that ten is what a person mistyping can plausibly reach.
-- `MFA_LOCK_MS` (`number`): how long the lock lasts, in milliseconds, once `MFA_MAX_FAILURES` is reached. It comes from `twoFactorRules.lockout.lockMs`.
+- `MFA_MAX_FAILURES`: wrong codes an account may have reserved against its armed 2FA before it locks. Read from `rules.yaml` via `twoFactorRules.lockout.maxFailures`. The doc comment says ten is what a person mistyping can plausibly reach.
+- `MFA_LOCK_MS`: length of the first lock in a run. Each further lock doubles it. Read from `rules.yaml`.
+- `MFA_LOCK_MAX_MS`: upper bound on any lock's duration. Read from `rules.yaml`.
+- `MFA_MAX_TOTAL_FAILURES`: wrong codes in a row, across all windows, after which app and emailed codes stop and only a backup code works. The doc comment cites NIST SP 800-63B 3.2.2, which allows at most 100. Read from `rules.yaml`.
+- `MFA_LOCK_POLICY`: a frozen (`as const`) object with `maxFailures`, `lockMs` and `lockMaxMs`. These are the three numbers `users` needs to reserve an attempt and set a lock.
+- `lockLengthMs(total)`: returns the duration of the lock set by a window's tenth wrong code. It takes the running total read when that code was reserved, before the miss being locked. It computes `MFA_LOCK_MS * 2^(max(1, ceil(total / MFA_MAX_FAILURES)) - 1)`, capped at `MFA_LOCK_MAX_MS`.
 
 ## Relationships
-- Its only graph neighbor is `src/modules/account/two-factor/index.ts`, which sits in the same module. The file itself shows no code linking the two, so check `index.ts` for how these constants are used.
+- Imports `twoFactorRules` from `../rules.generated`, the source of every threshold. This is an import only, not a graph neighbor.
+- `lockLengthMs` mirrors the computation `users` does inside `reserveMfaAttempt`. The doc comment says this copy is what the answer and the mail read, so the two cannot disagree.
+- Graph neighbors: `src/modules/account/services/two-factor-lockout.ts`, `src/modules/account/services/two-factor-outcomes.ts`, the unit test `src/modules/account/tests/unit/two-factor-outcomes.test.ts`, and `src/modules/account/two-factor/index.ts`. The file content doesn't show how each of them uses this module.
 
 ## Notes
-- The file has no logic of its own. It only exposes typed constants taken from generated rules (`twoFactorRules`, imported from `../rules.generated`; the doc comments say the values come from `rules.yaml`), so change the values in `rules.yaml` rather than here.
-- The file does not enforce the lockout. It only supplies the thresholds, and the counter lives in `users`.
+- The constants are not defined here. Changing them means editing `rules.yaml` and regenerating `rules.generated`.
+- `lockLengthMs` must stay consistent with the lock-length calculation inside `users`' `reserveMfaAttempt`. The doc comment says this function exists so the answer and the mail agree with it.
+- `Math.max(1, ...)` makes totals of 0 or below behave like the first lock, with no doubling.

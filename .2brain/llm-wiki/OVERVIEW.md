@@ -1,36 +1,53 @@
 ---
-generated_at: 2026-11-15T00:27:05.001513+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:53:59.936625+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # Repository Overview
 
-## What This Is
+This is a large TypeScript application with its own Docker-based deployment, backup and observability tooling. The evidence below comes from file names and the dependency graph only, so details beyond that should be checked in the docs listed under "Where to start reading".
 
-A TypeScript/Node.js HTTP API service built around **users** and **products** modules. It is containerized with Docker, backed by MongoDB (including replica-set initialization), and wrapped in a full observability stack. The project ships with its own VitePress documentation site, backup/restore tooling, and deployment drills.
+## What it appears to do
 
-## Main Areas and How They Relate
+- **Application code** lives under `src/`, split into feature modules (for example `src/modules/users` and `src/modules/products`). Shared infrastructure sits in `src/infrastructure/` (HTTP responses in `http/response.ts`, a logger in `adapters/logger.ts`), and shared types in `src/types/index.ts`.
+- **Data store:** MongoDB, run as a replica set (`docker/mongo-entrypoint.sh`, `mongo-init.js`, `mongo-rs-init.sh`).
+- **Deployment:** Docker Compose files for base, override, production and a separate backup server (`compose*.yaml`), plus deploy scripts (`docker/deploy.sh`, `deploy-prune.sh`).
+- **Operations tooling:**
+  - Backup, maintenance and restore-drill scripts in `docker/backup/`.
+  - Drill scripts for deploy, dependency and helpdesk checks (`docker/*-drill.sh`, `drill-lib.sh`).
+  - Config validation scripts for the observability stack and the proxy.
+- **Observability stack**, with configs in `docker/observability/`:
+  - Prometheus (scrape configs, alert rules and rule tests).
+  - Loki (including Faro frontend rules).
+  - Tempo and an OpenTelemetry collector.
+  - Grafana provisioning.
+  - Alertmanager templating.
+  - Gatus (status checks).
+  - Umami (analytics).
+- **Helpdesk:** a Zammad-related setup (`docker/zammad/postgres-init.sh`) and a helpdesk drill.
+- **Documentation site:** a VitePress site in `docs/.vitepress/` with Mermaid diagram support.
 
-| Area | Location | Role |
-|------|----------|------|
-| **Application core** | `src/` | Domain modules (`users`, `products`), shared types (`src/types/`), HTTP layer, i18n, logging, adapters. `src/types/index.ts` is the central type hub (imported by ~648 files). |
-| **Tests** | `tests/` | Integration test suite with dedicated support infrastructure (test DB setup, HTTP helpers, factory objects per module). |
-| **Container & deployment** | `docker/`, `docker-compose*.yml` | Dockerfiles, MongoDB entrypoint/replica-set init, SuperCronic scheduling, deploy/restore-drill scripts. Multiple compose files separate dev, test, production, proxy (Traefik), and backup-server topologies. |
-| **Observability** | `docker/observability/` | Prometheus (+ alert rules), Grafana dashboards/datasources, Loki, Tempo, OpenTelemetry Collector, Alertmanager, Gatus (black-box checks), and Umami (analytics). Config templates and validation scripts included. |
-| **Backup & DR** | `docker/backup/` | Scripted backup, maintenance, restore-drill, and server-maintenance routines. |
-| **Documentation site** | `docs/` | VitePress site covering getting-started guides, API reference (errors, responses, write-methods), operational reference, and design-theory pages (authorization, data protection, API standards). |
-| **Repo tooling** | root files | `CLAUDE.md` (AI-assistant guidance), `commitlint.config.cjs` (conventional-commit enforcement), `SECURITY.md`, `INSTALL.md`. |
+## How the areas relate
 
-**Relationship in one line:** `src/` is the API → `tests/` verifies it → `docker/` packages and runs it → `docker/observability/` monitors it → `docs/` explains it to humans and operators.
+```
+src/modules/*  ──uses──>  src/infrastructure/* , src/types
+      ▲
+tests/support/* (DB setup, HTTP/API callers, environment) + per-module tests/factories
+      
+compose*.yaml ──runs──> app + MongoDB + observability + proxy + backup
+docker/*.sh   ──deploy, drill, validate, back up──> the above
+docs/         ──documents──> all of the above
+```
 
-## Where to Start Reading
+- Tests are heavily shared. `tests/support/setup-test-db.ts`, `environment.ts`, `callers.ts`, `http.ts` and `api.ts` are each imported by 200–500 files. The module factories (`src/modules/users/tests/factories.ts`, `src/modules/products/tests/factories.ts`) are also widely reused.
+- `src/types/index.ts` is the most connected file (675 files), followed by `src/infrastructure/http/response.ts` (320) and `src/infrastructure/adapters/logger.ts` (290).
 
-1. **`README.md`** – project purpose, quick-start, and pointer to the docs site.
-2. **`CLAUDE.md`** – conventions and context tailored for AI-assisted work.
-3. **`src/types/index.ts`** – the shared type surface; understanding it unlocks the module APIs.
-4. **`src/infrastructure/http/response.ts`** – canonical HTTP response shape (imported by ~313 files).
-5. **`docs/getting-started.md`** → **`docs/getting-started-production.md`** – local vs. production setup.
-6. **`docs/reference/ops.md`** and **`docs/reference/tests.md`** – operational and testing workflows.
-7. **`docker-compose.yml`** + **`docker/Dockerfile`** – how the pieces are wired together at runtime.
+## Where to start reading
 
-> **Note:** The repository contains 2 500+ additional files beyond those listed here (the dependency graph truncates at 2 506). The modules under `src/modules/` likely extend beyond `users` and `products`; explore that directory tree for the full domain surface.
+1. `README.md`, then `INSTALL.md` for setup.
+2. `ARCHITECTURE.md` for the intended structure.
+3. `CLAUDE.md` and `CONTRIBUTING.md` for conventions and workflow.
+4. `src/types/index.ts` and `src/infrastructure/http/response.ts`, then one module such as `src/modules/users`.
+5. `tests/support/` to see how tests are set up.
+6. `compose.yaml` and `docker/` for runtime, backup and observability.
+7. `SECURITY.md` for the security policy.

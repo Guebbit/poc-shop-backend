@@ -1,30 +1,31 @@
 ---
 source: src/modules/account/analytics.ts
-generated_at: 2026-11-22T03:19:16.192354+00:00
+generated_at: 2026-12-14T11:25:56.538838+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/analytics.ts
 
 ## Purpose
-Declares the analytics event names the account module emits. Signup and login anchor the funnel that other rates are measured against. The names live in this file only: the paired frontend emits no custom events, so each name has exactly one emitter. The file extends the analytics port's name map (the same pattern `./audit.ts` uses for audit actions), so the event catalogue grows with the modules that own the names.
+Declares the analytics event names that the account module emits. These are signup and login, which anchor the funnel that other rates are measured against, plus logout, profile view and account deletion/restore. The file also registers the names with the analytics port's type map, so the event catalogue grows with the modules that own the names. It follows the same pattern as `./audit.ts` does for audit actions.
 
 ## Key elements
-- `accountAnalyticsEvents`: a `as const` object mapping keys to event-name strings.
-  - `USER_SIGNED_UP`: `'user_signed_up'`
-  - `USER_LOGGED_IN`: `'user_logged_in'`
-  - `USER_LOGGED_OUT`: `'user_logged_out'`. It is emitted server-side, because both logout routes are real requests this API answers. That lets it report the logout that succeeded instead of the one that was attempted.
-  - `USER_PROFILE_VIEWED`: `'user_profile_viewed'`
-  - `ACCOUNT_DELETION_SCHEDULED`: `'account_deletion_scheduled'`
-  - `ACCOUNT_RESTORED`: `'account_restored'`
-- `declare module '@infrastructure/observability/analytics'`: augments `AnalyticsEventMap` with an `account` entry. Its type is the union of the values of `accountAnalyticsEvents`.
+- `accountAnalyticsEvents`: a `const` object mapping keys to snake_case event strings:
+  - `USER_SIGNED_UP` → `user_signed_up`
+  - `USER_LOGGED_IN` → `user_logged_in`
+  - `USER_LOGGED_OUT` → `user_logged_out`
+  - `USER_PROFILE_VIEWED` → `user_profile_viewed`
+  - `ACCOUNT_DELETION_SCHEDULED` → `account_deletion_scheduled`
+  - `ACCOUNT_RESTORED` → `account_restored`
+- Module augmentation of `AnalyticsEventMap` in `@infrastructure/observability/analytics`. It adds an `account` entry typed as the union of the event-name values above.
 
 ## Relationships
-- The neighbors in `services/` (`signup.ts`, `logout.ts`, `oauth.ts`, `profile.ts`, `account-deletion.ts`) and `src/modules/account/session/login-observability.ts` are the likely emitters, since they sit in the graph next to the signup, login, logout, profile and deletion events this file names. The file itself does not show which one fires which event.
-- The integration tests (`oauth-link.test.ts`, `self-service.test.ts`, `service.test.ts`) and `tests/unit/infrastructure/observability/analytics.test.ts` are related in the graph and likely reference these names or the analytics port.
-- The `@infrastructure/observability/analytics` port provides `AnalyticsEventMap`, which this file augments.
+- The graph neighbors are the account services (`src/modules/account/services/account-deletion.ts`, `logout.ts`, `oauth.ts`, `profile.ts`, `signup.ts`) and `src/modules/account/session/login-observability.ts`. They are the likely emitters of these names, and the file's own comments tie logout, profile view, deletion and restore to those flows. Their contents aren't shown here, so the exact call sites are unverified.
+- `tests/unit/infrastructure/observability/analytics.test.ts` and the account integration tests (`oauth-link`, `self-service`, `service`) sit next to this file in the graph. They presumably exercise the events.
+- It augments the type map in `@infrastructure/observability/analytics`, the analytics port.
 
 ## Notes
-- The account-purge flow deliberately fires no event, because there is no request and no consent behind it.
-- Keep new account event names in this file only, so that every name keeps a single emitter.
-- The file's header points to `docs/understand/analytics.md#naming` for further naming rules.
+- Naming rule: each event name has exactly one emitter. These names live only in this module. The frontend sends only its own browser events and never these.
+- `USER_LOGGED_OUT` is emitted server-side because both logout routes are real API requests. Log-out-everywhere reports only a success. A single logout always reports, even when there is no cookie to revoke.
+- The account purge deliberately fires no event, because there is no request and no consent behind it.
+- The file's header comment points to `docs/understand/analytics.md#naming` for the naming rule and to the frontend's `boilerplate-vue-frontend/docs/operate/umami.md` for the browser events.

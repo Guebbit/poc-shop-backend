@@ -1,33 +1,28 @@
 ---
 source: tests/support/altcha.ts
-sha256: d283b463bd2c3bfe6f3e6e52bd4a3bd71d65d8bb963ecb3adb81be2efde36c39
-generated_at: 2026-11-08T09:51:08.323977+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d283b463bd2c3bfe6f3e6e52bd4a3bd71d65d8bb963ecb3adb81be2efde36c39
+context_sha256: d852f0db9986f2df57f0e37925c0e5ce4d28ecfd5f63cf288e3f5f16ba3e6152
+generated_at: 2026-12-14T15:57:24.810205+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/altcha.ts
 
 ## Purpose
-
-Test helper that lets integration tests exercise ALTCHA human-check (anti-bot) flows. It enables the ALTCHA provider in the test environment and solves a challenge the same way a browser widget would—fetch, compute, return the header a guarded endpoint reads—so tests can call protected routes without a real browser.
+Test helper that enables the self-hosted ALTCHA human check and solves its challenge the way a browser widget would: fetch a challenge, do the proof-of-work, and return the answer in the header that guarded calls read. It lets integration tests pass antibot-protected routes cheaply.
 
 ## Key elements
-
-- **`CHALLENGE_HEADER`** — constant `'antibot-challenge-token'`; the header name a guarded call carries its solved challenge in.
-- **`useAltcha()`** — sets three environment variables (`NODE_ANTIBOT_PROVIDER`, `NODE_ANTIBOT_ALTCHA_SECRET`, `NODE_ANTIBOT_ALTCHA_COST`) so the app under test uses ALTCHA with a known secret and a low work-factor (500).
-- **`solvedChallenge()`** — issues `GET /antibot/challenge` via the test `api()`, decodes the body with `bodyOf`, solves it with `altcha-lib` (`solveChallenge` + `deriveKey`), and returns `{ [CHALLENGE_HEADER]: base64JSON }` ready to spread into request headers.
+- `useAltcha()`: calls `setEnvironment` with `NODE_ANTIBOT_PROVIDER: 'altcha'`, a fixed test signing secret, and a low `NODE_ANTIBOT_ALTCHA_COST` of `'500'` so solving takes milliseconds. Meant for `beforeEach`, since environment overrides reset per case.
+- `solvedChallenge()`: async. GETs `/antibot/challenge` through `api()`, parses the body with `bodyOf` against `GetAntibotChallenge200Response`, solves it with `solveChallenge` from `altcha-lib` using the PBKDF2 `deriveKey`, and returns `{ 'antibot-challenge-token': btoa(JSON.stringify({ challenge, solution })) }`.
+- `CHALLENGE_HEADER` (private): the header name `antibot-challenge-token`.
 
 ## Relationships
-
-- **`tests/support/http.ts`** — provides the `api()` transport used to fetch the challenge.
-- **`tests/support/body-of.ts`** — provides `bodyOf` to decode the challenge response into the Zod-validated shape.
-- **`tests/support/environment.ts`** — provides `setEnvironment` so `useAltcha` can flip the provider config for the current case.
-- **`tests/integration/journeys/an-accounts-whole-security-life.test.ts`** — consumer; calls `useAltcha` / `solvedChallenge` to pass anti-bot checks on guarded account routes.
-- **`tests/integration/stale-bearer-public-routes.test.ts`** — consumer; same pattern for routes that expose stale bearer tokens.
+- `./http`: supplies `api()`, used to request the challenge.
+- `./body-of`: `bodyOf` validates the challenge response body.
+- `./environment`: `setEnvironment` applies the ALTCHA configuration.
+- Consumers named in the graph are `an-accounts-whole-security-life.test.ts` and `stale-bearer-public-routes-shop.test.ts`. They would use these helpers to get past guarded calls.
 
 ## Notes
-
-- `useAltcha()` is designed for `beforeEach`; environment overrides reset per test case, so calling it once at the describe level is insufficient.
-- Each call to `solvedChallenge()` yields a **one-use** solution—every guarded request in a test must call it separately.
-- The signing secret is a hard-coded test string (`'journey-altcha-signing-secret'`); it is never the production secret.
-- The solution payload is `btoa(JSON.stringify({ challenge, solution }))`—not just the raw solution string.
+- A solution is good for one call, so call `solvedChallenge()` once per guarded request.
+- The returned object is a header record, so spread or merge it into the request's headers.
+- The reduced cost and fixed secret are test-only settings.

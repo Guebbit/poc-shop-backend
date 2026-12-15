@@ -1,48 +1,41 @@
 ---
 source: src/modules/users/services/create.ts
-sha256: e4f475f23ee42c372bbc5bfe739f84a5f7c67e08d2f540a47c04372b5ea623c9
-generated_at: 2026-11-14T22:27:19.034430+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 503fb2eb8dd84135c79e281d9bece481a6ac474ca328a8ffa68ab5f1b87e6717
+context_sha256: 67bf1d7abee44e26a5c0e2b10ccba4488527f79ba500efed560d594e91688c05
+generated_at: 2026-12-14T14:39:07.172488+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/create.ts
 
 ## Purpose
-
-Admin-side user creation endpoint service. It atomically creates a user document, grants a role (if specified), and enqueues a setup-password event—all in a single transaction—then records audit and analytics side-effects. It exists as the privileged alternative to the self-service `accountService.signup` flow.
+Admin-side user creation. It creates a user without an email confirmation step, optionally grants a tenant role in the same transaction, and records audit and analytics events. The owner never receives a chosen password. Instead, the account starts with an unknown random password and the owner is mailed a link to set their own. The self-service path is `accountService.signup`, not this file.
 
 ## Key elements
-
-- **`create(data, context)`** — The sole export. Accepts a `WithServerImage<CreateUserRequest>` and a `CallerContext`; returns `Promise<ResponseSuccess<UserDocument> | ResponseReject>`.
-  - Generates a random 32-byte hex password (never surfaced to anyone) so the account is unusable until the owner sets their own via the reset-confirm link.
-  - If `data.role` is present, calls the access service's refusal check **before** any write; a refusal short-circuits to a rejection envelope.
-  - Within `announceInTransaction`: writes the user via the repository, optionally assigns the role, and enqueues a `USER_SETUP_REQUESTED` outbox event—all or nothing.
-  - Post-commit: audits the role assignment (if any), records an `ADMIN_USER_CREATED` audit entry, emits a `USER_CREATED` analytics event (no user id—consent is the admin's), and calls `enqueueIfPending` for image processing.
-  - Returns `generateSuccess(user, 201)`.
+- **`create(data, context)`** is the only export. It takes `WithServerImage<CreateUserRequest>` and a `CallerContext`. It returns `Promise<ResponseSuccess<UserDocument> | ResponseReject>`: a 201 success envelope, or a reject if the role grant is refused.
+  - Password: 32 random bytes as hex, generated with `randomBytes`. Nobody is told it.
+  - `verifiedAt`: set to `new Date()`, because the operator typing the address counts as vouching for it.
+  - `imageUrl`: `null` is mapped to `undefined`.
+  - Role: if `role` is absent, the account is a plain customer and no grant is made.
 
 ## Relationships
-
-- **`src/kernel/outbox.ts`** — Imports `announceInTransaction`, which wraps the user write, role assignment, and event emission in a single MongoDB transaction with the outbox.
-- **`src/modules/access/index.ts`** — Imports `accessService`, used for the pre-write role-grant refusal check, the in-transaction role assignment, and the post-commit role-assignment audit.
-- **`src/modules/access/services/index.ts`** — Part of the access module chain that `@modules/access` resolves through; supplies the concrete service methods invoked above.
-- **`src/kernel/access/tenant.ts`** — Imports `DEPLOYMENT_TENANT_ID`, the tenant scope passed to role-assignment calls.
-- **`src/modules/users/repository.ts`** — Imports `userRepository`; its `create` method performs the actual document insert within the transaction session.
-- **`src/modules/users/model.ts`** — Imports the `UserDocument` type, the shape returned in the success envelope.
-- **`src/modules/users/events.ts`** — Imports `USER_SETUP_REQUESTED`, the outbox event name emitted inside the transaction.
-- **`src/modules/users/audit.ts`** — Imports `usersAuditActions`; the `ADMIN_USER_CREATED` action constant is used in the post-commit audit record.
-- **`src/modules/users/analytics.ts`** — Imports `usersAnalyticsEvents`; the `USER_CREATED` event constant is used in the analytics emission.
-- **`src/modules/users/services/image.ts`** — Imports `enqueueIfPending`, called last to kick off avatar processing if an image was supplied.
-- **`src/modules/users/services/role-refusal.ts`** — Imports `roleRefusalReject`, which builds the rejection envelope when a role grant is denied.
-- **`src/infrastructure/http/response.ts`** — Imports `generateSuccess` and the `ResponseSuccess`/`ResponseReject` types that shape the return envelope.
-- **`src/infrastructure/observability/audit.ts`** — Imports `recordAudit`, which writes the `ADMIN_USER_CREATED` audit row post-commit.
-- **`src/infrastructure/observability/analytics/index.ts`** — Imports `emitAnalyticsEvent` and `buildAnalyticsBase` for the analytics emission.
-- **`src/modules/users/services/index.ts`** — Barrel that re-exports `create` for consumers of the users services module.
+- **`@modules/access` (`accessService`)**:
+  - `grantRefusalAudited` checks the role grant and audits any refusal before anything is written.
+  - `assignRole` writes the membership inside the transaction, against `DEPLOYMENT_TENANT_ID` (from `@kernel/access/tenant`) with scope `'tenant'`.
+  - `auditRoleAssigned` runs after commit.
+- **`./role-refusal`**: `roleRefusalReject` turns a refusal into the reject response.
+- **`@kernel/outbox`**: `announceInTransaction` commits the user create, the role grant and the `USER_SETUP_REQUESTED` event (from `../events`) together.
+- **`../repository`**: the user insert goes through this module's `userRepository`, using the transaction session. `../model` supplies the `UserDocument` type.
+- **`./image`**: `enqueueIfPending(user)` runs on the created user before the response is built.
+- **`@infrastructure/observability/audit`, `../audit`**: `recordAudit` writes an `ADMIN_USER_CREATED` success row.
+- **`@infrastructure/observability/analytics`, `../analytics`**: `emitAnalyticsEvent` and `buildAnalyticsBase` emit `USER_CREATED` with `admin_created: true`.
+- **`@infrastructure/http/response`**: `generateSuccess(user, 201)` builds the response envelope. The `ResponseSuccess` and `ResponseReject` types also come from here.
 
 ## Notes
-
-- The password is deliberately random and never transmitted. The user must go through `POST /account/password/reset/confirm` (triggered by the `USER_SETUP_REQUESTED` event) to set their own. This is a security property, not a bug.
-- `verifiedAt` is hardcoded to `new Date()` at creation time—an admin typing the address *is* the verification. Do not treat this as a data-entry mistake.
-- The spread `...data` is typed off `CreateUserRequest` (not a hand-picked `Pick`) specifically to avoid silently dropping fields like `active`. If you add a field to the request type, it flows into the insert automatically.
-- `imageUrl: data.imageUrl ?? undefined` is intentional: `null` means "no image" at the DB level, while `undefined` lets the schema default apply. The `??` normalises the wire-level `null`.
-- Analytics deliberately omit the target user id; including a pseudonymous user id would make it personal data, and consent belongs to that data subject, not the admin.
-- Role-refusal audit happens **before** the transaction (so no user row exists); the successful grant audit happens **after** commit. This ordering is a deliberate invariant.
+- The role-grant check and its refusal audit happen before any write. An escalation attempt therefore leaves an audit row but no user and no outbox event.
+- User creation, role assignment and the setup event share one transaction. A failure leaves nothing behind, so no compensating delete is needed.
+- The role-assigned audit runs only after the transaction commits.
+- The analytics event deliberately has no target id. A pseudonymous id would be personal data, and analytics consent belongs to the data subject, not the admin.
+- The `...data` spread comes after `verifiedAt` in the create payload, so a caller-supplied `verifiedAt` would override the default. `password` is placed last, so it always wins.
+- The `role` field is spread into the repository payload along with the rest of `data`. The code says the membership is the only grant and there is no role column.
+- See `docs/modules/users.md#creating-with-a-role`.

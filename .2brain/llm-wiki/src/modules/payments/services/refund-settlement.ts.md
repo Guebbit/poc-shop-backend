@@ -1,50 +1,41 @@
 ---
 source: src/modules/payments/services/refund-settlement.ts
-source_sha256: 114dbb847347c08a3e0a1686e8cd6b5f84c794fe1ab7fb32bf3d3279a6b59bdd
-context_sha256: 732dfd6ef6268b39517d4bc210f0824bf7e41df352e4c098a8676c2309e8ea32
-generated_at: 2026-11-22T06:52:20.421293+00:00
+source_sha256: c7f255e1394a915323644fc73409957eee858eb72560036a3cbdc80d024133cd
+context_sha256: b9584857c6ae93c8c1d6560454a0db13f1720e5d7a9dd3445369b9913413812b
+generated_at: 2026-12-14T13:42:36.797106+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/refund-settlement.ts
 
 ## Purpose
-Defines how a refund record ends. It holds the writes that settle a refund (record goes `succeeded`, the order is stamped, and `payment.refunded` goes to the outbox) and the writes that record a provider refusal. It was split out of `refunds.ts` so the flows that send refunds (`./refunds.ts`) and the flows that reach a record from the provider's side (`./refund-sync.ts`) can share this code without importing each other.
+Defines how a refund record ends. Either it settles as `succeeded`, which stamps the order and writes `payment.refunded` to the outbox. Or the provider's refusal is recorded. It was split out of `refunds.ts` so that the flows that send refunds (`./refunds.ts`) and the flows that reach a record from the provider's side (`./refund-sync.ts`) can share these writes without importing each other.
 
 ## Key elements
-- `remainingOf(payment)`: refundable amount in minor units. It is the amount paid, minus the amount refunded (pending refunds count), minus what lost chargebacks took.
-- `refundRow(refund)`: builds the timeline row data (refund id, padded amount, currency, closed reason code). It never includes the provider's wording.
-- `isFullyRefunded(payment)`: true when `remainingOf` is `<= 0` and no refund is still open.
-- `announceRefund(payment, refund, context, outcome, byHand)`: writes the log line and the audit row. The audit action differs for hand-settled refunds. The `ownOrderFlag` is added to the audit metadata.
-- `refundedPayload(payment, refund)`: builds the `payment.refunded` event payload. It includes `returnId` and goods lines with shipping when present, and a `full` flag.
-- `stampOrder(payment, session)`: calls `orderService.markPaymentStatus` with `refunded` or `partially_refunded`, inside the settlement transaction.
-- `settleWithin(payment, refund, fields, session, actor?)`: settles inside a transaction the caller owns, using `announceWithin`. The caller must nudge the outbox after commit.
-- `settleRefund(payment, refund, fields, context, outcome = 'success')`: settles in its own transaction via `announceInTransaction`. If it settled, it then calls `announceRefund`. It returns `null` when another caller settled the record first.
-- Internal helpers:
-  - `writeSettlement` runs `paymentRepository.settleRefund`, then `stampOrder`, then appends a `refund_settled` timeline entry.
-  - `refundedAnnouncement` builds the outbox announcement. Its `aggregateId` is the order id.
-  - `isNewFailure` is true on the first attempt or when the failure reason changed.
-  - `failedPayload` builds the `payment.refund_failed` payload.
-- The refusal-recording function is cut off in the provided source, so it is not described here.
+- `refundRow(refund)`: builds the order-timeline row data (refund id, padded amount, currency, closed reason code). It never includes the provider's wording.
+- `isFullyRefunded(payment)`: true when `remainingOf(payment) <= 0` and no refund is still open. The `<=` allows for outside refunds that push the total past what was paid.
+- `announceRefund(payment, refund, context, outcome, byHand)`: logs a line and calls `recordAudit`. The audit action is `ADMIN_PAYMENT_REFUND_SETTLED_BY_HAND` or `ADMIN_PAYMENT_REFUNDED`, and the metadata includes `ownOrderFlag`. It does not write the `payment.refunded` event.
+- `refundedPayload(payment, refund)`: builds the `payment.refunded` payload. It includes `returnId` and goods lines with shipping when present, and `full` is true when the refund amount equals the payment amount in minor units. It is built the same way for the corrupted-row `failure` case.
+- `stampOrder(payment, session)`: marks the order's payment status as `refunded` or `partially_refunded`, inside the settlement's transaction.
+- `writeSettlement` (private): inside a session, calls `paymentRepository.settleRefund`. If the record was still open, it then stamps the order and appends a `refund_settled` timeline entry. Otherwise it returns `null`.
+- `refundedAnnouncement` (private): builds the outbox announcement for the settlement, with the order id as `aggregateId`.
+- `settleWithin(payment, refund, fields, session, actor?)`: settles inside a caller-owned transaction through `announceWithin`. The caller must nudge the outbox after commit.
+- `settleRefund(payment, refund, fields, context, outcome='success')`: settles in its own transaction through `announceInTransaction`. If it settled, it then calls `announceRefund`. It returns `null` when another caller settled the refund first.
+- `isNewFailure` (private): true for the first attempt, or when the failure reason differs from the last one.
+- `failedPayload` (private): builds the `payment.refund_failed` payload (reason, `final` flag).
+- `recordRefundFailure(payment, refund, failureReason)`: marks the record `failed` and counts the attempt. When `isNewFailure` is true, it adds a timeline row and announces `payment.refund_failed`, all in one transaction. Only the current attempt can fail the record. The visible part of the file ends partway through this function.
 
 ## Relationships
-- `@modules/orders` (`orderService`): `markPaymentStatus` and `appendTimeline` run inside the settlement session.
-- `@kernel/outbox`: `announceInTransaction` and `announceWithin` commit the event with the writes. `OutboxAnnouncement` types it.
-- `@kernel/events`: `DomainEventMap` types the event payloads this file builds.
-- `../events`: provides the `PAYMENT_REFUNDED`, `PAYMENT_REFUND_FAILED` and `PAYMENT_REFUND_REVERSED` constants.
-- `@domain-primitives/money`: `padDecimal`, `toMinorUnits`, `subtractMoney` and `Money`.
-- `@infrastructure/observability/audit` (`recordAudit`) and `../audit` (`paymentsAuditActions`): audit rows.
-- `@infrastructure/adapters/logger`: logging.
-- `@modules/access` (`ownOrderFlag`): adds an ownership flag to audit metadata.
-- `../domain`: provides `isOpenRefund`, `lostToChargebacks`, `isFinalFailure`, `nextRefundAttemptAt` and `OPEN_REFUND_STATUSES`.
-- `../config`: `paymentEffectRetryMinutes`.
-- `../model`: `PaymentDocument`, `RefundRecord`, `RefundSettlement`.
+- **Orders** (`src/modules/orders/index.ts`): the file calls the orders service to stamp the order's payment status and append timeline entries with the settlement's session, and uses `ownOrderFlag` for audit metadata.
+- **Payments internals**: uses `paymentRepository` (`settleRefund`, `failRefund`), the domain helpers (`isOpenRefund`, `remainingOf`, `isFinalFailure`, `nextRefundAttemptAt`, `OPEN_REFUND_STATUSES`), `paymentsAuditActions` from `../audit`, `paymentEffectRetryMinutes` from `../config`, the event names in `../events`, and the `PaymentDocument`, `RefundRecord` and `RefundSettlement` types from `../model`.
+- **Kernel**: `announceInTransaction` and `announceWithin` from `@kernel/outbox` write the events atomically with the settlement. `DomainEventMap` from `@kernel/events` types the payloads.
+- **Infrastructure**: `logger` for log lines and `recordAudit` for audit rows.
+- **Money**: `padDecimal` and `toMinorUnits` from `@domain-primitives/money` format amounts and compare them.
+- **Downstream consumers** (per the comments): `invoicing` issues a credit note from the refunded event, and `webhooks` fans it out.
 
 ## Notes
-- The conditional repository write is what makes settlement idempotent. A racing caller, such as the sweep against a request, gets `null`, so the announcement fires once.
-- The `payment.refunded` outbox row and the order stamp commit with the settlement. Nothing later repairs a missed stamp.
-- `refundedPayload` is built even for `outcome: 'failure'` (the corrupted-row case). `invoicing` cannot tell the difference, and a credit note is owed either way.
-- Audit happens only when `context` is present, meaning an admin request.
-- `isFullyRefunded` uses `<=` because an outside refund can push the total past the amount paid.
-- `isNewFailure` limits timeline rows, because the sweep retries a stuck refund every few minutes.
-- The logger calls are wrapped in `Stryker disable/restore` mutation-testing markers.
+- The conditional write in `paymentRepository.settleRefund` is what makes settlement idempotent. A sweep racing a request gets `null`, so the announcement fires once.
+- The refunded-event outbox row and the order stamp commit with the settlement or not at all. Nothing later repairs a missed stamp.
+- Audit happens only when a `CallerContext` is present, which means an admin request.
+- `outcome: 'failure'` means the status moved but no money actually went back. A credit note is still owed, so the event is still emitted.
+- Timeline rows for refusals are deduplicated. The sweep retries every few minutes, and a row for each retry would bury the other entries.

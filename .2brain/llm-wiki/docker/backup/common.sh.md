@@ -1,35 +1,42 @@
 ---
 source: docker/backup/common.sh
-source_sha256: 561ecbb7337effabf524429518c82db393248040a5b373039b40574396c655a5
+source_sha256: eaeb2946e8dec3dc8b4cdb6dcd6cacb8c37dea8695e6082ec0f7950f7845138b
 context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:27:45.578891+00:00
+generated_at: 2026-12-14T09:47:41.813008+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/backup/common.sh
 
 ## Purpose
-Shared library sourced (never run) by the backup scripts. It defines the `BACKUP_*` knobs and their defaults, exports restic's environment, resolves the heartbeat token, and provides helpers for logging, restic calls, heartbeats, running jobs, mongo credentials and parsing per-collection counts. Its header points to a design document on backups, which is not identified further here.
+Shared library sourced (never run) by the backup scripts. It defines the configuration knobs and their defaults, exports restic's environment, and provides helpers for logging, secrets, restic, the off-host heartbeat, rclone, mongodump config and Zammad handling. Design lives in `docs/operate/backups.md`.
 
 ## Key elements
-- **Restic environment**: exports `RESTIC_REPOSITORY` (from `BACKUP_REPOSITORY`, empty = dormant), `RESTIC_PASSWORD_FILE` (default `/run/secrets/restic_password`) and `RESTIC_CACHE_DIR` (default `/cache`). If the secret file `restic_repository_env` is non-empty, it is sourced with `set -a`, so its `NAME=value` lines (REST user/password, AWS keys) are exported.
-- **Config variables**: `BACKUP_HOST` (defaults to `COMPOSE_PROJECT_NAME`, then `stack`), `UPLOADS_DIR`, `MAIL_SPOOL_DIR`, `LOCK_WAIT` (default `10m`), and `MONGO_HOST`/`MONGO_PORT`/`MONGO_USER` (default `backup`)/`MONGO_PASSWORD_FILE`/`MONGO_CA_FILE`.
-- `log` — prints a UTC-timestamped `[backup]` line to stdout (the container log).
-- `secret_from_file VAR PATH` — reads a secret file into `$SECRET_FROM_FILE`. It drops exactly one trailing newline (`\n` or `\r\n`). An empty file gives an empty result. A missing or unreadable file returns 1.
-- `HEARTBEAT_TOKEN` — set from `BACKUP_HEARTBEAT_TOKEN`; overridden by `BACKUP_HEARTBEAT_TOKEN_FILE` if that file is non-empty. An unreadable file exits at source time.
-- `restic_run` — `restic --retry-lock "$LOCK_WAIT" "$@"`.
-- `ensure_repository` — runs `restic cat config`. Only exit code 10 (repository missing) triggers `restic init`. Any other failure is logged and re-run so it fails the script.
-- `heartbeat ok|fail [reason]` — POSTs with curl to `BACKUP_HEARTBEAT_URL` (an empty URL is a no-op), with an optional Bearer token. On `fail` it swaps `success=true` for `success=false` in the URL and adds an `error` parameter. A delivery failure is logged and never fatal.
-- `run_job NAME CMD...` — runs the command as a background job and waits for it. It logs the duration and sends a green or red heartbeat (with name and exit code), then returns the command's exit code.
-- `write_mongo_config DIR` — writes a `mongo.yaml` config file inside the given directory, containing `password: "..."` (read from `MONGO_PASSWORD_FILE`, newlines stripped) under `umask 077`, so the password stays out of `ps` and `/proc/*/cmdline`.
-- `count_lines` — filters a mongodump/mongorestore log on stdin into sorted `namespace<TAB>documents` lines.
+- **Environment setup**: exports `RESTIC_REPOSITORY` (from `BACKUP_REPOSITORY`), `RESTIC_PASSWORD_FILE` and `RESTIC_CACHE_DIR`. If the `restic_repository_env` secret file is non-empty, it is sourced with `set -a` so its `NAME=value` lines (REST login, AWS keys) are exported.
+- **Config variables**: `BACKUP_HOST` (defaults to `COMPOSE_PROJECT_NAME`, then `stack`), the `MEDIA_*` settings for the media bucket mirror, `LOCK_WAIT`, the `MONGO_*` login settings and the `HELPDESK_*` / `ZAMMAD_STORAGE_DIR` constants and settings.
+- `log` prints a UTC-timestamped `[backup]` line.
+- `secret_from_file VAR PATH` reads a secret file into `$SECRET_FROM_FILE`. It drops one trailing newline (`\n` or `\r\n`) and returns an empty result for an empty file. A missing or unreadable file returns 1.
+- `HEARTBEAT_TOKEN`: resolved at source time from `BACKUP_HEARTBEAT_TOKEN`, overridden by a non-empty `BACKUP_HEARTBEAT_TOKEN_FILE`. An unreadable token file makes the sourcing script `exit 1`.
+- `restic_run` runs `restic --retry-lock $LOCK_WAIT`.
+- `ensure_repository` runs `restic init` only when `restic cat config` exits 10 (repository missing). Any other failure is logged and re-run so it surfaces as an error.
+- `heartbeat ok|fail [reason]` POSTs to `BACKUP_HEARTBEAT_URL` with curl. On `fail` it swaps `success=true` for `success=false` and adds an `error=` parameter. An empty URL does nothing, and delivery failures are logged but never fatal.
+- `run_job NAME cmd...` runs the command as a background job and waits for it, logs duration and sends a green or red heartbeat. It returns the job's exit code.
+- `s3_rclone ENDPOINT KEY_ID SECRET_FILE rclone-args...` runs rclone against an S3-compatible endpoint. Options are passed as `RCLONE_S3_*` variables inside a subshell, so no config file is written and the secret stays out of `ps`.
+- `write_mongo_config DIR` writes `mongo.yaml` (mode 0600) containing the Mongo password for mongodump/mongorestore.
+- `count_lines` filters a mongodump/mongorestore log from stdin into sorted `namespace<TAB>documents` lines.
+- `helpdesk_wanted` decides by `BACKUP_HELPDESK`: `true` returns 0, `false` returns 1, and `auto` checks whether `zammad-postgres` resolves with `getent`. Any other value logs an error and exits 1.
+- `forget_helpdesk_expired HOST [forget flags]` lists snapshots tagged `helpdesk-db` (optionally for one host), selects those older than `HELPDESK_MAX_DAYS` by absolute age using `jq`, and runs `restic forget` on them.
+- A final helper, which writes a 0600 libpq password file and exports `PGPASSFILE`, is only partly visible here.
 
 ## Relationships
-No graph neighbors. The header says the backup scripts source it, but none are identified here.
+No graph neighbors are listed. It is meant to be sourced by the backup scripts in the same directory and depends on the external tools `restic`, `rclone`, `curl`, `jq`, `sed` and `getent`.
 
 ## Notes
 - It sets `set -euo pipefail` in whichever script sources it.
-- `run_job` runs the body in a background subshell on purpose: bash turns `set -e` off for functions called inside `if`/`||`, which would let a failed step go unnoticed. Anything the body changes in shell variables does not persist in the caller.
-- A heartbeat failure is deliberately non-fatal ("the silence IS the alarm"), whereas an unreadable token file stops the job up front.
-- `write_mongo_config` strips newlines from the password but does not escape `"` or `\` in the YAML value.
-- The header notes that `BACKUP_DATABASE` and `BACKUP_PRUNE` (true/false) and `BACKUP_KEEP_*` are knobs. This file does not read them; the sourcing scripts presumably do.
+- `run_job` deliberately runs the body in a background subshell. Bash disables `set -e` inside functions called from `if` or `||`, which would let a failed restic step slide through.
+- Heartbeat failures are never fatal because the missing ping is itself the alarm. The token file is resolved at source time so a bad file fails the job early.
+- Secrets come from files so they do not appear in `docker inspect`, `ps` or `/proc/*/cmdline`.
+- The Zammad retention cleanup uses absolute age because `restic forget --keep-within` counts from the newest snapshot. A stopped dump would otherwise be kept forever.
+- Setting `BACKUP_REPOSITORY` empty means the backup is dormant.
+- The `HELPDESK_*` host, port, user, database and password-file names are fixed constants that match `compose.production.yaml`.
+- The media mirror lives in its own volume rather than the cache volume, because restic never backs up its own cache directory.

@@ -1,42 +1,35 @@
 ---
 source: tests/support/http.ts
-sha256: 3343dee1b1e941ba272f035af7f8916a898acd4153992f59749a3a726a216d99
-generated_at: 2026-11-08T09:55:30.245299+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e6065fa8b51d807808a8cb764cf97aa5224bec5aa7903436c2946324a5928745
+context_sha256: 3e26e9a19214771cf11ec85e1f7c4a63af0571b30d4dcc641e1798c80a6d2a34
+generated_at: 2026-12-14T16:01:25.705511+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/http.ts
 
 ## Purpose
-
-HTTP-level test harness that drives the fully-mounted Express app through routing, middleware, auth, serialization, and the error handler via `supertest`. It exists because unit tests exercise services and repositories directly, but only the full HTTP surface produces a response comparable to `openapi.yaml`. The shared app instance is built synchronously by `createApp()` with no server, Mongo connection, Redis, or queue running.
+HTTP-level test harness. Unlike the unit suites, which call services and repositories directly, these helpers drive the app through routing, middleware, auth, serialization and the error handler, which is the only layer where a response can be compared to `openapi.yaml`. It creates real accounts and signs them in through `POST /account/login`, so tests hold a real session.
 
 ## Key elements
-
-- **`app`** — module-level singleton from `createApp()`; every test in the process shares this one instance.
-- **`api()`** — returns a fresh `supertest` agent bound to the shared app for a single request.
-- **`AuthenticatedTestUser`** — interface (`user`, `token`, `bearer`) returned by the `authenticate*` helpers.
-- **`authenticateAs(role?)`** — creates a verified `user` (default) or `admin`, logs in via `POST /account/login`, returns the `AuthenticatedTestUser`.
-- **`authenticateAsRole(role)`** — same flow but seeds an arbitrary tenant role name (e.g. `manager`, `warehouse`); uses a distinct email per role to avoid duplicate-key collisions when a contract sweep logs in several roles in one test.
-- **`loginCompleting(email, password, body?, options?)`** — performs the full login round-trip including the `POST /account/login/2fa` challenge when the account is MFA-armed. Returns the raw `supertest` response.
-- **`loginBearer(email, password?, body?, options?)`** — wraps `loginCompleting` with `transport: 'bearer'` and extracts a `Bearer …` string; **throws** on non-200 or missing token.
-- **`bearerForCookie(cookie)`** — converts a session cookie to a bearer: passes through `ses_…` ids directly, or refreshes a `jwt`-mode refresh token via `POST /account/refresh`.
-- **`staleBearerFor(user, tier)`** — logs in on a frozen clock, advances the clock past the tier's `reauthWindowSeconds`, then refreshes; the resulting bearer exceeds the step-up window but is still valid. **Caller must restore the clock** (`jest.useRealTimers()`).
-- **`authenticateUser`** *(private)* — shared login-by-email + bearer-extraction step used by both `authenticateAs` and `authenticateAsRole`.
+- `api`, `listen` — re-exported from `./api`. `api()` is the supertest entry point used by the other helpers.
+- `authenticateAs(role = 'user' | 'admin')` — creates a verified user (`createUser({ verifiedAt }, 'customer')` or `createAdminUser`) and logs it in. Resolves to `{ user, token, bearer }`.
+- `authenticateAsRole(role)` — same, but for an arbitrary tenant role name. The email and username are derived from the role (`${role}@example.com`), so several roles can be authenticated in one test. The `unverified` role gets no `verifiedAt`.
+- `loginCompleting(email, password, body?, options?)` — `POST /account/login`. If the response is `200` with `mfaRequired: true`, it completes `POST /account/login/2fa` using a code from `withLoginCode`. By default it first calls `armStaffAuthenticator(email)`. `{ arm: false }` skips that.
+- `loginBearer(email, password = PLAIN_PASSWORD, body?, options?)` — logs in with `transport: 'bearer'` and returns `Bearer <token>`. It reads `token` or `sessionToken` from the response. It throws if the login is refused or returns no credential.
+- `bearerForCookie(cookie)` — turns a session cookie into a bearer. A `ses_…` value is used directly. Otherwise the cookie is treated as a refresh token and exchanged via `POST /account/refresh`.
+- `staleBearerFor(user, tier)` — returns a bearer that is past the `'sensitive'` or `'critical'` step-up window but still usable. It freezes the clock, logs in with `remember: 'short'`, advances time by `reauthWindowSeconds(tier) + 1` seconds, then refreshes. It throws if no `__Host-session` cookie is set.
+- `AuthenticatedTestUser` (internal interface) — the `{ user, token, bearer }` result shape.
+- `authenticateUser` (internal) — the shared login round trip behind `authenticateAs` and `authenticateAsRole`.
 
 ## Relationships
-
-- **`src/app.ts`** — imports `createApp()` to build the shared Express app; no server or infrastructure is started.
-- **`src/kernel/config.ts`** — imports `reauthWindowSeconds` (used by `staleBearerFor` to compute the clock advance).
-- **`src/modules/account/tests/contract/*.test.ts`** (account-view, api, code-delivery, lifecycle, login-paths, oauth, reauth, session-view, shop, two-factor) — primary consumers; import `authenticateAs`, `authenticateAsRole`, `loginBearer`, `bearerForCookie`, `staleBearerFor`, and `api()`.
-- **`src/modules/account/tests/contract/support.ts`** — companion test-support module in the same directory; works alongside this harness.
-- **`src/modules/account/tests/integration/auth-events.test.ts`**, **`auth-hardening.test.ts`** — integration suites that also import helpers from this file.
-- **Sibling test-support files** — imports `cookieValue`/`setCookie` from `./cookies`, `freezeDate`/`advanceDate` from `./clock`, `armStaffAuthenticator`/`withLoginCode` from `./authenticator`, and user factories from `@modules/users/tests/factories`.
+- `src/kernel/config.ts` — supplies `reauthWindowSeconds`, which `staleBearerFor` uses to size the clock advance.
+- Local support modules `./cookies`, `./clock`, `./authenticator`, `./api` provide cookie parsing, date freezing and advancing, staff authenticator arming and login codes, and the supertest client. `@modules/users/tests/factories` provides `createUser`, `createAdminUser` and `PLAIN_PASSWORD`.
+- The account contract tests (`account-view`, `api`, `code-delivery`, `lifecycle`, `login-paths`, `oauth`, `reauth`, `session-view`, `shop`, `two-factor`), the contract `support.ts`, and the integration tests (`auth-events`, `auth-hardening`, `auth-races`) are the consumers. They use these helpers to obtain authenticated callers and bearers.
 
 ## Notes
-
-- `authenticateAs` defaults to a **verified customer**. Tests that need an unverified account must call `createUser` with `'unverified'` themselves rather than relying on this helper.
-- `staleBearerFor` **freezes the clock** and does not restore it. The caller is responsible for `jest.useRealTimers()` in `afterEach`.
-- `loginBearer` throws an `Error` (with the HTTP status and response body in the message) rather than returning `undefined`, making test failures immediately visible.
-- Redis is genuinely optional in this harness: `getCacheValue` resolves `undefined` on any failure, so a missing cache is indistinguishable from a miss.
-- `authenticateAsRole` deliberately uses `${role}@example.com` as the email to guarantee uniqueness across roles within a single test that sweeps multiple roles.
+- `createApp()` builds the mounted express app without starting a server, Mongo, Redis or a queue. The database comes from `setupTestDb()` (in-memory Mongo). Redis is optional, because a cache failure is treated as a miss.
+- `loginBearer` works in both `jwt` and `cookie` session modes. `transport: 'bearer'` returns a `ses_…` id in cookie mode.
+- `staleBearerFor` freezes the clock and does not restore it. Callers must call `jest.useRealTimers()` in an `afterEach`.
+- `authenticateAs` yields a verified account. A test for unverified behaviour should build its own user with `createUser({}, 'unverified')`.
+- Staff accounts are armed with an authenticator app by default, because their role grants nothing without one.

@@ -1,37 +1,30 @@
 ---
 source: src/modules/wishlist/tests/integration/items-removed.test.ts
-sha256: c2157ea8d65d483f683bde65f360a65a395c3ae2ca7ee89ce1a94f53bfb38a2f
-generated_at: 2026-11-08T09:14:42.778576+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:05:49.222450+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/tests/integration/items-removed.test.ts
 
 ## Purpose
-
-Integration test verifying that `wishlistService.removeByProductId` emits a `WISHLIST_ITEMS_REMOVED` domain event (with the affected user IDs, product ID, and localized titles) when at least one wishlist contained the product, and emits **no** event when no wishlist did — ensuring `notifications` never writes a message about nothing.
+Integration test verifying that `wishlistService.removeByProductId` publishes a `WISHLIST_ITEMS_REMOVED` domain event listing the users whose wishlists held the removed product (plus the product's titles), and publishes nothing when no wishlist held it. This ensures the `notifications` module never writes a message about nothing.
 
 ## Key elements
-
-- **`describe('productRemoveFromWishlistsById')`** – the test suite wrapping two cases.
-- **`announced` (jest.fn)** – registered via `onDomainEvent(WISHLIST_ITEMS_REMOVED, announced)` in `beforeEach` to act as a spy on the domain event.
-- **Test 1 – "announces whose wishlists held the product, with its names"** – creates a user and product, adds the product to the user's wishlist, calls `removeByProductId`, then asserts the event fired exactly once with `{ userIds, productId, titles }`.
-- **Test 2 – "announces nothing when no wishlist held it"** – calls `removeByProductId` on a product with no wishlist entries and asserts the spy was never called.
+- `describe('productRemoveFromWishlistsById')` — the single suite; its `beforeEach` calls `resetDomainEvents()`, resets the `announced` mock, and subscribes it to `WISHLIST_ITEMS_REMOVED` via `onDomainEvent`.
+- `announced` — a `jest.fn()` used as the event listener.
+- Test 1, "announces whose wishlists held the product, with its names" — creates a user and a product, adds the product to the user's wishlist with `wishlistService.add(..., testCallerContext)`, then calls `removeByProductId(productId, { en: 'Blue mug' })`. It expects exactly one call with payload `{ userIds: [saver.id], productId, titles: { en: 'Blue mug' } }` and a second argument matched by `expect.anything()`.
+- Test 2, "announces nothing when no wishlist held it" — creates a product that is on no wishlist, calls `removeByProductId`, and expects the listener was not called.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/modules/wishlist/service.ts` | Unit under test – calls `add` and `removeByProductId`. |
-| `src/modules/wishlist/events.ts` | Supplies the `WISHLIST_ITEMS_REMOVED` event constant used to subscribe the spy. |
-| `src/kernel/events.ts` | Provides `onDomainEvent` (subscribe) and `resetDomainEvents` (cleanup between tests). |
-| `src/modules/users/tests/factories.ts` | `createUser` – builds a test user. |
-| `src/modules/products/tests/factories.ts` | `createProduct` – builds a test product. |
-| `tests/support/callers.ts` | `testCallerContext` – supplies the caller context argument for `wishlistService.add`. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` – initialises the in-memory test database before the suite runs. |
+- `src/modules/wishlist/service.ts` — provides `wishlistService` (including the `add` and `removeByProductId` methods used here), the code under test.
+- `src/modules/wishlist/events.ts` — provides the `WISHLIST_ITEMS_REMOVED` event name.
+- `src/kernel/events.ts` — provides `onDomainEvent` and `resetDomainEvents`, used to capture and isolate events.
+- `src/modules/users/tests/factories.ts` — `createUser` supplies the saver.
+- `src/modules/products/tests/factories.ts` — `createProduct` supplies the product.
+- `tests/support/callers.ts` — `testCallerContext` is passed to `wishlistService.add`.
+- `tests/support/setup-test-db.ts` — `setupTestDb()` is called at module level to prepare the test database.
 
 ## Notes
-
-- The `describe` label is `productRemoveFromWishlistsById` while the service method under test is named `removeByProductId` — a minor naming drift to be aware of when searching by method name.
-- Event isolation relies on calling `resetDomainEvents()` **and** `announced.mockReset()` in every `beforeEach`; omitting either can leak state between tests if the subscription registry is shared.
-- The `titles` field in the event payload is a locale-keyed object (`{ en: '…' }`), not a plain string; any consumer must pick a locale.
+- The `describe` title (`productRemoveFromWishlistsById`) doesn't match the method actually tested (`removeByProductId`).
+- `removeByProductId` takes the product titles as an argument; the test passes them in, and the event payload carries them through unchanged.
+- Product ids are converted with `String(product._id)`, while the user id is used as `saver.id` directly.

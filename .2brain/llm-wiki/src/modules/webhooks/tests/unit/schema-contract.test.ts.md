@@ -1,32 +1,41 @@
 ---
 source: src/modules/webhooks/tests/unit/schema-contract.test.ts
-sha256: 7dddd198bb2072d7a20bc35fbaf84e0603c665d8f72bf0ab296a20f0814cfb5b
-generated_at: 2026-11-08T09:10:27.672422+00:00
-model: ollama:qwen3.8:27b
+source_sha256: cb64a331752d16ee4ca297e6b2239cd5294f1eed55bbc33a4bdfaff2ed5d2f1d
+context_sha256: 68cf0c8b7b83cb227b9e657c47633cb347659e9def36e2c80e929a4b78751991
+generated_at: 2026-12-14T15:01:40.236230+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/unit/schema-contract.test.ts
 
 ## Purpose
-
-Unit test that asserts the **declarative contract** of the two Mongoose schemas (`webhookSubscriptionSchema`, `webhookDeliverySchema`) — required paths, defaults, enums, index specs, and index options — by reading the schema objects directly. It exists because structural drift (a dropped `required`, a flipped default, a TTL index detached from the configured retention window) does not change what a *valid* document looks like, so document-based integration tests cannot detect it.
+Unit tests that pin the *declarations* of the two webhook Mongoose schemas (`webhookSubscriptionSchema`, `webhookDeliverySchema`): required paths, defaults, enums, sub-schema options, indexes and index options, and timestamps. Integration tests that save only valid fixtures can't detect a dropped `required`, a flipped default, or a TTL index detached from its config, so this file inspects the schema objects directly.
 
 ## Key elements
-
-- **`DELIVERY_RETENTION_SECONDS`** — module-level constant derived from `currentEnvironment().NODE_WEBHOOK_DELIVERY_RETENTION_DAYS` (defaults to 30 days), used to assert the TTL index value so the test tracks the config automatically.
-- **`describe('webhookSubscriptionSchema')`** — 7 assertions covering: required fields (`consecutiveFailures`, `eventTypes`, `tenant`, `url`); absence of an `enabled` path; `consecutiveFailures` defaulting to `0`; `secrets` defaulting to `[]`; `secrets` sub-schema `_id: false`; ring-entry required paths (`ciphertext`, `id`); the two compound indexes (`disabledAt+eventTypes`, `tenant+createdAt`); no unique/sparse options on either index; `timestamps: true`.
-- **`describe('webhookDeliverySchema')`** — 8 assertions covering: required fields (7 paths); absence of outcome/lease fields until an attempt lands; `attempt` defaulting to `1` and `status` to `'pending'`; the `status` enum (`pending | in_flight | succeeded | exhausted`); all seven index specs; index options (TTL on `createdAt_1`, `unique=true` on `subscriptionId_1_eventId_1`, `(none)` elsewhere); TTL direction must be ascending `createdAt+1`; `timestamps: true`.
+- `DELIVERY_RETENTION_SECONDS` — `NODE_WEBHOOK_DELIVERY_RETENTION_DAYS` (falling back to 30) converted to seconds, read via `currentEnvironment()`. The TTL assertion uses it instead of a literal.
+- `describe('webhookSubscriptionSchema')` asserts:
+  - Required paths are exactly `consecutiveFailures`, `eventTypes`, `tenant`, `url`.
+  - There is no `enabled` path, and `consecutiveFailures` defaults to `0`.
+  - `secrets` defaults to `[]`, and its sub-schema has `_id: false`.
+  - Each `secrets` entry requires `ciphertext` and `id`.
+  - Indexes are `disabledAt+eventTypes` and `tenant+createdAt(-1)`, with neither unique nor sparse.
+  - `timestamps` is `true`.
+- `describe('webhookDeliverySchema')` asserts:
+  - Required paths are `attempt`, `eventId`, `eventType`, `payload`, `status`, `subscriptionId`, `tenant`.
+  - The outcome, lease and `subjectId` fields (`responseCode`, `durationMs`, `error`, `nextAttemptAt`, `subjectId`, `leaseToken`, `leaseExpiresAt`) are not required.
+  - `attempt` defaults to `1` and `status` to `'pending'`.
+  - The `status` enum is `pending`, `in_flight`, `succeeded`, `exhausted`.
+  - There are seven indexes in total.
+  - Only the `createdAt_1` index has `expireAfterSeconds` (equal to the configured retention), and only `subscriptionId_1_eventId_1` is unique.
+  - `timestamps` is `true`.
 
 ## Relationships
-
-- **`src/modules/webhooks/model.ts`** — source of `webhookSubscriptionSchema` and `webhookDeliverySchema`; this test is the primary structural guard for that file.
-- **`tests/support/schema.ts`** — provides the introspection helpers (`requiredPaths`, `defaultOf`, `enumOf`, `indexSpecs`, `indexOptionSpecs`, `optionsOf`, `subSchema`) that make the assertions readable.
-- **`src/infrastructure/config/store.ts`** — `currentEnvironment` supplies `NODE_WEBHOOK_DELIVERY_RETENTION_DAYS` so the TTL assertion stays in lockstep with the runtime config.
+- `src/modules/webhooks/model.ts` — supplies the two schemas under test. The `status` enum is described as mirroring `WebhookDeliveryStatus` there, and the retention default as mirroring its own.
+- `tests/support/schema.ts` (imported as `@tests/schema`) — introspection helpers: `requiredPaths`, `defaultOf`, `enumOf`, `optionsOf`, `subSchema`, `indexSpecs`, `indexOptionSpecs`. They produce the string forms the index assertions compare against, such as `tenant_1_createdAt_-1: tenant+1, createdAt-1`.
+- `src/infrastructure/config/store.ts` — `currentEnvironment()` supplies the retention-days setting.
 
 ## Notes
-
-- The TTL index assertion uses `DELIVERY_RETENTION_SECONDS` (computed from env), **not** a hard-coded literal. Changing the environment variable moves both the schema policy and this test together.
-- The `secrets` sub-schema explicitly sets `_id: false` because `secrets.ts` mints its own `id` before persisting; an auto-assigned Mongoose `_id` would be a redundant second identity.
-- `subscriptionId_1_eventId_1` is the **only** unique index across both schemas. The per-tenant subscription cap is enforced in application code (`services/subscriptions.ts`), not at the index level.
-- The TTL index must be on `createdAt` **ascending**. Several compound indexes use `createdAt` descending; confusing the two produces a TTL index that silently never expires documents.
-- There is no `failed` status in the delivery enum — a failed attempt with retries remaining reverts to `pending`; only `exhausted` is terminal.
+- Index assertions are exact, ordered lists, so adding, removing or reordering an index in `model.ts` fails them.
+- The `?? 30` fallback duplicates `model.ts`'s default, so the two must stay in sync.
+- The TTL index must be ascending on `createdAt`. The same field appears descending in compound indexes, and mixing them up would produce an index that never deletes anything.
+- Comments reference `secrets.ts` (`activeRingSecrets`, which assumes `secrets` is always an array) and `src/modules/webhooks/services/subscriptions.ts` (whose cap is meant to be the only limit on how many subscriptions a tenant holds). Those files are not imported here.

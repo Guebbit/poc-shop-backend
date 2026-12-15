@@ -1,30 +1,27 @@
 ---
 source: src/modules/tasks/tests/integration/schema-contract.test.ts
-sha256: d51c026d686eed8a77a00721be7779f7220aedecd2156df51e635bded2246fac
-generated_at: 2026-11-08T08:40:00.064854+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d51c026d686eed8a77a00721be7779f7220aedecd2156df51e635bded2246fac
+context_sha256: 4908f6b189dcee88ec86c92362650026f7865c06aab3d3dd3a8daa6e3e03d8f0
+generated_at: 2026-12-14T14:29:32.480348+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/schema-contract.test.ts
 
 ## Purpose
-
-Integration test that verifies Mongoose schema-level declarations on the task document (serialization shape, defaults, required fields, `select: false` credentials) by exercising a real Mongo instance. It exists separately from sibling transform specs because the behaviours under test belong to Mongoose itself, not to application logic — a mocked model would only assert the mock's own interpretation.
+Integration test for the tasks Mongoose schema's own declared behaviour (defaults, `required` fields, `select: false` on credentials, per the module docblock). It runs against a real Mongo instance rather than a mock, because these are Mongoose behaviours and a mocked model would only assert the mock's idea of them. The only test currently in the file covers JSON serialisation.
 
 ## Key elements
-
-- **`setupTestDb()`** — called at module scope (before the `describe` block); provisions a real MongoDB connection for the test run.
-- **`taskRepository.create(payload)`** — used inside the test to persist a task and obtain a Mongoose document whose `toJSON()` serialization is asserted.
-- **`payload`** — minimal `{ email, routeSet, subject, message }` object passed to `create`; sufficient to satisfy required-field constraints.
-- **Test: "serialises to id, never _id or __v"** — asserts that `task.toJSON()` exposes `id` (string form of `_id`) and omits both `_id` and `__v` keys.
+- `setupTestDb()` — called at module scope to set up the test database for the suite.
+- `describe('task schema')` — the test suite.
+  - `payload` — shared fixture with `email`, `routeSet` (`'TaskDisplay'`), `subject` and `message`.
+  - Test `serialises to id, never _id or __v` — creates a task via `taskRepository.create(payload)`, calls `toJSON()`, and asserts that `id` equals `String(task._id)` and that neither `_id` nor `__v` appears in the output.
 
 ## Relationships
-
-- **`src/modules/tasks/repository.ts`** — exports `taskRepository`, the sole object under test; the test calls `create` on it to obtain a Mongoose document.
-- **`tests/support/setup-test-db.ts`** — exports `setupTestDb`, which the file calls at import time to stand up the real Mongo connection before any test executes.
+- `src/modules/tasks/repository.ts` — provides `taskRepository`, whose `create` is used to persist the task under test.
+- `tests/support/setup-test-db.ts` — provides `setupTestDb` (imported via the `@tests/setup-test-db` alias), which prepares the real Mongo test database.
 
 ## Notes
-
-- The module doc comment scopes the file to *schema declarations* (defaults, `required`, `select: false`) and explicitly excludes application transforms, which live in sibling specs. The single currently-present test covers the serialization contract; the other declared concerns (defaults, required fields, credential hiding) are not yet exercised here.
-- A real Mongo instance is **required**; running this file without one will fail at the `setupTestDb()` step. It is intentionally not unit-testable with a mock model.
-- `setupTestDb()` is invoked at top level (outside `beforeAll`), so the connection is established at import time rather than lazily per test.
+- The docblock says the file covers defaults, `required` fields and `select: false` on credentials, but only the `toJSON` serialisation test is present.
+- It goes through the repository rather than the model directly, so the repository's `create` is part of what is exercised.
+- Path aliases `@tests/*` and `@modules/*` are used for imports.

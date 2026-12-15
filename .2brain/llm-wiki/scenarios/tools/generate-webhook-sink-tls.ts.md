@@ -1,37 +1,40 @@
 ---
 source: scenarios/tools/generate-webhook-sink-tls.ts
-source_sha256: f2c2af227e473a9e36d4fa79fcfe0dd1aebf65cd3af8a48416242debe6380241
+source_sha256: e31be0b09f1aacfbff0c27a40099a4fa654cf5898bc7de2d877738f5bbbb8ab5
 context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:49:45.135931+00:00
+generated_at: 2026-12-14T10:10:52.422887+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/tools/generate-webhook-sink-tls.ts
 
 ## Purpose
-An authoring-time script (`npm run scenario:tls`) that regenerates the TLS fixtures for the demo webhook sink. It builds a throwaway test CA and a leaf certificate signed by it, then writes three public PEM files into `scenarios/support/tls/`. Output is committed, so normal runs never need `openssl`. Remake it when the ten-year validity runs out.
+Authoring-time script (`npm run tool -- scenario:tls`) that regenerates the demo webhook sink's TLS fixtures: a test CA, plus a leaf certificate and key signed by it. The output is committed under `scenarios/support/tls/`, so normal runs never need `openssl`. It exists to remake the fixtures when their ten-year validity runs out.
 
 ## Key elements
-- `TLS_DIRECTORY`: the destination, `../support/tls` relative to the script.
+- `TLS_DIRECTORY`: destination, `../support/tls` relative to the script.
 - `VALIDITY_DAYS`: `'3650'`, shared by the CA and the leaf.
-- `LEAF_ALT_NAMES`: the leaf's SANs: `IP:127.0.0.1`, `DNS:localhost`, `DNS:webhook-tester-tls`.
-- `CA_CONFIG`: openssl config for the CA. It is a critical `CA:TRUE, pathlen:0` root with `keyCertSign`/`cRLSign` usage. Name constraints limit it to `127.0.0.0/255.0.0.0`, `localhost` and `webhook-tester-tls`.
-- `LEAF_CONFIG`: the leaf's CSR config and the `v3_leaf` extensions (`CA:FALSE`, `digitalSignature`, `serverAuth`, the SANs, CN `127.0.0.1`).
-- `openssl(directory, argv)`: wraps `execFileSync('openssl', …)` with `cwd` set to the scratch directory and inherited stdio. It throws on a non-zero exit.
-- `remake()`: the main routine, run at module load:
-  1. Create a temp scratch directory and write `ca.cnf` and `leaf.cnf` into it.
-  2. Generate an ECDSA P-256 CA key and a self-signed CA certificate (`req -x509`).
-  3. Generate a leaf key and CSR, then sign the CSR with the CA (`x509 -req`, `-CAcreateserial`).
-  4. Run `openssl verify -CAfile ca.pem -verify_ip 127.0.0.1 leaf.pem` as a sanity check.
-  5. Copy out `webhook-sink-ca.pem`, `webhook-sink-cert.pem` and `webhook-sink-key.pem`.
-  6. Remove the scratch directory in a `finally` block.
+- `LEAF_ALT_NAMES`: SANs for the leaf: `IP:127.0.0.1`, `DNS:localhost`, `DNS:webhook-tester-tls`.
+- `CA_CONFIG`: openssl config for a self-signed root. It is `CA:TRUE` with `pathlen:0`, has `keyCertSign` and `cRLSign` usage, and is name-constrained (critical) to `127.0.0.0/8`, `localhost` and `webhook-tester-tls`.
+- `LEAF_CONFIG`: leaf request and `v3_leaf` extensions (`CA:FALSE`, `digitalSignature`, `serverAuth`, SANs, CN `127.0.0.1`).
+- `openssl(directory, argv)`: runs the `openssl` CLI with `execFileSync` in the given directory, with inherited stdio. It throws on a non-zero exit.
+- `remake()`: the main routine. In a temp scratch directory it:
+  1. writes the two configs;
+  2. generates an ECDSA P-256 CA key;
+  3. self-signs the CA certificate;
+  4. generates a P-256 leaf key and a CSR;
+  5. signs the leaf with the CA;
+  6. runs `openssl verify` against `127.0.0.1`;
+  7. copies out three files.
+- The three outputs are `webhook-sink-ca.pem`, `webhook-sink-cert.pem` and `webhook-sink-key.pem`.
+- The script calls `remake()` at module load and logs the target directory.
 
 ## Relationships
-No dependency-graph neighbors. It is a standalone script that interacts only with the `openssl` CLI and the filesystem, and it writes the three PEM files into `scenarios/support/tls/`. Its header comment says to run `npm run sync:frontend` after remaking, because the frontend's Cypress sink serves the same pair.
+No dependency-graph neighbors. It uses only Node built-ins (`child_process`, `fs`, `os`, `path`) and the external `openssl` binary. Its header comment also notes that the frontend's Cypress sink serves the same cert/key pair, so `npm run sync:frontend` should be run after remaking.
 
 ## Notes
-- The CA private key lives only in the scratch directory and is deleted afterwards, so no further certificates can be issued under that CA. The `finally` block ensures cleanup even if a step fails.
-- The leaf private key (`webhook-sink-key.pem`) is committed on purpose. The CA's name constraints stop a trusted copy of the CA from vouching for real hosts.
-- It needs the `openssl` CLI because `node:crypto` can't build X.509 certificates.
-- It runs under `tsx` and uses `__dirname`, so it assumes CommonJS-style module semantics.
-- The `copyFileSync` calls assume `scenarios/support/tls/` already exists. The script does not create it.
+- The CA private key exists only in the scratch directory. A `finally` block deletes that directory, so no further certificates can be minted under this CA.
+- The leaf private key is committed on purpose. The name constraints mean a trusted copy of the CA cannot vouch for a real host.
+- `verify` runs before anything is copied, so a failed chain or IP check aborts without touching the committed files.
+- `openssl` is required because `node:crypto` cannot build X.509 certificates.
+- Running the file executes it immediately. There is no export or CLI argument handling.

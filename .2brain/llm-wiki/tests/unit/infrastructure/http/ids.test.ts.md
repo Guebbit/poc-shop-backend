@@ -1,36 +1,60 @@
 ---
 source: tests/unit/infrastructure/http/ids.test.ts
-sha256: 036c398dc1a649e3102a77513b44342d7eeb9bf43ff8b38fe9df619c9ee9d106
-generated_at: 2026-11-08T10:13:03.707529+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b5e04176c4d7ea84ffd28b2713cc33fac588909bb7451cc0eb261c5bb1a0c635
+context_sha256: de751959f49466f08a09dc721e2504f0a5a15924c7519f17dbbb2fd49f346713
+generated_at: 2026-12-14T16:20:18.942038+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/ids.test.ts
 
 ## Purpose
-
-Unit tests for the HTTP id-validation layer (`src/infrastructure/http/ids.ts`). Pins the contract that a path id which is not a valid 24-hex ObjectId receives the same 404 as an unknown id, while a malformed id in a body or query receives a 422 `VALIDATION_ERROR` naming the offending field. Also exercises the Zod schema walk that discovers id-typed fields, since every body/query validation depends on it finding them all.
+Unit tests for the "malformed id" rule in the HTTP layer: a malformed id in a URL path yields the same 404 an unknown id gets, while a malformed id in a body or query yields a 422 `VALIDATION_ERROR` naming the field. It also pins the schema walk that finds id fields in request schemas, since every body and query in the API relies on it finding them all.
 
 ## Key elements
-
-- **`isValidObjectId` tests** — verifies 24-hex acceptance (case-insensitive) and rejection of short/long/non-hex strings, plus a guard against non-string values whose `toString` mimics a valid id (hostile object, single-element array).
-- **`requireId` tests** — covers the three surfaces (path, body, query): path → 404 with `NOT_FOUND`, body/query → 422 with `VALIDATION_ERROR`; i18n message resolution (string key, `null` fallback, function form); custom param name; path id wins over a body id; missing body id reported as required rather than malformed.
-- **`malformedIdIssues` tests** — walks a composite Zod schema (scalars, arrays, nested objects, nullable, `z.preprocess` pipes, unions, intersections) and asserts that only fields whose schema carries `CONTRACT_ID_PATTERN` and whose input value is a string that fails `isValidObjectId` are flagged, by dotted path. Confirms it skips already-refused fields (passed `flagged` set) and non-Zod inputs.
-- **`parseBody` integration tests** — confirms that `parseBody` (from `controller.ts`) invokes id validation after Zod parse: a contract-valid-but-backend-invalid id yields 422, and multiple violations (bad id + bad quantity) are both reported.
-- **`idSchema()` helper** — reconstructs the generated Zod `Id` shape (`min(1).max(64).regex(CONTRACT_ID_PATTERN)`) so tests are independent of the code generator.
-- **`makeRequest` / `makeResponse` helpers** — build Express `Request`/`Response` stubs via `asStub` that capture `status` + `json` calls for assertion.
+- **Fixtures**
+  - `OBJECT_ID`: a valid 24-hex ObjectId.
+  - `CONTRACT_VALID_NOT_AN_OBJECT_ID` (`'abc'`): accepted by the contract's `Id` schema but never issued by this backend.
+  - `idSchema()`: builds the generated-Zod-style `Id` schema (min 1, max 64, regex from `CONTRACT_ID_PATTERN`).
+- **Helpers**
+  - `makeRequest`: stub `Request` with `params`, `body`, `query` and `is`.
+  - `makeResponse`: stub `Response` that captures the status and JSON payload into `sent`.
+  - `errorsOf`: reads the `errors` array from the sent payload.
+  - `parsedAs`: calls `parseBody` with a throwaway response.
+- **`describe('requireId')`**
+  - A valid path id is returned and nothing is sent.
+  - A path id in capitals comes back in its lower-case stored spelling.
+  - A malformed path id gets a 404 `NOT_FOUND` with the module's copy.
+  - With `notFound: null` it falls back to `generic.error-not-found`.
+  - `notFound` can be a function that builds the message.
+  - The `name` option picks which param is read.
+  - A malformed body or query id gets a 422 with `details.field`.
+  - A missing body id is reported as `validation.required`.
+  - The path wins over a conflicting body id.
+- **`describe('malformedIdIssues')`**
+  - Uses a strict schema with scalar, array, nested-object, array-of-objects and `z.preprocess` (pipe) id fields.
+  - Flags ids by dotted path (e.g. `id.1`, `items.1.productId`, `address.id`).
+  - Ignores non-id fields.
+  - Leaves missing, null or mistyped ids to the schema.
+  - Skips fields in an optional already-flagged set.
+  - Produces `VALIDATION_ERROR` with the `validation.invalid-format` copy.
+  - Finds ids inside unions and intersections.
+  - Treats a non-Zod-4 schema, or a schema without the contract pattern, as having no ids.
+- **`describe('parseBody with id fields')`**
+  - Checks that `parseBody` returns the parsed body when ids are valid.
+  - Checks that it answers 422 for a well-formed but foreign id.
+  - Checks that a bad id and a bad quantity are reported together, each once.
+  - The listing continues beyond what is shown here.
 
 ## Relationships
-
-- **`src/infrastructure/http/ids.ts`** — the module under test; all four exports (`CONTRACT_ID_PATTERN`, `isValidObjectId`, `malformedIdIssues`, `requireId`) are imported and exercised.
-- **`src/infrastructure/http/controller.ts`** — `parseBody` is imported to verify that id validation is wired into the body-parsing pipeline, not just the standalone helpers.
-- **`src/infrastructure/i18n/index.ts`** — `t` is imported to compute expected i18n messages in assertions (e.g. `t('orders.not-found')`, `t('validation.invalid-format', …)`).
-- **`src/infrastructure/i18n/context.ts`** — provides the active i18n context that `t` resolves against during the test run.
-- **`tests/support/stub.ts`** — `asStub` is used to create the `Request` and `Response` stand-ins without pulling in a full Express app.
+- `src/infrastructure/http/ids.ts`: the module under test (`CONTRACT_ID_PATTERN`, `malformedIdIssues`, `requireId`, `withStoredIds`).
+- `src/infrastructure/http/controller.ts`: supplies `parseBody`, which is tested for how it folds id checks into schema validation.
+- `src/infrastructure/i18n/index.ts`: supplies `t`, used to build the expected error messages.
+- `src/infrastructure/i18n/context.ts`: no visible use in the portion shown; probably relevant to how `t` resolves copy.
+- `tests/support/stub.ts`: supplies `asStub`, used to build the `Request`, `Response` and non-schema stubs.
 
 ## Notes
-
-- The test deliberately distinguishes "contract-valid but not a real ObjectId" (`'abc'`) from "contract-invalid" — the former is the case the backend must reject even though the shared `Id` type would accept it.
-- `isValidObjectId` is tested against a hostile `toString` and a one-element array because `RegExp#test` stringifies its argument; the implementation must check `typeof` first.
-- `malformedIdIssues` receives an optional `flagged` set of field names the schema has already refused; the test confirms those are excluded from the result to avoid duplicate errors in `parseBody`.
-- The `z.preprocess` pipe case matters: `z.preprocess(fn, idSchema())` produces a `ZodPipe` internally, and the walk must still detect the inner `idSchema()` as an id field.
+- Expected messages are built with `t(...)` rather than hard-coded strings, so the tests follow copy changes.
+- `flaggedFields` sorts results with `toSorted()` so the order of issues is not part of the assertion.
+- The capital-letters test first asserts that the uppercased id differs from the original, because an id with no letters would pass untouched and prove nothing.
+- The response stub also defines `setHeader`, `getHeader` and `removeHeader` as mocks, which the rejection path evidently uses.

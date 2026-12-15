@@ -1,40 +1,41 @@
 ---
 source: src/modules/users/tests/integration/erasure-announce.test.ts
-sha256: 62b88ad36bfc5425371de7da630f45e93e9d29e8c45126b7ec75fdf17de700a0
-generated_at: 2026-11-14T22:33:53.710207+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 62b88ad36bfc5425371de7da630f45e93e9d29e8c45126b7ec75fdf17de700a0
+context_sha256: 7cdf95c48a522836ec8e639ca8ee5b958969cc6a86faf1cf9dc599a3553700b0
+generated_at: 2026-12-14T14:43:32.956017+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/erasure-announce.test.ts
 
 ## Purpose
-
-Integration tests verifying the `user.erased` outbox event lifecycle: it must be written exactly once on every hard-delete path (admin removal, scheduled purge), must be absent on soft deletes and lost purge claims, and must be consumed by the analytics provider's `forget` method—with the outbox row kept `pending` for retry when that call fails.
+Integration tests for the `user.erased` outbox event. They check that the event is written in the erasure transaction on every hard-delete path, is absent when the erasure is abandoned or is only a soft delete, and that the analytics provider is told to forget the erased user id. PostHog is never called; `forget` is spied on the resolved provider.
 
 ## Key elements
-
-- **`erasedRows()`** — Queries `outboxEventModel` for rows where `name === 'user.erased'`; used as the primary assertion helper.
-- **`scheduled(email, purgeAt)`** — Creates a user via the test factory and schedules own-deletion with the given `purgeAt`, returning the user for subsequent purge tests.
-- **`afterEach`** — Restores all Jest mocks and calls `resetDomainEvents()` to clear wired listeners between tests.
-- **Six test cases** (one per behavior listed in Purpose) — Each isolates a single guarantee about event emission or provider interaction.
+- `setupTestDb()`: sets up the test database for the suite.
+- `erasedRows()`: returns plain (`lean`) outbox rows named `user.erased`.
+- `DAY_MS`: one day in ms, used to put `purgeAt` before or after now.
+- `scheduled(email, purgeAt)`: creates a user and schedules own-deletion via `accountUserService.scheduleOwnDeletion`.
+- `afterEach`: restores mocks and calls `resetDomainEvents()`.
+- Test cases in `describe('user.erased')`:
+  - Admin hard delete (`userService.removeById(id, true, admin)`) writes exactly one row with `aggregateId` and `payload.userId` set to the user id.
+  - Scheduled purge (`eraseScheduledDeletion`, system caller) with `purgeAt` in the past writes exactly one row.
+  - Lost purge claim (`purgeAt` in the future) returns `false`, writes no row, and leaves the user document in place.
+  - Soft delete (`removeById(..., false, ...)`) writes no row.
+  - Provider forgets: after a hard delete and `settleOutboxNudges()`, `forget` is called exactly once with the user id.
+  - Provider failure: `forget` rejects, but `removeById` still succeeds. The outbox row stays `pending` with `attempts: 1`, so the erasure is retried.
 
 ## Relationships
-
-- **`src/kernel/outbox.ts`** — Provides `outboxEventModel` (queried for assertions) and `settleOutboxNudges` (awaited to trigger event consumption).
-- **`src/kernel/events.ts`** — Provides `markDomainEventsWired`, `onDomainEvent`, and `resetDomainEvents` to set up, register, and tear down the listener bus.
-- **`src/kernel/permissions.ts`** — Provides `systemCallerContext` to supply the caller context for scheduled-purge tests.
-- **`src/modules/users/services/index.ts`** — The `userService` imported here is the action-under-test surface for both hard and soft delete scenarios.
-- **`src/modules/users/friends/account.ts`** — The `accountUserService` imported here drives the scheduled-purge scenarios (scheduling and erasing).
-- **`src/modules/users/module.ts`** — The `usersModule` imported here registers the analytics listener that reacts to `user.erased` when `subscribe` is called.
-- **`src/infrastructure/observability/analytics/index.ts`** — `resolveAnalyticsProvider` is called to obtain the provider whose `forget` method is spied on; PostHog itself is never invoked.
-- **`src/modules/users/model.ts`** — `userModel` is queried to confirm the user row still exists after a lost-claim purge.
-- **`src/modules/users/tests/factories.ts`** — `createUser` provides test user fixtures.
-- **`tests/support/callers.ts`** — `callerContextAs` supplies the admin caller context.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb` initialises the in-memory test database.
+- `@kernel/outbox`: provides `outboxEventModel` (queried for rows) and `settleOutboxNudges` (awaited so the delivery attempt finishes before assertions).
+- `@kernel/events`: `markDomainEventsWired`, `onDomainEvent` and `resetDomainEvents` control the event bus in the tests.
+- `modules/users/module`: the default export `usersModule` is imported and its `subscribe()` is called in the two analytics tests to register the module's subscriptions.
+- `@infrastructure/observability/analytics`: `resolveAnalyticsProvider()` supplies the provider whose `forget` is spied on.
+- `userService` (`services/index`): the admin `removeById` path under test.
+- `accountUserService` (`friends/account`): `scheduleOwnDeletion` and `eraseScheduledDeletion`, the self-service purge path.
+- `userModel` (`model`): used to confirm the user document still exists after a lost claim.
+- `@kernel/permissions` (`systemCallerContext`) and `tests/support/callers` (`callerContextAs`): build caller contexts.
+- `tests/factories` (`createUser`) and `tests/support/setup-test-db`: provide fixtures and the database.
 
 ## Notes
-
-- PostHog is never invoked directly; the test observes `forget` on the *resolved* provider to keep the dependency boundary explicit.
-- The "lost claim" test schedules `purgeAt` **5 days in the future**, so the erasure call returns `false` and the user row survives—this is the intended no-op path, not an error.
-- The retry test registers a *second, unrelated* listener on `user.erased` specifically to prove that a provider rejection is not misattributed to the event bus.
-- `markDomainEventsWired()` + `usersModule.subscribe()` must both be called before the action; without them the outbox row is written but no consumer fires.
+- The two analytics tests call `markDomainEventsWired()` and `usersModule.subscribe()` themselves. The row-writing tests do not, so they check only the outbox rows.
+- The failure test registers an unrelated `onDomainEvent('user.erased', ...)` listener so the failure can be attributed to the provider and not the bus.

@@ -1,38 +1,34 @@
 ---
 source: src/modules/tasks/emails.ts
-sha256: 8ae14ac3cdb3c33d709466605c67a35b2b679fc2c90cf3d341874ecef26a77ce
-generated_at: 2026-11-08T08:33:58.559838+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T14:22:52.274852+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/emails.ts
 
 ## Purpose
-
-Defines the fully-resolved email content (subject, plain-text body, HTML template data) for the two operator-facing notifications the tasks module sends: new contact requests (and their reminders) and erasure notices. All i18n strings are resolved to finished text at call time — language is an argument, output is plain strings. Emails go to the main mailbox (`NODE_SUPPORT_EMAIL`) and render in `NODE_DEFAULT_LOCALE`; customer-supplied text is passed through untranslated, and the shared `footer` partial is skipped.
+Builds the finished copy of every email the tasks module sends to operators. Language is an argument and the output is resolved text, following the same rule as `@modules/account/emails`. The mails go to the main mailbox (`NODE_SUPPORT_EMAIL`), so they render in `NODE_DEFAULT_LOCALE`. The customer's own words are left untranslated, and the shared `footer` partial is skipped.
 
 ## Key elements
-
-- **`ContactRequest`** — interface describing the fields the contact form collects (id, name, email, subject, message, category, orderNumber, createdAt) plus an optional `reminder` discriminator.
-- **`ContactReminder`** — union type `'overdue' | 'due-soon'`; selects which reminder suffix is appended to i18n keys.
-- **`taskRef(id)`** — returns the last 8 characters of a task id, used as the `[#ref]` token in subjects and body text so mailbox threads map back to a task.
-- **`contactRequestEmail(locale, contact)`** — builds an `EmailContent & { text: string }` for a new contact request or a reminder. Includes a `[privacy]` tag in the subject when `category === 'privacy'`, a staff-page deep link, and a plain-text `text` part alongside the HTML template data.
-- **`erasureNoticeEmail(locale, ids)`** — builds an `EmailContent` that lists only the `[#ref]` tokens of deleted tasks (no PII) so mailbox copies can be located and purged.
+- `ContactRequest` – interface for the contact-form fields (`id`, `name?`, `email`, `subject`, `message`, `category?`, `reference?`, `createdAt?`, `reminder?`).
+- `ContactReminder` – `'overdue' | 'due-soon'`.
+- `taskRef(id)` – the last eight characters of a task id. This is the `[#ref]` used in mail subjects and on staff screens, so a mailbox thread can be matched to its task.
+- `contactRequestEmail(locale, contact)` – the operator notification for a new contact request or one of its reminders. It returns `EmailContent` plus a plain-text `text` part.
+  - Template: `tasks.contact`.
+  - Subject: `<translated prefix> [#ref][ [privacy]]: <task subject>`.
+  - Data: translated labels, the name/reference fallbacks, the translated category, a staff link and `createdAt`.
+- `contactWaitingEmail(locale, waiting)` – a link-only twin of the above, taking only `id` and `reminder`. Template: `tasks.contact-waiting`. It carries the `[#ref]`, a title, an explanation and the admin link, with no address, name or message text.
+- `erasureNoticeEmail(locale, ids)` – tells operators that an erasure deleted contact messages. Template: `tasks.erasure-notice`. It lists only the `[#ref]`s of the deleted tasks, with no personal data, so the mailbox copies can be found and deleted.
 
 ## Relationships
-
-- **`@infrastructure/adapters/mailer`** — imports the `EmailContent` type that both email functions return; the mailer adapter consumes those objects to send.
-- **`@infrastructure/i18n`** — imports `translator` to resolve all keys into finished strings per the given `locale`.
-- **`@infrastructure/http/frontend-link`** — uses `FRONTEND_LINK_RULES.staffPages.task` and `frontendLink()` to produce the deep link placed in the contact-request email.
-- **`src/modules/tasks/service.ts`** — caller that invokes these functions and hands the result to the mailer.
-- **`src/modules/tasks/index.ts`** — barrel re-export surface for the module.
-- **`src/modules/tasks/tests/unit/emails.test.ts`** — unit tests for the exported functions.
-- **`src/modules/tasks/tests/integration/erasure-notice.test.ts`** — integration test exercising `erasureNoticeEmail`.
-- **`tests/unit/infrastructure/adapters/mailer-templates.test.ts`** — tests the HTML templates (`tasks.contact`, `tasks.erasure-notice`) that these functions reference.
+- Uses `translator` from `src/infrastructure/i18n/index.ts` to resolve all copy. The `tasks.email-contact.*`, `tasks.email-contact-waiting.*` and `tasks.email-erasure.*` keys are looked up through it.
+- Uses `frontendLink` from `src/infrastructure/http/frontend-link.ts`, together with the staff task page from `src/modules/tasks/staff-pages.ts`, to build the staff task link.
+- Returns `EmailContent` as defined in `src/infrastructure/adapters/mailer.ts`. The mailer renders the named templates, and `tests/unit/infrastructure/adapters/mailer-templates-shop.test.ts` covers that side.
+- Covered by `src/modules/tasks/tests/unit/emails.test.ts` and `src/modules/tasks/tests/integration/erasure-notice.test.ts`.
+- Its callers are presumably `src/modules/tasks/services/contact.ts`, `src/modules/tasks/services/personal-data.ts` and the module's `src/modules/tasks/index.ts`. The code here only defines the builders and does not show who calls them.
 
 ## Notes
-
-- Customer-supplied fields (`name`, `email`, `subject`, `message`) are inserted verbatim into both the text body and the template `data`; they are **not** passed through the translator.
-- The `name` fallback (`"Not available"`) is resolved in the `data` object, not in the template markup — a template that only interpolates cannot choose between a value and a translated placeholder.
-- `taskRef` is the last 8 characters, not the full id; both the subject line and the staff-page link use the full id for matching, but the visible reference is truncated.
-- The erasure notice intentionally contains **no** address, name, or message text — only `[#ref]` tokens — to avoid retaining PII in operator mailboxes.
+- Reminder variants are chosen by appending `-overdue` or `-due-soon` to the translation keys (`title`, `subject`).
+- A `[privacy]` tag is added to the subject when `category === 'privacy'`. A data-protection request owes an answer within a month, so the tag makes it findable at a glance.
+- `contactWaitingEmail` is sent while the support mailbox is a help desk. The to-do exists only because the hand-over failed, and a help desk would file a mail carrying the visitor's words as a second conversation, so no personal text is included.
+- Fallbacks for a missing name or reference are resolved in code, not in the templates. A template that only interpolates cannot choose between a value and a translated placeholder.

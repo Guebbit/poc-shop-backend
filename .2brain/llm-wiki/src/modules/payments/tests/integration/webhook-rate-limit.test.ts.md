@@ -1,40 +1,46 @@
 ---
 source: src/modules/payments/tests/integration/webhook-rate-limit.test.ts
-source_sha256: c42e763b335b82a4e2af711e5f7806fece8d543e35bf07a083bd97dfa1df8a1c
+source_sha256: 985966ff1c427aef19aeac7110bf08eeede738942d86ddc8708a7631a328b0ec
 context_sha256: 8a5ba77203660311babb69252651cfde0b8c99d968742f3f09dcc5474b4f815c
-generated_at: 2026-11-22T07:04:27.078319+00:00
+generated_at: 2026-12-14T13:47:13.413157+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/webhook-rate-limit.test.ts
 
 ## Purpose
-Integration test of the payment webhook's rate-limit budget over real HTTP. It wires the real limiter (`webhookLimiter`) and the real controller (`postPaymentWebhook`) into a small Express app and checks that only refused (forged) deliveries spend the budget, per address block (/24), and that a refusal writes no audit row. A delivery naming no intent applies nothing, so no database is needed.
+Integration test of the payment webhook's rate-limit budget over real HTTP. It checks that only refused (forged) deliveries spend the budget, that the budget is tracked per address block (/24), and that a refusal writes no audit row. It mounts the real limiter and the real controller on a small Express app. The property under test belongs to the limiter and controller, not to routing. No database is needed, because a delivery that names no intent applies nothing.
 
 ## Key elements
-- `CAP` — the limiter cap used in tests (3), low enough to cross quickly. Passed as `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX`.
-- `loadWebhook()` — loads `@modules/payments/rate-limits` fresh through `withReloadedRateLimits` with the cap set, then imports `auditLogger` from the fresh registry and registers `fakePaymentProvider`. It builds the app: `trust proxy` = 1, a JSON body parser with a `verify` hook storing `rawBody`, `attachLocale`, and `POST /payments/webhook/:provider` with `webhookLimiter` then `postPaymentWebhook`. Returns `{ app, auditLogger }`.
-- `deliver(loaded, address, signed)` — sends one supertest POST to `/payments/webhook/fake` with `X-Forwarded-For: address`. The body is `{"id":"evt_limit"}`. The signature header is a valid `signWebhookPayload(body)` or the forged `t=1,v1=forged`.
-- `inOneBlock(count)` — generates `count` distinct addresses `203.0.113.N` inside one /24.
-- `statusesOf(loaded, addresses, signed)` — sends deliveries sequentially and returns their status codes. Sequential because the budget is order-sensitive.
-- Test cases:
-  - Forgeries rotating addresses in one /24 give `[400, 400, 400, 429, 429]`.
-  - The 429 refusal triggers no `auditLogger.log` call (spied).
-  - Signed deliveries from one address stay `204` past the cap.
-  - A different block (`198.51.100.9`) is unaffected and still gets `400`.
+- `CAP` (3): a low limit, injected as `NODE_PAYMENT_WEBHOOK_RATE_LIMIT_MAX`, so it can be crossed in a few requests.
+- `loadWebhook()`: uses `withReloadedRateLimits` to import a fresh `rate-limits` module and the `logger` module with the cap set. It registers `fakePaymentProvider` and builds the Express app. The app:
+  - sets `trust proxy` to 1, so `X-Forwarded-For` becomes `request.ip`;
+  - uses Express's JSON body parser with a `verify` hook that stores `rawBody`;
+  - uses `attachLocale`;
+  - routes `POST /payments/webhook/:provider` through `webhookLimiter` and then `postPaymentWebhook`.
+
+  It returns `{ app, auditLogger }`.
+- `deliver(loaded, address, signed)`: sends one supertest POST to `/payments/webhook/fake`. The signature is either a real `signWebhookPayload` value or the forged `t=1,v1=forged`.
+- `inOneBlock(count)`: returns `count` distinct addresses in `203.0.113.x`.
+- `statusesOf(...)`: sends deliveries sequentially and collects their statuses, because the budget is order-sensitive.
+- Tests in `describe('the payment webhook budget')`:
+  - Forgeries rotating addresses inside one /24 give `[400, 400, 400, 429, 429]`.
+  - Refusals write no audit row. A spy on `auditLogger.log` is never called, though the last status is 429.
+  - Signed deliveries from one address keep returning 204 past the cap.
+  - A different block (`198.51.100.9`) is not affected by the spent budget and still gets 400.
 
 ## Relationships
-- `tests/support/rate-limit-harness.ts` — supplies `withReloadedRateLimits` (imported as `@tests/rate-limit-harness`), which reloads the limits module with env overrides.
-- `src/modules/payments/rate-limits.ts` — provides `webhookLimiter`, the unit under test.
-- `src/modules/payments/controllers/post-payment-webhook.ts` — the real controller behind the limiter.
-- `src/modules/payments/providers/index.ts` — provides `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER`.
-- `src/modules/payments/providers/registry.ts` — `registerPaymentProvider` registers the fake provider.
-- `scenarios/support/doubles/payments/fake.ts` — supplies `fakePaymentProvider`, served at `/payments/webhook/fake`.
-- `src/infrastructure/http/middlewares/locale.ts` — `attachLocale` supplies the locale needed for the controller's translated refusal copy.
-- `src/infrastructure/adapters/logger.ts` — `auditLogger` is spied on to assert no audit writes.
+- `tests/support/rate-limit-harness.ts`: provides `withReloadedRateLimits`, which reloads the limiter in an isolated module registry with the env cap.
+- `src/modules/payments/rate-limits.ts`: supplies `webhookLimiter`, the middleware under test.
+- `src/modules/payments/controllers/post-payment-webhook.ts`: the real controller that handles the delivery and refuses forgeries.
+- `src/modules/payments/providers/index.ts`: supplies `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER`.
+- `src/modules/payments/providers/registry.ts`: `registerPaymentProvider` registers the fake provider.
+- `scenarios/support/doubles/payments/fake.ts`: provides `fakePaymentProvider`, the double used for the `fake` provider.
+- `src/infrastructure/http/middlewares/locale.ts`: `attachLocale` provides the locale that the controller's translated refusal copy needs.
+- `src/infrastructure/adapters/logger.ts`: `auditLogger` is imported from the limiter's isolated registry and spied on.
 
 ## Notes
-- `rateLimit()` reads its config once, so the limiter must be imported after the cap is set. Hence the fresh load per test via the harness.
-- The controller and i18n deliberately stay on the original module registry because i18next is booted there. A reset would leave `t()` with no dictionaries. `auditLogger` is instead taken from the fresh registry, since that is the one the limiter writes to.
-- `afterEach` restores mocks and `afterAll` calls `jest.resetModules()`.
-- `webhook-signature.ts` is not imported directly. Signing goes through the `providers` index.
+- The controller and i18n stay on the original module registry, because i18next is booted there. A fresh registry would leave `t()` without dictionaries.
+- The logger must come from the limiter's own isolated registry, since that is the copy its refusals write to. Spying on any other copy would prove nothing.
+- The limiter has to be loaded fresh after the cap is set, because `rateLimit()` reads the cap once.
+- Each test calls `loadWebhook()`, which gives it a fresh limiter and an independent budget. `afterEach` calls `jest.restoreAllMocks()`.

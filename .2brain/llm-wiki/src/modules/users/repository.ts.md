@@ -1,45 +1,53 @@
 ---
 source: src/modules/users/repository.ts
-sha256: 2bf827a65c0da64a7244b73062f1b3c7d2d616eb7c6fb10ed2b1053bb8fb77e0
-generated_at: 2026-11-14T22:25:05.299920+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ca6f569c9df652d9b2e83a2adde21e595bcacec54089df94ab7cc3f4ab0c7e7c
+context_sha256: 6a8a906ab8c7746bd9f4923c26920a623f840b7c0d47ccb6a2d1c677204ef657
+generated_at: 2026-12-14T14:37:24.883423+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/repository.ts
 
 ## Purpose
-
-The persistence layer for the `users` collection. It composes the generic `createRepository` factory (standard CRUD, search, sort) with the credential, 2FA/MFA, OAuth, deletion-lifecycle, and activity-tracking operations that the `account` module needs. All credential fields are `select: false` on the schema; this file centralises the only sanctioned re-selection paths.
+The persistence layer for the user collection. It builds the standard CRUD repository from the shared factory, then adds the credential, token, 2FA, OAuth, sign-in and inactivity operations that the `account` module needs. The `userRepository` type is written out by hand because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
 
 ## Key elements
-
-- **`userRepository`** — the single exported object. Extends `Repository<UserDocument, UserWire>` with ~40 domain-specific methods (MFA reservation/spend, OAuth link/unlink, scheduled-deletion state, purchase holds, inactivity reaping, credential reads, image writeback, reencrypt).
-- **`CREDENTIAL_FIELDS`** — the `+password +twoFactorMethods …` select string. The *only* place that re-selects hidden fields; do not add ad-hoc `.select('+…')` calls elsewhere.
-- **`LAST_ACTIVE_EXPR`** — a Mongoose `$expr` (`$max` of `lastActiveAt`, `lastApiKeyUseAt`, `createdAt`) shared by every `findInactive*` query so "how recently was this account used" is defined once.
-- **`stampDaily`** — throttles `lastActiveAt` / `lastApiKeyUseAt` updates to once per day (`ACTIVITY_THROTTLE_MS = DAY_MS`); uses `$max` so the stamp never moves backwards.
-- **`codeSlotFilter` / `codeSlotPath`** — resolve a `DeliveredCodeSlot` (reauth vs. a specific 2FA method) to the correct document path and `$elemMatch` filter.
-- **`TRUSTED_AUTHENTICATABLE_FILTER` / `trustedSignInFilter`** — wrap `AUTHENTICATABLE_FILTER` operators in `mongoose.trusted()` so they survive Mongoose's query sanitization; the sign-in variant also admits owner-scheduled deletions still inside their grace window.
-- **`clearedCode`** — builds the `$unset` document that zeroes every field of a delivered-code slot.
-- **`searchable` config** passed to `createRepository` — defines object-id, text, regex, boolean, presence, and sort facets. Note: no `role` facet (requires a two-step membership resolve that the generic filter cannot express).
+- **`userRepository`**: the exported `Repository<UserDocument, UserWire>` plus extra methods. The visible ones are grouped below.
+  - **Credential reads**: `findByIdWithCredentials`, `findOneWithCredentials`, `findByIdWithPendingEmail` and `findByIdWithEmailsInFlight` re-select the `select: false` fields.
+  - **Email and sign-in lookups**: `emailTaken`, `emailOrPendingEmailTaken`, `findAuthenticatableById`, `findForSignInByEmail` and `findForSignInByOAuthIdentity`. There is also `findStaffContacts` and `clearLapsedPreviousEmail`.
+  - **OAuth**: `linkOAuthAccount` and `unlinkOAuthAccount`.
+  - **MFA and 2FA**:
+    - Wrong-code window: `reserveMfaAttempt` (takes an `MfaLockPolicy`), `countFactorMiss` and `resetMfaAttempts`.
+    - TOTP: `claimTotpStep`, `setPendingAuthenticator` and `swapAuthenticator`.
+    - Other 2FA writes: `spendBackupCode` and `writeTwoFactor`.
+    - Session: `bumpSessionEpoch`.
+  - **Delivered codes**: `spendDeliveredCode`, `recordDeliveredMiss` and `armReauthCode` cover step-up (`reauthCode`) codes and per-method codes.
+  - **Image and save**: `writebackImage` (an `ImageWriteback`) and `saveWithoutEdit`.
+  - **Activity and inactivity**: `touchLastActive`, `touchApiKeyUse`, `markInactivityMinimised` and `markInactivityWarned`. The `findInactiveUnminimised`, `findInactiveUnwarned` and `findWarnedStillInactive` finders are also declared, and the prompt shows more after those.
+  - **Generic extras**: `reencrypt` and `updateMany`.
+- **`ACTIVITY_THROTTLE_MS`**: exported constant equal to `DAY_MS`. It is the throttle for the daily activity stamp, and the service that skips a `touchApiKeyUse` query reads the same value.
+- **`MfaLockPolicy`**: exported interface with `maxFailures`, `lockMs` and `lockMaxMs`. `account` passes it on every reservation.
+- **`CREDENTIAL_FIELDS`**: the `+field` select string for the credential-bearing fields.
+- **`LAST_ACTIVE_EXPR`**: an aggregation `$max` of `lastActiveAt`, `lastApiKeyUseAt` and `createdAt`, shared by the `findInactive*` queries.
+- **`NOT_WARNED_THIS_STRETCH`**: an expression that is true when the account was never warned, or has been active since the warning.
+- **`stampDaily`**: updates one activity field at most once per throttle window, using `$max` and `timestamps: false`.
+- **`codeSlotFilter`, `codeSlotPath`, `clearedCode`**: build the filter, update path and `$unset` document for a delivered-code slot.
+- **`TRUSTED_AUTHENTICATABLE_FILTER`, `trustedSignInFilter(now)`**: sign-in filters whose operators are wrapped in `trusted()`. The sign-in filter also admits owner-scheduled deletions still inside their grace period.
+- **`writeOptions`, `outcomeOf`**: options for 2FA pipeline writes, and a mapper from the stored state to a `TwoFactorWriteOutcome` (`enabledAt`, `backupCodeSalt`, `backupCodeCount`).
 
 ## Relationships
-
-- **`src/infrastructure/persistence/create-repository.ts`** — supplies `createRepository`, `toObjectId`, and the base `Repository` type that `userRepository` spreads.
-- **`src/infrastructure/security/reencrypt.ts`** — `reencryptOf(userModel)` is attached as `userRepository.reencrypt` for bulk key-rotation.
-- **`src/infrastructure/persistence/versioning.ts`** — `fencedSave` provides optimistic-concurrency saves used by `saveWithoutEdit`.
-- **`src/infrastructure/persistence/external-key-query.ts`** — `EXTERNAL_KEY_QUERY` builds the `(provider, providerId)` lookup for `findForSignInByOAuthIdentity`.
-- **`src/infrastructure/persistence/image-writeback.ts`** — `imageWritebackFor` backs the `writebackImage` method.
-- **`src/infrastructure/adapters/image.worker.ts`** — supplies the `ImageWriteback` type for that method's signature.
-- **`src/domain-primitives/time.ts`** — `DAY_MS` sets the activity-stamp throttle.
-- **`./authenticatable`** (local) — `AUTHENTICATABLE_FILTER` is the base filter re-wrapped with `trusted()`.
-- **`./two-factor-write`** (local) — `twoFactorWritePipeline` and the `TwoFactorWrite` / `TwoFactorWriteOutcome` types drive `writeTwoFactor`.
-- **`./model`** (local) — `userModel` (Mongoose model), `applyUserTransform`, `DELIVERED_CODE_FIELDS`, and all document/wire types.
-- **`scenarios/users.ts`** and the **`account` contract/integration tests** — consume `userRepository` to exercise sign-in, OAuth, reauth, code-delivery, lifecycle, and race-condition paths.
+- **`src/infrastructure/persistence/create-repository.ts`**: supplies `createRepository`, `toObjectId` and the `Repository` type that the exported repository is built on.
+- **`src/infrastructure/persistence/versioning.ts`**: imports `fencedSave`.
+- **`src/infrastructure/persistence/external-key-query.ts`**: imports `EXTERNAL_KEY_QUERY`.
+- **`src/infrastructure/persistence/image-writeback.ts` and `src/infrastructure/adapters/image.worker.ts`**: `imageWritebackFor` and the `ImageWriteback` type back `writebackImage`.
+- **`src/infrastructure/security/reencrypt.ts`**: supplies `reencryptOf` and the types behind `reencrypt`.
+- **`src/domain-primitives/time.ts`**: supplies `DAY_MS`.
+- **`src/modules/account/tests/contract/`** tests (api, code-delivery, lifecycle, login-paths, oauth, reauth, two-factor): related through the graph and covering the account flows this repository serves. The visible part of the file does not show how they use it.
+- **`scenarios/users.ts`**: related through the graph. The visible part of the file does not show the interaction.
 
 ## Notes
-
-- The explicit type annotation on `userRepository` (rather than `satisfies` or inference) exists because Mongoose's generics produce a type too large for TS to serialize at an export boundary (TS7056). Don't remove it.
-- `timestamps: false` is passed to `stampDaily`'s update: activity stamps are not profile edits and must not bump `updatedAt`.
-- `fencedSave` (from `versioning`) is the concurrency-safe save path; plain `.save()` is avoided for mutations that can race.
-- `trusted()` wrappers are load-bearing: without them Mongoose's `sanitizeFilter` strips the `$or` / `$eq` operators and the sign-in queries silently return no rows.
-- The reaper "not yet warned" check (`NOT_WARNED_THIS_STRETCH`) uses `$type: 'missing'` *or* `lastActive > warnedAt` so a returning user is re-warnable without a write at login time.
+- Fields such as `password`, the 2FA secrets, `reauthCode`, `oauthAccounts` and `pendingEmail` are `select: false`. The credential finders are meant to be the only place they are re-selected, so avoid scattered `.select('+password')` calls.
+- Activity and 2FA bookkeeping writes use `timestamps: false`, because they are not edits of the account or profile.
+- Operators written by this code are wrapped in `trusted()` so they survive query-filter sanitizing.
+- 2FA pipeline writes read the document back through a three-field projection, so the outcome needs no second read.
+- The file header refers to `docs/modules/users.md#the-pipeline`.

@@ -1,37 +1,32 @@
 ---
 source: tests/integration/stale-bearer-public-routes.test.ts
-sha256: d4d05a76d706abca18b64891b7c31069a02e4ee278dbd5cd3022a75873a3c0b9
-generated_at: 2026-11-08T09:49:19.649027+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 17c995eac2aced086eb43d8ebbbcdcad412fc6aa205a0452e60623af3f463f1b
+context_sha256: b25898ed1ad7b6b6290f756801a50142f44fbb0b59665f0dffb63797dc1226b5
+generated_at: 2026-12-14T15:51:40.610973+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/stale-bearer-public-routes.test.ts
 
 ## Purpose
-
-Integration tests verifying that a bearer token whose session has been dropped is refused with **401 `Bearer error="invalid_token"`** (RFC 6750 §3.1) on routes that are also open to unauthenticated guests. The guard ensures the client can detect the stale token and refresh, rather than the server silently answering as a guest and the session never registering activity.
+Integration test verifying that a bearer token that no longer names a live session (revoked) is refused with 401 `invalid_token` on the public route `GET /locales/:locale`, rather than being quietly served as a guest. This lets clients refresh and continue as the same user. Requests with no token remain guest reads, and a still-valid bearer is served normally.
 
 ## Key elements
-
-- **`describe('a revoked bearer on GET /products/:id')`** – Three cases: revoked bearer → 401, no bearer → 200 (guest), valid bearer → 200 (authenticated read).
-- **`CONTACT_PAYLOAD`** (module-level const) – A valid contact-message body (`name`, `email`, `subject`, `message`) reused across the `POST /tasks` cases.
-- **`describe('POST /tasks, which accepts a sign-in without requiring one')`** – Revoked bearer → 401 *and* the Altcha challenge is **not** consumed (same challenge succeeds on the token-less retry); valid bearer → 202 with `subjectId` set to the user; no bearer → 202 with `subjectId` undefined.
-- **`describe('POST /analytics/events')`** – Revoked bearer → 401; no bearer → 204.
+- `describe('a revoked bearer on GET /locales/:locale')` with three cases:
+  - Revoked bearer: after `dropAllSessions(user.id)`, expects status 401 and `www-authenticate: Bearer error="invalid_token"` (RFC 6750 §3.1).
+  - No bearer: expects 200 (guest read).
+  - Valid bearer: expects 200.
+- `setupTestDb()`: called at module level to prepare the test database.
+- `authenticateAs('user')`: creates a user and returns `{ user, bearer }`.
+- `dropAllSessions(userId)`: invalidates the user's sessions so the bearer becomes stale.
+- `api()`: HTTP client used for `.get(...).set('Authorization', bearer)`.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `tests/support/http.ts` | Provides `api()` (request helper) and `authenticateAs('user')` (creates a user, returns bearer). |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` resets the database once at module load. |
-| `tests/support/altcha.ts` | `useAltcha()` enables the challenge middleware per suite; `solvedChallenge()` returns a valid one-use Altcha header. |
-| `src/modules/account/tests/factories.ts` | `dropAllSessions(user.id)` revokes every session for the test user, producing the "stale bearer" condition. |
-| `src/modules/products/tests/factories.ts` | `createProduct({ title, active })` seeds the product looked up by `GET /products/:id`. |
-| `src/modules/tasks/tests/factories.ts` | `findAllTasks()` asserts persistence and `subjectId` attribution after `POST /tasks`. |
+- `tests/support/http.ts`: source of `api` and `authenticateAs` (imported via the `@tests/http` alias).
+- `tests/support/setup-test-db.ts`: provides `setupTestDb` (via `@tests/setup-test-db`).
+- `src/modules/account/tests/factories.ts`: provides `dropAllSessions`.
+- `tests/support/api.ts`: a graph neighbor, but not imported directly in this file.
 
 ## Notes
-
-- **Altcha is single-use.** The first `POST /tasks` case deliberately reuses the *same* solved challenge on the retry request to prove the 401 path does not consume it.
-- `setupTestDb()` is called once at the top level (not inside `beforeEach`), relying on per-test fixture isolation from the factories.
-- The file explicitly scopes out the *idle-timeout* reason for token invalidation, noting it is covered in `account`'s own test suite.
-- All three routes are **public** (readable/submittable without auth); the test's concern is purely the *presence of a dead token*, not authorization per se.
+- Only the locales route is covered here. The header comment says the tasks and analytics routes are in a sibling test, `tests/integration/stale-bearer-public-routes-shop.test.ts`, and that the idle-session reason is covered in `account`'s own suite next to the idle timeout.
+- The "no token is still a guest" and "valid token" cases act as controls, so the 401 applies only to stale tokens.

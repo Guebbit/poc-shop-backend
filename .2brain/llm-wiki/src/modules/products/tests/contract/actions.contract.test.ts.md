@@ -1,34 +1,33 @@
 ---
 source: src/modules/products/tests/contract/actions.contract.test.ts
-source_sha256: 836189a542acf2be5fd0e2cd9ee905d0c0ff4dd6eefbdc944143edda4f9544e7
-context_sha256: 44eedbbececcbd7727d0b1249280164404f52518d1b16cbaf09f5445a851e065
-generated_at: 2026-11-22T07:14:51.501743+00:00
+source_sha256: fa998c7c0d25dc1c9e5bae5c0e07b17fea55fa09882711e3b48dd23dcd7a4245
+context_sha256: e9d4295b8f039746d29e25fd53e20e9e0730b7fb51e5b3d8a514f9a409b28215
+generated_at: 2026-12-14T13:54:44.261190+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/tests/contract/actions.contract.test.ts
 
 ## Purpose
-Contract tests for the `actions` flags that product endpoints return, which tell the caller which buttons it may press (`update`, `delete`, `restore`, `hardDelete`). They check that guests and customers always see every flag `false`, that staff see the real values (a deleted row offers restore instead of delete), and that a response cached for guests never leaks staff's flags.
+Contract tests for the `actions` flags on products. These are the per-row booleans `update`, `delete`, `restore` and `hardDelete`, which tell the caller which buttons they may press. The tests check that guests and customers always see every flag `false`, that staff see the real flags, and that a deleted row offers restore instead of delete. They also check that the cache shared with guests never leaks staff flags.
 
 ## Key elements
-- `setupTestDb()`: called at module level to prepare the test database.
 - `NOTHING`: the expected all-`false` actions object.
-- `actionsOfRows(response)`: extracts the `actions` of every item in a list response.
-- `GET /products — actions` suite:
-  - A parameterised test checks that a guest and a `customer` get `[NOTHING]` with status 200.
-  - Admin sees `{update, delete, hardDelete: true, restore: false}` on a live row and `{update, restore, hardDelete: true, delete: false}` on a soft-deleted row (`deletedAt` set).
-  - A cache test has admin request the list first, then a guest request it, and expects the guest to still get `[NOTHING]`.
-- `GET /products/{id} and the writes — actions` suite:
-  - On the detail endpoint, a guest gets `NOTHING` and an admin gets the real flags.
-  - `POST /products/{id}/restore` on a deleted product returns 200 with `actions` matching `{ delete: true, restore: false }`.
+- `actionsOfRows(response)`: maps a list response's `body.items` to their `actions`.
+- `GET /products — actions` (`describe`):
+  - Parameterized test: a guest and a `customer` both get `[NOTHING]`.
+  - Staff test: an `admin` calls `GET /products?deleted=include`. A live row gets `{update: true, delete: true, restore: false, hardDelete: true}`. A soft-deleted row gets `{update: true, delete: false, restore: true, hardDelete: true}`.
+  - Cache test: an admin request goes first, then a guest request. The guest must still see `[NOTHING]`.
+- `GET /products/{id} and the writes — actions` (`describe`):
+  - On a single-product read, a guest gets `NOTHING` and an admin gets the real flags.
+  - `POST /products/{id}/restore` on a deleted product returns 200 with `actions` matching `{delete: true, restore: false}`.
 
 ## Relationships
-- `src/modules/products/tests/factories.ts`: `createProduct()` seeds live products and deleted ones (via `deletedAt`).
-- `tests/support/http.ts`: provides `api()`, the HTTP client used for requests, and `authenticateAsRole(role)`, which returns a `bearer` token that is set as the `Authorization` header.
-- `tests/support/setup-test-db.ts`: provides `setupTestDb`, which sets up the database state for the tests.
-- `tests/support/contract.ts`: imported for its side effects only (`import '@tests/contract'`) and nothing is used from it by name.
+- `@tests/contract` is imported for its side effects only. The file uses no named imports from it.
+- `setupTestDb()` from `tests/support/setup-test-db.ts` is called at module level to prepare the test database.
+- `api()` and `authenticateAsRole()` from `tests/support/http.ts` make HTTP requests to the app and get a bearer token for a role (`admin`, `customer`). The file does not import `tests/support/api.ts` directly.
+- `createProduct()` from `src/modules/products/tests/factories.ts` seeds rows. It accepts overrides such as `title` and `deletedAt`.
 
 ## Notes
-- The cache test is order-dependent by design: staff must hit the endpoint first to warm the cache before the guest request.
-- Customers are asserted all-`false` on the list endpoint on the premise that they are answered from the cache shared with guests. The detail and restore tests only cover admin and guest.
+- The guest cache test depends on request order. It warms the cache with an admin response first, then checks that the guest response is unaffected.
+- Staff are represented only by the `admin` role. No other staff roles are exercised.

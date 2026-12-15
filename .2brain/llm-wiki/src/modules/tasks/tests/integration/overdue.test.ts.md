@@ -1,46 +1,44 @@
 ---
 source: src/modules/tasks/tests/integration/overdue.test.ts
-sha256: b52769972e192dc217082720cf607dae5ff120fc3c6b593076d8a81df7c36e84
-generated_at: 2026-11-14T22:15:43.217015+00:00
-model: ollama:qwen3.8:27b
+source_sha256: fd4048cfdb2c2512a1935401086a976b5b60deefb4c6d40c770def80ffe589dc
+context_sha256: 9787912295c1b69bb88a5d4f896030536666bf4b5624887de8f746a544c73f15
+generated_at: 2026-12-14T14:29:12.462879+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/overdue.test.ts
 
 ## Purpose
-
-Integration test for the overdue sweep, run against a real database. Verifies that an open task past its due date is announced exactly once as a `task.overdue` domain event (with correct payload), stamped to prevent re-announcement, and that closed, not-yet-due, or reopened tasks are left untouched.
+Integration tests, run against a real test database, for the overdue sweep (`remindOverdue`). They check that an open task past its due date is announced once as `task.overdue`, stamped so it is never announced again, and that closed, not-yet-due, or due-date-less tasks are left alone.
 
 ## Key elements
-
-- **`dueAgo(hoursAgo)`** – local helper that creates a system task and backdates its due field; a negative argument means the task is *not* yet due.
-- **`heard: DomainEventMap['task.overdue'][]`** – module-level array that accumulates every `task.overdue` fact emitted during a test; reset in `beforeEach`.
-- **`describe('remindOverdue')`** – seven cases covering:
-  - Payload correctness (`kind`, `routeSet`, `work`).
-  - One-shot announcement + `overdueNotifiedAt` stamp on the task document.
-  - Closed-before-sweep and not-yet-due tasks are skipped (no event, no stamp).
-  - Task with no due date is ignored.
-  - Backlog sweep: oldest deadline claimed first (asserted via outbox row write order, not delivery order).
-  - Outbox redelivery: a handler that throws on first attempt succeeds on the next `relayOutbox()` pass.
-  - Reopened task is not re-announced (both deadline and stamp persist).
+- `setupTestDb()`: starts the real database for the suite.
+- `beforeEach` / `afterEach`: reset the domain-event bus, subscribe a collector to `TASK_OVERDUE` that pushes into `heard`, and call `markDomainEventsWired()` so the outbox relay delivers. `afterEach` resets the bus again.
+- `heard`: the `task.overdue` facts received in the current test.
+- `HOUR_MS`: one hour in milliseconds.
+- `dueAgo(hoursAgo)`: creates a system task and backdates its due date (a negative value means still in the future). Returns the task id as a string.
+- `describe('remindOverdue')` cases:
+  - Announces an open overdue task with `taskId`, `kind` (`export_failed`), `routeSet` (`UserErasure`) and `work` (`users/u1`).
+  - Stamps `overdueNotifiedAt` and does not announce a second time.
+  - Skips a task closed before the sweep and leaves `overdueNotifiedAt` unset.
+  - Leaves a not-yet-due task for a later sweep. `remindOverdue` accepts a `Date` argument, and passing a time 6 hours ahead picks the task up.
+  - Ignores a task with no due date.
+  - Announces a backlog; outbox rows are written oldest deadline first.
+  - Redelivers a notice whose handler threw once, on the next `relayOutbox()` pass.
+  - Does not re-announce a reopened task, because both the deadline and the stamp remain.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/kernel/events.ts` | Subscribes to `TASK_OVERDUE` via `onDomainEvent`; calls `markDomainEventsWired()` so the outbox relay can deliver; resets state between tests. |
-| `src/kernel/outbox.ts` | Uses `settleOutboxNudges()` to flush pending relay work; in the redelivery test inspects/rewrites `outboxEventModel` rows and calls `relayOutbox()` directly. |
-| `src/modules/tasks/events.ts` | Imports the `TASK_OVERDUE` constant used as the event name. |
-| `src/modules/tasks/model.ts` | Reads back task documents (`taskModel.findById`, `taskModel.updateOne`) to assert the `overdueNotifiedAt` stamp and to simulate a reopen. |
-| `src/modules/tasks/services/index.ts` | SUT: imports the task service and calls its `remindOverdue` sweep method (optionally with a custom "now" date). |
-| `src/modules/tasks/tests/factories.ts` | `createSystemTask`, `backdateDue`, `closeDirectly` – the test fixtures this suite builds on. |
-| `src/types/index.ts` | Imports the `TaskStatus` enum; uses its `new` value to simulate reopening a task. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` provisions the real (in-memory or temp) database before the suite runs. |
+- `src/modules/tasks/services/index.ts`: supplies `taskService`, whose `remindOverdue()` is the code under test. It returns the number of tasks announced.
+- `src/modules/tasks/model.ts`: `taskModel` is used to read `overdueNotifiedAt` and to reopen a task by direct update.
+- `src/modules/tasks/events.ts`: provides the `TASK_OVERDUE` event name.
+- `src/kernel/events.ts`: provides `onDomainEvent`, `resetDomainEvents`, `markDomainEventsWired` and the `DomainEventMap` type.
+- `src/kernel/outbox.ts`: provides `outboxEventModel` (to inspect rows by `name`, `status` and `nextAttemptAt`), `relayOutbox` and `settleOutboxNudges`.
+- `src/modules/tasks/tests/factories.ts`: provides `createSystemTask`, `backdateDue` and `closeDirectly`.
+- `src/types/index.ts`: provides the `TaskStatus` enum, used when reopening a task by direct update.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
 
 ## Notes
-
-- **Real DB, not mocks.** The suite exercises Mongoose queries and the outbox table directly; CI must provide (or the helper must spin up) a database instance.
-- **Manual bus wiring.** `markDomainEventsWired()` is called in `beforeEach` because the production bootstrap does this automatically; without it the outbox relay would drop events silently.
-- **Parallel relay, ordered writes.** The "whole backlog" test asserts only the *write* order in the outbox table (`createdAt` + `_id` sort), not the order listeners receive events, because `relayOutbox` dispatches aggregates concurrently.
-- **`dueAgo` negative ≠ error.** Passing a negative number means "due date is in the future"; the sweep must skip it. This is the primary mechanism for the "not yet due" scenario.
-- **Redelivery test resets `nextAttemptAt` to epoch** (`new Date(0)`) to bypass backoff and force an immediate retry on the next `relayOutbox()` call.
+- The suite subscribes to events by hand and calls `markDomainEventsWired()`, because the outbox relay only delivers where the bus is wired.
+- Tests call `settleOutboxNudges()` before asserting on `heard`, so that outbox delivery has completed.
+- In the backlog test, only the claim order is asserted, through the outbox rows' `createdAt` and `_id` order. Each task is its own aggregate and the relay delivers them in parallel, so `heard` is checked with `arrayContaining`.
+- In the redelivery test, the retry is forced by setting `nextAttemptAt` to `new Date(0)` before calling `relayOutbox()`.

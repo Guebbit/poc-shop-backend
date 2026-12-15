@@ -1,34 +1,33 @@
 ---
 source: src/modules/delivery/domain/reship.ts
-generated_at: 2026-11-22T04:49:12.393599+00:00
+source_sha256: 048dae7d88a91c7d0acb272062230e0796180de062560ede9aa59d918ddec4f5
+context_sha256: 618f78f228fc9ee7d62591b3e07daf1e67b1d3b7c678c3f615887ab55e8564f5
+generated_at: 2026-12-14T12:29:47.835507+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/domain/reship.ts
 
 ## Purpose
-Pure domain logic for deciding which fulfillment orders reopen when delivered goods are returned and sent again (a replacement under the legal guarantee), and which of those reopened orders carry the part the shelf cannot cover. It has no database access, so every case can be unit-tested directly. The lines themselves are changed elsewhere through `withLoss`, the same rule a lost parcel follows.
+Pure domain logic for replacing delivered goods that came back (a replacement under the legal guarantee). It decides which fulfillment orders reopen so the goods can be sent again, and how the part the shelf can't cover ("owed") is split across those reopened orders. It has no database access, so every case can be unit-tested directly. Line changes themselves go through `withLoss`, the same rule a lost parcel follows. The file only references that rule and doesn't implement it.
 
 ## Key elements
-- `ReopenableFulfillmentOrder`: the input shape. It has `id`, `physical` (digital orders have nothing to resend), `number` (position among the order's fulfillment orders), and `lines` (`FulfillmentLine[]`).
-- `Reopening`: the output shape for one fulfillment order. It has `fulfillmentOrderId` and the `units` (`ProductQuantity[]`) it gives back to be sent again.
-- `planReopening(orders, needed)`: takes the needed units per product off the shipped quantity (`shippedQuantity` summed over matching lines) of the physical fulfillment orders, latest `number` first.
-  - It returns a `Reopening[]`.
-  - It returns `undefined` if any product has fewer units shipped than needed.
-- `shareOwed(reopenings, owed)`: spreads the owed units (the part the shelf couldn't cover) across the reopenings in order, so no order gives the owed order more of a product than it reopened.
-  - It returns a `Map` from fulfillment order id to the owed units that order hands over.
-  - Every reopening gets an entry, possibly with an empty array.
+- **`ReopenableFulfillmentOrder`** (interface): the shape the plan needs from a fulfillment order. It has `id`, `physical` (digital ones have nothing to re-send), `number` (its position among the order's fulfillment orders), and `lines`.
+- **`Reopening`** (interface): the units (`ProductQuantity[]`) one fulfillment order gives back, keyed by `fulfillmentOrderId`.
+- **`planReopening(orders, needed)`**: takes the needed units off the shipped quantity of the physical fulfillment orders, highest `number` first.
+  - For each product it sums `shippedQuantity` over matching lines in each order and takes `min(left, shipped)`.
+  - It returns `Reopening[]`, or `undefined` if the order never shipped enough units of any product.
+- **`shareOwed(reopenings, owed)`**: walks the reopenings in order and gives each one as much of the owed quantity per product as it reopened, without exceeding that. It returns a `Map<fulfillmentOrderId, ProductQuantity[]>` of the owed units each fulfillment order hands to the owed order.
 
 ## Relationships
-- `src/modules/delivery/domain/fulfillment.ts`: imports the types `FulfillmentLine` and `ProductQuantity`. The `withLoss` rule mentioned in the module doc is not in this file.
-- `src/modules/delivery/services/reship.ts`: the service layer that sits above this module and uses these pure functions. The dependency graph links the two files, but this file does not show how the service calls them.
-- `src/modules/delivery/domain/index.ts`: part of the domain barrel. The graph links it to this file.
-- `src/modules/delivery/tests/unit/reship.test.ts`: unit tests for these functions.
-- `src/modules/delivery/tests/unit/fulfillment.test.ts`: linked in the graph. This file does not show what it checks.
+- Imports the `FulfillmentLine` and `ProductQuantity` types from `./fulfillment` (`src/modules/delivery/domain/fulfillment.ts`).
+- `src/modules/delivery/services/reship.ts` is the neighbor in the services layer. It is presumably the caller that applies these plans; that is not visible in this file.
+- Tests live in `src/modules/delivery/tests/unit/reship.test.ts`. `fulfillment.test.ts` covers the related fulfillment domain.
+- `src/modules/delivery/domain/index.ts` is the domain module's index and is a neighbor in the dependency graph.
 
 ## Notes
-- `planReopening` is all-or-nothing across products. A single product that can't be covered makes the whole result `undefined`, even if the other products were planned.
-- A product's units can come from several fulfillment orders. Each order is drained up to its shipped quantity before the next, earlier one is used.
-- `shareOwed` doesn't validate that `owed` fits within the reopenings. Any owed quantity beyond what the reopenings cover is silently left unallocated.
-- Both functions rely on `number` for ordering, and `planReopening` doesn't mutate its input (it uses `toSorted`).
-- The module doc points to design background in `docs/modules/delivery.md#replacement-after-a-return`.
+- `planReopening` processes products one at a time and checks `left > 0` after each. It returns `undefined` with no partial result as soon as one product falls short.
+- `shareOwed` pairs with `planReopening` by design: its `reopenings` argument is what `planReopening` produced. Its output never exceeds a reopening's units, and it doesn't check that `owed` is fully covered. Any leftover owed quantity is silently dropped.
+- Fulfillment orders that reopen but receive no owed units still get an entry in the result of `shareOwed`, with an empty array.
+- It uses `toSorted`, so the input array isn't mutated.
+- A design doc is referenced at `docs/modules/delivery.md#replacement-after-a-return`.

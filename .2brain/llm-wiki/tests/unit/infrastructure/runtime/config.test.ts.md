@@ -1,33 +1,36 @@
 ---
 source: tests/unit/infrastructure/runtime/config.test.ts
-sha256: 02256d7c19e4bc962db96dc313caea0689f050ce52b60de82662c2c5d809f5ca
-generated_at: 2026-11-08T10:23:18.932176+00:00
-model: ollama:qwen3.8:27b
+source_sha256: dbd33f9de9529bf9924a0d07a848547c3529e4c6160b0c303d56aba94e253267
+context_sha256: 4160c187c023a2688fe7ce5716a95630f58bfcc604a1f5d352f4b77e7253ba77
+generated_at: 2026-12-14T16:29:44.174494+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/runtime/config.test.ts
 
 ## Purpose
-
-Unit tests for the runtime configuration module. They verify that each config slice (`serverConfig`, `databaseConfig`, `clusterConfig`, `loggingConfig`) returns correct defaults, parses environment overrides, and rejects invalid values with a descriptive error. A dedicated block ensures `isRelaxedEnvironment` is **strict** for any typo, misspelling, case variation, or unset `NODE_ENV`—the silent failure mode the function exists to prevent.
+Unit tests for `src/infrastructure/runtime/config.ts`, the module that reads the process's environment into typed config slices and defines what counts as a "not a deployment" environment. The central concern is that an unset or misspelt `NODE_ENV` must never silently leave safety switches off, and that malformed values (ports, log settings) fail loudly rather than producing broken config.
 
 ## Key elements
-
-- **`describe('isRelaxedEnvironment')`** — asserts `true` only for exact `'development'` / `'test'`; `false` for `'production'`, `'staging'`, case mismatches, padded whitespace, and unset `NODE_ENV`.
-- **`describe('isTestEnvironment and nodeEnvironment')`** — confirms `isTestEnvironment` is true only for exact `'test'`; `nodeEnvironment` echoes the raw value.
-- **`describe('the server slice')`** — default port `3000`, override via `NODE_PORT`, rejection of out-of-range or non-numeric ports, and that `NODE_HOST` is `undefined` by default (binds all interfaces).
-- **`describe('the database slice')`** — default host/port/dbname; blank `NODE_DB_URI` treated as unset (enables container-mode `npm run host`); invalid `NODE_MONGODB_PORT` throws.
-- **`describe('the cluster slice')`** — clustering off by default with crash limit `10`; accepts `'1'`/`'off'` switch vocabularies; crash limit of `0` is rejected.
-- **`describe('the logging slice')`** — personal-field mode defaults to `'hash'`; only the three known modes accepted; log level read case-insensitively but must be a valid Winston level.
+- **`withoutEnvironmentInThisFile([...])`** — called at the top to clear `NODE_ENV`, `NODE_PORT`, `NODE_HOST`, `NODE_DB_URI`, `NODE_MONGODB_PORT`, `NODE_LOG_LEVEL`, and `NODE_LOG_PERSONAL_FIELDS` so each test starts from defaults.
+- **`isRelaxedEnvironment` tests** — only exactly `development` and `test` are relaxed. `production`, `staging`, `Production`, `dev`, `' development'`, `'test '` and an unset `NODE_ENV` are all strict.
+- **`isTestEnvironment` / `nodeEnvironment` tests** — true only for exactly `test`. `nodeEnvironment()` returns `'test'` when set to it.
+- **Server slice (`serverConfig`)**
+  - `NODE_PORT` defaults to `3000` and an override such as `8081` is parsed to a number.
+  - `0`, `70000`, `abc` and `3000x` throw an error mentioning `NODE_PORT`.
+  - `NODE_HOST` is not set by default, which binds every interface.
+- **Database slice (`databaseConfig`)**
+  - Defaults are host `127.0.0.1`, port `27017` and name `boilerplate-node-backend`.
+  - A blank `NODE_DB_URI` is read as unset (the comment says this is how `npm run host` reaches a container).
+  - A non-numeric `NODE_MONGODB_PORT` throws an error mentioning `NODE_MONGODB_PORT`.
+- **Logging slice (`loggingConfig`)**
+  - `NODE_LOG_PERSONAL_FIELDS` defaults to `'hash'`, and an invalid mode such as `sha256` throws.
+  - `NODE_LOG_LEVEL` is read case-insensitively (`DEBUG` becomes `debug`), and an unknown level such as `loud` throws.
 
 ## Relationships
-
-- **`src/infrastructure/runtime/config.ts`** — the module under test. Every `it` block calls one of its exported functions and asserts on the returned object or thrown error.
-- **`tests/support/environment.ts`** — provides `withoutEnvironmentInThisFile` (clears the listed `NODE_*` vars once at file scope so no parent environment leaks in) and `setEnvironment` (sets a single var for the duration of one test).
+- Imports `databaseConfig`, `isRelaxedEnvironment`, `isTestEnvironment`, `loggingConfig`, `nodeEnvironment` and `serverConfig` from `src/infrastructure/runtime/config.ts` (via the `@infrastructure/runtime/config` alias). That module is the code under test.
+- Imports `withoutEnvironmentInThisFile` and `setEnvironment` from the test support module (via the `@tests/environment` alias). The neighbor listed in the graph is `tests/support/environment.ts`. They are used to isolate and set environment variables per test.
 
 ## Notes
-
-- `withoutEnvironmentInThisFile` is called at module top-level, **before** any `describe`, guaranteeing a clean slate regardless of CI shell state.
-- Tests that expect a throw assert on a regex (`/NODE_PORT/`, etc.), coupling them to the error-message format in `config.ts`. Renaming a variable in the source will break the test.
-- The "blank URI = unset" test documents an intentional convention: `NODE_DB_URI=''` is equivalent to not setting it, which is the mechanism that lets `npm run host` fall through to the container default.
-- The relaxed-environment tests are exhaustive on the **negative** side (many strict cases) because the cost of a false `true` is that every safety switch silently turns off.
+- The config functions are called fresh in each test and read the environment at call time. The tests set `process` environment values through `setEnvironment` and then call the accessor again.
+- Strictness is by design. The `isRelaxedEnvironment` cases cover near-miss values (case, whitespace, abbreviations) to guard against silent misconfiguration.

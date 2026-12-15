@@ -1,48 +1,53 @@
 ---
 source: src/modules/account/tests/integration/auth-races.test.ts
-source_sha256: 24593ac180dca5fbb234de43ca87e28d57beb07ae3bb36cad12549a6904d90ea
-context_sha256: 1c38cc584291b3c291a86ceda9de9712a7feb6db3bcc6d00968f5a7d9d106d2b
-generated_at: 2026-11-22T03:52:56.346168+00:00
+source_sha256: 5902f76da559a9c3e074b6fe2bbf4fa790aac02e5a061cc3d2b8eec86828a7e8
+context_sha256: c2df16fd27d87ea9389f462e460f571d8ea8c75008acebfd73a6f2affea8d4a1
+generated_at: 2026-12-14T11:46:55.552886+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/auth-races.test.ts
 
 ## Purpose
-Integration test suite for concurrency on the account endpoints. It fires N requests that are genuinely in flight through the mounted app and asserts invariants (for example "exactly one user exists") rather than orderings ("the first one won"). The header ties each `describe` block to a numbered race: R1, R4 and R5. It also records that the tests do contend: measured at N=10 over 20 consecutive runs, signup saw a 409 in 20/20 runs.
+Integration test suite for concurrency on the account endpoints. It fires N genuinely concurrent requests through the mounted app and asserts invariants (for example, "exactly one user exists"), never orderings (for example, "the first request won"). It covers three scenarios (R1, R4, R5) plus a concurrent OAuth signup case. The header notes that the contended cases were measured over 20 runs at N=10, so the tests do exercise real races.
 
 ## Key elements
-- **R1 — concurrent signups for one address**: races `RACE_SIZE` `POST /account/signup` calls with the same email. Asserts:
-  - exactly one user exists;
-  - one 201 and `RACE_SIZE - 1` 409s, which needs both `unique: true` on `users_email` and the E11000 → 409 branch in `databaseErrorInterpreter`;
-  - the surviving account can log in;
-  - a serial duplicate signup still gets 409 from the pre-existing check-then-insert path.
-- **R4 — concurrent logins for one account**: races logins and asserts:
-  - `RACE_SIZE` session rows survive, so no token is lost to a clobbering write;
-  - the token hashes are distinct;
-  - racing `DELETE /account/sessions` calls leave zero session rows.
-- **`issueSession()`**: helper that creates a user, logs in, and returns `{ user, jwtCookie }`, where `jwtCookie` is the `__Host-session=` Set-Cookie value.
-- **`startAttempt()`**: helper that calls `GET /account/oauth/fake`, then returns a function that issues the callback request. It sends the `__Host-oauth_state` and `__Host-oauth_verifier` cookies. Starts and callbacks are built separately so the callbacks can overlap.
-- **Simultaneous OAuth signups**: registers the fake provider in `beforeAll`. Races `RACE_SIZE` callbacks for one identity and asserts:
-  - every response is a 302 that either sets a session cookie or redirects with `error=provider_error` or `error=account_exists`;
-  - exactly one user exists for `oauth.demo@example.com`;
-  - a retry signs in.
-- **R5 — concurrent refresh-token rotation with the same cookie**: races `POST /account/refresh` with one cookie. Asserts:
-  - every racer gets a 200;
-  - every racer gets a distinct rotated `__Host-session` cookie;
-  - the third test (its title says exactly one superseded ancestor is left behind) is cut off in the visible content. The header says `supersede` lets one exchange of a token win atomically, and that others within `NODE_TOKEN_ROTATION_GRACE_MS` are reissued a sibling token rather than rejected.
+- **`setupTestDb()`**: sets up the test database for the file.
+- **R1, concurrent signups for one address**:
+  - Asserts exactly one account exists after the race.
+  - Asserts the split is one 201 and `RACE_SIZE - 1` 409s.
+  - Asserts the surviving account can log in.
+  - Asserts a serial duplicate signup still returns 409.
+  - The header says the fix needs both `unique: true` on `users_email` and the E11000 → 409 branch in `databaseErrorInterpreter`.
+- **R4, concurrent logins for one account**:
+  - Asserts N logins leave N session rows.
+  - Asserts the session token hashes are distinct.
+  - Asserts concurrent `DELETE /account/sessions` calls leave zero sessions.
+- **`issueSession()`**: helper that creates a user, logs in, and returns the user and the `__Host-session=` cookie.
+- **`startAttempt()`**: helper that begins an OAuth flow at `/account/oauth/fake` and returns a function that performs the callback request, so callbacks can overlap. It forwards the `__Host-oauth_state` and `__Host-oauth_verifier` cookies.
+- **OAuth signup race**: registers the fake provider in `beforeAll`. It races N callbacks for one identity and asserts:
+  - Every response is a 302 and none is a 500.
+  - Each response is either a session cookie or an `error` of `provider_error` or `account_exists`.
+  - Exactly one user exists for `oauth.demo@example.com`.
+  - A retry signs in.
+- **R5, concurrent refresh-token rotation with the same cookie**:
+  - Every racer gets a 200.
+  - Every racer receives a distinct rotated `__Host-session` cookie.
+  - Exactly one superseded ancestor is left behind, because `supersede` claims atomically. The file is cut off partway through this last test, so later R5 cases are not covered here.
 
 ## Relationships
-- `tests/support/race.ts`: provides `RACE_SIZE`, `raceN`, `countStatus` and `expectNoServerErrors`. The header points to it for the rationale behind the race helpers' design.
-- `tests/support/http.ts` (`api`), `callers.ts` (`testCallerContext`), `cookies.ts` (`cookieHeader`, `setCookie`), `setup-test-db.ts` (`setupTestDb()`, called at module level) and `rate-limit-harness.ts` (`withReloadedRateLimits`) are shared test support. In the visible content, `api`, `cookieHeader`, `setCookie` and `setupTestDb` are used; `testCallerContext`, `withReloadedRateLimits` and `accountService` are imported but not used.
-- `src/modules/users/tests/factories.ts`: provides `createUser`, `PLAIN_PASSWORD`, `REPLACEMENT_PASSWORD` and `userRepository`, which is used for `count({ email })`.
-- `src/modules/account/tests/factories.ts`: provides `plantToken`, `sessionHashesOf`, `sessionRowsOf` and `tokenTypesOf`. The visible code uses the session helpers for row and hash assertions.
-- `src/modules/account/oauth/providers/index.ts`: `registerOAuthProvider('fake', ...)` registers the test provider.
-- `scenarios/support/doubles/oauth-fake.ts`: supplies `fakeOAuthProvider`.
-- `src/modules/account/services/index.ts`: `accountService` is imported, but not used in the visible portion.
-- `src/modules/users/repository.ts`: a neighbor, but not imported directly. `userRepository` comes via the users test factories.
+- **`tests/support/http.ts`, `tests/support/callers.ts`, `tests/support/cookies.ts`**: supply the `api()` request helper, `testCallerContext`, and the `cookieHeader`/`setCookie` helpers.
+- **`tests/support/race.ts`**: supplies `raceN`, `RACE_SIZE`, `countStatus` and `expectNoServerErrors`. Its header explains the choice of settled-promise handling, why `--runInBand` is irrelevant, and why 429 is asserted against.
+- **`tests/support/rate-limit-harness.ts`**: `withReloadedRateLimits` is imported. Its use is not visible in the shown portion.
+- **`tests/support/setup-test-db.ts`**: provides `setupTestDb`.
+- **`src/modules/users/tests/factories.ts`**: provides `createUser`, `PLAIN_PASSWORD`, `REPLACEMENT_PASSWORD` and `userRepository`, which is used for `count`.
+- **`src/modules/account/tests/factories.ts`**: provides `plantToken`, `sessionHashesOf`, `sessionRowsOf` and `tokenTypesOf`. The session-row helpers are used for the R4 assertions.
+- **`src/modules/account/oauth/providers/index.ts`**: `registerOAuthProvider` registers the fake provider.
+- **`scenarios/support/doubles/account/oauth-fake.ts`**: provides `fakeOAuthProvider`.
+- **`src/modules/account/services/index.ts`**: `accountService` is imported. Its use is not visible in the shown portion.
 
 ## Notes
-- Assertions deliberately check invariants and counts, never which request won.
-- The `users_email` unique index alone would turn the duplicate into a 500. The E11000 → 409 mapping must be in place too.
-- The R4 and R5 tests are written so a lost write or a copied token shows up as a count mismatch (for example N rows, N distinct tokens).
+- The tests assert outcomes that hold whichever request wins, never which one wins.
+- The R1 tests need both guards. Without the unique index, several signups get a 201. Without the E11000 → 409 mapping, the losers get 500s.
+- R5 is a decision to prove, not a race to close. The header says `supersede` in the account repository lets exactly one exchange of a token win atomically. Racers presenting the same refresh cookie within `NODE_TOKEN_ROTATION_GRACE_MS` are reissued their own sibling tokens rather than rejected as theft.
+- OAuth race losers may land on `provider_error` (unique index) or `account_exists` (email match, which sign-in never links). A retry then finds the identity and logs in.

@@ -1,50 +1,42 @@
 ---
 source: src/modules/users/services/own-account.ts
-sha256: f9eb1555bf2cefbba580b1f13eaa9eadf6a2c62b7c40d2f076008664c3c316b8
-generated_at: 2026-11-14T22:29:08.300001+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 1b2b16fca5a0c5d69f798d72b21fd575c10fbbe3e2024c125501d350ef5d7b7a
+context_sha256: bccd4285e8cb0efe8292b2c75b5c31a876107f59fac16a1c7f2fd2a731fb59ae
+generated_at: 2026-12-14T14:40:21.988863+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/own-account.ts
 
 ## Purpose
-
-Provides the owner-facing and system-facing account operations that the admin doors (`updateById`, `removeById`) cannot serve: the owner editing their own profile, the inactivity reaper's soft-delete and purge, the owner's scheduled deletion lifecycle (lock → restore → erase), and the ops reapply-erasures workflow. Each function narrows the internal `update` / `remove` primitives (which skip ban checks and staff protection) into a safe, audited surface.
+Provides the "doors" through which the `account` module reaches the user record for cases the admin doors (`updateById`, `removeById`) can't serve: the owner editing their own profile, the owner's scheduled deletion (lock, restore, purge), the inactivity reaper's two deletes, and the ops erasure-ledger reapply. Each door narrows the raw `update` / `remove` / `erase`, which skip the ban check and staff protection and so stay `@internal`.
 
 ## Key elements
-
-- **`OwnProfileData`** — Exported type; the writable subset of an admin edit minus `active` (and `role`), so an owner can never ban/unban themselves.
-- **`updateOwnProfile`** — Thin wrapper around the internal `update`; delegates a `SaveHook` for an outbox row committed in the same save.
-- **`softDeleteInactive`** — Reaper soft-delete. Rejects if `inactivityWarnedAt` is missing; returns `false` if the account holds a staff role (race guard). Audits as `SYSTEM_USER_SOFT_DELETED`.
-- **`eraseInactive`** — Reaper hard-delete. Only proceeds when `deletedBy === 'reaper'`; otherwise rejects. Audits as a system erase.
-- **`scheduleOwnDeletion`** — Owner locks their own account: stamps `deletedAt`, `deletedBy: 'owner'`, `purgeAt`, calls `markSessionsEnded`, and saves inside `withTransaction`. Accepts an `InTransaction` callback for the caller's ledger write. Does **not** go through `remove` (avoids an admin audit entry).
-- **`restoreOwnAccount`** — Restores a locked account if `purgeAt` has not passed. Sessions stay dead; owner must sign in again. Returns `false` if the purge is due or a concurrent restore won.
-- **`eraseScheduledDeletion`** — Purge-job door. Uses `claimScheduledErasure` as the first transactional write so a concurrent restore wins. Audits as `SYSTEM_USER_ERASED`.
-- **`findDueScheduledDeletions`** — Returns all owner-locked accounts whose `purgeAt ≤ now`; the purge job's read.
-- **`eraseAgain`** *(ops)* — Re-erases an account on a restored DB, preserving the original `erasedAt`. System-caller only.
-- **`restoreDeletionState`** *(ops)* — Reapplies or clears an owner-deletion lock from the erasure ledger on a restored DB. System-caller only. Records an audit entry when changed.
-- **`InTransaction`** *(local, unexported)* — `(session: ClientSession) => Promise<void>`; a write that must commit atomically with the lock change.
-- **`requireSystemCaller`** *(local, unexported)* — Throws unless `context.caller.system` is truthy. Guards `eraseAgain` and `restoreDeletionState`.
+- `OwnProfileData`: type of `update`'s data minus `active`, so a profile edit can't ban or unban the account (`role` isn't in `update`'s data either).
+- `updateOwnProfile(user, data, alsoInSave?)`: thin wrapper over `update`.
+- `softDeleteInactive(user, context)`: reaper soft-delete via `remove`. Rejects if `inactivityWarnedAt` is unset; resolves `false` if the account holds a staff role (checked through `accessService.holdsStaffRole`).
+- `eraseInactive(user, context)`: hard-deletes via `erase`; rejects unless `deletedBy === 'reaper'`.
+- `scheduleOwnDeletion(user, requestedAt, purgeAt, alsoInTransaction?)`: sets `deletedAt`, `deletedBy: 'owner'` and `purgeAt`, calls `markSessionsEnded` (kills existing tokens), and saves in a transaction together with the optional extra write. It does not go through `remove` and records no audit itself.
+- `restoreOwnAccount(user, now, session)`: calls `userRepository.restoreScheduledDeletion` inside the caller's transaction; returns `false` once the purge is due or if another restore won. Sessions stay dead.
+- `eraseScheduledDeletion(user, context, now?)`: purge-job erase. Its first write is `claimScheduledErasure` (`purgeAt <= now`), so a concurrent restore wins and this returns `false`.
+- `findDueScheduledDeletions(now?)`: lists accounts whose grace has run out, since the repository isn't published.
+- `eraseAgain(userId, erasedAt, context)`: system-only. Re-erases an account on a restored database with the original date. Returns `null` if the account is absent, else `{ addresses }`, read via `erasureSubjectOf` and `addressesOf` before the erase.
+- `restoreDeletionState(userId, schedule, context)`: system-only. Sets or clears the owner-deletion lock via `setOwnerDeletionState` and audits `SYSTEM_USER_DELETION_LOCK_RESTORED` if it changed. Returns `null` if the account is absent.
+- `requireSystemCaller` (private) and the `InTransaction` type (private): the system-caller guard and the extra-write callback type.
 
 ## Relationships
-
-- **`src/modules/users/services/update.ts`** — wraps the `@internal` `update` primitive (and its `SaveHook` type); that function is not exported for other modules.
-- **`src/modules/users/services/remove.ts`** — wraps the `@internal` `remove` and `erase` primitives; they are not exported for other modules.
-- **`src/modules/users/repository.ts`** — calls `userRepository.save`, `.findById`, `.restoreScheduledDeletion`, `.findScheduledDeletionsDue`, `.claimScheduledErasure`, `.setOwnerDeletionState`.
-- **`src/modules/access/index.ts` / `src/modules/access/services/index.ts`** — `accessService.holdsStaffRole` in `softDeleteInactive` guards against deleting a staff account.
-- **`src/modules/users/services/credentials.ts`** — `markSessionsEnded` invalidates all session tokens on the account during `scheduleOwnDeletion`.
-- **`src/infrastructure/runtime/database.ts`** — `withTransaction` wraps the save in `scheduleOwnDeletion`.
-- **`src/infrastructure/observability/audit.ts` / `src/modules/users/audit.ts`** — `recordAudit` and `usersAuditActions` for the ops-restore path.
-- **`src/types/auth-context.ts` / `src/types/index.ts`** — `CallerContext` discriminates owner vs. system vs. admin callers.
-- **`src/infrastructure/http/response.ts`** — `ResponseSuccess` / `ResponseReject` union returned by `updateOwnProfile`.
-- **`src/modules/users/model.ts`** — `UserDocument` type used throughout.
-- **`src/modules/users/friends/account.ts`** — the friends/account module consumes owner-account operations.
-- **`src/modules/users/tests/factories.ts`** — test setup wires these functions into integration tests.
+- `./update` (`update`, `SaveHook`) and `./remove` (`remove`, `erase`): the raw operations wrapped here.
+- `../repository` (`userRepository`): the persistence calls for save, scheduled-deletion restore/claim/find, `findById`, and `setOwnerDeletionState`.
+- `./credentials` (`markSessionsEnded`): invalidates sessions when deletion is scheduled.
+- `./personal-data-subject` (`erasureSubjectOf`, `addressesOf`): capture the addresses before an erase in `eraseAgain`.
+- `@modules/access` (`src/modules/access/index.ts`): supplies `accessService`, used for the staff-role check in `softDeleteInactive`.
+- `@infrastructure/runtime/database` (`withTransaction`): transaction in `scheduleOwnDeletion`.
+- `@infrastructure/observability/audit` (`recordAudit`) and `../audit` (`usersAuditActions`): audit entry in `restoreDeletionState`.
+- `../model` (`UserDocument`), `@types` (`CallerContext`) and `@infrastructure/http/response` (`ResponseSuccess`/`ResponseReject`): types only.
+- Per the comments, the callers are `account` (owner flows), the inactivity reaper, the purge job, and `ops:reapply-erasures`.
 
 ## Notes
-
-- `update` and `remove` (the wrapped primitives) are deliberately `@internal`: they skip the ban check and staff protection that the admin doors enforce. Only this file may call them, so the safety invariants live in the wrappers here.
-- `scheduleOwnDeletion` does **not** call `remove`; doing so would emit an admin-style audit entry. The owner's own caller context is recorded instead.
-- The `alsoInSave` / `alsoInTransaction` / `session` parameters let the *calling* module commit its own ledger row atomically with the account state change. This file does not know what that row is.
-- `requireSystemCaller` is a hard throw (synchronous), not a rejected promise. Callers that forget to guard against non-system callers will crash the request handler rather than receive a clean rejection.
-- The reaper's two-step path (`softDeleteInactive` → `eraseInactive`) is enforced by the `deletedBy === 'reaper'` stamp; the owner-scheduled path (`scheduleOwnDeletion` → `eraseScheduledDeletion`) is enforced by the `claimScheduledErasure` optimistic lock. Mixing the two (e.g., an admin erasing a reaper-soft-deleted row) is intentionally blocked.
+- The reaper can only finish what it started: `eraseInactive` refuses rows soft-deleted by anyone else, such as an admin.
+- `eraseScheduledDeletion` and `restoreOwnAccount` take `now` from the app, never the database clock.
+- `scheduleOwnDeletion` leaves the grace rule and the audit record to the `account` caller.
+- `eraseAgain` and `restoreDeletionState` throw synchronously, not as a rejection, for non-system callers.

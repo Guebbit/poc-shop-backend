@@ -1,50 +1,40 @@
 ---
 source: src/modules/account/controllers/post-login-2fa.ts
-source_sha256: d0d4c21369e32554cae520694586b293675d3a17870fe694d8de73aa6e47a79c
-context_sha256: bf8b980f43a471c8bcccfcd3139daa06b153d8e2ea0001c1858d3ff0c9766334
-generated_at: 2026-11-22T03:25:07.741990+00:00
+source_sha256: e2a2568e06e4b81732ff1d9ad3d172f97d4a35287f96beceebb85bb9732b7a4d
+context_sha256: f82da9bdbff42dfa9c2d079112cca16d00ad3d3fd3b7fcf9d0e2883a5ad39b7d
+generated_at: 2026-12-14T11:28:45.749783+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/controllers/post-login-2fa.ts
 
 ## Purpose
-Express controller for `POST /account/login/2fa`, the second step of a two-factor login. It verifies the challenge issued by `POST /account/login` together with the caller's code. On success it mints a session the same way `postLogin` does for accounts without a second factor, or returns a deletion-pending claim check if the account is in its deletion grace period.
+Express controller for `POST /account/login/2fa`, the second step of a two-factor login. It verifies the challenge issued by `POST /account/login` together with the caller's code. On success it mints a session the same way `postLogin` does for an account with no second factor, or it returns a deletion-pending outcome.
 
 ## Key elements
-- `postLoginTwoFactor(request, response)` is the only export. Its flow:
-  1. Parse the body with `LoginTwoFactorBody` via `parseBody`.
+- **`postLoginTwoFactor(request, response)`**: the only export. The flow is:
+  1. Parse the body with `LoginTwoFactorBody` via `parseBody`. A parse failure increments the failure metric and returns.
   2. Resolve the challenge from `parsed.challenge`, falling back to `readMfaChallengeCookie(request)`. If neither exists, respond 401 with `account.two-factor.challenge-invalid`.
-  3. Capture `provedAt = Date.now()` before the code check. The comment says a password changed during verification must refuse the login.
-  4. Call `twoFactorService.verifyLoginChallenge(challenge, code, callerContextOf(request))`. Which factor (armed factor or backup code) was used is left to the service.
-  5. If `isRestorable(user)`, respond 200 with `buildDeletionPending(...)` and issue no session.
-  6. Otherwise:
-     - call `issueSession` with `remember`, `amr`, `provedAt` and `transport`;
-     - call `recordLoginSuccess`;
-     - build the body with `withAccountView`;
-     - call `rememberDevice` with the user's email;
-     - respond 200 with `LoginTwoFactorOutcome`.
-- `amr` is extended with `AMR.otp` through `withProofs`. The session therefore carries `['pwd', 'otp']`, which later guards that demand a second factor read unchanged.
-- Every failure path increments `authTwoFactorChallengeTotal{status:'failure'}` and every success path increments `{status:'success'}`.
+  3. Capture `provedAt = Date.now()` before the code check.
+  4. Call `twoFactorService.verifyLoginChallenge(challenge, code, callerContextOf(request))`. A refused result increments the failure metric and stops.
+  5. If `isRestorable(user)` is true (deletion grace), return `buildDeletionPending(...)` with status 200 and no session.
+  6. Otherwise call `issueSession` with `remember`, `amr`, `provedAt` and `transport`. Then call `recordLoginSuccess`, build the body with `withAccountView`, and respond with 200.
+  7. Any thrown error increments the failure metric and goes to `rejectDatabaseError`.
+- On success, `amr` is `withProofs(amr, AMR.otp)`, which gives `['pwd', 'otp']` for a password login.
 
 ## Relationships
-- **`services` (`twoFactorService`)** verifies the challenge and code.
-- **`services/deletion-sign-in`** supplies `buildDeletionPending` for the grace-period branch.
-- **`oauth/mfa-redirect`** supplies `readMfaChallengeCookie` and `destroyMfaChallengeCookie`. OAuth-originated challenges never reach the client body, so they arrive via cookie.
-- **`domain/session-proof`** supplies `AMR` and `withProofs`.
-- **`session/account-view`** supplies `withAccountView`, which builds the success body.
-- **`session/session`, `session/device-cookie` and `session/login-observability`** supply `issueSession`, `rememberDevice` and `recordLoginSuccess`.
-- **`metrics`** supplies the `authTwoFactorChallengeTotal` counter.
-- **`infrastructure/http/*`:**
-  - `controller` supplies `parseBody` and `refused`.
-  - `response` supplies `successResponse` and `rejectResponse`.
-  - `errors` supplies `rejectDatabaseError`.
-  - `request` supplies `callerContextOf`.
-- **`infrastructure/i18n`** supplies `t` for the error message.
-- **`routes.ts`** is a graph neighbor but is not imported here. It is presumably where the handler is mounted, though this file doesn't show that.
-- `scripts/docs/generate-role-matrix.ts` and `src/infrastructure/adapters/logger.ts` appear as graph neighbors, but this file shows no direct interaction with them.
+- **`../services` (`twoFactorService`)**: performs the actual code verification. The service decides which factor, or backup code, matched. The service returns `user`, `amr` and `byBackupCode`.
+- **`../services/deletion-sign-in`**: `buildDeletionPending` builds the response for accounts in the deletion grace period.
+- **`../oauth/mfa-redirect`**: `readMfaChallengeCookie` and `destroyMfaChallengeCookie`. OAuth-originated challenges are never sent to the client, so they come from this cookie.
+- **`../domain/session-proof`**: `AMR` and `withProofs` add the `otp` proof to the authentication methods.
+- **`../audit`**: `BACKUP_CODE_FACTOR` is the audit marker recorded when a backup code was used.
+- **`../metrics`**: `authTwoFactorChallengeTotal` counts `success` and `failure` outcomes.
+- **`../session/*`**: `issueSession`, `withAccountView`, `rememberDevice` and `recordLoginSuccess`.
+- **`@infrastructure/http/*`** (`controller`, `request`, `response`, `errors`): `parseBody`, `refused`, `callerContextOf`, `successResponse`, `rejectResponse` and `rejectDatabaseError`.
+- **`@infrastructure/i18n`**: `t` provides the localized error message.
 
 ## Notes
-- The challenge cookie is destroyed only on success, in both the session and deletion-pending branches. The comment says the challenge is spent either way, but the code does not destroy the cookie on failure.
-- `rememberDevice` runs only in the full-session branch, not in the deletion-pending branch. The comment says the browser becomes familiar only once the login is complete.
-- Any rejection in the promise chain goes to `rejectDatabaseError(response, 'postLoginTwoFactor', error)`, and the failure counter is incremented.
+- The backup-code audit detail uses the key `factor`, not `backupCode`, because the audit scrubber redacts any key containing "backupcode".
+- `provedAt` is read before the code check so that a password changed while the check runs refuses the login.
+- The challenge cookie is destroyed on both the success and deletion-pending paths. `rememberDevice` runs only on the full-session path, because the login completes only there.
+- `parseBody` and `refused` write their own error responses. This file only increments the failure metric in those cases.

@@ -1,25 +1,27 @@
 ---
 source: scripts/contracts/section-order.ts
-generated_at: 2026-11-22T02:00:25.790571+00:00
+source_sha256: 375f99e6559199c9a8c54682886c360e86c89f545398958600a2aceecda133f5
+context_sha256: 7a7eaefed16c03fc27c6c5c8e45f49f8a860e0ddb3c7906a64d25ec26e83dd40
+generated_at: 2026-12-14T10:20:23.848389+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/contracts/section-order.ts
 
 ## Purpose
-Pure helper that decides the order in which a contract bundle lists its per-module sections. Keeping sections in their historical positions keeps bundle diffs small (including the PHP twin's and the frontend's). The order list passed in is a preference, not a registry, so nothing has to be kept in sync by hand.
+Pure helper that decides the order in which a bundle lists its per-module sections. Keeping sections in their historical positions keeps diffs small for the bundle, its PHP twin, and the frontend. The order a bundler supplies is only a preference, not a registry, so nothing has to be kept in sync by hand.
 
 ## Key elements
-- `orderSections(preferred, present)` — returns the entries of `preferred` that also appear in `present` (in preferred order), followed by every remaining `present` section sorted alphabetically (`toSorted()`).
-  - `preferred`: historical order; entries for modules that don't exist are ignored (e.g. a module removed by `demo:remove`).
-  - `present`: every section that actually exists on disk.
+- `orderSections(preferred, present)`: returns a `string[]`.
+  - It first takes the entries of `preferred` that also appear in `present`, in `preferred` order.
+  - It then appends every `present` entry that is not in `preferred`, sorted alphabetically (`toSorted()`).
+  - Entries in `preferred` that are not in `present` (deleted modules, or modules not in the tier) are dropped silently.
 
 ## Relationships
-- The neighbors listed (`analytics-browser-events.ts`, `asyncapi-bundles.ts`, `asyncapi-section-fragments.ts`, `authorization-bundle.ts`, `openapi-bundle.ts`, `root-assembly.ts`) are in the same contracts directory and are linked to this file in the dependency graph. The file's own comment says the preferred list is passed in by "each bundler", so these bundlers are its likely callers. The file itself imports nothing.
-- `tests/unit/scripts/contracts/section-order.test.ts` tests it directly. The function is pure so the test can walk it without touching the filesystem.
+- Neighbors `asyncapi-bundles.ts`, `asyncapi-section-fragments.ts` and `authorization-assembly.ts` sit in the same `scripts/contracts` directory and are the likely callers. The file's doc comment says "each bundler passes" a preferred list, but the file does not import or name any of them, so check those files to confirm which ones call it.
+- `tests/unit/scripts/contracts/section-order.test.ts` tests it. The function is kept pure so the test can walk it directly.
 
 ## Notes
-- A module that isn't in `preferred` is appended alphabetically, so new modules need no edit here.
-- Duplicates in `preferred` or `present` aren't deduplicated. Each is kept as given.
-- Matching uses exact string equality via `includes`.
-- The header comment references `docs/build/module-lifecycle.md#_3-·-the-fragments` for background.
+- Both inputs are `readonly string[]` and the function does not mutate them.
+- Neither input is deduplicated. The output contains only items from `present`, and any duplicates there are kept.
+- Membership checks use `includes`, so the cost is O(n·m). That is fine for a small list of modules.

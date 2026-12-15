@@ -1,31 +1,30 @@
 ---
 source: src/modules/products/index.ts
-source_sha256: ac407867067f77d23ad07faa9f4ea61a97931dad7a17c49912b1c0bc26aa15f6
+source_sha256: 7541a6757c09ddd3849d064247167a2e427b387d305b024e0d733dc830193c43
 context_sha256: e335c92f3a41262737b883dc0757d1909b553314223a98da23da8b284868d1b0
-generated_at: 2026-11-22T07:10:01.263701+00:00
+generated_at: 2026-12-14T13:50:48.864977+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/index.ts
 
 ## Purpose
-Public barrel for the `products` module and the only surface sibling modules may import from it. It re-exports the module's services, events, config helper, tax resolution, and domain types while keeping the repository and model runtime internal.
+Public barrel for the products module, and the only surface sibling modules may import. It re-exports the service layer, events, selected config/tax helpers, domain types, and model types. The model's runtime pieces (`productRepository`, `productSchema`, `applyProductTransform`, `productModel`) are deliberately kept internal. Stock isn't here either; it lives in `@modules/inventory`.
 
 ## Key elements
-- `export * from './services'`: the module's service layer (including `productService`, which siblings use to read the `onHand`/`reserved` mirror).
-- `export * from './events'`: the module's events.
-- `productPagePath` (from `./config`): path of a product's page on the paired frontend; used by the sitemap and the back-in-stock mail link.
-- `resolveTaxRate` (from `./tax`): resolves a product's `taxClass` into its decimal VAT rate.
-- `TaxClass`, `RateType` (types from `./tax`): type-only exports.
+- `export * from './services'`: the service layer, including `productService`. Siblings read products through it rather than touching the collection.
+- `export * from './events'`: the module's published events.
+- `productPagePath` (from `./config`): the path of a product's page on the paired frontend. The sitemap and the back-in-stock mail link to it.
+- `resolveTaxRate` (from `./tax`): resolves a product's `taxClass` into the decimal VAT rate charged.
+- `TaxClass`, `RateType` (types, from `./tax`): type-only exports.
 - `export * from './domain'`: domain exports.
-- `export type * from './model'`: model types only, with no runtime values.
+- `export type * from './model'`: the model's types only, with no runtime values.
 
 ## Relationships
-- The cart module (`module.ts`, the services `items`, `merge`, `preorder`, `shelf` and `view`, and its contract and integration tests) is a sibling that depends on this barrel. Per the file's rules, it can reach product data only through what is exported here, such as `productService`.
-- `resolveTaxRate` is published so the `orders` module can freeze the resolved rate onto an order line at checkout.
-- `@modules/inventory` is the only module that ever writes the `onHand`/`reserved` mirror.
+- The comments say `resolveTaxRate` is published so the `orders` module can freeze the resolved rate onto an order line at checkout.
+- The listed `cart` module files and tests are graph neighbors. Nothing in this file shows how they use the barrel beyond the rule that sibling modules import products only through it.
 
 ## Notes
-- Deliberately not exported: `productRepository`, `productSchema`, `applyProductTransform` and `productModel`. Siblings must not read the collection directly.
-- The model is exported with `export type *`, so sibling modules get types but no runtime access to it.
-- See `src/modules/products/model.ts` for the model definitions behind the type-only exports.
+- Don't add exports for the repository or model runtime here. The barrel is meant to prevent siblings from bypassing `productService`.
+- `./model` is re-exported with `export type *`, so consumers get types but no schema or model values.
+- The header links to `docs/understand/strategic-ddd.md` (published-language barrel) and `docs/modules/products.md`.

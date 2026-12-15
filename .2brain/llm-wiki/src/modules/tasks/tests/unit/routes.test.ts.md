@@ -1,34 +1,33 @@
 ---
 source: src/modules/tasks/tests/unit/routes.test.ts
-sha256: b76b1a7071010bb104c6245b90a9077e80e5be26d58b503f6adc553bdc4bd0ab
-generated_at: 2026-11-14T22:18:00.293429+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c273ebe80d7ac24cab34206b838b42a68ed778c2b7840bd9251e7a84e6836ba5
+context_sha256: 3a14df6a60fda980ba24543f2b1ba33cbef30ffd343866aeddf4033e14216660
+generated_at: 2026-12-14T14:31:25.272918+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/unit/routes.test.ts
 
 ## Purpose
-
-Unit tests that pin the exact route table, guard placement, caching policy, rate-limiting, and human-challenge gate of the tasks module's router. Because `router.use` makes guard boundaries positional and invisible to per-route inspection, these assertions are intentionally order-sensitive and sweep-based rather than per-route.
+Unit tests for the tasks module's route table. They check which endpoints `router` mounts, in what order, and which middleware each route carries. The assertions are positional because `routes.ts` mounts one public route (the visitor contact form, `POST /`) and then applies `router.use(getAuth, isAuthOrCredential)` plus a per-route `requirePermission('tasks.*')`. Everything below that mount is protected only by its position, so a wrong ordering would pass silently without these tests.
 
 ## Key elements
-
-- **Route-table test** — asserts `routeSignatures(router)` equals a fixed 12-entry array in documented order.
-- **Positional guard tests** — verify `POST /` is the sole unguarded (public) route above the `getAuth` + `requirePermissionGuard` gate; every other route carries both.
-- **Ordering pin** — asserts `routeSignatures(router)[0] === 'POST /'` so the gate cannot be moved above the contact form.
-- **Caching tests** — confirms `GET /` uses `privateNoCache` (browser-revalidated, no Redis) and `POST /search` uses `noStore`; neither uses any `setCache` variant.
-- **Rate-limit tests** — asserts `POST /` carries exactly three limiters (`submissions`, `submission-identity`, `submission-block`) *before* `postTask`, and no other route references a `submission*` limiter.
-- **Human-challenge gate tests** — asserts `humanChallengeGate` sits on `POST /` after `submission-block`, and on no other route.
-- **Mocks** — `jest.mock` stubs for the cache and rate-limit middleware modules, both delegating to `cacheMock()` / `securityMock()` factories exported by `tests/support/routes.ts`.
+- **`what is mounted`**: asserts `routeSignatures(router)` equals the exact 12-route list in order: `POST /`, `POST /search`, `GET /`, `GET /summary`, `GET /:id`, then the `POST /:id/*` actions (`resolve`, `mark-spam`, `reopen`, `assign`, `unassign`, `notes`), then `DELETE /:id`.
+- **`the positional guard`**:
+  - `POST /` has no identity guard and no `requirePermissionGuard`.
+  - `POST /` includes `getAuth` before `postTask`. `getAuth` resolves the session but is not an identity guard, so anonymous posts still go through.
+  - A `it.each` over the 11 other routes requires `getAuth`, an identity guard (`identityGuardIndex >= 0`) and `requirePermissionGuard`.
+  - `POST /` must be first in the table.
+  - A sweep requires every route except `POST /` to carry `requirePermissionGuard`, so a future route added above the gate fails.
+- **`caching`**: `GET /` has `privateNoCache` and no `setCache*` entry, so it is never Redis-cached (RFC 9111 §3.5). `POST /search` has `noStore` and no `setCache*`.
+- **`submission rate limiting`**: the `POST /` chain's `submission*` entries must be exactly `['submissions', 'submission-identity', 'submission-block']`, with `submissions` before `postTask`. No other route may carry a `submission*` limiter.
+- **`human-challenge gate (rung 3)`**: `humanChallengeGate` must be on `POST /`, after `submission-block`, and on no other route.
 
 ## Relationships
-
-- **`src/modules/tasks/routes.ts`** — the module under test; this file imports its `router` export and asserts against its full middleware graph.
-- **`tests/support/routes.ts`** — supplies the four introspection helpers (`routeSignatures`, `guardsOn`, `identityGuardIndex`, `chainOf`) and the two mock factories (`cacheMock`, `securityMock`) consumed by the `jest.mock` stubs. All assertions and mock wiring in this file are built on that neighbor.
+- **`src/modules/tasks/routes.ts`**: provides the `router` under test.
+- **`tests/support/routes.ts`** (imported as `@tests/routes`): supplies the helpers `routeSignatures`, `guardsOn`, `identityGuardIndex` and `chainOf`. It also supplies `cacheMock()` and `securityMock()`, which replace `@infrastructure/http/middlewares/cache` and `@infrastructure/http/middlewares/rate-limit`. The file's header points to `effectiveRouteTable` in this support module as the basis for the positional approach.
 
 ## Notes
-
-- Assertions are **positional by design**: `router.use(getAuth, isAuthOrCredential)` means a guard applied via `use` is invisible to per-route queries unless you inspect the chain at the correct index. Per-route middleware checks alone would pass even if the gate were misplaced.
-- The `jest.mock` factories are reached via `jest.requireActual('@tests/routes')`, keeping `tests/support/routes.ts` as the single source of truth for both the introspection helpers and the mock definitions used here.
-- Rate-limiting dimensions (address, identity, address-block) are asserted as an exact triple, not a "contains" check, to catch accidental addition or reordering.
-- The human-challenge gate is labeled "rung 3" in comments, implying a layered-defense model (rung 1 = rate limit, rung 2 = identity, rung 3 = challenge) that is not enforced elsewhere in this file.
+- The `jest.mock` calls come before the `router` import, and their factories load the support module via `jest.requireActual`. This is needed because `jest.mock` is hoisted above the imports.
+- Middleware is identified by name strings in the chain, such as `'getAuth'`, `'requirePermissionGuard'` and `'submission-block'`. The mocks presumably produce these names, but that is not visible in this file.
+- The order-only test and the guard test work as a pair. Moving the `router.use` gate to the top would still pass the order check but would fail the guard assertion on `POST /`.

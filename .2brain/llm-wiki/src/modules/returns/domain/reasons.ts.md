@@ -1,33 +1,34 @@
 ---
 source: src/modules/returns/domain/reasons.ts
 source_sha256: 3930ff4d7effcdd0004f3c366cb92f1564ddc6d31100fd71f70c5d417fd5493e
-context_sha256: 119fee7025b2be4147121b07360f6c40b066757692b0162447fb30f2ec701831
-generated_at: 2026-11-22T07:23:37.991188+00:00
+context_sha256: 76bb80814c022c2770999c3bfa6575fb0570d4b3bc5efb136f277422adb8f850
+generated_at: 2026-12-14T14:00:16.883699+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/domain/reasons.ts
 
 ## Purpose
-Pure domain logic that decides which return reasons a buyer can still give, based on the two deadlines an order froze at delivery: the withdrawal deadline and the conformity (legal guarantee) deadline. It encodes the Consumer Rights Directive Art. 9/16 and Directive 2019/771 Art. 10, and nothing else. It also works out which policy exceptions a staff-opened return waived.
+Pure domain logic that decides which return reasons a buyer can still give, based on the two deadlines an order froze at delivery (withdrawal and conformity). It encodes Consumer Rights Directive Art. 9/16 and the guarantee of conformity (Directive 2019/771 Art. 10). See `docs/modules/returns.md#the-two-deadlines`.
 
 ## Key elements
-- `WITHDRAWAL_WINDOW_REASONS`: `withdrawal` and `other`. These follow the shop's withdrawal period (30 days by default) and the Art. 16 exclusion. `other` is a goodwill return, not a legal one.
-- `CONFORMITY_REASONS`: `defective` and `wrong_item`. These are the legal guarantee, which lasts two years from delivery and also covers made-to-order goods.
-- `FrozenDeadlines`: the input shape, with optional `withdrawUntil` and `conformityUntil` dates.
-- `reasonsOpenAt(order, now)`: returns the reasons still open, in the order `withdrawal`, conformity reasons, `other`. It returns an empty list once both deadlines have passed.
-- `isGuaranteeReason(reason)`: true if the reason is in `CONFORMITY_REASONS`.
-- `isReasonOpen(order, reason, now)`: true if the reason appears in `reasonsOpenAt`.
-- `policyExceptionsOf(order, reason, requestedAt, takesExcludedGoods)`: returns `ReturnPolicyException[]` for a staff-opened return. It adds `window_closed` if the reason was not open on the day the buyer asked. It adds `excluded_goods` if the return takes Art. 16-excluded goods and the reason is not a guarantee reason.
-- The private `isOpen` helper treats a missing deadline as open and a present one as open while `now <= deadline`.
+- `WITHDRAWAL_WINDOW_REASONS` — `withdrawal` and `other`. These follow the shop's withdrawal period (30 days by default) and the Art. 16 exclusion. `other` is a goodwill return, not a legal one.
+- `CONFORMITY_REASONS` — `defective` and `wrong_item`. These are the legal guarantee of conformity, which lasts two years from delivery. It also covers made-to-order goods, because Art. 16 only removes the right of withdrawal.
+- `FrozenDeadlines` — the input shape. `withdrawUntil?` and `conformityUntil?` are both optional `Date`s.
+- `reasonsOpenAt(order, now)` — returns the reasons still open, in the order `withdrawal`, conformity reasons, `other`. The list is empty once both deadlines have passed.
+- `isGuaranteeReason(reason)` — true if the reason is in `CONFORMITY_REASONS`.
+- `isReasonOpen(order, reason, now)` — true if `reason` is in `reasonsOpenAt(order, now)`.
+- `policyExceptionsOf(order, reason, requestedAt, takesExcludedGoods)` — returns the `ReturnPolicyException[]` that a staff-opened return waived, judged on the day the buyer asked:
+  - `'window_closed'` if the reason was already closed at `requestedAt`.
+  - `'excluded_goods'` if `takesExcludedGoods` is true and the reason is not a guarantee reason.
 
 ## Relationships
-- Imports `ReturnReason` and the `ReturnPolicyException` type from `src/types/index.ts` (via the `@types` alias).
-- Sits in the `domain` folder next to `src/modules/returns/domain/index.ts` and `refund-due.ts`. The `index.ts` re-export is not visible in this file.
-- The services neighbors (`create.ts`, `deadlines.ts`, `notify.ts`, `options.ts`, `receive.ts`) and the tests (`deadlines.test.ts`, `domain.test.ts`) are linked in the dependency graph. This file's content does not show how each one uses it.
+- Imports `ReturnReason` and the `ReturnPolicyException` type from `@types` (`src/types/index.ts`).
+- Lives in the domain layer next to `index.ts` and `refund-due.ts`. The listed services (`create`, `deadlines`, `notify`, `options`, `proof`, `receive`) and the unit tests (`deadlines.test.ts`, `domain.test.ts`) are graph neighbors. The file itself imports only from `@types`.
 
 ## Notes
-- A missing deadline means "not started yet", so the right counts as open. A missing `withdrawUntil` keeps `withdrawal` and `other` open. A missing `conformityUntil` keeps the conformity reasons open.
-- The deadline check is inclusive: a request exactly at the deadline instant is still accepted.
-- Buyer-opened returns waive nothing. `policyExceptionsOf` is meant for staff-opened returns, and its result depends on the caller passing the right `requestedAt`.
-- Art. 16 only removes the right of withdrawal, so `defective` and `wrong_item` never record `excluded_goods`.
+- The deadline check is inclusive (`now <= deadline`).
+- An absent deadline counts as open. The clock has not started yet, because the order has not been delivered or the withdrawal clock has not begun.
+- `reasonsOpenAt` does not use `WITHDRAWAL_WINDOW_REASONS`. It hardcodes `withdrawal` and `other` around the conformity reasons, so changes to that constant won't change the output.
+- `policyExceptionsOf` records a waiver only for a staff-opened return. For a buyer-opened return nothing is waived, and the function doesn't check who opened the request, so the caller has to decide when to use it.
+- `excluded_goods` is never recorded for `defective` or `wrong_item`.

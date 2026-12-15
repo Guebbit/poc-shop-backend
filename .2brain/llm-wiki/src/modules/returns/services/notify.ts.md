@@ -1,48 +1,39 @@
 ---
 source: src/modules/returns/services/notify.ts
 source_sha256: 748fc45d7b9e00812ca58381cff51db5d968ecbe218a0d960701e1617a8e5e79
-context_sha256: 99341b24a3584df4b25f060949fc4589ab12e3625272a1780f8f6685b845d5ec
-generated_at: 2026-11-22T07:30:09.207383+00:00
+context_sha256: 07f9b0102d0de2c99a9b95e28aa5f7849b256ffae1d484640d717639fd4db5ce
+generated_at: 2026-12-14T14:04:11.735389+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/services/notify.ts
 
 ## Purpose
-Mails the customer about a return or withdrawal. It exposes listeners for the returns module's own events (`return.requested`, `return.decided`, `return.closed`). Because it hooks events rather than call sites, every way a return is opened, decided or closed is covered. A failed mail is logged and swallowed, so it never undoes the return operation.
+Customer-facing mail for returns and withdrawals. It exposes listeners for this module's own domain events (`return.requested`, `return.decided`, `return.closed`) that load the return, pick the right notice, and queue an email in the buyer's language. Because the mails hang off events, they cover every way a return is opened, decided or closed. A failing mail is logged and swallowed and never undoes the return.
 
 ## Key elements
-- `mailReturnRequested({ returnId })`: acknowledges a newly opened return.
-  - A withdrawal gets `withdrawal-acknowledged`, or `withdrawal-recorded` if staff opened it. Any other reason from the buyer gets `return-requested`.
-  - Staff-opened non-withdrawals send nothing here, because `return.decided` covers them.
-  - A return born closed (closed, never received) is mailed only if it is a withdrawal. That mail has no postage line and no address.
-  - Withdrawals include `returnAddress()`. The `at` date is `requestedAt`.
-  - `remedyChoice` comes from `isGuaranteeReason`.
-  - For `withdrawal-recorded`, it adds `recorded: { via: statedVia ?? 'other', at: createdAt ?? now }`.
-- `mailReturnDecided({ returnId, decision })`: picks the notice via `decidedNoticeOf`.
-  - `declined` gives `return-declined`.
-  - `approved` gives `return-approved`, or `return-opened` if staff opened the return.
-  - It includes the decline reason and message, and the return address only on approval.
-  - `at` is `requestedAt` for staff-opened returns, otherwise `decidedAt ?? now`.
-- `mailReturnClosed({ returnId, refundAmount, currency, remedy })`: sends only if the return has `receivedAt`.
-  - The notice is `return-replaced`, `return-repaired` or `return-closed`, chosen by `closedNoticeOf(remedy)`.
-  - It includes the refund amount and currency.
-- Internal helpers:
-  - `withReturn` loads the return by id and swallows and logs any error.
-  - `sendNotice` delegates to the orders module's buyer-mail policy and builds the mail with `returnNoticeEmail`.
+- `mailReturnRequested` – handles `return.requested`.
+  - Withdrawals get an acknowledgement (`withdrawal-acknowledged`, or `withdrawal-recorded` when staff opened it). Other reasons get `return-requested`.
+  - A staff-opened non-withdrawal sends nothing, because `return.decided` tells the buyer later.
+  - A return born closed (`closedAt` set, never received) mails only for withdrawals. That mail has no postage line and no address.
+  - Withdrawals include `returnAddress()`. Other reasons include `returnPostage` and a `remedyChoice` flag from `isGuaranteeReason`.
+- `mailReturnDecided` – handles `return.decided`. The notice is `return-declined`, `return-approved`, or `return-opened` (staff-opened). Approvals include the return address. The mail carries the decline reason and message, and the date is the buyer's request date for staff-opened returns.
+- `mailReturnClosed` – handles `return.closed`. It mails only if the goods were received (`receivedAt`). The notice is `return-replaced`, `return-repaired`, or `return-closed`, and it carries the refund amount and currency.
+- `withReturn` (internal) – loads the return via `returnRepository.findById`, calls `send`, and catches and logs any error. It never rejects, so the relay won't redeliver the event.
+- `sendNotice` (internal) – calls `mailBuyerOfOrder` on the `orderService` imported from `@modules/orders`, which supplies the order, locale and name. It builds the mail with `returnNoticeEmail`, using `order.orderNumber` as `orderRef`, and queues it with `enqueueEmail` to `order.email`.
+- `decidedNoticeOf` and `closedNoticeOf` (internal) – map decision or remedy to a notice kind.
 
 ## Relationships
-- `../repository` loads the return by id. `../model` provides the `ReturnDocument` type.
-- `@modules/orders` looks up the buyer, their locale and name, and supplies the order number and email.
-- `../emails` (`returnNoticeEmail`) renders the copy for a notice kind. This file supplies the notice kinds and inputs.
-- `@infrastructure/adapters/mailer` (`enqueueEmail`) queues the mail.
-- `@infrastructure/adapters/logger` logs failures.
-- `@modules/shop` (`returnAddress`) provides the address that tells the customer where to send the goods.
-- `../domain` (`isGuaranteeReason`) decides `remedyChoice`.
-- `@kernel/events` (`DomainEventMap`) types the event payloads.
+- `../emails` – supplies `returnNoticeEmail` and the `ReturnNoticeKind` and `ReturnNoticeInput` types.
+- `../repository` and `../model` – `returnRepository` and `ReturnDocument` for loading the return.
+- `../domain` – `isGuaranteeReason`.
+- `@modules/orders` – provides the `orderService` used by `sendNotice` for the buyer lookup (language and name).
+- `@modules/shop` – `returnAddress()` gives the address included in mails.
+- `@infrastructure/adapters/mailer` – `enqueueEmail`.
+- `@infrastructure/adapters/logger` – error logging in `withReturn`.
+- `@kernel/events` – `DomainEventMap` types the event payloads.
 
 ## Notes
-- The listeners must never reject. A rejection would make the event relay redeliver the event, and a failed mail is not worth that.
-- `enqueueEmail` is fired with `void`, with an eslint disable. The comment says it never rejects and logs its own failure.
-- Refunds for returns born closed are not mailed from here. The comment says `payments` has its own notice for them.
-- The logger call in `withReturn` is wrapped in Stryker disable/restore comments, so mutation testing skips it.
+- Listeners swallow errors on purpose. A rejection would make the relay redeliver the event.
+- `sendNotice` queues the mail without awaiting it, because `enqueueEmail` logs its own failures.
+- Refund mails for returns that were born closed come from `payments`, not this file.

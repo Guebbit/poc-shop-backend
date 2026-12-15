@@ -1,45 +1,39 @@
 ---
 source: tests/integration/draft-language-never-leaks.test.ts
-sha256: a78d8ea89ee1cc136609c4799c5b62467887fd423664fcc6d02cc23b2d31d682
-generated_at: 2026-11-08T09:37:58.416949+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 37d28f3985cfe9d885a003b1029e2441e1f50005a6f274b9f710b8de59e036c3
+context_sha256: 74f68d617a38412e701ada2ae107cfb7a520a219e0b29b48c1e00444d2269d0b
+generated_at: 2026-12-14T15:36:36.089347+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/draft-language-never-leaks.test.ts
 
 ## Purpose
-
-Integration test that verifies product text written in a **draft (inactive) language** is never exposed to customers through any channel that "outlives" the product—emails, outbox events, or serialized payloads—while remaining visible to editors. It closes the gap left by the storefront-translation test by exercising every other door the draft title could leak through, all driven through the real modules.
+Integration test asserting that product text in a draft (inactive) language is stored and shown to the editor but never reaches a customer through the paths that outlive a product: names copied into a back-in-stock mail, an outbox event, and the product-title lookup that feeds them. Storefront reads are covered elsewhere (`src/modules/locales/tests/integration/translations.test.ts`). These cases drive the real modules, because the leak spanned two modules and a port.
 
 ## Key elements
-
-- **`DRAFT_TITLE`** (`'Tazza segreta'`) — the French title that must never appear in customer-facing output.
-- **`productWithDraftFrench(overrides?)`** — async helper that creates an EN/IT product, sets `fr` as an inactive locale, writes an Italian translation and the draft French translation, and returns the product ID.
-- **`describe('the names a message outlives its product with')`** — asserts `productService.titlesById` omits the draft language, then includes it after `localeService.activateLanguage('fr')`.
-- **`describe('a back-in-stock mail and its event')`** — sets a customer's stored locale to `fr`, triggers a stock alert via the API and `inventoryService.receive`, then asserts neither the mocked `enqueueEmail` call nor the `STOCK_ALERT_SENT` outbox row contains `DRAFT_TITLE`.
-- **`describe('the editor')`** — confirms an admin `GET /products/:id` still returns the draft `fr` title in `translations`.
-- **`describe('a staff preview just before a back-in-stock mail')`** — sends an admin `Accept-Language: fr` preview request and verifies `titlesById` output is unchanged (no draft title injected by the preview).
-- **`jest.mock('@infrastructure/adapters/mailer')`** — replaces `enqueueEmail` with a spy so mail payloads can be inspected without side effects.
+- `productWithDraftFrench(overrides)`: fixture helper. Creates locales `en`, `it` (live) and `fr` (inactive), a product titled "Blue mug" (optionally with `onHand`), and translations `it` = "Tazza blu" and `fr` = `DRAFT_TITLE`. Returns the product id.
+- `DRAFT_TITLE` (`'Tazza segreta'`): the sentinel string that must never leak.
+- `jest.mock('@infrastructure/adapters/mailer')`: replaces `enqueueEmail` with `mockEnqueueEmail` so the tests can inspect how the mail queue was called.
+- Test cases:
+  - **Names a message outlives its product with**: `productService.titlesById` omits `fr` while it is a draft, and includes it after `localeService.activateLanguage('fr')`.
+  - **Back-in-stock mail and event**: a customer whose stored `locale` is `fr` subscribes via `POST /stock-alerts`. Stock is received, `stockAlertService.sweepBuyable()` runs, and `settleOutboxNudges()` is called. The test expects one `enqueueEmail` call that does not contain the draft title and whose body contains "Blue mug". It also expects the persisted `STOCK_ALERT_SENT` outbox rows to be free of the draft title.
+  - **The editor**: an admin's `GET /products/:id` still returns `translations.fr.title` as the draft title.
+  - **Staff preview**: an admin request with `Accept-Language: fr` returns 200 and leaves `titlesById` output identical to what it was before.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/mailer.ts`** — the only mocked module; `enqueueEmail` is spied on to assert mail content.
-- **`src/kernel/events.ts`** — `resetDomainEvents()` is called in `beforeEach` to clear the event bus between tests.
-- **`src/kernel/outbox.ts`** — `outboxEventModel` queries persisted outbox rows; `settleOutboxNudges()` flushes pending nudges before assertions.
-- **`src/kernel/registry.ts`** — `registerModules` and `resolveTranslatables` wire up the module graph for the test run.
-- **`src/modules.ts`** — provides `enabledModules`, the canonical list passed to registration.
-- **`src/modules/locales/services/index.ts`** — `localeService` handles `updateEntityTranslations`, `activateLanguage`, and `setTranslatables`.
-- **`src/modules/locales/tests/factories.ts`** — `givenLocale` seeds locale records (including the inactive `fr`).
-- **`src/modules/products/index.ts` / `services/index.ts`** — `productService.titlesById` is the API under test for "what names does a message copy in?"
-- **`src/modules/products/tests/factories.ts`** — `createProduct` builds the base product fixture.
-- **`src/modules/inventory/index.ts` / `services/index.ts`** — `inventoryService.receive` triggers the stock-alert flow that produces the email and outbox event.
-- **`src/modules/stock-alerts/events.ts`** — `STOCK_ALERT_SENT` is the event name used to find the outbox row.
-- **`src/modules/users/model.ts`** — `userModel` is used to set a customer's stored `locale` field directly.
-- **`tests/support/callers.ts`** — `testCallerContext` supplies the caller identity required by `inventoryService.receive`.
+- `src/kernel/registry.ts` (`registerModules`, `resolveTranslatables`) and `src/modules.ts` (`enabledModules`): `beforeEach` registers the enabled modules and resolves their translatables. These are passed to the locales service (`src/modules/locales/services/index.ts`), which `afterAll` resets to `{}`.
+- `src/kernel/events.ts` (`resetDomainEvents`): called in `beforeEach` to clear domain event state.
+- `src/kernel/outbox.ts` (`outboxEventModel`, `settleOutboxNudges`): used to flush the outbox and read the persisted `STOCK_ALERT_SENT` rows (event name from `src/modules/stock-alerts/events.ts`).
+- `src/infrastructure/adapters/mailer.ts`: mocked so the email payload can be checked.
+- `src/modules/stock-alerts/index.ts` and `src/modules/stock-alerts/service.ts` (`stockAlertService`): trigger the sweep under test.
+- `src/modules/inventory/index.ts` and `src/modules/inventory/services/index.ts`: the inventory service used to receive stock for the product.
+- `src/modules/products/index.ts` and `src/modules/products/services/index.ts`: the product service whose title lookup is under test. `src/modules/products/tests/factories.ts` (`createProduct`) provides the product fixture.
+- `src/modules/locales/services/index.ts` (`localeService`) and `src/modules/locales/tests/factories.ts` (`givenLocale`): create locales, write translations and activate languages.
+- `@tests/*` helpers: `setupTestDb`, `api`, `authenticateAs`, `authenticateAsRole`, `testCallerContext`.
+- `@modules/users/model`: `userModel` is used to set the customer's `locale` directly.
 
 ## Notes
-
-- The test explicitly does **not** validate the customer's stored locale against the supported-language list (see inline comment); a profile may reference any locale code, so the system must handle it.
-- `settleOutboxNudges()` must be awaited **before** asserting on `outboxEventModel` or `mockEnqueueEmail`; the outbox is processed asynchronously.
-- The file references a sibling test (`locales/tests/integration/translations.test.ts`) that covers the storefront read path; this file covers all *other* egress paths.
-- `afterEach` clears all mocks; `afterAll` resets `localeService` translatables to `{}` to avoid cross-suite contamination.
+- The test sets the customer's `locale` to `fr` straight through `userModel.updateOne`. A comment in the test says profile locales are not validated against the supported list, so a buyer can hold a draft language. This is what makes the mail test meaningful.
+- The `Accept-Language: fr` preview case checks that a staff preview does not change the names that later messages copy in.
+- `jest.clearAllMocks()` runs after each test, so mail call counts are per-test.

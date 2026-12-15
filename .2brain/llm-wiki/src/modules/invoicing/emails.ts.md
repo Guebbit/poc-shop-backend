@@ -1,43 +1,44 @@
 ---
 source: src/modules/invoicing/emails.ts
 source_sha256: 523c9ce5e84698b66aa72eeaca212a6c8209b2a897e686e6dcd7f3e91b1b4752
-context_sha256: 9548b8a0acd2818023496d015a41a9925cd84c7023bba6ff2b4166cf347de9ef
-generated_at: 2026-11-22T05:31:27.360683+00:00
+context_sha256: 934cf4773b8e0c25a4c3e00062bccd2a8bb48bcbd6999baa5bcafdbe0edf5d3d
+generated_at: 2026-12-14T12:46:10.852838+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/emails.ts
 
 ## Purpose
-Resolves the copy of every document the invoicing module renders (invoice and credit-note PDFs) into finished, localized strings. The language is an argument and the output is final text, so the EJS template queued behind it only interpolates. It follows the `@modules/orders/emails` naming convention ("builds a document's copy"), even though nothing here is mailed. The PDF is downloaded, never sent.
+Resolves all the copy for the invoicing module's documents (invoice and credit-note PDFs) into finished strings. The language is passed in as an argument and the output is ready text, so the EJS template behind it only interpolates. It is named `emails.ts` to follow `@modules/orders/emails`, although nothing here is mailed. The PDF is downloaded.
 
 ## Key elements
-- `TaxCategoryCode`: type `'S' | 'Z' | 'E'`, the EN 16931 VAT category codes this boilerplate prints (Standard, Zero-rated, Exempt).
-- `taxCategoryCode(taxRate, rateType)`: returns `'S'` for any non-zero rate. For a 0% rate it returns `'E'` if `rateType === 'exempt'`, otherwise `'Z'`.
-- `DocumentVatRow`: one per-line VAT table row, with all amounts pre-formatted as strings plus `categoryCode`.
-- `DocumentTaxSummaryRow`: one row of a rate-grouped table (the shipping breakdown or the per-rate summary).
-- `DocumentVatBlock`: the full VAT section. It holds translated column headers, per-line `rows`, an optional `shipping` table, the `summaryRows`, net/tax/grand totals with their labels, and the seller's `supplier` identity (legal name, VAT number line, address).
-- `buildMeta` (internal): captions plus number, issue date and order number. The date is formatted with `Intl.DateTimeFormat` in the document's timezone.
-- `buildBilling` (internal): the frozen billing address block. It returns `undefined` when there is no billing address, and adds a buyer VAT-number line when one exists.
-- `buildVatBlock` (internal): formats the VAT table and totals from the frozen document.
-- `buildDocumentFooter(locale, document)`: exported. Returns "seller · VAT number · title + document number", joined with ` · `. The title is the credit-note or invoice title depending on `document.kind`. The browser's page footer prints it, not the template.
-- A further render-context builder for invoice and credit-note PDFs follows `buildDocumentFooter` in the file. Its body is not covered here.
+- `TaxCategoryCode` is the type `'S' | 'Z' | 'E'`. These are the EN 16931 VAT categories for standard, zero-rated and exempt.
+- `taxCategoryCode(taxRate, rateType)` returns `'S'` for any non-zero rate. For a 0% rate it returns `'E'` if `rateType === 'exempt'`, and `'Z'` otherwise.
+- `DocumentVatRow` is one per-line row of the VAT table, with pre-formatted strings and a `categoryCode`.
+- `DocumentTaxSummaryRow` is one row of a rate-grouped table: the shipping breakdown or the per-rate summary.
+- `DocumentVatBlock` is the whole VAT section. It holds column headers, line rows, an optional shipping table, summary rows, net, tax and grand totals with labels, and the `supplier` identity (legal name, VAT number line, address).
+- `buildMeta` (internal) builds the number, issue date and order number with their captions. The date is formatted with `Intl.DateTimeFormat` in the document's timezone.
+- `buildBilling` (internal) builds the frozen billing address block, or `undefined` if there is no billing address. It adds a buyer VAT number line when one exists.
+- `buildVatBlock` (internal) builds the `DocumentVatBlock`. Details are under Notes.
+- `buildDocumentFooter(locale, document)` is exported. It returns the per-page footer: seller legal name, VAT number (or a "missing" text), and the document title plus number, joined with ` · `. It uses the credit-note title when `document.kind === 'creditNote'`.
+- The file continues past what was visible. It presumably includes a render-context builder for invoice and credit-note PDFs, but this page does not describe it.
 
 ## Relationships
-- `src/domain-primitives/money.ts`: `minorUnitExponent`, `subtractMoney`, `toDecimalString` and `toMinorUnits` handle currency precision and the goods-tax subtraction.
-- `src/infrastructure/i18n/index.ts`: `translator(locale)` supplies `t` in `buildDocumentFooter`. `TFunction` is typed from i18next.
-- `src/modules/orders/index.ts`: `lineTaxFromRateTotals` spreads each rate's frozen goods VAT over its lines. The rate figures were reconciled earlier by `orderTaxBreakdown` in `src/modules/orders/domain/tax.ts`.
-- `src/modules/shop/index.ts`: `addressLine(seller)` formats the supplier address.
-- `src/modules/invoicing/providers/index.ts`: the `EInvoicingDocument` type is the frozen input.
-- `src/modules/invoicing/model.ts`: the `InvoiceLine['rateType']` type.
-- `src/modules/invoicing/domain/index.ts`: `asTaxItems` adapts the document lines for `lineTaxFromRateTotals`.
-- `src/modules/invoicing/tests/unit/emails.test.ts` covers this file, and `tests/unit/infrastructure/adapters/mailer-templates.test.ts` is a related test.
+- `src/infrastructure/i18n/index.ts` provides `translator`, which supplies the `t` function used in `buildDocumentFooter`. `TFunction` is the type of the `t` argument passed to the internal builders.
+- `src/domain-primitives/money.ts` provides `minorUnitExponent`, `subtractMoney`, `toDecimalString` and `toMinorUnits`. They are used for currency precision and for computing goods VAT per rate.
+- `src/modules/orders/index.ts` provides `lineTaxFromRateTotals`, which spreads each rate's frozen goods VAT over that rate's lines. The comments refer to `orderTaxBreakdown` in `src/modules/orders/domain/tax.ts`, which reconciled the figures at issue time.
+- `src/modules/shop/index.ts` provides `addressLine`, which formats the seller's address.
+- `src/modules/invoicing/providers/index.ts` provides the `EInvoicingDocument` type, the frozen input. The comments say the footer is printed by the browser's page footer rather than the template (see `src/modules/invoicing/providers/pdf.ts`).
+- `src/modules/invoicing/model.ts` provides the `InvoiceLine` type, used for `rateType`.
+- `src/modules/invoicing/domain/index.ts` provides `asTaxItems`, which converts the document's lines for the tax split.
+- Tests are in `src/modules/invoicing/tests/unit/emails.test.ts`.
 
 ## Notes
-- Nothing is recomputed. Rate totals are frozen at issue time and the file only formats them. Per BR-CO-17, a line's tax share is its rate's goods VAT (summary tax minus its shipping slice) spread across the rate's lines, so printed lines sum exactly to the frozen totals.
-- Amounts use the document's own frozen currency. Decimal places come from the pinned ISO 4217 table via `minorUnitExponent`, not from runtime CLDR data.
-- The printed unit price is VAT-exclusive (Art. 226(8)). The frozen gross `unitPrice` is divided by `1 + taxRate` and shown with 2 extra decimals beyond the currency's own.
-- Only the per-line table shows the category column. The summary tables stay grouped by rate alone.
-- Category codes beyond S/Z/E (reverse charge, export, reduced rate, and so on) are deliberately out of scope. Any non-zero rate is `S`.
-- The seller's missing VAT number falls back to the `vat-number-missing` translation rather than being omitted.
-- The footer is printed by the browser's page footer rather than the template, which is why it has its own builder.
+- This file only formats frozen data. Rate totals are reconciled at issue time and are not recomputed.
+- **BR-CO-17:** each rate's VAT is rounded once on the rate's total and frozen in `taxSummary`. A line's tax is the rate's goods VAT (summary minus the shipping slice from `shippingByRate`) spread over its lines, so the printed lines add up to the frozen totals.
+- Amounts are formatted with `Intl.NumberFormat` in the document's own frozen currency. Fraction digits come from the pinned ISO 4217 table via `minorUnitExponent`, not from runtime CLDR data.
+- **Unit price:** it is printed exclusive of VAT (Art. 226(8)). The frozen gross `unitPrice` is divided by `1 + taxRate` and shown with two more decimals than the currency's own.
+- `Z` and `E` both mean a 0% rate. `rateType` was added because `taxClass: zero` alone cannot tell zero-rated goods from an exemption. An absent `rateType` means `standard`, which gives `Z`.
+- Other EN 16931 categories (reduced rate, reverse charge, export, out-of-scope) are not produced.
+- The `category` column applies only to the per-line table. The rate-grouped summary tables are grouped by rate alone.
+- A buyer VAT number is printed with the buyer's name and address (Art. 226(4)).

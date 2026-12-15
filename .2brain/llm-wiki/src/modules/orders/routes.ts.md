@@ -1,54 +1,54 @@
 ---
 source: src/modules/orders/routes.ts
-source_sha256: 33e598f847d2db9183db1cae663ed1db0fc8613bc3f2c197b8151e88b73af694
+source_sha256: 85bb7c3401e9444fab4c8acabd067834a901f2eecd950bd430323369c6cd7748
 context_sha256: 050ff40ad3700e846b01f7fb74f0c802f3755bcd8aeaeabfbacd0e46f7b00d27
-generated_at: 2026-11-22T06:17:57.379052+00:00
+generated_at: 2026-12-14T13:24:02.046676+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/routes.ts
 
 ## Purpose
-Express router for order management. Every route requires an authenticated session. A caller holding only `read:Order` sees only their own orders. The file also fixes route ordering, so that static segments (`/search`, `/export`) and longer paths (`/:id/hard`) are registered before `/:id` and not swallowed by it.
+Express router for order management. Every route requires a session, and a caller holding only `read:Order` sees only their own orders. It also fixes route registration order, so static segments (`/search`, `/export`) and longer paths (`/:id/hard`, `/:id/cancel`) aren't swallowed by `/:id`.
 
 ## Key elements
-- `router` — the exported Express `Router`. It starts with `router.use(getAuth, isAuth)`. It uses `isAuth` rather than `isAuthOrCredential` on purpose: API-key credentials produce no `authContext`, which would silently widen the "my orders" scope.
-- `isOperatorCancel(request)` — returns true when the caller holds `update:Order`. It is used with `requireFreshAuthWhen(..., 'critical')` so operator cancels need a fresh session. A customer's own cancel is never prompted.
-- Routes:
+- `router`: the exported Express `Router`.
+- `router.use(getAuth, isAuth)`: session-only authentication for the whole router. It deliberately uses `isAuth`, not `isAuthOrCredential`, so an API key can't reach `authContext`-scoped routes and widen "my orders" to a wider scope.
+- `isOperatorCancel(request)`: private predicate. It is true when the caller holds `update:Order` (checked via `holds(callerForSubject(authContext, 'Order'), ...)`). It is used with `requireFreshAuthWhen(..., 'critical')`, so only operator cancels need a fresh session.
+- Routes, in registration order:
   - `POST /search` → `getOrders` (`noStore`)
   - `GET /` → `getOrders` (`privateNoCache`)
-  - `GET /export` → `getOrdersExport`. It needs `export:Order`, then `ordersExportLimiter`. The controller sets its own cache headers.
-  - `POST /` → `createOrder`. It needs `create:Order` and runs `idempotencyKey` first.
-  - `POST /:id/cancel` → `postCancelOrder`. This is the one write a customer can make.
-  - `POST /:id/override-status` → `postOrderOverrideStatus`. It needs `override:Order`.
-  - `PUT /:id/shipping-address` → `putShippingAddress`
-  - `PUT /:id/billing-address` → `putBillingAddress`
-  - `GET /:id/timeline` → `getOrderTimeline` (`privateNoCache`)
-  - `POST /:id/timeline/notes` → `postOrderNote`. It runs `ordersNoteLimiter`, then `idempotencyKey`.
-  - `DELETE /:id/timeline/notes/:eventId` → `deleteOrderNote`
-  - `GET /:id` → `getOrderItem` (`privateNoCache`)
-  - `PUT /:id` → `replaceOrderById`
-  - `PATCH /:id` → `updateOrderById`
-  - `DELETE /:id` → `deleteOrders` (soft delete unless `?hardDelete=true`)
-  - `POST /:id/restore` → `restoreOrders`
-  - `DELETE /:id/hard` → `deleteOrders`, preceded by `routeFlag('hardDelete')`
-  - The address routes, note routes and `PUT`/`PATCH /:id` need `update:Order`. The delete and restore routes need `delete:Order`.
+  - `GET /export` → `requirePermission('export','Order')`, `ordersExportLimiter`, `getOrdersExport`
+  - `POST /` → `create:Order`, `idempotencyKey`, `createOrder`
+  - `POST /:id/cancel` → `postCancelOrder` (the only write a customer can make)
+  - `POST /:id/override-status` → `override:Order`, `postOrderOverrideStatus`
+  - `PUT /:id/shipping-address` and `PUT /:id/billing-address` → `update:Order`, `putShippingAddress` / `putBillingAddress`
+  - `GET /:id/timeline` → `privateNoCache`, `getOrderTimeline`
+  - `POST /:id/timeline/notes` → `update:Order`, `ordersNoteLimiter`, `idempotencyKey`, `postOrderNote`
+  - `DELETE /:id/timeline/notes/:eventId` → `update:Order`, `deleteOrderNote`
+  - `GET /:id` → `privateNoCache`, `getOrderItem`
+  - `PUT /:id` → `update:Order`, `replaceOrderById`
+  - `PATCH /:id` → `update:Order`, `updateOrderById`
+  - `DELETE /:id` → `delete:Order`, `deleteOrders` (soft delete unless `?hardDelete=true`)
+  - `POST /:id/restore` → `delete:Order`, `restoreOrders`
+  - `DELETE /:id/hard` → `delete:Order`, `routeFlag('hardDelete')`, `deleteOrders`
 
 ## Relationships
-- `@kernel/middlewares/authorizations` supplies `getAuth`, `isAuth`, `requirePermission` and `requireFreshAuthWhen`.
-- `@kernel/ability` (`holds`) and `@kernel/permissions` (`callerForSubject`) are used in `isOperatorCancel`.
-- `@infrastructure/http/middlewares/cache` supplies `noStore` and `privateNoCache`.
-- `@infrastructure/http/middlewares/idempotency` supplies `idempotencyKey`, used on order creation and note posting.
-- `@infrastructure/http/middlewares/route-flag` supplies `routeFlag('hardDelete')` for `/:id/hard`.
-- `./controllers/*` hold the handlers: `get-orders`, `get-order`, `get-orders-export`, `get-order-timeline`, `order-notes`, `post-cancel-order`, `post-order-override-status`, `post-order-restore`, `delete-orders`, plus the create/update/address controllers.
-- `./rate-limits` provides `ordersExportLimiter` and `ordersNoteLimiter`.
-- The `invoicing` module mounts its own router at the same `/orders` basePath. It owns `GET /orders/{id}/invoice` and `/credit-note`, so those are not defined here. The mount order does not matter, because `/:id` matches only one path segment.
+- **Controllers** (`controllers/*`): each route delegates to one handler. `getOrders` serves both `POST /search` and `GET /`, and `deleteOrders` serves both `DELETE /:id` and `DELETE /:id/hard`. The controllers `post-order`, `update-order`, `put-shipping-address` and `put-billing-address` are imported but are not in the neighbor list.
+- **`@kernel/middlewares/authorizations`**: supplies `getAuth`, `isAuth`, `requirePermission` and `requireFreshAuthWhen`.
+- **`@kernel/ability`** (`holds`) and **`@kernel/permissions`** (`callerForSubject`): used only in `isOperatorCancel`.
+- **`@infrastructure/http/middlewares/cache`**: `noStore` and `privateNoCache` set the response cache headers.
+- **`@infrastructure/http/middlewares/idempotency`**: `idempotencyKey` is applied to order creation and note creation.
+- **`@infrastructure/http/middlewares/route-flag`**: `routeFlag('hardDelete')` sets the flag for `DELETE /:id/hard`.
+- **`./rate-limits`**: `ordersExportLimiter` and `ordersNoteLimiter` are per-account budgets.
+- **`invoicing` module**: mounts its own router at the same `/orders` basePath and owns `GET /orders/{id}/invoice` and `/credit-note`. The mount order doesn't matter, because `/:id` matches only one path segment.
 
 ## Notes
-- Route order is load-bearing. Moving `/search`, `/export`, `/:id/...` or `/:id/hard` below the matching `/:id` route breaks them. For example, `requireId` would answer 404 for `export`.
-- Middleware order within a route is deliberate:
-  - Permission check, then rate limit, then idempotency on notes, so a replayed note still counts against the budget.
-  - `idempotencyKey` first on order creation, so a retry replays the same order.
-  - The fresh-auth check on cancel runs before anything else.
-- Order reads and the timeline are never Redis-cached, because the response depends on the caller. The search `POST` uses `noStore`, and the `GET` routes use `privateNoCache`.
-- Opening this router to API-key credentials would require splitting it first.
+- Order of middlewares matters:
+  - Export: the permission check (which carries its own step-up) runs before the rate limiter and the controller.
+  - Notes: the permission check runs first, then the rate limit, then the idempotency ledger, so a replayed note still counts against the budget.
+  - Creation: `idempotencyKey` is set up so a retry replays the same order.
+  - Cancel: the fresh-auth guard runs before the controller and before any cache is touched.
+- Order reads are never Redis-cached, because the answers depend on the caller. `POST` answers use `noStore`, and `GET` answers use `privateNoCache`. The export controller sets its own `private, no-store` header on the CSV.
+- The staff address-update routes are registered before `/:id`. The billing one notes that `invoicing` cancels and reissues an invoice already issued.
+- The purchase holds live in a separate router (`purchase-hold-routes.ts`), and that router admits an API key.

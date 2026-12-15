@@ -1,39 +1,35 @@
 ---
 source: tests/unit/infrastructure/config/fields.test.ts
-sha256: 50927ffd75a4695fa9f2ae2b7c5ac6ae4bef1fecacffb556ca4cc56205c8cefa
-generated_at: 2026-11-08T10:11:35.260325+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 9040f3b4c0044d5d2024708e3446d57a92e1c41cd66b419ba0fac4a9f88110be
+context_sha256: 5806320cd536cd55fa0767bc28ff91c97c10a970bca8e8a3b9fb70f21386b4d7
+generated_at: 2026-12-14T16:19:01.348697+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/config/fields.test.ts
 
 ## Purpose
-
-Unit tests for every builder exported by `src/infrastructure/config/fields.ts`. Each test group verifies three invariants for a given field type: valid input is parsed and normalised, a blank or unset input yields the configured default (or `undefined`/`[]`), and malformed or out-of-set input is **refused** (parse failure) rather than silently coerced to a fallback.
+Unit tests for the configuration field builders in `src/infrastructure/config/fields.ts`. The suite focuses on inputs that used to fall back silently (unit suffixes, misspelt switches, out-of-set values). It checks that these are now rejected, and that blank or unset values still take the default.
 
 ## Key elements
+Each `describe` block covers one builder and exercises its `.schema` (via `parse` / `safeParse`) and sometimes metadata fields:
 
-- **`int`** – whole-number parse (incl. zero-padded), min/max bounds, default on `undefined`/blank, rejection of floats, hex, exponents, suffixes.
-- **`decimal`** – fractional parse, range enforcement, rejection of scientific notation and leading-dot forms.
-- **`flag`** – maps a small set of truthy/falsy strings (`1`, `true`, `yes`, `on`, …) to booleans; rejects ambiguous words like `"maybe"`.
-- **`choice`** – trims + lower-cases input; rejects values outside the allowed set with a message naming the set. Accepts the set as an **array or a zero-arg function** (lazy, for registries populated after import).
-- **`email`** – trims, validates address shape, throws on invalid rather than treating as unset; blank → `undefined`.
-- **`text` / `secret`** – trimming, optional `case` normalisation. `secret` additionally exposes `sensitive: true` and a `presence` object (`minLength`, `placeholder`, `productionOnly`).
-- **`csv`** – splits on comma, trims members, drops blanks; defaults to `[]` when unset (not `undefined`); per-member `case` option.
-- **`keyRing`** – same list semantics as `csv` but marks the field `sensitive`.
-- **`versionedKeyRing`** – parses `v2:a, b` into `{version, key}` objects; a bare member is treated as `v1`.
-- **`timeZone`** – stores canonical IANA spelling (e.g. `europe/rome` → `Europe/Rome`); rejects offsets and non-IANA names.
-- **`currency`** – stores ISO-4217 code upper-cased; rejects names, symbols, non-three-letter strings.
-- **`country` / `countries`** – two-letter ISO code (upper, trimmed); `countries` is the CSV variant; both reject non-two-letter members.
+- **`int`**: Accepts whole numbers, including zero-padded ones (`'0900'` → 900). Rejects `5mb`, `0x10`, `1e3`, `1.5` and `abc`. Enforces `min` and `max`. Blank or unset takes the default, or is `undefined` if none is given.
+- **`decimal`**: Accepts `0.1` and `1`. Rejects `.5`, `1e-1`, `x`, out-of-range values and negatives. The `lessThan` option is a strict upper bound, and an author-supplied default is not re-checked against it.
+- **`flag`**: Accepts `1/true/yes/on` and `0/false/no/off`, case-insensitive and trimmed. Any other word, such as `maybe`, is refused. Unset takes the default.
+- **`choice`**: Trims and lower-cases input. A value outside the set fails with the message `one of smtp, log`. The set may be a function, which is re-evaluated on every parse so registries filled after import work.
+- **`email`**: Trims input. A non-address throws an "email address" error, and blank is `undefined`.
+- **`text` / `secret`**: `text` trims, treats blank as unset, and supports `case: 'lower'`. `secret` sets `sensitive: true` and exposes a `presence` rule (`minLength`, `placeholder`, `productionOnly`).
+- **`csv`**: Splits on commas, trims, and drops blank members. Unset gives `[]` or the supplied default. Supports per-member `case`.
+- **`keyRing` / `versionedKeyRing`**: Both read keys newest first. `keyRing` is marked `sensitive`. For `versionedKeyRing`, a written `v2:` prefix gives the same result as no prefix, and entries expose `.key`.
+- **`timeZone`**: Canonicalises names (`europe/rome` → `Europe/Rome`). Rejects offsets, unknown zones and bare `Rome`. Blank is `undefined`, with an optional default.
+- **`currency`**: Upper-cases the code and accepts `ved`, a current code Node does not list. Rejects `EURO`, `E1R`, `XYZ`, `HRK`, `ANG` and `€`. Blank is `undefined`, with an optional default.
+- **`country` / `countries`**: Two-letter codes, upper-cased and trimmed. Rejects `Italy`, `I1`, `ITA` and `I`. `countries` is a list whose unset value is `[]`, and it fails if any member is invalid.
+- **`locale` / `locales`**: Canonicalises BCP 47 tags (`pt-br` → `pt-BR`, `ZH-hant-tw` → `zh-Hant-TW`). Rejects `en-a`, `en_US` and `e`. `locales` is a list whose unset value is `[]`, and it fails if any member is malformed.
 
 ## Relationships
-
-- **`src/infrastructure/config/fields.ts`** — the sole import target. Every `describe` block exercises one or more of its exports (`choice`, `countries`, `country`, `csv`, `currency`, `decimal`, `email`, `flag`, `int`, `keyRing`, `secret`, `text`, `timeZone`, `versionedKeyRing`). No other modules are imported.
+Imports every builder it tests from `@infrastructure/config/fields`, which resolves to `src/infrastructure/config/fields.ts`. That module is the only dependency, and the tests call its builders directly with no mocks.
 
 ## Notes
-
-- The file header comment states these tests were written around inputs that *were once a silent fallback*; the contract under test is that they are now **hard refusals**.
-- `choice`'s set parameter can be a **function**, evaluated on every parse. The test demonstrates a registry that is empty at construction time and filled later—this is the one builder whose accepted input shape is polymorphic (array vs. callable).
-- `csv` and `countries` default to `[]` when the input is `undefined`, unlike scalar fields which default to `undefined`. This asymmetry is intentional and covered by explicit assertions.
-- `secret` and `keyRing` expose a `sensitive` boolean outside the schema; `secret` also carries a `presence` object. These are structural properties, not parse-time behavior.
-- `versionedKeyRing` assigns a default version of `'v1'` to members that lack an explicit `vN:` prefix—only the `versionedKeyRing` test exercises this inference.
+- Several builders (`email`, `text`, `timeZone`, `currency`, `country`, `locale`) read a blank value as `undefined` rather than as an error.
+- Behavior around `currency` depends on a code list that the tests treat as separate from Node's built-in one, since `ved` is accepted. Retired codes such as `HRK` and `ANG` are refused.

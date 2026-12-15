@@ -1,30 +1,40 @@
 ---
 source: tests/unit/infrastructure/config/cookies-schema.test.ts
-sha256: 831b5865118b060755f85166d8a3334da23dcb68bf2bb82ca7e39189e8ed9ebe
-generated_at: 2026-11-08T10:11:06.716078+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b08163823f455570ad1ea7eadbf4e7a7ac65b152d9da3cebdda518ac6d4347f9
+context_sha256: 9a859797e6d63bacd2e5ab8cf3f0b42552c7ce73e4f7c1f68c662a587d572614
+generated_at: 2026-12-14T16:18:43.330213+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/config/cookies-schema.test.ts
 
 ## Purpose
-
-Contract tests for the `cookiesSchema` Zod schema. It verifies two things: (1) the committed `shared/rules/cookies.yaml` file parses successfully against the schema, and (2) the schema itself accepts valid rows and rejects a catalog of invalid shapes. This keeps the schema and the live config file in lockstep.
+Unit tests for the Zod schemas that validate the cookie inventory in `shared/rules/cookies.generated.yaml`. They check that the schemas reject malformed inventories and that the committed YAML file satisfies the schema. Per the header comment, cookie names and lifetimes are pinned where the cookies are set, not here.
 
 ## Key elements
-
-- **`row`** — A single valid cookie row (name, setter, kind, purpose, necessity, secret) used as the base object for mutation in every assertion.
-- **`documentOf(cookies)`** — Wraps a record of rows into the top-level document shape `{ cookies: { … } }` that the schema expects.
-- **`describe('shared/rules/cookies.yaml')`** — Reads the real YAML file from disk (via `REPO_ROOT`), parses it with `yaml.parse`, and asserts `cookiesSchema.safeParse(...).success` is `true`.
-- **`describe('the cookies schema')`** — Acceptance tests (constant `maxAgeMs`, word-based `lifetime`) and a `it.each` table of seven rejection cases (empty inventory, non-camelCase key, unknown field, unknown setter, zero `maxAgeMs`, both `maxAgeMs` and `lifetime` present, duplicate cookie name).
+- `row`: a single valid cookie row (`__Host-thing`, setter `backend`, kind `cookie`, necessity `necessary`, `secret: false`). Tests spread it and break one field at a time.
+- `documentOf(cookies)`: wraps rows by id into a `{ cookies }` document.
+- **`shared/rules/cookies.generated.yaml` suite**: reads the committed file, parses it with `yaml`, and asserts `cookiesSchema.safeParse` succeeds.
+- **`cookies schema` suite** (`cookiesSchema`):
+  - Accepts a row with a constant `maxAgeMs`.
+  - Accepts a row with a words-based `lifetime` (e.g. `'challenge'`).
+  - Refuses, via `it.each`:
+    - an empty inventory;
+    - a non-camelCase id;
+    - an unknown field (`httpOnly`);
+    - an unknown setter (`cdn`);
+    - `maxAgeMs: 0`;
+    - both `maxAgeMs` and `lifetime` on one row;
+    - the same `name` used by two rows.
+- **`cookies fragment schema` suite** (`cookiesFragmentSchema`):
+  - Accepts a module's rows, including an empty `cookies` map. It does not apply the whole-inventory rules.
+  - Refuses a non-camelCase id, an unknown field, and an extra key beside `cookies`.
 
 ## Relationships
-
-- **`src/infrastructure/config/shared-rules/cookies.ts`** — Source of the `cookiesSchema` import; the entire test file exercises this single export.
-- **`tests/support/paths.ts`** — Provides `REPO_ROOT` so the committed-YAML test can locate `shared/rules/cookies.yaml` relative to the repo root regardless of the working directory.
+- Imports `cookiesSchema` and `cookiesFragmentSchema` from `src/infrastructure/config/shared-rules/cookies.ts`. This is the code under test.
+- Imports `REPO_ROOT` from `tests/support/paths.ts` (via the `@tests/paths` alias). It joins that root with a relative path to locate the committed YAML file.
 
 ## Notes
-
-- The committed-file test reads from the filesystem, so it fails if the YAML is missing or unparseable—not just if the schema rejects it.
-- Rejection cases are table-driven via `it.each`; adding a new invalid shape means appending one row to the array, not writing a new `it` block.
-- The schema is Zod-based (`safeParse`), and the tests intentionally use `safeParse` (not `parse`) to avoid throwing and to assert the boolean `success` flag directly.
+- The full schema rejects an empty inventory and duplicate names. The fragment schema permits an empty map, so these are inventory-level rules only.
+- The committed-file test reads the real YAML from disk, so a stale or hand-edited generated file will fail this suite.
+- `describe`, `it` and `expect` are used without imports, so they come from the test runner's globals.

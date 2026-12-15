@@ -1,37 +1,31 @@
 ---
 source: tests/support/authenticator.ts
-sha256: 4e5556985e7f54b6b2e9a95d0e0faf1d1514898c32952cb57340938050c9cb65
-generated_at: 2026-11-08T09:51:22.701984+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ce79845d26d0303fbc90c88c97c70f797e799691757578ee695a099b59b1e979
+context_sha256: 9c9ce700795a01136a632ab114112bfe38cb72f29697a0a9b5c6946a33ca3b42
+generated_at: 2026-12-14T15:57:42.036346+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/authenticator.ts
 
 ## Purpose
-
-Test-support helper that arms a TOTP authenticator app on a staff test account and answers the resulting login challenge. Because a staff role grants no access until an authenticator is enrolled (`callerInScope`), every suite that signs in a staff-role account needs a pre-armed TOTP method and a way to produce a valid code on the second step.
+Test helper that gives staff test accounts an authenticator app (TOTP second factor). A staff role grants nothing until an authenticator is armed, so suites that sign in with a role need one. The authenticator is written straight onto the user document with a fixed secret, and the login's second step is answered with a code computed from that secret.
 
 ## Key elements
-
-- **`TEST_AUTHENTICATOR_SECRET`** — Fixed base32 secret (160 bits, RFC 4226) shared by all test authenticators. Exported so callers can reference it directly.
-- **`armAuthenticator(userId, secret?)`** — Writes a `totp` entry into the account's `twoFactorMethods` array (encrypted secret under the entry's own `_id`) and persists via `userService.persistTwoFactorWrite`. Throws if the account is not found.
-- **`armStaffAuthenticator(email)`** — Convenience wrapper: looks up the account by email, skips if already armed, checks that the account holds a staff role (tenant or platform) via `accessService.rolesOf`, and calls `armAuthenticator`. Returns `true`/`false` indicating whether it armed (or already found) an authenticator.
-- **`withLoginCode<T>(email, spend)`** — Generates a TOTP code for the current 30-second step via `codeFor`, hands it to the `spend` callback (which runs the login's second step), then `$unset`s `lastUsedStep` on every `twoFactorMethods` entry so the same step can be reused on a subsequent sign-in.
+- `TEST_AUTHENTICATOR_SECRET`: the fixed base32 secret (160 bits) shared by all test authenticators.
+- `armAuthenticator(userId, secret?)`: loads the account with credentials via `accountUserService.findByIdWithCredentials` and pushes one enrolled `totp` entry onto `twoFactorMethods`. The entry's secret is encrypted with `encryptTotpSecret`, keyed by the entry's own new ObjectId. It then saves through `accountUserService.persistTwoFactorWrite`. Throws if the account does not exist.
+- `armStaffAuthenticator(email)`: arms the account only if it holds a staff role and has no authenticator yet. Returns whether the account is armed afterwards. It returns `false` for an unknown email or a non-staff account, and `true` immediately if `authenticatorEnabledAt` is already set.
+- `withLoginCode(email, spend)`: computes a code with `codeFor(TEST_AUTHENTICATOR_SECRET, 0)` and passes it to `spend`, which performs the login's second step. Afterwards it unsets `lastUsedStep` on every `twoFactorMethods` entry for that email and returns the result of `spend`.
 
 ## Relationships
-
-- **`src/modules/users/index.ts`** (`userService`) — Used for `findByIdWithCredentials` and `persistTwoFactorWrite` in `armAuthenticator`.
-- **`src/modules/users/repository.ts`** (`userRepository`) — Used for `findOne` (in `armStaffAuthenticator`) and `updateMany` (in `withLoginCode`).
-- **`src/modules/users/tests/factories.ts`** — Source of the `userRepository` import.
-- **`src/modules/access/index.ts`** (`accessService`) — `armStaffAuthenticator` calls `rolesOf` to confirm the account actually holds a staff role before arming.
-- **`src/kernel/access/tenant.ts`** — Provides `DEPLOYMENT_TENANT_ID` passed to `accessService.rolesOf`.
-- **`src/modules/account/two-factor/totp.ts`** — `encryptTotpSecret` encrypts the base32 secret under the entry id before it is stored.
-- **`tests/support/totp.ts`** (`codeFor`) — Produces the 6-digit TOTP code from the shared secret and step 0.
-- **`tests/integration/staff-second-factor.test.ts`**, **`src/modules/api-keys/tests/integration/api-keys.test.ts`** — Consumer suites that import these helpers to arm and sign in staff accounts.
+- `@modules/users/friends/account` (`accountUserService`): used to load the user and persist the two-factor write.
+- `@modules/account/two-factor/totp`: supplies `encryptTotpSecret`, so the armed entry matches the production storage format.
+- `@modules/access` (`src/modules/access/index.ts`) and `@kernel/access/tenant` (`DEPLOYMENT_TENANT_ID`): used to decide whether an account has a tenant or platform role.
+- `@modules/users/tests/factories` (`userRepository`): used to look up users by email and to clear `lastUsedStep`.
+- `./totp` (`codeFor`): computes the one-time code from the secret.
+- Consumers include `tests/integration/staff-second-factor.test.ts` and `src/modules/api-keys/tests/integration/api-keys.test.ts`.
 
 ## Notes
-
-- `withLoginCode` always uses **step 0** (`codeFor(secret, 0)`), not the current time-based step. This means it is only valid while the real clock is within the first 30-second window after the secret is "created" in wall-clock terms; in practice the test process starts fresh enough that this works, but it is fragile if a suite runs long.
-- The `$unset` of `lastUsedStep` after each sign-in is what allows a suite to sign in the *same* account multiple times within one 30-second TOTP window; without it the server's replay protection would reject the second attempt.
-- `armStaffAuthenticator` silently returns `false` for non-staff accounts rather than throwing — callers must check the boolean if arming is a precondition.
-- The secret is encrypted with the *entry's* `_id` (a freshly generated `ObjectId`), not the user id. The entry id is therefore the key to decrypting the secret on the server side.
+- `withLoginCode` clears `lastUsedStep` because replay protection rejects a repeated time step, and a suite signs the same account in many times within one 30-second step.
+- `armStaffAuthenticator` is meant for suites that created the account with `createUser(…, 'manager')` and expect it to already be armed.
+- The helpers bypass the enrolment flow and write the document directly, but they mimic its shape: an encrypted `totp` entry plus the derived flags.

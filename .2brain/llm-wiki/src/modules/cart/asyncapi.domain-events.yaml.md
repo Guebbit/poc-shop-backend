@@ -1,30 +1,31 @@
 ---
 source: src/modules/cart/asyncapi.domain-events.yaml
 source_sha256: 898abeb284b009591ef9f2f6a14da8891df4cd050a24ff423f5a48c66ce30a91
-context_sha256: ddf68990b0799feac2d5de81dee77fe37d4874a5737647139eb04f9fc08e9257
-generated_at: 2026-11-22T04:29:38.101996+00:00
+context_sha256: ccf1492855582742a1b5e02e1ae6bded3fd94e68c13e6ca45289d66a53433a40
+generated_at: 2026-12-14T12:17:27.990003+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/asyncapi.domain-events.yaml
 
 ## Purpose
-AsyncAPI fragment declaring the domain events the cart module emits. It is a backend-only fragment, not a standalone AsyncAPI document, and its header comment says it is merged into the `domain-events` section of the shared domain-events contract.
+AsyncAPI fragment declaring the domain events the cart module emits. It is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml`, is backend-only, and is not a standalone document. Both events use the `in-process` transport.
 
 ## Key elements
-- **Channel `domain.cart.lines_removed`** (address `cart.lines_removed`): emitted once per product deletion, after the product is pulled from carts, and only if at least one cart held it. Payload: `CartLinesRemovedDomainEventPayload`.
-- **Channel `domain.cart.merge_refused`** (address `cart.merge_refused`): emitted once per `POST /cart/merge` that had lines it couldn't add at all (product no longer publicly visible, or the cart is at its line limit and the product is new to it). One event carries all refused lines. Not emitted when no lines were refused. Lines that merely landed with a different quantity are excluded. Payload: `CartMergeRefusedDomainEventPayload`.
+- **Channel `domain.cart.lines_removed`** (address `cart.lines_removed`): emitted once per product deletion, after the product is pulled from carts, and only if at least one cart held it.
+  - Message `CartLinesRemovedDomainEvent`, payload `CartLinesRemovedDomainEventPayload`.
+  - Required fields: `userIds` (string array), `productId`, and `titles` (locale → name map, copied from `product.deleted`).
+- **Channel `domain.cart.merge_refused`** (address `cart.merge_refused`): emitted once per `POST /cart/merge` when some guest-cart lines could not be added at all. Reasons: the product is no longer publicly visible, or the cart is at its line limit and the product is new to it. It is never emitted for a merge with no such lines.
+  - Message `CartMergeRefusedDomainEvent`, payload `CartMergeRefusedDomainEventPayload`.
+  - Required fields: `userId`, and `lines[]`. Each line requires `productId`, `requested` (number, the quantity the guest asked for) and `titles`.
 - **Operations** `domainCartLinesRemoved` and `domainCartMergeRefused`: both `action: send`, each bound to its channel and message.
-- **Messages** `CartLinesRemovedDomainEvent`, `CartMergeRefusedDomainEvent`: titles "Cart lines removed" and "Cart merge refused".
-- **Schemas** (all `additionalProperties: false`):
-  - `CartLinesRemovedDomainEventPayload`: `userIds` (string[]), `productId`, `titles` (locale → name map); all required.
-  - `CartMergeRefusedDomainEventPayload`: `userId`, and `lines[]` of `{ productId, requested (number), titles }`; all required.
+- **Schemas**: all objects use `additionalProperties: false`, except the `titles` maps, which allow string values per locale.
 
 ## Relationships
-- Listed as a graph neighbor of `src/modules/cart/module.ts`, the cart module that owns these events. The YAML itself contains no code references to it.
+- `src/modules/cart/module.yaml` is the cart module's own manifest. It is a neighbor in the dependency graph, but this file does not reference it.
+- `src/modules/delivery/asyncapi.domain-events.yaml` is the delivery module's fragment of the same shared `domain-events` contract. The two are sibling fragments, and this file contains no cross-references to it.
 
 ## Notes
-- Both channels use `x-transport: in-process`.
-- `titles` is copied into the payload because the product may be gone (deleted, or no longer visible) by the time a listener reads the event, so listeners can only quote this snapshot.
-- `lines_removed` is the cart's event rather than `notifications` listening to the product deletion directly, because only the cart knows whose carts held the product.
-- `requested` in `merge_refused` is the quantity the guest asked for.
+- `titles` is snapshotted into the events because the product may be gone (deleted) by the time a listener reads the message.
+- `lines_removed` belongs to the cart rather than to `notifications` listening to `product.deleted`, because only the cart knows whose carts held the product.
+- A line that merged with a different quantity is deliberately excluded from `merge_refused`. The merge response shows it instead.

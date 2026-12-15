@@ -1,31 +1,29 @@
 ---
 source: src/modules/observability/authorization.yaml
-source_sha256: 6fc15f2b623dbbf37887bfc4000ea5185747df590b20ba38c5b6db9f86f9f8c4
-context_sha256: f906dad862af7735d170d6db5ae494873537b3ac345a84298daa5598e2b5a290
-generated_at: 2026-11-22T06:00:14.214682+00:00
+source_sha256: aac0c2e62a346ba660e6b81ff71f69ea48a1583f539e5ba82cda5114d46c305f
+context_sha256: 274f4db0641efdc43b3a8733f498e82061b13e824ec243e4e4e49c6adbb6e422
+generated_at: 2026-12-14T13:12:55.895099+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/observability/authorization.yaml
 
 ## Purpose
-Declares the authorization rules and permission sets for the `observability` module. It defines a single platform-scope read permission covering health, metrics and the operational audit. These concern the installation as a whole, not one shop's content. The file's own comment says this is the only platform-scope module in the boilerplate, which makes the platform-scope invariant testable in the boilerplate itself.
+Declares the authorization rules and rule sets for the `observability` module. It defines a single permission, reading an `ObservabilitySnapshot`, at platform scope. Health, metrics and the operational audit concern the whole installation rather than one tenant's content.
 
 ## Key elements
-- **`rules`**: one rule:
-  - `action: read`
-  - `subject: ObservabilitySnapshot`
+- **Rule** `read` on `ObservabilitySnapshot`:
   - `module: observability`
   - `scope: platform`
-  - Description: "Read health, metrics overview and the operational audit."
-- **`sets`**: one named set:
-  - `ObservabilityDisplay` (module `observability`) bundles the rule, referenced as `read:ObservabilitySnapshot`.
-  - Description: "Read health, metrics and the operational audit."
+  - Described as "Read health, metrics overview and the operational audit."
+- **Set** `ObservabilityDisplay`:
+  - `module: observability`
+  - Contains one rule, `read:ObservabilitySnapshot`.
+  - Described as "Read health, metrics and the operational audit."
 
 ## Relationships
-- Sits beside `src/modules/observability/openapi.yaml` in the same module. The authorization file declares the permission, and the OpenAPI file is the module's API description. The content shown does not say how the two are linked, such as which operations require `read:ObservabilitySnapshot`.
+- `authorization-roles.yaml` is the sibling file in the same module. This file doesn't reference it by name. Roles there would plausibly use the `ObservabilityDisplay` set or the `read:ObservabilitySnapshot` rule, but that is not visible here.
 
 ## Notes
-- Rule references in sets use the `action:Subject` format (e.g. `read:ObservabilitySnapshot`).
-- Only `read` is defined. No write or other actions exist for this module.
-- `platform` scope is deliberate and distinguishes this module from others whose rules would be scoped to a shop.
+- A comment in the file says this is the only platform-scope module in the boilerplate. That makes the platform-scope invariant testable in the boilerplate itself, rather than only in a downstream project.
+- Rules use `action`, `subject`, `module`, `scope` and `description` fields. Sets refer to rules with an `action:Subject` string.

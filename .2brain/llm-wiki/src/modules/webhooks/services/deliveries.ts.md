@@ -1,45 +1,52 @@
 ---
 source: src/modules/webhooks/services/deliveries.ts
-sha256: 3102be09c21ba542c58bc621679339565f75a73a11ea34520bb8d00c60534497
-generated_at: 2026-11-14T22:46:49.995231+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7ca7d173cc95ec37dba5493133ba56cb2b5a433da6c6e32116ec53733d15ee76
+context_sha256: 4364878e9c41906246ab00b2e5b49d2e2e6bc1dc11fec4f1a2963c98ab66009b
+generated_at: 2026-12-14T14:56:46.212973+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/services/deliveries.ts
 
 ## Purpose
-
-Service layer for the webhook delivery log: paged **list**, single **get**, and synchronous **replay** (re-send). It sits between the HTTP handlers (which supply filters and tenant context) and the repositories/attempt engine, shaping responses with presenters, action hints, and i18n'd error payloads.
+Service layer for the webhook delivery log. It exposes paged listing, single-delivery lookup, and synchronous replay of a delivery against its subscription's current URL and secret ring. All reads are scoped to the caller's tenant.
 
 ## Key elements
+- `DeliveryListFilters` — the accepted query shape for `GET /webhooks/deliveries`: `subscriptionId`, `status`, `page`, `pageSize`.
+- `list(context, filters)` — searches `webhookDeliveryRepository` within the caller's tenant using `WEBHOOK_DELIVERY_SORT` (newest first). It remaps `subscriptionId` to the repository's `subscription` filter key. For each page it then does two extra reads:
+  - `findEnabledIdsAmong` finds which of the page's subscriptions are enabled.
+  - `subjectIdsOf` finds the subject id of rows whose event type the caller may read.
 
-- **`DeliveryListFilters`** — interface mirroring the `openapi.yaml` query params for `GET /webhooks/deliveries` (`subscriptionId`, `status`, `page`, `pageSize`).
-- **`subscriptionIdOf(row)`** — coerces a stored ObjectId (or whatever the row carries) to the wire-type `string`. Real conversion, not a no-op cast.
-- **`list(context, filters)`** — paged search via `webhookDeliveryRepository.search` (newest-first sort). After fetching the page, performs one batched `findEnabledIdsAmong` call to attach a per-row `actions` array (whether replay is available, derived from subscription enabled-state + caller standing).
-- **`get(id, context)`** — single-delivery lookup scoped to the caller's tenant; 404 for unknown or cross-tenant ids. Returns the row shaped by `presentWebhookDelivery` with computed actions.
-- **`rejectInProgress()`** — builds the shared 409 `WEBHOOK_DELIVERY_IN_PROGRESS` response used by `replay` for both the lease-contention path and the `attemptDelivery`-returned-nothing path.
-- **`replay(id, context)`** — re-sends a delivery synchronously against the subscription's *current* URL and secret ring. Full sequence: tenant-scoped lookup → event-read-ability check → subscription existence + disabled check → `claimForReplay` lease → `attemptDelivery` → audit record → re-read enabled state (auto-disable guard) → present response.
+  Each returned row gets an optional `subjectId` and an `actions` object from `deliveryActions`.
+- `get(id, context)` — fetches one delivery in the tenant and returns it through `presentWebhookDelivery`, with the same `actions` and a read-permission flag. It returns a 404 for an unknown id or another tenant's delivery.
+- `replay(id, context)` — re-sends one delivery synchronously. In order, it:
+  1. Looks up the delivery in the tenant (404 if missing).
+  2. Checks event readability with `unreadableEventTypes` and refuses with `rejectEventReadRequired` (403 `WEBHOOK_EVENT_READ_REQUIRED`).
+  3. Loads the subscription (404 if gone) and refuses with 409 `WEBHOOK_SUBSCRIPTION_DISABLED` if it is disabled.
+  4. Claims the row with `claimForReplay` (409 `WEBHOOK_DELIVERY_IN_PROGRESS` if the lease is held).
+  5. Calls `attemptDelivery`, which also yields 409 if it returns nothing.
+  6. Records the `ADMIN_WEBHOOK_DELIVERY_REPLAYED` audit event.
+  7. Re-reads the subscription's enabled state and returns the presented delivery.
+- `rejectInProgress()` — private helper that builds the shared 409 response.
+- `subscriptionIdOf(row)` — private helper that converts the row's `subscriptionId` to a string. Lean rows hold an ObjectId even though the wire type says string.
 
 ## Relationships
-
-- **`src/modules/webhooks/repository.ts`** — supplies `webhookDeliveryRepository`, `webhookSubscriptionRepository`, and the `WEBHOOK_DELIVERY_SORT` sort spec used by `list`.
-- **`src/modules/webhooks/services/attempt.ts`** — `replay` delegates the actual HTTP send and in-place row update to `attemptDelivery`; no separate bump is applied.
-- **`src/modules/webhooks/services/actions.ts`** — `deliveryActions` and `standingOn` produce the per-row action hints in `list`, `get`, and `replay` responses.
-- **`src/modules/webhooks/services/catalog.ts`** — `unreadableEventTypes` gates whether the caller may read (and therefore replay) the stored event payload.
-- **`src/modules/webhooks/services/read-refusal.ts`** — `rejectEventReadRequired` builds the 403 response when the caller lacks event-read permission.
-- **`src/modules/webhooks/presenters.ts`** — `presentWebhookDelivery` shapes the final delivery row for wire output.
-- **`src/modules/webhooks/audit.ts`** — `webhooksAuditActions.ADMIN_WEBHOOK_DELIVERY_REPLAYED` is the action tag passed to `recordAudit` after a successful replay.
-- **`src/infrastructure/http/response.ts`** — `generateSuccess` / `generateReject` wrap all return values; `ResponseSuccess` / `ResponseReject` are the union members in signatures.
-- **`src/infrastructure/i18n/index.ts`** — `t` localizes every user-facing error string.
-- **`src/infrastructure/observability/audit.ts`** — `recordAudit` logs the replay as an admin action.
-- **`src/infrastructure/persistence/create-repository.ts`** — provides the `PaginatedResult<T>` type that `list` resolves to.
-- **`src/modules/webhooks/services/index.ts`** — barrel re-exports for this module (consumers import from the barrel, not this file directly).
-- **`src/modules/webhooks/tests/integration/delivery.test.ts`**, **`src/modules/webhooks/tests/integration/delivery-log.test.ts`** — integration coverage for `list`, `get`, and `replay`.
+- `../repository` — provides `webhookDeliveryRepository` (`search`, `findByIdInTenant`, `subjectIdsOf`, `claimForReplay`), `webhookSubscriptionRepository` (`findById`, `findEnabledIdsAmong`) and `WEBHOOK_DELIVERY_SORT`.
+- `./attempt` — `attemptDelivery` performs the actual signed POST and attempt bookkeeping. This file adds no bookkeeping of its own.
+- `./actions` — `deliveryActions` and `standingOn` compute per-row `actions` and the caller's read standing.
+- `./catalog` and `./read-refusal` — `unreadableEventTypes` and `rejectEventReadRequired` enforce the event-read check on replay.
+- `../presenters` — `presentWebhookDelivery` shapes single-delivery responses.
+- `../audit` and `@infrastructure/observability/audit` — `webhooksAuditActions` and `recordAudit` record the replay.
+- `@infrastructure/http/response` — `generateSuccess`, `generateReject` and the response types.
+- `@infrastructure/i18n` — `t` supplies the error messages.
+- `@infrastructure/persistence/create-repository` — supplies the `PaginatedResult` type.
+- `@api/error-codes` — supplies `ERROR_CODES`.
+- Re-exported through `./index` (the services barrel). Exercised by `src/modules/webhooks/tests/integration/delivery-log.test.ts`.
 
 ## Notes
-
-- **Filter-key remap is intentional.** The wire param is `subscriptionId`; the repository's search spec key is `subscription`. The mapping happens *here*, so neither the OpenAPI contract nor the repository is coupled to the other's naming.
-- **Replay ordering is load-bearing.** The subscription existence and disabled checks run *before* `claimForReplay`. If a 404 or 409 fired *after* claiming, the row would sit `in_flight` under a 60 s lease with no one left to finish it until the stranded-lease sweep reclaims it as `exhausted`.
-- **No caller-side attempt bump.** `replay` hands the row to `attemptDelivery` as-is; the ordinal advances (or doesn't) inside `attemptDelivery`'s own bookkeeping. Bumping before the call would double-count the single HTTP attempt.
-- **Post-replay enabled re-read is not optional.** A failed replay that exhausts the backoff chain can trip the auto-disable guard, flipping the subscription to disabled. Re-reading `findEnabledIdsAmong` ensures the returned `actions.replay` flag reflects reality.
-- **`subscriptionIdOf` is a real conversion.** Lean delivery rows store an ObjectId where the wire type is `string`; the `String(...)` call is necessary, not decorative.
+- The subscription lookup and disabled check run before the claim on purpose. A claim followed by a 404 would leave the row `in_flight` under a 60s lease until the sweep reclaims it as `exhausted`.
+- Replay uses the subscription's current URL and secret ring, not the ones from the original attempt. The row is updated in place.
+- Replay does not bump `attempt` itself. `attemptDelivery` counts the one real HTTP attempt, and a caller-side bump would double-count it.
+- The enabled state is re-read after a replay because a failed, exhausted replay can trip the auto-disable guard, which changes `actions.replay`.
+- Replay requires event-read permission so that a narrowed-then-redirected stream cannot leak a payload.
+- `list` returns a bare `PaginatedResult`, while `get` and `replay` return `ResponseSuccess` or `ResponseReject`.

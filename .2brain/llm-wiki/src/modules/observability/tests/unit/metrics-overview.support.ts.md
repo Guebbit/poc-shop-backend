@@ -1,31 +1,35 @@
 ---
 source: src/modules/observability/tests/unit/metrics-overview.support.ts
-source_sha256: 23a26b9403a7116f06f0eeaf7b688de678f70027f72e7ee9af6cf0b5193a5ede
-context_sha256: cf233affae36bd895debbe034655e15d60d659700cb6a28d275cd6c674fddfe3
-generated_at: 2026-11-22T06:05:37.675321+00:00
+source_sha256: d5be3ecb79f6f29d20ea3b52ed747d154ea2f2ef4f63ecb7a20003ba4c3bd08d
+context_sha256: f3f75b297e52377ee6d89d5c108713aeeec0fdef8ac2d2d504d47dcc2765937b
+generated_at: 2026-12-14T13:16:20.430022+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/observability/tests/unit/metrics-overview.support.ts
 
 ## Purpose
-Shared helpers for the metrics-overview unit test suites. It provides a way to look up registered metrics by name and a way to run the overview controller and capture the payload it passes to `successResponse`.
+Shared helpers for the metrics-overview unit suite. They look up registered metrics by name and run the overview controller. They also capture the payload the controller passes to `successResponse`.
 
 ## Key elements
-- `Overview` (interface): the subset of the controller's payload the tests assert on. It has `auth` (`loginSuccess`, `loginFailure`, `signupSuccess`), an optional `business` (`checkoutSuccess`, `ordersCreated`), and `database` (`queriesTotal`, `errorsTotal`).
-- `counter(name)`: resolves a metric from `metricsRegistry` by name, the same way the controller does. It is cast with `asStub` to an object exposing `inc(labelsOrValue?, value?)`.
-- `histogram(name)`: the same lookup, cast to an object exposing `observe(labels, value)`.
-- `runOverview()`: calls `getObservabilityMetricsOverview` with empty stub arguments. It then reads the last call recorded on the mocked `successResponse` and returns its second argument as an `Overview`.
+- `Overview` (interface): the subset of the controller payload the suite asserts on.
+  - `auth` has `loginSuccess`, `loginFailure` and `signupSuccess`.
+  - `database` has `queriesTotal` and `errorsTotal`.
+- `counter(name)`: resolves a metric with `metricsRegistry.getSingleMetric(name)`, the same name-based lookup the controller uses. It returns the metric cast through `asStub` to an object with an `inc` method that takes optional labels or a value, plus an optional value.
+- `histogram(name)`: the same lookup, cast to an object with `observe(labels, value)`.
+- `runOverview()`:
+  - Calls `getObservabilityMetricsOverview` with empty stubbed arguments.
+  - Reads the last call recorded on the mocked `successResponse`.
+  - Returns that call's second argument as an `Overview`.
 
 ## Relationships
-- `src/modules/observability/controllers/get-observability-metrics-overview.ts`: the controller that `runOverview` invokes.
-- `src/infrastructure/http/response.ts`: `runOverview` reads the mocked call history of its `successResponse` export. The file does not mock the module itself.
-- `src/infrastructure/observability/metrics-registry.ts`: exports `metricsRegistry`, which `counter` and `histogram` use to look up metrics.
-- `tests/support/stub.ts`: supplies `asStub`, which is used for the loose typings and for the dummy controller arguments.
-- `metrics-overview.test.ts` and `metrics-overview-shop.test.ts`: the two suites that share these helpers.
+- `src/infrastructure/observability/metrics-registry.ts`: supplies `metricsRegistry`, which `counter` and `histogram` query.
+- `src/modules/observability/controllers/get-observability-metrics-overview.ts`: the controller `runOverview` invokes.
+- `src/infrastructure/http/response.ts`: supplies `successResponse`. `runOverview` reads its recorded calls as a Jest mock, so it must be mocked.
+- `tests/support/stub.ts`: supplies `asStub`, which is used for the loose typing of metrics and the empty controller arguments.
+- `src/modules/observability/tests/unit/metrics-overview.test.ts`: the suite that imports these helpers. Per the module doc, it mocks `@infrastructure/http/response` itself.
 
 ## Notes
-- Each importing suite must call `jest.mock('@infrastructure/http/response')` itself. `jest.mock` is per test file and hoists there, so this support module cannot do it. Without the mock, `successResponse` is not a mock and `runOverview` will not work.
-- `counter` and `histogram` are typed loosely on purpose, to avoid narrowing the registry's `Metric` union to `Counter`.
-- `runOverview` takes the most recent `successResponse` call (`calls.at(-1)`), so it returns `undefined` at runtime if the controller never called it.
-- `business` is optional because it is absent when no shop module is mounted.
+- The `jest.mock` of the response module is not in this file. `jest.mock` is per test file and hoists there, so the importing suite has to set it up.
+- `counter` and `histogram` are loosely typed on purpose. Narrowing the registry's `Metric` union back to `Counter` would assert the very thing the lookup is meant to leave open.
+- `runOverview` reads the most recent `successResponse` call (`calls.at(-1)`). If nothing has been called, the result is `undefined` at runtime despite the `Overview` return type.

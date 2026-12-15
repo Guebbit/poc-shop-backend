@@ -1,31 +1,29 @@
 ---
 source: src/modules/tasks/tests/integration/accepted-response.test.ts
-sha256: aae4898a31b477bb376beb7941b29089ba86c67967c22a415cfc79c1abd2929b
-generated_at: 2026-11-14T22:13:26.053689+00:00
-model: ollama:qwen3.8:27b
+source_sha256: aae4898a31b477bb376beb7941b29089ba86c67967c22a415cfc79c1abd2929b
+context_sha256: 46379939391c445599bcffd4013ac22bde7f6357a6086340c410fde855cb7a81
+generated_at: 2026-12-14T14:27:40.956602+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/accepted-response.test.ts
 
 ## Purpose
-
-Integration test asserting that `POST /tasks` returns a bare `202` (no content-type header, no body) and that replaying a request with the same idempotency key reproduces that exact response without creating a second task. Exercises the real route so the idempotency ledger's capture-and-replay path is part of the assertion.
+Integration test that checks `POST /tasks` returns a bare 202 response: no `Content-Type` header and an empty body. It runs through the real route, so the idempotency ledger's capture and replay behavior is covered by the assertions too.
 
 ## Key elements
-
-- **`CONTACT_PAYLOAD`** – a fixed, valid task-submission body (name, email, subject, message) shared by both tests.
-- **`send()`** – helper that issues `POST /tasks` with `Idempotency-Key: contact-key-1` and the shared payload; used for the idempotency-replay test.
-- **`describe('POST /tasks 202')`** – two specs:
-  - *No content-type / empty body* – fires a plain POST and asserts status 202, absence of the `content-type` header, and `''` as response text.
-  - *Idempotent replay* – sends the keyed request twice, polls (up to 20 × 50 ms) until the replayed response is no longer `409`, then asserts both responses are 202, the replay carries `idempotent-replayed: true`, still has no content-type / empty body, and `findAllTasks()` returns exactly one row.
+- `setupTestDb()`: called at module level to prepare the test database.
+- `CONTACT_PAYLOAD`: a valid contact message (`name`, `email`, `subject`, `message`) used as the request body.
+- `send()`: posts `CONTACT_PAYLOAD` to `/tasks` with the fixed header `Idempotency-Key: contact-key-1`.
+- Test 1: an un-keyed POST returns status 202, has no `content-type` header, and `response.text` is `''`.
+- Test 2: sends the same keyed request twice. The replay must return 202 with `idempotent-replayed: true`, no `content-type`, an empty body, and exactly one task stored (checked with `findAllTasks()`).
 
 ## Relationships
-
-- **`tests/support/http.ts`** – provides the `api()` request client used for every HTTP call in this file.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` is called at module load to initialise a clean test database before the suite runs.
-- **`src/modules/tasks/tests/factories.ts`** – `findAllTasks()` is used in the replay test to confirm only one task row was persisted.
+- `tests/support/http.ts` (imported as `@tests/http`): provides `api()`, the HTTP client used to issue requests.
+- `tests/support/setup-test-db.ts` (imported as `@tests/setup-test-db`): provides `setupTestDb`.
+- `src/modules/tasks/tests/factories.ts`: provides `findAllTasks`, used to count persisted tasks.
+- `tests/support/api.ts`: a graph neighbor, but this file does not import it directly.
 
 ## Notes
-
-- The idempotency-ledger write is fire-and-forget. The second request may briefly return `409` (conflict) while the ledger entry is still being committed; the test handles this with a bounded poll loop rather than a single retry.
-- The absence of a `content-type` header is an intentional contract: the 202 response is expected to be completely empty (zero bytes), not a JSON `{}`.
+- The ledger write is fire-and-forget. The replay test therefore retries `send()` up to 20 times, 50 ms apart, for as long as the response is 409. It then asserts on the first non-409 response.
+- Because of that polling, a replay that never leaves 409 fails the status assertion instead of hanging.

@@ -1,38 +1,35 @@
 ---
 source: src/modules/webhooks/config.ts
-sha256: 93c1fdab33213f9dec862dacaf1905c7332b9e454618f020a93166bf0cee79cc
-generated_at: 2026-11-08T09:00:17.233996+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 93c1fdab33213f9dec862dacaf1905c7332b9e454618f020a93166bf0cee79cc
+context_sha256: e855a9c8d6a1901ce852a60d787dc9ad866539914693019b745f9c0ced000ed6
+generated_at: 2026-12-14T14:50:36.590977+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/config.ts
 
 ## Purpose
-
-Defines the environment-derived configuration surface for the webhooks module (encryption key ring, per-tenant subscription cap, secret overlap window, delivery retention). Uses the read-per-call `defineConfig` pattern (same as `inventory/config.ts`) so tests can vary values per case without re-imports; a deployment changes a value via env var + restart.
+Declares the webhooks module's environment-derived configuration and exposes typed getters for it. Values are read per call rather than captured at import, so tests can vary them per case. A deployment changes one by restarting. This follows the pattern set by `src/modules/inventory/config.ts`.
 
 ## Key elements
-
-- **`webhooksConfig`** — the `defineConfig` object. Declares four shape entries: `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` (versioned key ring, min 16 chars / 32 bytes), `NODE_WEBHOOK_SUBSCRIPTION_CAP` (int, default 20), `NODE_WEBHOOK_SECRET_OVERLAP_HOURS` (int, default 24), `NODE_WEBHOOK_DELIVERY_RETENTION_DAYS` (int, default 30).
-- **`getWebhookEncryptionKeyRing()`** — returns the parsed `VersionedKey[]` ring used by `secrets.ts` to encrypt subscription secrets.
-- **`getWebhookSubscriptionCap()`** — returns the max subscriptions one tenant may hold; the fan-out guard checked in `services/subscriptions.ts`.
-- **`getWebhookSecretOverlapMs()`** — converts the overlap-hours setting to milliseconds (multiplied by `HOUR_MS`); the Standard Webhooks bounded-overlap window during which a superseded secret still signs.
-- **`getWebhookDeliveryRetentionDays()`** — returns the retention period in days; consumed at import time by `model.ts` to create the Mongo TTL index.
+- `webhooksConfig`: the config object built with `defineConfig({ name: 'webhooks', shape })`. It declares four env vars:
+  - `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY`: a `versionedKeyRing` field. It is required, with `minLength: 16`, `minBytes: 32`, and a rejected placeholder value (`your-webhook-secret-encryption-key-here`).
+  - `NODE_WEBHOOK_SUBSCRIPTION_CAP`: int, default 20, min 1.
+  - `NODE_WEBHOOK_SECRET_OVERLAP_HOURS`: int, default 24, min 1.
+  - `NODE_WEBHOOK_DELIVERY_RETENTION_DAYS`: int, default 30, min 1.
+- `getWebhookEncryptionKeyRing()`: returns the parsed `VersionedKey[]` used to encrypt subscription secret rings.
+- `getWebhookSubscriptionCap()`: the maximum number of subscriptions one tenant may hold. It guards against unbounded fan-out, since one event produces one delivery per subscription.
+- `getWebhookSecretOverlapMs()`: the overlap window in milliseconds (hours × `HOUR_MS`). A superseded ring secret keeps signing for this long after its replacement was minted (the Standard Webhooks bounded overlap).
+- `getWebhookDeliveryRetentionDays()`: how many days a delivery row lives before Mongo's TTL index removes it.
 
 ## Relationships
-
-- **`src/infrastructure/config/define.ts`** — `defineConfig` is the builder used to construct `webhooksConfig`.
-- **`src/infrastructure/config/fields.ts`** — provides the `int` and `versionedKeyRing` field descriptors used in the shape definition.
-- **`src/infrastructure/security/versioned-secret.ts`** — supplies the `VersionedKey` type that `getWebhookEncryptionKeyRing` returns.
-- **`src/domain-primitives/time.ts`** — supplies `HOUR_MS`, the unit constant for the overlap calculation.
-- **`src/modules/webhooks/secrets.ts`** — consumes the encryption key ring to encrypt/decrypt subscription secrets.
-- **`src/modules/webhooks/services/reencrypt.ts`** — re-encrypts stored secrets when the key ring rotates (depends on the same ring getter).
-- **`src/modules/webhooks/services/subscriptions.ts`** — reads `getWebhookSubscriptionCap` before every tenant-scoped insert.
-- **`src/modules/webhooks/model.ts`** — reads `getWebhookDeliveryRetentionDays` at import time to build the TTL index (the one exception to the per-call pattern).
-- **`src/modules/webhooks/module.ts`** — top-level module wiring that consumes the config getters.
+- `@infrastructure/config/define` provides `defineConfig`, and `@infrastructure/config/fields` provides the `int` and `versionedKeyRing` field builders.
+- `@infrastructure/security/versioned-secret` supplies the `VersionedKey` type. The key ring wire format is parsed by `parseVersionedKeyRing`.
+- `@domain-primitives/time` supplies `HOUR_MS` for the hours-to-milliseconds conversion.
+- `secrets.ts` uses the encryption key ring to encrypt each subscription's secret ring.
+- `src/modules/webhooks/services/subscriptions.ts` checks the subscription cap against a per-tenant count before every create, and again by insertion rank afterward, to close the race at the boundary.
+- `model.ts` reads the delivery retention days at import time, because the TTL index is created once at startup.
 
 ## Notes
-
-- The shipped placeholder for `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` is intentionally weak (mirrors the `NODE_TOTP_ENCRYPTION_KEY` failure shape). Deployments **must** override it; the `minLength`/`minBytes` guards only enforce format, not entropy.
-- Retention days is the single value read at **import time** (by `model.ts`) rather than per-call, because the Mongo TTL index is created once at startup. All other getters are safe to call per-request.
-- The subscription-cap check in `subscriptions.ts` is performed twice (pre-count and post-insert rank) to close a race between concurrent callers at the boundary — the config value is the shared constant both checks compare against.
+- The retention getter is the one value effectively fixed at startup. The model reads it at import time, even though the getter itself reads the config on each call.
+- The placeholder key is rejected so stored secrets can't be recovered by anyone who has read the repo. The file says this is the same guard `NODE_TOTP_ENCRYPTION_KEY` uses, and the key ring is parsed the way `src/modules/account/session/config.ts`'s `getTotpEncryptionKeyRing` parses its own.

@@ -1,34 +1,42 @@
 ---
 source: tests/unit/scripts/contracts/response-headers.test.ts
-sha256: 3e05a2136263dd4eed486152aa11dc6a7731bff2a31bfa1fe2caea1f7c845c19
-generated_at: 2026-11-08T10:34:46.596198+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7c39d7a7bd6d052d946de4487b93c8685aaae189c468155170c56f158ba067c2
+context_sha256: e204cf7f896e61a1daed1304de9147a9f757c759144af8857c7f060cec130551
+generated_at: 2026-12-14T16:41:32.681655+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/contracts/response-headers.test.ts
 
 ## Purpose
-
-Unit tests for the two post-bundle header-stamping steps (`withAppLevelHeaders` and `withIdempotentReplay`). The property under test is the stamping rule itself—every inline response gets the header, an operation's own header wins, and a `$ref` response is left untouched—so the tests drive the functions with minimal hand-built documents rather than a real generated spec.
+Unit tests for the two post-bundle OpenAPI steps in `scripts/contracts/response-headers.ts`: `withAppLevelHeaders` and `withIdempotentReplay`. These steps stamp response headers that no operation declares by hand. The tests use small hand-built bundled documents. They check the stamping rules, not any real operation.
 
 ## Key elements
-
-- **`HEADERS`** – The root-map fixture (`x-request-id` → `RequestId`, `Cache-Control` → `CacheControl`) that the `withAppLevelHeaders` cases declare.
-- **`bundle(root?)`** – Builds a minimal `OpenApiDocument` with one plain response, one response carrying its own `cache-control`, one `$ref` response, and a shared component response. Used by the `withAppLevelHeaders` suite.
-- **`applied(step, document)`** – Thin wrapper that runs a mutating step in place and returns the document, keeping the `it` blocks one-liners.
-- **`writes(created)`** – Builds a document for the `withIdempotentReplay` suite: one POST whose `parameters` reference an idempotency-key header (next to one that does not), and a caller-controlled 201 body.
-- **`describe('withAppLevelHeaders')`** – Verifies that the declared root headers are stamped onto every inline response *and* every shared component, that an operation's own header (any case) is not overwritten, that `$ref` responses are skipped, that the root key is consumed, and that a missing map throws.
-- **`describe('withIdempotentReplay')`** – Verifies that `Idempotent-Replay` is stamped only on the 2xx of operations whose parameters include the key (optional or required), never on other status codes or on operations without the key, and that a 2xx that is itself a `$ref` throws.
+- `HEADERS` – the root `x-app-level-headers` map used by the cases (`x-request-id` → `RequestId`, `Cache-Control` → `CacheControl`).
+- `bundle(root?)` – builds a minimal document with a plain GET, a GET that declares its own `cache-control`, a `$ref` 404, and a shared `NotFound` component. Passing `{}` as `root` omits the root map.
+- `applied(step, document)` – runs a step that mutates in place and returns the document.
+- `writes(created)` – builds a document with a keyed POST (which has an `IdempotencyKeyHeader` parameter) and a plain POST. Both reference the shared `Conflict` and `TooManyRequests` responses.
+- `REPLAYED` – the `$ref` to `#/components/headers/Idempotent-Replayed`.
+- `describe('withAppLevelHeaders')` checks that:
+  - Each root header is declared on every inline response and on every shared component response.
+  - A header the response already declares is kept, matched case-insensitively. A `$ref` response is not touched.
+  - `ETag` is not stamped on `put` or `patch` responses, but it is on `get`. Those write responses end up with `headers: {}`.
+  - The `x-app-level-headers` root key is removed afterwards.
+  - A document with no such map makes the step throw an error mentioning `x-app-level-headers`.
+- `describe('withIdempotentReplay')` checks that:
+  - `Idempotent-Replayed` is added to every inline response of a keyed operation, and to nothing else.
+  - A keyed `$ref` is repointed to a `<Name>Replayable` twin that carries the header. A non-keyed `$ref` keeps pointing at the untouched original.
+  - A 429 stays a plain `$ref`, and no `TooManyRequestsReplayable` is created.
+  - The twin is a deep clone, so its `headers` object is not the original's.
+  - An operation that uses `RequiredIdempotencyKeyHeader` is stamped as well.
+  - A keyed `$ref` that does not name an inline shared response throws `POST /keyed: \`NoContent\` is not an inline shared response`.
 
 ## Relationships
-
-- **`scripts/contracts/openapi-document.ts`** – Provides the `OpenApiDocument` type that every fixture and assertion is typed against.
-- **`scripts/contracts/response-headers.ts`** – The module under test; exports `withAppLevelHeaders` and `withIdempotentReplay`.
-- **`tests/support/stub.ts`** – Supplies `asStub`, which silences excess-property checks so the hand-built fixtures pass through without full structural validation.
+- Tests `withAppLevelHeaders` and `withIdempotentReplay`, imported from `scripts/contracts/response-headers.ts`.
+- Imports the `OpenApiDocument` type from `scripts/contracts/openapi-document.ts`. It is used only to type the fixtures.
+- Uses `asStub` from `tests/support/stub.ts`, imported as `@tests/stub`. It casts the partial fixture objects to `OpenApiDocument`.
+- No direct reference to `src/infrastructure/security/reencrypt.ts` appears in this file. The only link is through the dependency graph.
 
 ## Notes
-
-- Both steps are **in-place mutators**; `applied` exists solely to keep the test reads linear. There is no separate "return a new document" contract.
-- The root key `x-app-level-headers` is an *instruction* that the step deletes after reading it—tests assert it is gone from the resulting document.
-- Header-case sensitivity matters in the "own header wins" assertion: the fixture declares lowercase `cache-control` while the root map uses `Cache-Control`, and the test confirms the operation's own entry is preserved regardless of case.
-- `asStub` means runtime shape is not validated; the tests rely on TypeScript's type-check plus the `expect` matchers for correctness.
+- Both steps mutate the document they are given, so the tests inspect the document after the call and do not use a return value.
+- The `Idempotent-Replayed` tests treat a 429 as outside the idempotency ledger, according to the test titles. The 429 is left plain for that reason.

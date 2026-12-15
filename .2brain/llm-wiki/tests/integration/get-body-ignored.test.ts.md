@@ -1,36 +1,28 @@
 ---
 source: tests/integration/get-body-ignored.test.ts
-sha256: d3ec418becdd3f78ec8174f5c86e35daeb43e220ebc3cc47a7cef134ced5c29d
-generated_at: 2026-11-14T23:13:31.209110+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 6616645e67ceef8ed9ccc007478e223176463957f3d1f72004b7ce5b36b94bbe
+context_sha256: a6a7af0b16cd49e3ef795a3f1a004e335a2959d0624998e1a89367993aac869b
+generated_at: 2026-12-14T15:38:15.415567+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/get-body-ignored.test.ts
 
 ## Purpose
-
-Integration test verifying that the server ignores any request body attached to a GET request. A body that would be rejected (422) if read by a controller or cache-key builder must have no effect: the response must be identical to the bare GET. This guards the guarantee that GET semantics (RFC 9110 §9.3.1, Zalando guideline) are enforced at the transport layer in `app/security.ts`.
+Integration test asserting that a request body sent on a GET is never read: the response matches the one from the bare request. It backs the rule (RFC 9110 §9.3.1, Zalando guidance) that `src/app/security.ts` skips the JSON parser for GET and HEAD, so no controller or cache key can see a body. See `docs/understand/request-input.md#the-rules-behind-the-table`.
 
 ## Key elements
-
-- **`PERIOD`** – Query-string fragment (`from=2026-03-01&to=2026-03-31`) that satisfies the date-range validation on stats endpoints.
-- **`HOSTILE_BODY`** – An object `{ page: 'not-a-number', from: '…', to: '…' }` that would fail schema validation (422) if any controller or cache layer read it. Used to prove the body is truly discarded, not merely parsed and accepted.
-- **`describe('a GET body is ignored')`** – Single block containing one `it.each` over three endpoints:
-  - `/products` (public)
-  - `/payments/refunds` (staff-only)
-  - `/stats/sales?${PERIOD}` (staff-only)
-  
-  For each, it sends a bare GET and a GET with `HOSTILE_BODY`, then asserts both return 200 and the bodies are deep-equal.
+- `HOSTILE_BODY` — `{ page: 'not-a-number', from: '2026-03-31', to: '2026-03-01' }`. This is a body the `search` surface would read first and refuse with 422.
+- `describe('a GET body is ignored')` with a parameterized `it.each` over `[url, staff]` pairs:
+  - `/config` (no auth), `/notes` (staff), `/locales` (no auth), `/users` (staff), `/webhooks/subscriptions` (staff).
+  - Each case authenticates as `admin` and adds the `Authorization` bearer header only when `staff` is true.
+  - It sends the bare GET and the GET with `HOSTILE_BODY`, then expects both to return status 200 and equal bodies.
 
 ## Relationships
-
-- **`tests/support/http.ts`** – Supplies `api()` (supertest wrapper) and `authenticateAs()` used to build requests and obtain a bearer token.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` seeds the test database before the suite runs.
-- **`src/modules/products/tests/factories.ts`** – `createProduct()` inserts a row so the `/products` endpoint has data to return.
+- `tests/support/http.ts` — supplies `api()` (the request builder) and `authenticateAs()` (returns the `bearer` token). Imported via the `@tests/http` alias.
+- `tests/support/setup-test-db.ts` — `setupTestDb()` is called at module level to prepare the test database. Imported via `@tests/setup-test-db`.
+- `tests/support/api.ts` — a graph neighbor, but not imported directly by this file.
 
 ## Notes
-
-- The test asserts `withBody.status === 200` (not just "not 422"). A controller that *reads* the body and then swallows the error would still pass a weaker "not 4xx" check; the 200 + body-equality assertion rules that out.
-- The file relies on the behavioral contract in `app/security.ts` (JSON parser skipped for GET/HEAD). If that guard is removed or bypassed, this test fails immediately.
-- The `staff` flag in the `it.each` rows controls whether the `Authorization` header is sent; it does not change the GET-body logic under test.
-- See `docs/theory/request-input.md` for the broader design rationale.
+- The test never asserts the 422 explicitly. A 200 on the with-body request, identical to the bare one, is the proof that the body was ignored.
+- Both requests in each case use the same headers, so any difference could only come from the body.

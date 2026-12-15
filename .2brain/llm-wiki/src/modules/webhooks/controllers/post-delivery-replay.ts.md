@@ -1,32 +1,34 @@
 ---
 source: src/modules/webhooks/controllers/post-delivery-replay.ts
-sha256: d7ebdc396870405ab25e7894a56b69af1d5ba5b87a0b2f0cef9808630931c82f
-generated_at: 2026-11-08T09:01:29.019036+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 54290055c8fb6d5521baaa413eda026d82f42b135910617718d407dfb4f3eb7d
+context_sha256: 41282c652a4957b0dd42eed65a06307d529edf8989245c932e8dbef57729fea0
+generated_at: 2026-12-14T14:51:28.058176+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/controllers/post-delivery-replay.ts
 
 ## Purpose
-
-HTTP controller for `POST /webhooks/deliveries/:id/replay`. It re-sends a previously stored webhook delivery synchronously, targeting the subscription's *current* URL and secret ring rather than the original. Documented as the most-requested support action in the webhooks module.
+Express controller for `POST /webhooks/deliveries/:id/replay`, a support action that re-sends a previously recorded webhook delivery. Per its doc comment, the replay is synchronous and uses the subscription's *current* url and secret ring (not the values from the original delivery).
 
 ## Key elements
-
-- **`replayWebhookDelivery(request, response)`** — The sole export. Validates the `:id` param via `requireId` (malformed IDs short-circuit as a generic not-found before any DB access), then delegates to `webhooksService.replayDelivery(id, tenantContext)`. On success it returns the `WebhookDelivery` via `successResponse`; on refusal (`refused`) it exits early; on unexpected error it funnels through `catchAs`.
+- **`replayWebhookDelivery(request, response)`** — the only export. Request handler flow:
+  1. Validates `:id` with `requireId`, using `notFound: 'generic.error-item-gone'`. A malformed id is answered as an unknown one, before the database is queried. If validation fails, it returns early (the response is handled by `requireId`).
+  2. Calls `webhooksService.replayDelivery(id, tenantCallerContextOf(request))`.
+  3. If `refused(response, result)` reports the result was refused, it returns without further action.
+  4. Otherwise it responds with `successResponse<WebhookDelivery>(response, result.data)`.
+  5. Rejections are handled by `catchAs(response, 'replayWebhookDelivery')`.
 
 ## Relationships
-
-- **`src/modules/webhooks/routes.ts`** — Registers `replayWebhookDelivery` as the handler for the `POST /webhooks/deliveries/:id/replay` route.
-- **`src/modules/webhooks/services/index.ts`** — Exports `webhooksService`, whose `replayDelivery` method performs the actual re-send.
-- **`src/infrastructure/http/controller.ts`** — Provides `catchAs` (uniform error mapping) and `refused` (short-circuits rejected operations).
-- **`src/infrastructure/http/ids.ts`** — Provides `requireId` for param validation with a `notFound` fallback message key.
-- **`src/infrastructure/http/request.ts`** — Provides `tenantCallerContextOf` to extract the tenant identity from the incoming request.
-- **`src/infrastructure/http/response.ts`** — Provides `successResponse` for shaping the JSON 200 reply.
-- **`src/types/index.ts`** — Supplies the `WebhookDelivery` type used as the response payload type parameter.
+- `src/infrastructure/http/ids.ts` — supplies `requireId` for path-id validation.
+- `src/infrastructure/http/request.ts` — supplies `tenantCallerContextOf`, which builds the tenant/caller context passed to the service.
+- `src/infrastructure/http/response.ts` — supplies `successResponse` for the success reply.
+- `src/infrastructure/http/controller.ts` — supplies `refused` (handles refused service results) and `catchAs` (error handling, tagged with the handler name).
+- `src/modules/webhooks/services/index.ts` — provides `webhooksService`, whose `replayDelivery` does the actual replay.
+- `src/types/index.ts` — provides the `WebhookDelivery` type for the response payload.
+- `src/modules/webhooks/routes.ts` — the routes module, which is the neighbor that would wire this handler to its path. The wiring isn't visible in this file.
 
 ## Notes
-
-- The delivery is replayed against the subscription's **current** URL and secret ring, not whatever values were present at original delivery time.
-- `requireId` is called with `{ notFound: 'generic.error-item-gone' }`, so a syntactically invalid UUID yields a 404-equivalent rather than a 400 — intentional to avoid leaking format expectations.
-- The handler is intentionally thin: all business logic (looking up the delivery, re-signing, HTTP send) lives in `webhooksService.replayDelivery`.
+- The controller holds no business logic; it only validates, delegates, and maps the result to a response.
+- It returns the promise chain, but returns `undefined` on the early-exit paths.
+- Further documentation is referenced at `docs/modules/webhooks.md#managing-it`.

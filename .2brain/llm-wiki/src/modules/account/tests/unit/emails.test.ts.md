@@ -1,45 +1,42 @@
 ---
 source: src/modules/account/tests/unit/emails.test.ts
-source_sha256: 31b8b39478005d9de080719ee29582e45c2553faf89730795b823fb2c174160f
+source_sha256: ef77a43e999cd381e32debab4619f9b3a1f542eaa0aa905a2deab7bd71431737
 context_sha256: 7ae6cf7ef494935666732727e3fb526c14bfbff42b5a8e63cbe8dc0466e6b4e2
-generated_at: 2026-11-22T04:05:15.797547+00:00
+generated_at: 2026-12-14T11:58:17.945286+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/unit/emails.test.ts
 
 ## Purpose
-Unit tests for the account email builders in `@modules/account/emails`. These builders return plain data (`template`, `subject`, `data`) but fail silently when wrong: a wrong template, a wrong link, a swapped token, or an uninterpolated name never throws. So the tests assert the built content itself: the template name, the full link URL, the interpolated copy, and the locale handling.
+Unit tests for the account email builders in `@modules/account/emails`. The builders return plain data (`template`, `subject`, `data`), so a wrong template, a wrong link, a swapped token or an unresolved translation would not throw. These tests assert on the built content itself, including that interpolation and translation ran.
 
 ## Key elements
-- **Fixtures**: `NAME` (`'Ada Lovelace'`), `TOKEN`, and `PURGE_AT` (the pinned deletion due date).
+- **Fixtures**: `NAME` ("Ada Lovelace"), `TOKEN`, and `PURGE_AT` (2026-11-05T00:00:00Z).
 - **Adapters**:
-  - `scheduledWithDate` pins the due date so `deletionScheduledEmail` matches the `(locale, name, token)` shape of the other link builders.
+  - `scheduledWithDate` pins the due date on `deletionScheduledEmail`, so it has the same signature as the other link builders.
   - `restoredByStaff` calls `accountRestoredEmail` with the staff flag set to `true`.
-- **`LINK_EMAILS`**: a table of `[name, builder, template, frontendLinkKind]` for the four link-carrying emails: verify (`verify`), reset (`reset`), setup (`setup`) and deletion-scheduled (`restore`).
-- **`CONFIRM_EMAILS`**: a table of `[name, builder, template]` for the link-less emails: reset-confirm, account-deleted, account-restored and export-failed.
-- **`copySlots`**: flattens `subject` plus `data` into `[key, value]` pairs, excluding `locale` and `linkUrl`, so every string slot can be checked.
-- **Describe blocks visible**:
-  - *Template each one names*: each builder renders its expected template, and all templates are distinct.
-  - *Action links*:
-    - `linkUrl` equals `accountFrontendLink(kind, { locale, token })`.
-    - Verify, reset and restore links differ from each other.
-    - The setup mail carries `termsUrl` and `privacyUrl`, checked against `accountTermsLink` / `privacyFrontendLink` (paths `/it/terms`, `/it/privacy`).
-    - The locale appears in the link path.
-  - *Copy*: every slot is a non-empty string and not an echoed `account.email.*` i18n key. The name is interpolated with no `{{` left over. `locale` is carried through and the Italian subject differs from the English one. All emails share one footer, except the security notices that name support.
-  - *Data export link*: `exportReadyEmail` uses the `account.export-ready` template. Its link equals `accountExportLink` (`/it/account-export`). The expiry text contains the day count. The greeting is `Hello!` when the name is empty. Copy resolves in `en` and `it`.
-  - *Two-factor lock notice*: `twoFactorLockedEmail` uses the `account.two-factor-locked` template, resolves real copy in `en` and `it`, and names the name and the minutes.
-  - *Two-factor change notice*: `twoFactorChangedEmail` uses the `account.two-factor-changed` template and is checked across the `enrolled`, `removed`, `disabled` and `codes-regenerated` changes. The rest of this block is not shown.
+- **`LINK_EMAILS`**: a table of `[name, builder, template, linkKind]` for the four link emails. The link kinds are `verify`, `reset`, `setup` and `restore`. The builders are `verifyRequestEmail`, `resetRequestEmail`, `setupRequestEmail` and `deletionScheduledEmail`.
+- **`CONFIRM_EMAILS`**: a table of `[name, builder, template]` for the link-free emails. These are `resetConfirmEmail`, `accountDeletedEmail`, `accountRestoredEmail` and `exportFailedEmail`.
+- **`copySlots`**: returns the `subject` and `data` string entries, leaving out `locale` and `linkUrl`.
+- **Test groups**:
+  - Templates: each builder names the expected template, and all templates are distinct.
+  - Action links: `data.linkUrl` equals `accountFrontendLink(kind, { locale, token })`. Each flow gets a different URL. The setup mail carries the Terms and privacy URLs. The recipient's locale appears in the link path.
+  - Copy: every slot is a non-empty string that does not look like a raw i18n key (`/^account\.email\./`). The name is interpolated. The locale reaches both `data.locale` and the translation. The footer is shared across emails, except the security notices that name support (matched on `process.env.NODE_SUPPORT_EMAIL`).
+  - Scheduled deletion: the date, time and "UTC" are formatted in English and Italian, and a non-midnight time is printed.
+  - Export-ready email: template `account.export-ready`, `linkUrl` from `accountExportLink`, the expiry days appear in the text, and the greeting is "Hello!" when the name is empty.
+  - Two-factor locked email: template `account.two-factor-locked`, with real copy in `en` and `it` that names the minutes.
+- The file imports several other builders (`passwordChangedEmail`, `twoFactorCodeEmail`, `signInMethodChangedEmail` and others). They are not used in the visible part of the file, and the rest of it was not shown.
 
 ## Relationships
-- **`src/modules/account/emails.ts`**: the module under test. It supplies all the builders plus `greetableName`.
-- **`src/modules/account/config.ts`**: supplies `accountFrontendLink`, `accountTermsLink` and `accountExportLink`, used as the expected values for the link assertions.
-- **`src/modules/users/index.ts`**: supplies `privacyFrontendLink`, used to check the privacy URL in the setup mail. `src/modules/users/config.ts` is a graph neighbor but is not referenced directly in the visible code.
-- **`tests/support/environment.ts`**: the test imports `setEnvironment` from `@tests/environment`. No call to it appears in the visible portion.
+- `src/modules/account/emails.ts`: the code under test. It supplies all the builders and `greetableName`.
+- `src/modules/account/config.ts`: supplies `accountFrontendLink`, `accountExportLink` and `accountTermsLink`. The tests use them to compute the expected URLs.
+- `src/modules/users/index.ts`: supplies `privacyFrontendLink`, which is compared against the setup email's `privacyUrl`.
+- `tests/support/environment.ts`: supplies `setEnvironment`, imported through the `@tests/environment` alias.
+- `src/modules/users/config.ts`: not referenced directly in the visible code.
 
 ## Notes
-- The test does not retest link construction. `accountFrontendLink` and `frontendLink` have their own suites (`config.test.ts` and `frontend-link.test.ts`). This file checks only that each builder picks the right kind and passes locale and token through unchanged.
-- The footer test filters out emails whose footer contains `process.env.NODE_SUPPORT_EMAIL`. These are the security notices that name support, and the remaining footers must all be identical.
-- The `setup` kind spends the same `password`-type token as reset, but from a page that asks for the Terms tick.
-- The copy checks detect untranslated keys by rejecting values that start with `account.email.`.
-- Both `en` and `it` locales are exercised.
+- The tests compare against the real link helpers instead of hard-coded URLs. The helpers have their own suites (`config.test.ts` and `frontend-link.test.ts`).
+- `setupRequestEmail` has its own `setup` link kind. It spends the same `password`-type token as the reset flow, but from the page that asks the user to accept the Terms.
+- A failed translation lookup would show up as the raw key in the inbox (for example `account.email.verify-request.intro`). The tests guard against this by rejecting values that start with `account.email.`.
+- The footer test reads `process.env.NODE_SUPPORT_EMAIL` to tell the support-naming notices apart from the shared footer.

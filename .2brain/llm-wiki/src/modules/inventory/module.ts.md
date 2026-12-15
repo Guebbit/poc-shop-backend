@@ -1,47 +1,57 @@
 ---
 source: src/modules/inventory/module.ts
-source_sha256: 32e0618546551bf5c7b71ed6ed043d207b304bb2b239b9a636944fc1ec0ebc70
-context_sha256: 10499961606daeefcaf9fd21fa2b77e8c789bb6d34a5676fa9c380ccaca4c6df
-generated_at: 2026-11-22T05:19:51.537581+00:00
+source_sha256: ef023c77c0aadbc20476fc1404c9aabcbf0e0e1b9b7d8a0548a0638d7003cc28
+context_sha256: 7f0390b967f3feee05e1301d43903e1d92610c14e9d0e1740806774a955fd208
+generated_at: 2026-12-14T12:39:14.619472+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/module.ts
 
 ## Purpose
-Manifest entry for the `inventory` module. It declares the module's HTTP mounts, background jobs, config slice, locales and personal-data stance. It also registers domain-event subscribers that keep stock levels and the cached availability answers in step with product lifecycle events. Stock counters live in the module's own `stocklevels` collection.
+Manifest for the `inventory` module. It mounts the module's routes, registers its jobs, figures and config slice, and subscribes to domain events from `products` and from inventory itself. Inventory owns stock counters, the reservation lifecycle and the ledger. Counters live in the module's own `stocklevels` collection. The module doc says each transition is exactly-once through a conditionally claimed status.
 
 ## Key elements
-- **Default export** (`satisfies AppModule`): the module manifest with these fields:
+- **Default export (`satisfies AppModule`)** is the manifest. Its fields are:
   - `name: 'inventory'`.
-  - `mounts`: `/inventory` → `router`, then `/products` → `availabilityRouter`. `/inventory` must stay first because `security.ts` reads the first mount's base path for `rawBodyPaths`.
+  - `mounts`:
+    - `/inventory` serves `router`.
+    - `/products` serves `availabilityRouter`.
   - `jobs`: `inventoryJobs`.
+  - `figures`:
+    - `lowStock` comes from `inventoryService.lowStockCount`.
+    - `unitsReserved` comes from `stockLevelRepository.sumReserved`.
+    - They appear as totals on the observability overview, and the comments say they match the two gauges.
   - `config`: `[inventoryConfig.slice]`.
   - `locales`: the `locales` directory next to the file.
-  - `personalData: 'none'`: movements and holds are keyed by product and order, never by person.
-- **`subscribe()`**: wires `onDomainEvent` handlers:
-  - `PRODUCT_CREATED` → `openLevel(productId)`. This creates a zero-stock row, books no unit and records no audit context.
-  - `PRODUCT_DELETED` → `removeLevel` only when `hardDelete` is true (a soft delete or restore leaves the counters alone). It then calls `forgetAvailability([productId])` in both cases.
-  - `PRODUCT_TERMS_CHANGED` → `forgetAvailability([productId])`.
-  - `PREORDER_ALLOCATED` → `forgetAvailability([productId])`.
-  - `STOCK_RETAKEN` → `forgetAvailability(productIds)`.
-- **Side-effect import** of `./metrics`, which registers the two domain gauges at module load.
+  - `personalData: 'none'`. Movements and holds are keyed by product and order, not by person.
+- **`subscribe()`** wires these domain-event handlers:
+  - `PRODUCT_CREATED` calls `openLevel(productId)`.
+  - `PRODUCT_DELETED` calls `removeLevel` only when `hardDelete` is true. It then calls `forgetAvailability([productId])` in either case.
+  - `PRODUCT_TERMS_CHANGED` calls `forgetAvailability([productId])`.
+  - `PREORDER_ALLOCATED` calls `forgetAvailability([productId])`.
+  - `STOCK_RETAKEN` calls `forgetAvailability(productIds)`.
+- The side-effect import of `./metrics` registers the two domain gauges at module load.
 
 ## Relationships
-- `src/kernel/registry.ts`: supplies the `AppModule` type that the manifest satisfies.
-- `src/kernel/events.ts`: supplies `onDomainEvent`, used for all subscriptions.
-- `@modules/products`: provides `PRODUCT_CREATED`, `PRODUCT_DELETED` and `PRODUCT_TERMS_CHANGED`. Products cannot import inventory, so it emits events and inventory subscribes.
-- `./events`: defines `PREORDER_ALLOCATED` and `STOCK_RETAKEN`, which this module announces and consumes itself.
-- `./routes` and `./availability-routes`: supply the two routers mounted here.
-- `./services/levels`: supplies `openLevel` and `removeLevel`.
-- `./services/availability`: supplies `forgetAvailability`, the cache invalidation.
-- `./config` supplies `inventoryConfig`, `./jobs` supplies `inventoryJobs`, and `./metrics` supplies the gauges.
-- `module.yaml` sits alongside the file as a neighbor, but this file does not reference it.
-- `src/modules.ts`, which lists the modules, is a neighbor, but this file does not reference it.
-- The tests (`opening-stock.test.ts` and the two invoicing integration tests) are neighbors, but this file does not reference them.
+- **`@kernel/registry`** supplies the `AppModule` type that the manifest must satisfy.
+- **`@kernel/events`** supplies `onDomainEvent`, which `subscribe` uses.
+- **`@modules/products`** supplies `PRODUCT_CREATED`, `PRODUCT_DELETED` and `PRODUCT_TERMS_CHANGED`. Inventory depends on `products`, which cannot import inventory back. It emits events instead of calling in.
+- **`./routes`** and **`./availability-routes`** provide the two routers that are mounted.
+- **`./services/levels`** provides `openLevel` and `removeLevel`.
+- **`./services/availability`** provides `forgetAvailability`, which drops cached availability entries.
+- **`./services`** provides `inventoryService`.
+- **`./repository`** provides `stockLevelRepository`.
+- **`./events`** provides `PREORDER_ALLOCATED` and `STOCK_RETAKEN`, which are inventory's own events.
+- **`./config`** provides the config slice.
+- **`./jobs`** provides the job definitions.
+- **`./metrics`** is imported for its gauge registration.
+- **`openapi.yaml`** and the two integration tests (`figures.test.ts`, `opening-stock.test.ts`) are related files. The manifest doesn't import them.
 
 ## Notes
-- The dependency graph must stay acyclic (see `.dependency-cruiser.cjs`). This is why new-product stock arrives through the `PRODUCT_CREATED` event rather than a direct call.
-- Cache invalidation after `PREORDER_ALLOCATED` and `STOCK_RETAKEN` is deliberately event-driven. Those counter moves happen inside the payer's transaction, where the cache entry cannot be deleted because the deletion would not roll back. The entry is cleared after commit and is eventually consistent, bounded by the entry's own 60 seconds.
-- A zero-stock level row is still created so the product shows up on the stock board and the low-stock gauge. Outbox redelivery finds the existing row.
-- There is intentionally no `scenarios/index.ts` entry. A hold exists only after checkout, and reservations are never serialized to a client.
+- **Mount order matters.** `/inventory` must stay first because `security.ts` reads the first mount's base path for `rawBodyPaths`. The `/products` mount's position ahead of `products` is explained in `./availability-routes.ts`.
+- **Zero-stock rows.** `openLevel` creates the row at zero so zero-stock products still show on the stock board and the low-stock gauge. It books no unit, because stock enters only through `receive`. It passes no audit context, since admins already see `ADMIN_PRODUCT_CREATED`. Outbox redelivery finds the existing row.
+- **Soft delete and restore.** A soft delete or restore leaves the counters untouched. Only a hard delete removes the level row.
+- **Cache invalidation after commit.** `PREORDER_ALLOCATED` and `STOCK_RETAKEN` exist because those counter moves happen inside the payer's transaction. A cache delete there would not roll back. The cache's owner deletes the entry after commit. This is eventually consistent, and the entry's own 60-second lifetime bounds the staleness.
+- **No seeding scenario.** The manifest has no entry in `scenarios/index.ts`. A hold exists only after checkout, so seeding one would be an unreachable state. Reservations are also never serialized to a client.
+- The module header points to `docs/modules/inventory.md` for the neighbourhood and the reason `products` holds no stock.

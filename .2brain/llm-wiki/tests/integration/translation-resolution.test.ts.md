@@ -1,38 +1,43 @@
 ---
 source: tests/integration/translation-resolution.test.ts
-sha256: 5fc3be15d9337e6dbb1d3b118f124f62a9584b242200c85aae5d617fa2ed8fbe
-generated_at: 2026-11-08T09:49:43.330446+00:00
-model: ollama:qwen3.8:27b
+source_sha256: cae29de42c2fbb204778e781c0e5d8ec7d81c5a7a0c492d558c7466f499c5115
+context_sha256: afdcf920f15ca8bae05e65bb2a91d672830b43e7c3844f41f67cf63e7336255b
+generated_at: 2026-12-14T15:52:09.734957+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/translation-resolution.test.ts
 
 ## Purpose
-
-Integration tests for the **read half** of the translation system: verifying that product endpoints (`GET /products/:id`, `GET /products`, and free-text search) resolve titles in the caller's negotiated language. It lives at the top level rather than under either module's `tests/` because the assertion spans two modules — the `products` read path and the `locales` translation rows it depends on.
+Integration tests verifying that note reads resolve to the caller's negotiated language (via `Accept-Language`) for both single-note and list endpoints. The list case is described as resolving a whole page in one batched query. It lives at the top level rather than under a module's `tests/` because it spans the notes read path and a row owned by the `locales` module.
 
 ## Key elements
-
-- **`FALLBACK`** (`'en'`) — locale assumed as the default in every test environment (see `.env-example`).
-- **`givenTranslation(productId, locale, title)`** — convenience wrapper around `translationRepository.upsertEntityLocale`; sets `source: 'digest'` for non-fallback locales and `undefined` for the fallback.
-- **`describe: "GET /products/:id resolves to the caller's language"`** — single-product resolution, fallback-to-source-title, and region-tag → base-language matching (`it-CH` → `it`).
-- **`describe: "GET /products resolves a whole page in one batched query"`** — page-level batched translation; mixed translated/untranslated items on the same page.
-- **`describe: "free-text search follows the caller's locale"`** — `text` and `title=` query params search both the source column *and* the translation row (union semantics), with negative-case coverage.
+- `setupTestDb()` – called at module level to set up the test database.
+- `FALLBACK` – constant `'en'`, the fallback locale (the comment points to `.env-note`).
+- `publishedNote(title, ownerId?)` – helper that creates a published note, using the given owner or a freshly created user.
+- `givenTranslation(noteId, locale, title)` – helper that stores a translation through `translationRepository.upsertEntityLocale('note', ...)` with source `'human'`. It passes the extra argument `'digest'` for non-fallback locales and `undefined` for the fallback.
+- `GET /notes/:id` tests:
+  - `Accept-Language: it` returns the Italian title.
+  - An untranslated note falls back to the source title.
+  - `it-CH` resolves to the base language `it`.
+- `GET /notes` tests (authenticated as `admin`):
+  - Every item on the page is translated.
+  - Translated and untranslated items can be mixed on one page, with the untranslated one keeping its source title.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/modules/locales/repository.ts` | `translationRepository.upsertEntityLocale` is called (via `givenTranslation`) to seed translation rows. |
-| `src/modules/locales/tests/factories.ts` | `givenLocale` registers a locale so the API recognises it. |
-| `src/modules/products/tests/factories.ts` | `createProduct` creates the product entity under test. |
-| `tests/support/contract.ts` | Imported for HTTP response contract/type assertions. |
-| `tests/support/http.ts` | `api()` provides the test HTTP client used for every request. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` initialises the in-memory/ephemeral database before any test runs. |
+- `src/modules/locales/repository.ts` – supplies `translationRepository`, used to seed translations.
+- `src/modules/locales/tests/factories.ts` – `givenLocale('it')` registers the locale before translations are used.
+- `src/modules/notes/tests/factories.ts` – `createNote` builds the note fixtures.
+- `src/modules/users/tests/factories.ts` – `createUser` creates note owners.
+- `src/types/index.ts` – the `@types` alias import; supplies `NoteStatus`, used to mark notes as published.
+- `tests/support/http.ts` – provides `api()` for requests and `authenticateAs()` for the bearer token and user.
+- `tests/support/contract.ts` – imported for its side effects only.
+- `tests/support/setup-test-db.ts` – provides `setupTestDb`.
+- `tests/support/api.ts` – not imported directly by this file.
 
 ## Notes
-
-- **Cross-module placement is deliberate.** Moving this under `src/modules/products/tests/` or `src/modules/locales/tests/` would misrepresent the fact that the behaviour belongs to neither module in isolation.
-- **`givenTranslation` hard-codes `source: 'digest'`** for non-fallback rows and omits it for the fallback. If the production API ever validates the `source` field, this helper must be updated in lockstep.
-- **Union (not intersection) semantics for search** are explicitly asserted: a product can match via its own `title` column *and* a separate product via its translation row in the same result set.
-- Uses `.toSorted()` (immutable), implying a modern Node runtime (≥ 20) or a polyfill; not compatible with older test runners.
+- Imports use aliases (`@tests/...`, `@modules/...`, `@types`).
+- The "one query" claim appears only in the header comment and `describe` titles. No test asserts query count; the tests check the resulting titles only.
+- The `'digest'` argument to `upsertEntityLocale` is not explained in this file.
+- Only the first test, the region-tag test, and the page tests call `givenLocale('it')`. The untranslated-fallback test does not.
+- Product free-text translation search is covered elsewhere, in `src/modules/products/tests/integration/translation-search.test.ts`.

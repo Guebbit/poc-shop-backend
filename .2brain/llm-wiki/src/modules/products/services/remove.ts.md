@@ -1,45 +1,41 @@
 ---
 source: src/modules/products/services/remove.ts
-source_sha256: b9bbddef28e8bca166c7e05bc85c1004504b24fd3260306180e5f503905f5c89
+source_sha256: 1d5225bf69c74375574a2dcb0b42156dab695c2319fbf02897d127569f2a390e
 context_sha256: 78ad29f351ac26c9b60e9b2c22bbdd9fb5c86b84886db66386da3bfad8f564b9
-generated_at: 2026-11-22T07:13:41.674849+00:00
+generated_at: 2026-12-14T13:53:57.916747+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/services/remove.ts
 
 ## Purpose
-Implements soft delete, hard delete, and restore for products. Each operation announces its effect through the transactional outbox, so the event exists exactly when the write committed. The module does not know who subscribes (cart and wishlist are mentioned as examples), which keeps the dependency one-way.
+Implements soft delete, hard delete and restore of products, and announces each through the transactional outbox. The delete and its event are written in one transaction, so the event exists only if the delete committed.
 
 ## Key elements
-- **`removeById(id, hardDelete = false, context?)`** (exported): loads the product via `productRepository.findById`. Returns a 404 reject (`products.not-found`) if it is missing, otherwise delegates to `remove`.
-- **`restoreById(id, context?)`** (exported): clears `deletedAt` and saves the product.
-  - Returns 404 if the product is missing, and 409 with `ERROR_CODES.PRODUCT_NOT_DELETED` if it is not soft-deleted.
-  - It announces `PRODUCT_TERMS_CHANGED` in the same transaction, because `inventory` may still hold an answer that says the product cannot be ordered.
-  - It records the `ADMIN_PRODUCT_RESTORED` audit entry.
-- **`remove(product, hardDelete, context?)`** (internal): does the actual delete.
-  - **Hard delete:** inside one transaction it runs `productRepository.deleteOne` and then `removeTranslations('product', id, session)`. After commit it calls `imageStore.remove(product.imageUrl)`, records the audit entry and returns `generateSuccess(undefined, 200)`.
-  - **Soft delete:** if `deletedAt` is already set, it returns success without doing anything, so repeating DELETE is safe. Otherwise it sets `deletedAt = new Date()`, saves in a transaction and returns the saved document.
-  - Both paths record `ADMIN_PRODUCT_DELETED` with `metadata: { hardDelete }`.
-- **`announceDeleted(product, hardDelete, write)`** (internal): reads the titles with `titlesOf`, then calls `announceInTransaction`. The `PRODUCT_DELETED` event payload is `{ productId, hardDelete, titles }`.
+- `removeById(id, hardDelete = false, context?)` (exported): loads the product through `productRepository.findById`. It returns a 404 reject (`products.not-found`) if the product is missing, and otherwise delegates to `remove`.
+- `restoreById(id, context?)` (exported): clears `deletedAt` and saves the product inside `announceInTransaction`, which emits `PRODUCT_TERMS_CHANGED`. It records the audit action `ADMIN_PRODUCT_RESTORED`. It returns 404 if the product is missing and 409 (`ERROR_CODES.PRODUCT_NOT_DELETED`) if the product is not soft-deleted.
+- `remove(product, hardDelete, context?)` (internal):
+  - **Hard delete:** deletes the row and calls `removeTranslations('product', [id], session)` in the same transaction. After the commit it removes the image through `imageStore.remove(product.imageUrl)`, then audits and returns `generateSuccess(undefined, 200)`.
+  - **Soft delete:** if `deletedAt` is already set, it returns success with the product and does nothing else. Otherwise it stamps `deletedAt = new Date()`, saves the product, audits it and returns the saved product.
+- `announceDeleted(product, hardDelete, write)` (internal): reads the titles with `titlesOf` before the write, then runs the write through `announceInTransaction`. The event is `PRODUCT_DELETED` with payload `{ productId, hardDelete, titles }`, and the aggregate ID is the product ID.
 
 ## Relationships
-- **`../repository`** (`productRepository`): `findById`, `save` and `deleteOne`, with the session passed in.
-- **`@kernel/outbox`** (`announceInTransaction`): runs the write and enqueues the event atomically.
+- **`../repository`** (`productRepository`): provides `findById`, `save` and `deleteOne`. The last two take the transaction session.
+- **`@kernel/outbox`** (`announceInTransaction`): writes the event in the same transaction as the write.
 - **`../events`**: supplies `PRODUCT_DELETED` and `PRODUCT_TERMS_CHANGED`.
-- **`./lookups`** (`titlesOf`): reads the product's titles before the write.
-- **`@kernel/translation`** (`removeTranslations`): deletes translation rows on hard delete.
-- **`@infrastructure/adapters/image-store`**: deletes the image file on hard delete.
-- **`@infrastructure/observability/audit`** and **`../audit`**: `recordAudit` plus the `productsAuditActions` constants.
-- **`@infrastructure/http/response`**: `generateSuccess` and `generateReject`, which build the return values.
-- **`@infrastructure/i18n`**: `t(...)` for the error messages.
-- **`../model`** (`ProductDocument`) and **`@types`** (`CallerContext`): types.
-- **`@api/error-codes`**: `ERROR_CODES`.
+- **`./lookups`** (`titlesOf`): supplies the titles carried in the delete event.
+- **`@kernel/translation`** (`removeTranslations`): deletes translations on a hard delete only.
+- **`@infrastructure/adapters/image-store`**: deletes the image file after a hard delete.
+- **`@infrastructure/observability/audit`** (`recordAudit`) and **`../audit`** (`productsAuditActions`): record the `ADMIN_PRODUCT_DELETED` and `ADMIN_PRODUCT_RESTORED` audit rows.
+- **`@infrastructure/http/response`**: provides `generateSuccess` and `generateReject`.
+- **`@infrastructure/i18n`** (`t`): provides the localized error messages.
+- **`../model`** (`ProductDocument`) and **`@types`** (`CallerContext`): provide types.
 
 ## Notes
-- Titles are read before the write because a hard delete removes the other languages' translation rows, and the event must still carry the names subscribers print.
-- Translations are removed directly through the port, not through the `PRODUCT_DELETED` event. That event also fires on soft delete, and soft-deleted products can be restored, so their translations and counters must survive. Subscribers use `hardDelete` on the payload to tell the two cases apart.
-- On hard delete, the image removal and the audit entry run after the transaction commits, so they are not covered by it.
-- Restore only clears `deletedAt`. The product returns in its prior state (on sale, off sale or hidden). Side effects of the delete, such as emptied carts and wishlists, are not undone.
-- `context` is optional. `recordAudit` is called with it as-is, and the doc comments say to omit it for callers with no request behind them.
-- The response does not wait for the downstream cascade, which is handled by the outbox relay with retries.
+- The titles are read before a hard delete because the delete removes the other languages' rows. The event therefore carries the names that subscribers print.
+- The event does not distinguish soft from hard delete by name. Subscribers use `hardDelete` on the payload to tell them apart, for example `inventory`'s level row. Translations go through the port rather than the event because a soft delete can be restored.
+- Soft delete is idempotent, so a repeated DELETE is a no-op and emits no second event. Undoing a delete is `restoreById`'s job.
+- Restore only clears `deletedAt`. It does not bring back what the delete set in motion, such as emptied carts and wishlists.
+- The module does not know who subscribes to the events, which keeps the dependency arrow one-way. The response does not wait for the cascade.
+- On a hard delete, the image removal and the audit run after the transaction commits, so they are not part of it.
+- Audit is skipped silently when `context` is omitted (`recordAudit` is called with `undefined`).

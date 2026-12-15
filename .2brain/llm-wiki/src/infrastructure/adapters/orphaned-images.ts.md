@@ -1,33 +1,33 @@
 ---
 source: src/infrastructure/adapters/orphaned-images.ts
-source_sha256: b9c5798cb1c810a7bbbb3fc36c49fcc9a95bf98f21dcb801eebe90fd8fea9098
-context_sha256: c0a2b73ae1f09f69f11b6765905a09fafa1c370a2ce63edfa8d03d55d911a04e
-generated_at: 2026-11-22T02:40:50.735297+00:00
+source_sha256: 56e4fe3e5a4907f3e107439be99ab33c607afa5760763afdce897c58fba48c0c
+context_sha256: 80fb38a75cf47c0c91f3cc1e47df26a481a05f55381f406893f224f8c26ff052
+generated_at: 2026-12-14T10:51:17.392588+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/orphaned-images.ts
 
 ## Purpose
-Sweeps stored images that no current document references. It is the work behind the nightly `reap:orphaned-images` job, kept as a tested function rather than living in a cron script. Orphans arise from refused uploads that never reached their close hook, replayed `POST /products` requests (the retry's upload stays), and throwaway Mongo databases reseeded under files on a persistent disk.
+Implements the nightly `reap:orphaned-images` job's work as a testable function. It deletes stored images that no live document references. Orphans arise from refused uploads that never reached their close hook, replayed creates whose retry upload remains, and throwaway Mongo databases reseeded under files on a persistent disk.
 
 ## Key elements
-- `reapOrphanedImages(collections)` — the exported entry point. Builds the set of referenced filenames, then prunes the originals directory (`public/images`) and the thumbnails directory, logs the result, and returns an `OrphanSweep`.
-- `OrphanSweep` — exported interface with `originalsChecked`, `originalsReaped`, `thumbnailsChecked` and `thumbnailsReaped` counts.
-- `referencedFilenames(collections)` (private) — reads `imageUrl` and `thumbnailUrl` from every given collection with the raw Mongo driver (`mongoose.connection.db`). It returns the basenames of non-empty string URLs, or an empty set if there is no DB handle.
-- `MIN_AGE_MS` — equal to `HOUR_MS`. Files younger than this are never swept.
+- `reapOrphanedImages(collections)`: public entry point. Builds the set of referenced filenames, calls `imageStore.reapUnreferenced(keep, MIN_AGE_MS)`, logs the result, and returns an `OrphanSweep`.
+- `OrphanSweep`: result interface with `originalsChecked`, `originalsReaped`, `thumbnailsChecked` and `thumbnailsReaped`.
+- `referencedFilenames(collections)`: internal. Reads `imageUrl` and `thumbnailUrl` from every document in the given collections using the raw mongoose driver (`mongoose.connection.db`). It returns the set of `path.basename` values. It throws if there is no database connection.
+- `MIN_AGE_MS`: equals `HOUR_MS`. Files younger than this are never swept.
 
 ## Relationships
-- `src/app/jobs.ts` — the job layer that calls `reapOrphanedImages` (the module doc names the `reap:orphaned-images` job). The collection list is expected to come from `resolveImageTargets`'s keys.
-- `src/infrastructure/adapters/filesystem.ts` — provides `pruneUnreferenced(dir, keep, minAgeMs)`, which does the file deletion and returns `{ checked, reaped }`.
-- `src/infrastructure/adapters/image-store.ts` — provides `IMAGES_SEGMENT`, `publicRoot()` and `thumbnailsDirectory()`, which locate the directories to sweep.
-- `src/infrastructure/adapters/logger.ts` — the sweep summary is logged through its `logger`.
-- `src/domain-primitives/time.ts` — supplies `HOUR_MS`.
-- `tests/integration/orphaned-images.test.ts` — tests this function.
+- `src/infrastructure/adapters/image-store.ts`: supplies the `imageStore` object. This file calls its `reapUnreferenced` method, which does the actual scan and deletion in whichever store `NODE_MEDIA_DRIVER` selects.
+- `src/domain-primitives/time.ts`: supplies `HOUR_MS`.
+- `src/infrastructure/adapters/logger.ts`: logs an info message ("Orphaned images cleaned.") with the sweep counts.
+- `src/app/jobs.ts`: the job layer that runs this sweep. The caller passes the collection list, per the doc comment's reference to `resolveImageTargets`'s keys.
+- `tests/integration/orphaned-images.test.ts`: tests the sweep.
+- `tests/unit/scripts/contracts/client-collections-values.test.ts`: related test via the dependency graph. The file shows no direct interaction.
 
 ## Notes
-- The only keep test is "does a document still name this basename". Age does not matter, because promoted images are durable. The one-hour grace period exists only because an upload is promoted just before its row is saved.
-- Matching is by basename only, since a promoted URL and the file on disk share only that.
-- `images/seed/` and `images/system/` are never touched. `pruneUnreferenced` only handles files directly under the directory it is given, so subdirectories are skipped.
-- Raw driver reads are deliberate. The sweep must reach every collection generically, the same constraint `image.worker.ts` is under, so it avoids module repositories and a new image-bearing module needs no change here.
-- The log call is marked `Stryker disable` and is excluded from mutation testing.
+- The missing-database guard is a safety check. An empty reference set would mean "nothing is wanted", so the sweep would delete every image over an hour old from a store shared by several replicas.
+- Raw driver reads are deliberate. The sweep must reach every collection generically, and no module's own repository is used, the same constraint as `image.worker.ts`.
+- Only basenames are compared, since a promoted URL and the file on disk share only their basename.
+- `images/seed/` and `images/system/` are never touched. The store only handles files directly under `images/` and the thumbnails folder.
+- The age check protects uploads that are promoted just before their row is saved. Beyond that, a document naming the file is the only test of whether it is wanted.

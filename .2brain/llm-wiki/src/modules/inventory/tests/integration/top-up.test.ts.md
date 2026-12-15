@@ -1,44 +1,43 @@
 ---
 source: src/modules/inventory/tests/integration/top-up.test.ts
-source_sha256: c7b08e7139d3a51d1ee9a4ee323eb264730d7e2d062518c7a75cc95b59458785
-context_sha256: bc622b8957ee8c227ccbe0f763d52c00dd074863a480b78221f6aabd16bfde39
-generated_at: 2026-11-22T05:28:20.869507+00:00
+generated_at: 2026-12-14T12:45:06.383290+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/integration/top-up.test.ts
 
 ## Purpose
-Integration tests for topping up an order's stock hold after a parcel was lost, covering `inventoryService.reserveMoreForOrder` and `releaseTopUpForOrder`. They check that free shelf units are reserved (never another order's), that the remainder is claimed outside the closed backorder cap, that an ended hold is reopened as `committed` with its original `committedAt`, and that giving the top-up back ends the hold `shipped`, not `released`.
+Integration tests for topping up an order's stock hold after a parcel was lost. They cover three behaviors of `inventoryService.reserveMoreForOrder`. Free shelf units are reserved, and units held for another order are never taken. Units the shelf can't cover are claimed outside the backorder cap. A hold that already ended is reopened as `committed` and keeps its place in the paid queue. They also check that `releaseTopUpForOrder` ends the hold `shipped`, not `released`. The file's header links to `docs/modules/inventory-reservations.md#owed-after-a-loss`.
 
 ## Key elements
 - `setupTestDb()`: called at module level to set up the test database.
-- `anOrderId()`: returns a unique 24-character hex-style order id from a counter, padded with `e`.
-- `productWith(shelf)`: creates a product with `shelf` units on hand and returns its id as a string. Backorder is closed (cap 0, the default).
+- `anOrderId()`: returns a unique, valid-format order id (the letter `e` plus a 23-digit zero-padded hex counter).
+- `productWith(shelf)`: creates a product with `shelf` units on hand. Backorder is closed, with the default cap of `0`. It returns the product id as a string.
 - `shippedOrder(productId, quantity)`: reserves, commits and ships `quantity` units for a new order, and returns the order id.
-- `levelOf`, `holdOf`, `itemsOf`, `statusOf`: read helpers. `levelOf` returns the stock level counters (`onHand`, `reserved`, `available`, `backordered`). `holdOf` returns the hold's `status`, `committedAt` and items (`quantity`, `kind`). `itemsOf` and `statusOf` return one part of `holdOf`.
-- `topUp(orderId, productId, quantity)`: calls `reserveMoreForOrder` inside `withTransaction`.
+- `levelOf`, `holdOf`, `itemsOf`, `statusOf`: read helpers.
+  - `levelOf` returns `onHand`, `reserved`, `available` and `backordered`.
+  - `holdOf` returns `status`, `committedAt` and the items as `{quantity, kind}`.
+  - `itemsOf` and `statusOf` return just the items or just the status.
+- `topUp(orderId, productId, quantity)`: runs `reserveMoreForOrder` inside `withTransaction`. It returns entries shaped `{productId, shelf, owed}`.
 - `describe('reserveMoreForOrder')` cases:
-  - Reserves the free shelf units and owes nothing when the shelf covers the parcel.
-  - Reopens a `shipped` hold as `committed`, keeping `committedAt`.
-  - Claims what the shelf can't cover as `backorder` items. The result is `{ productId, shelf, owed }`.
-  - Writes the owed units to the ledger with reason `owed`, not `backorder`.
-  - Lets an owed claim past the closed cap, while a new `reserveForOrder` sale with `spill: true` is still refused (`held: false` plus `shortfalls`).
-  - Never takes units held for another order.
-  - Grows an open hold instead of replacing it.
-  - Claims nothing and does not fail when the product has no stock level (after `removeLevel`).
-- `describe('releaseTopUpForOrder')`: releasing both the shelf and backorder parts zeroes `reserved` and `backordered`, and leaves the hold `shipped`.
+  - It reserves free shelf units and owes nothing when the shelf covers the parcel.
+  - It reopens a `shipped` hold as `committed`, keeping the original `committedAt`.
+  - It claims units the shelf can't cover as `backorder` items outside the closed cap.
+  - It writes those units to the ledger with reason `owed`, not `backorder`, and with a `backorderedDelta`.
+  - It lets an owed claim past the closed cap, while a new `spill` sale of the same product is still refused.
+  - It never takes units held for another order.
+  - It grows an open hold instead of replacing it.
+  - It claims nothing and doesn't fail when the product has no stock level.
+- `describe('releaseTopUpForOrder')`: giving back both the shelf and backorder parts zeroes `reserved` and `backordered`, and the hold ends `shipped`.
 
 ## Relationships
-- `src/infrastructure/runtime/database.ts`: provides `withTransaction`, used for `shipLinesForOrder`, `reserveMoreForOrder` and `releaseTopUpForOrder`.
-- `src/modules/inventory/services/index.ts`: exports `inventoryService`, the code under test.
-- `src/modules/inventory/repository.ts`: `reservationRepository`, `stockLevelRepository` and `stockMovementRepository` are used to read state back for assertions.
-- `src/modules/inventory/tests/factories.ts`: provides `removeLevel`.
-- `src/modules/products/tests/factories.ts`: provides `createProduct`.
-- `tests/support/setup-test-db.ts` and `tests/support/callers.ts`: provide `setupTestDb` and `testCallerContext`.
-- `src/modules/inventory/services/levels.ts` and `src/modules/delivery/tests/unit/fulfillment.test.ts` are graph neighbors, but this file doesn't import them directly.
+- `../../services` (`inventoryService`): the unit under test. The file calls `reserveForOrder`, `commitForOrder`, `shipLinesForOrder`, `receive`, `reserveMoreForOrder` and `releaseTopUpForOrder`.
+- `../../repository`: `reservationRepository`, `stockLevelRepository` and `stockMovementRepository` are used to assert on state and the ledger. The ledger search uses `UNSCOPED`, imported from `create-repository`.
+- `@infrastructure/runtime/database`: supplies `withTransaction`, which passes sessions to the service calls.
+- `@tests/setup-test-db` and `@tests/callers`: provide the DB setup and `testCallerContext`, which is passed to `receive`.
+- `@modules/products/tests/factories` (`createProduct`) and `../factories` (`removeLevel`): fixture helpers. `removeLevel` deletes a product's stock level.
 
 ## Notes
-- The order id helper pads with `e` so ids from this file don't collide with ids from other test files.
-- `reserveMoreForOrder` returns per-product `{ productId, shelf, owed }`. `owed` units go to the ledger with reason `owed`, distinct from a preorder's `backorder`.
-- The test for a product with no stock level expects `{ shelf: 0, owed: 0 }` and no error.
+- Order ids must be distinct because holds are keyed by order id. The counter is module-level and never reset.
+- Some tests set up a partial shelf by shipping all units and then calling `receive` for a smaller amount.
+- Ledger assertions separate the `owed` reason from the preorder `backorder` reason.

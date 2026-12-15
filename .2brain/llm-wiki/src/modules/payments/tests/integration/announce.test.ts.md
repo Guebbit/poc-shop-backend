@@ -1,46 +1,47 @@
 ---
 source: src/modules/payments/tests/integration/announce.test.ts
-source_sha256: 7301314f0d73d6744882d03465d2963634df1bbaab63fa1b6affd7287dce1457
+source_sha256: 995aede6f314d2a39fdddd988fa572e3d347e324ebd02c504d77898e80e626fe
 context_sha256: 09e24c4f512dcf93046f709a61dbde3806aa49a343f0ef667601e3137347cbc7
-generated_at: 2026-11-22T06:55:37.661476+00:00
+generated_at: 2026-12-14T13:44:37.363584+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/announce.test.ts
 
 ## Purpose
-Integration tests (real Mongo) verifying that `payment.succeeded` and `payment.failed` are announced through the transactional outbox. The event row is written in the same transaction as the settlement or decline, so it exists exactly when the state change committed.
+Integration tests (real Mongo) verifying that `payment.succeeded` and `payment.failed` are announced through the transactional outbox. The events are written in the same transaction as the settlement or decline. They therefore exist exactly when the payment is `succeeded` (and the order `paid`) or `declined`. The file's `@see` points to `docs/modules/payments.md#why-payment-succeeded-is-written-in-the-settlement-transaction`.
 
 ## Key elements
-- **`setupTestDb()`**: sets up the real test database.
-- **`heard`**: array collecting every `payment.succeeded` a subscriber receives, as `{ orderId, eventId }`. It is reset in `beforeEach`, which also calls `registerCheckoutModules([paymentsModule])` and subscribes via `onDomainEvent`.
-- **`afterEach`**: calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
-- **`placedOrder()`**: creates a user and a product (`onHand: 10`), then places a real order of quantity 2 through `orderService` as admin.
-- **`payFor(orderId, user)`**: runs `createIntent`, then `confirmPayment` with `pm_card_visa`.
-- **`awaitingConfirmation()`**: places an order and creates a card intent without confirming it, returning the order id. This is the state a decline lands on.
-- **Test groups:**
+- **`setupTestDb()`**: sets up the test database.
+- **`beforeEach` / `afterEach`**: `beforeEach` registers checkout modules with `paymentsModule` and subscribes to `PAYMENT_SUCCEEDED`, recording `{ orderId, eventId }` into `heard`. `afterEach` calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
+- **`placedOrder()`**: creates a user and a product (`onHand: 10`), then places a real order for quantity 2 via `orderService.create`, using an admin caller context.
+- **`payFor(orderId, user)`**: calls `createIntent`, then `confirmPayment` with `pm_card_visa`.
+- **`awaitingConfirmation()`**: a placed order with an unconfirmed card intent, which is the state a decline lands on. It returns the order id.
+- **Test groups**:
   - *A settlement that completes*:
-    - Exactly one `published` outbox row is created, and the subscriber's `eventId` matches the row `_id`.
+    - One `published` outbox row is created. Its `aggregateId` is the order id, and the subscriber hears it once with `eventId` equal to the row's `_id`.
     - Confirming the same payment again adds no second row.
   - *A settlement that dies after charging*:
-    - If `inventoryService` is made to reject when committing stock for the order, no row is written and nothing is heard. The payment stays `requires_confirmation`.
-    - If the order is canceled during `fakePaymentProvider.confirm`, no `payment.succeeded` is announced. The comment says the refund path owns that case.
+    - When the inventory commit for the order rejects, no event is written or heard, and the payment stays `requires_confirmation`.
+    - When the order is canceled during the provider's confirm call, no `payment.succeeded` is announced. The comment says the refund path owns that case.
   - *A declined payment*:
-    - `recordDecline` writes the `declined` status and one `payment.failed` outbox row, which is delivered once.
-    - If `outboxEventModel.create` is mocked to reject, the decline rolls back and the status stays `requires_confirmation`.
-    - If the payment was already `succeeded` (it lost the race), `recordDecline` resolves to no value and writes no row.
+    - `recordDecline` returns a `declined` payment. It writes one `payment.failed` outbox row, which is delivered once.
+    - If `outboxEventModel.create` rejects, the decline rolls back. The status stays `requires_confirmation` and no row exists.
+    - A decline that lost its race, because the payment is already `succeeded`, returns a null result and writes no row.
 
 ## Relationships
-- **`@kernel/outbox`**: provides `outboxEventModel` (queried and spied on), `settleOutboxNudges` and `relayOutbox` (flush and deliver rows).
-- **`@kernel/events`**: `onDomainEvent` and `resetDomainEvents` for subscribing and cleanup.
-- **`payments/events`**: `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` names.
-- **`payments/services`** (`paymentService`) and **`payments/services/announce`** (`recordDecline`): the code under test.
-- **`payments/repository`**: `findByOrderId` and `updateStatusIfIn` are used to inspect and force payment state.
-- **`payments/module`** is registered through `registerCheckoutModules` from `@tests/checkout-modules`.
-- **`orders`** (`orderService`, including `cancelOnRequestById`) and **`inventory`** (`inventoryService`, spied on) supply the real order and stock flow.
-- **`fakePaymentProvider`** (`scenarios/support/doubles/payments/fake.ts`): its `confirm` is spied on to cancel the order mid-confirmation.
-- **Test helpers**: `createUser`, `createProduct`, and the caller helpers `asCustomer`, `testCallerContext` and `callerContextAs` from `tests/support/callers.ts`.
+- **`@kernel/outbox`**: provides `outboxEventModel` (queried and spied on), `settleOutboxNudges`, and `relayOutbox`.
+- **`@kernel/events`**: provides `onDomainEvent` and `resetDomainEvents`, used to observe delivered events.
+- **`payments/events`**: provides the `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` names.
+- **`payments/services`** (`paymentService`): provides `createIntent` and `confirmPayment`.
+- **`payments/services/announce`**: provides `recordDecline`, which is tested directly.
+- **`payments/repository`**: provides `findByOrderId` and `updateStatusIfIn`, used to inspect and force payment state.
+- **`payments/module`**: registered through `registerCheckoutModules`.
+- **`orders`**: `orderService` creates and cancels orders.
+- **`inventory`**: `inventoryService` is spied on so the inventory commit for an order rejects.
+- **`scenarios/support/doubles/payments/fake`**: `fakePaymentProvider` is spied on so the order is canceled mid-confirm.
+- **Test factories and helpers**: `createUser`, `createProduct`, and `@tests/callers` (`asCustomer`, `testCallerContext`, `callerContextAs`).
 
 ## Notes
-- Failure paths are simulated with `jest.spyOn(...).mockRejectedValueOnce` or `mockImplementationOnce`, so they affect only the next call.
-- Tests call `settleOutboxNudges()` and, where delivery matters, `relayOutbox()` before asserting.
+- Failure cases use `jest.spyOn(...).mockRejectedValueOnce` or `mockImplementationOnce`. Their effects are cleared by `restoreAllMocks`.
+- Tests call `settleOutboxNudges()`, and sometimes `relayOutbox()`, before asserting. Delivery to subscribers goes through the outbox rather than happening inline.

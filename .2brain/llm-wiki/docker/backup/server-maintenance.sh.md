@@ -1,31 +1,31 @@
 ---
 source: docker/backup/server-maintenance.sh
-source_sha256: 3c1d3cf76633b554ebe6208b958fc587dc9ac17882e17b842d9cd816f0b794ad
+source_sha256: 9a42ce8f8782ceaf23204ca1afb9265efbf2bb66149955da2c6506ad278c7064
 context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:29:02.100078+00:00
+generated_at: 2026-12-14T09:48:52.636584+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/backup/server-maintenance.sh
 
 ## Purpose
-Upkeep script for the backup server (the "second machine"), run by supercronic on `BACKUP_SERVER_SCHEDULE`. For every client repository on the server's local disk it runs `restic forget --prune` and `restic check --read-data-subset`. Clients can only add snapshots (the server is append-only), so this is the one place old snapshots are deleted, since it accesses the disk directly.
+Upkeep job for the backup server (the "second machine"), run by supercronic on `BACKUP_SERVER_SCHEDULE`. For each client repository on the server's own disk it prunes old snapshots and verifies a subset of the data. Clients can only add snapshots (the server is append-only), so this script is the one place old snapshots get deleted.
 
 ## Key elements
-- **`DATA_DIR` / `CLIENTS_DIR`**: default to `/data` and `/clients`, overridable via `BACKUP_SERVER_DATA_DIR` and `BACKUP_SERVER_CLIENTS_DIR`.
-- **`maintain_client <client>`**: exports `RESTIC_REPOSITORY=$DATA_DIR/<client>` and `RESTIC_PASSWORD_FILE=$CLIENTS_DIR/<client>/password`. It then runs `restic_run forget --group-by host,paths --prune` with keep flags, and, only if that succeeds (`&&`), `restic_run check --read-data-subset`.
-  - Keep settings: `BACKUP_KEEP_HOURLY` (24), `BACKUP_KEEP_DAILY` (7), `BACKUP_KEEP_WEEKLY` (4), `BACKUP_KEEP_MONTHLY` (6).
-  - Check subset: `BACKUP_CHECK_SUBSET` (5%).
-- **`maintain_all`**: iterates over `$CLIENTS_DIR/*/`. It skips (with a log line) clients that have no directory under `$DATA_DIR`. Each client runs in a subshell, and failures are collected. At the end it logs `failed: ...` and returns 1 if any client failed.
-- **`run_job server-maintenance maintain_all`**: the entry point, which wraps the whole run.
+- **`DATA_DIR` / `CLIENTS_DIR`**: from `BACKUP_SERVER_DATA_DIR` (default `/data`) and `BACKUP_SERVER_CLIENTS_DIR` (default `/clients`). Expected layout is `/data/<client>/` for the repository and `/clients/<client>/password` for its restic password.
+- **`maintain_client <client>`**: sets `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE`, then chains three steps with `&&`:
+  1. `restic_run forget --group-by host,paths --prune` with the keep knobs `BACKUP_KEEP_HOURLY` (24), `BACKUP_KEEP_DAILY` (7), `BACKUP_KEEP_WEEKLY` (4) and `BACKUP_KEEP_MONTHLY` (6).
+  2. `forget_helpdesk_expired '' --prune`, a second pass for Zammad dumps tagged `helpdesk-db`. It enforces `BACKUP_HELPDESK_MAX_DAYS` here as well, because the client skips its own pruning when its side is append-only (`BACKUP_PRUNE=false`).
+  3. `restic_run check --read-data-subset` with `BACKUP_CHECK_SUBSET` (default `5%`).
+- **`maintain_all`**: loops over `$CLIENTS_DIR/*/`. It skips clients that have no directory under `$DATA_DIR`. Each client runs in a subshell, and failures are collected and logged as `failed: ...`. It returns 1 if any client failed.
+- **`run_job server-maintenance maintain_all`**: the entry point. It wraps the run in the shared job and heartbeat handling.
 
 ## Relationships
-- Sources a shared helper library that provides `log`, `restic_run` and `run_job`. It has no graph neighbors.
-- `run_job` reports one heartbeat for the whole run (`BACKUP_HEARTBEAT_URL`). A failure shows as red and names the failing client(s).
-- Expects the layout `/data/<client>/` (the repository, rclone's `--private-repos` path) and `/clients/<client>/password`.
+None of the listed graph neighbors apply, since the file has no graph neighbors. It uses helpers (`restic_run`, `forget_helpdesk_expired`, `log`, `run_job`) that it expects to be defined by a script it sources at startup. The repositories it maintains are the same ones that clients reach through rclone's `--private-repos` path.
 
 ## Notes
-- `--group-by host,paths` keeps each stack's dump, counts and files as separate retention histories. There is no `--host` filter, because every host label in a repository belongs to that client.
-- `maintain_client` runs inside `|| ...`, where bash ignores `set -e`. That is why its two restic commands are chained with `&&` rather than written on separate lines.
-- The `||` in `maintain_all` is deliberate: one bad client must not stop the others from being maintained.
-- A client needs both a password file and a repository. A password directory without a repository is skipped, not counted as a failure.
+- The whole run sends one heartbeat (`BACKUP_HEARTBEAT_URL`). A red result names the failing client.
+- One failing client never stops the others. The `||` around the subshell in `maintain_all` is deliberate.
+- The `&&` chain in `maintain_client` is also deliberate. The function runs on the left of `||`, where bash ignores `set -e`, so separate lines would not stop after a failed step.
+- No `--host` filter is used. Every host label in a repository is the client's own, and `--group-by host,paths` keeps each stack's dump, counts and files as separate histories.
+- The password file for a client is read from `$CLIENTS_DIR/<client>/password`, and the loop starts from `$CLIENTS_DIR`. A client directory with no password file would fail inside `maintain_client` rather than be skipped.

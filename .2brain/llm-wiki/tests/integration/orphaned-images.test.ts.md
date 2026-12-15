@@ -1,33 +1,36 @@
 ---
 source: tests/integration/orphaned-images.test.ts
-sha256: a6909e1853c63c1d418f88bbfe83245268b6ed93d65867bc941ecffa2a8a2abe
-generated_at: 2026-11-08T09:43:51.252839+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7640ce501ef9049a7e0323092b3ba7c55df5c17c5a4f91033edb15bca2b8ccea
+context_sha256: 1ce4f360071b591918e6e6c9b1fbef41a5dd7d378780e2bc4715df042d11be90
+generated_at: 2026-12-14T15:45:21.235160+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/orphaned-images.test.ts
 
 ## Purpose
-
-Integration test for the orphaned-image reaper (`reapOrphanedImages`). It exercises the full path—real MongoDB, real sandboxed filesystem—to verify that an old file no document references is deleted, a referenced file survives, a file younger than the reaping threshold is spared, and the sweep is scoped to the collections it is explicitly told to scan.
+Integration test for `reapOrphanedImages`, the orphaned-image sweep. It runs against a real test database and a sandboxed public directory, and checks that an old file no document names is deleted, a file a document names is kept, and a file too young to have been saved is kept.
 
 ## Key elements
-
-- **`imagesDirectory()`** — resolves the absolute path to the public originals folder using `publicRoot()` + `IMAGES_SEGMENT`.
-- **`imageAged(name, ageHours)`** — writes a stub file into the images directory and backdates its mtime/ctime with `utimes`, returning the file path.
-- **`documentNaming(imageUrl)`** — inserts a single document into the `products` collection with an `imageUrl` field, simulating a live reference.
-- **`describe('reapOrphanedImages')`** — four `it` blocks covering: orphan removed + referenced kept; fresh file spared; thumbnail URL counts as a reference to the original; and collection scoping (a reference in an unlisted collection does *not* protect the file).
+- `setupTestDb()`: called at module level to provision the database for the suite.
+- `afterEach(emptyFileSandbox)`: empties the sandboxed public directory after each case.
+- `afterEach(() => jest.restoreAllMocks())`: undoes property replacements even when an assertion fails.
+- `imagesDirectory()`: returns `publicRoot()` joined with `IMAGES_SEGMENT`, where the originals live.
+- `imageAged(name, ageHours)`: creates the images directory if needed, writes a small file, and backdates its atime/mtime with `utimes`. It returns the file path.
+- `documentNaming(imageUrl)`: inserts a document with an `imageUrl` into the `products` collection.
+- Test cases for `reapOrphanedImages(['products'])`:
+  - An old unreferenced file is removed and a referenced one is kept. `sweep.originalsReaped` is `1`.
+  - A file under an hour old is spared, because it may be promoted but not yet saved.
+  - A `thumbnailUrl` reference (`/images/thumbs/<name>`) counts as naming the original file.
+  - With `mongoose.connection.db` replaced by `undefined`, the sweep rejects with an error matching `/database connection/` and deletes nothing. An empty list is not read as "nothing is wanted".
+  - Only the listed collections are read. A reference in `elsewhere` does not protect a file.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/orphaned-images.ts`** — source of `reapOrphanedImages`, the function under test. The test calls it with a collection-name array (`['products']`) and asserts on its returned `{ originalsReaped }` count.
-- **`src/infrastructure/adapters/image-store.ts`** — provides `IMAGES_SEGMENT` and `publicRoot()` so the test knows *where* on disk the reaper will look.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` is invoked at module top level to establish a real Mongoose connection before any test runs.
-- **`tests/support/file-sandbox.ts`** — supplies `emptyFileSandbox` (called in `afterEach` to reset the public directory) and `fileExists` (used in every assertion to check whether a file survived the sweep).
+- `src/infrastructure/adapters/orphaned-images.ts`: provides `reapOrphanedImages`, the code under test.
+- `src/infrastructure/adapters/image-store.ts`: provides `publicRoot` and `IMAGES_SEGMENT`, used to locate the images directory so the test writes where the sweep looks.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`, which sets up the test database for the suite.
+- `tests/support/file-sandbox.ts`: provides `emptyFileSandbox` (cleanup) and `fileExists` (assertions).
 
 ## Notes
-
-- File "age" is simulated via `utimes`, not a real sleep; `ageHours: 0` means "just created," and the reaper's internal threshold (apparently ~1 hour) is what distinguishes it from the 5-hour-old orphans.
-- The thumbnail test (`thumbnailUrl: '/images/thumbs/with-thumb.jpg'` protecting `with-thumb.jpg`) documents a non-obvious convention: the reaper must strip the `/thumbs/` prefix and extension to match a thumbnail URL back to its original filename.
-- `reapOrphanedImages` accepts an explicit list of collections to scan; it does **not** enumerate the database. A reference in any other collection is invisible to the sweep.
-- `setupTestDb()` runs once at import time (not inside a `beforeAll` hook), so the connection is established before the test framework begins.
+- The tests use fixed ages: 5 hours for files that should be eligible, and 0 for a fresh one. The age threshold is described in the test title as one hour.
+- Imports use the `@tests/` and `@infrastructure/` path aliases.

@@ -1,33 +1,39 @@
 ---
 source: tests/unit/scenarios/accounts.test.ts
-sha256: 8c067d39bf3996e57ccf5aeee306adca182d460bb2a89dbb338d121b8d7227c1
-generated_at: 2026-11-08T10:29:03.326445+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 9aaeba8cb74c0970586e0156cf543726e2746db05bd2706ad5e12a86ba5ad52e
+context_sha256: 1019f766a9d2a095beec9260ca9c108b95a66acb185922dd29674b3c58110352
+generated_at: 2026-12-14T16:34:18.829562+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scenarios/accounts.test.ts
 
 ## Purpose
-
-Unit-tests the `@scenarios/accounts` module to guarantee that the demo seed identities used by `npm run demo` (and consumed by the paired frontend's e2e suite via `GET /__test/scenario`) are internally consistent: every account has a unique email, every password satisfies the same zod policy enforced by the signup endpoints, env-var overrides are picked up correctly, and `seedCredentials` publishes exactly the credentials each account was seeded with.
+Unit tests for `scenarios/accounts.ts`, which defines the named demo identities (admin, user, staff, and persona accounts) and the env vars that override their passwords. The tests check that seeded passwords satisfy the signup password policy, that env overrides work per account, and that the published `seedCredentials` match what the accounts are seeded with. The paired frontend's e2e suite logs in using these credentials via `GET /__test/scenario`. The file is marked `// requires-module: account`.
 
 ## Key elements
-
-- **`satisfiesPolicy(password)`** – Thin helper that runs `SignupBody.shape.password.safeParse` and returns a boolean. Serves as the single policy gate every password assertion in this file relies on.
-- **`reloadWith(admin, user)`** – Sets `NODE_SEED_ADMIN_PASSWORD` / `NODE_SEED_USER_PASSWORD` via `setEnvironment`, calls `jest.resetModules()`, then dynamically re-imports `@scenarios/accounts`. Necessary because the password constants are read at module scope and cannot be mutated after initial evaluation.
-- **`afterEach`** – Calls `jest.resetModules()` to prevent a dynamically-imported module from leaking into the next test.
-- **`describe('the demo identities')`** – Asserts admin and user have distinct emails.
-- **`describe('the seeded passwords')`** – Verifies defaults pass policy, fallbacks are non-empty, per-account env overrides work independently.
-- **`describe('seedCredentials')`** – The bulk of the suite. Checks exact object shape for admin/user, presence and policy-compliance of all four personas (`unverified`, `twoFactor`, `pendingEmail`, `banned`), all four staff roles (`manager`, `warehouse`, `support`, `operator`), TOTP secret presence on staff but not on the shopper, backup codes on the `twoFactor` persona, email uniqueness across all accounts, and that env overrides propagate into `seedCredentials`.
+- `satisfiesPolicy(password)`: runs a password through `SignupBody.shape.password.safeParse`, the policy every password-setting endpoint enforces.
+- `reloadWith(admin, user)`: sets `NODE_SEED_ADMIN_PASSWORD` and `NODE_SEED_USER_PASSWORD` through `setEnvironment`, calls `jest.resetModules()`, and re-imports `@scenarios/accounts` so the module-scope constants re-evaluate.
+- `afterEach`: calls `jest.resetModules()` after each case.
+- **"the demo identities"**: admin and user have different emails.
+- **"the seeded passwords"**:
+  - Both fallbacks satisfy the policy.
+  - With neither env var set, the values are non-empty and pass the policy.
+  - Each password comes from its own env var.
+  - Overriding one account leaves the other at its fallback.
+- **"seedCredentials"**:
+  - The admin and user entries are exactly the expected email, password and (for admin) TOTP secret: `root@root.it` and `customer@example.com`.
+  - The personas `unverified`, `twoFactor`, `pendingEmail` and `banned` are published with policy-compliant passwords.
+  - The staff accounts `manager`, `support` and `operator` have policy-compliant passwords, and `operator` uses `operator@example.com`.
+  - Every staff login (`admin`, `editor`, `moderator`, `manager`, `support`, `operator`) carries `SEED_STAFF_TOTP_SECRET`, and `user` has no `totpSecret`.
+  - `twoFactor.backupCodes` equals `SEED_TWO_FACTOR_BACKUP_CODES`.
+  - All emails are unique.
+  - Overridden passwords flow into `seedCredentials`.
 
 ## Relationships
-
-- **`scenarios/accounts.ts` (`@scenarios/accounts`)** — The module under test. Exports `SEED_ADMIN_PASSWORD`, `SEED_USER_PASSWORD`, `SEED_TWO_FACTOR_BACKUP_CODES`, `SEED_STAFF_TOTP_SECRET`, and `seedCredentials`. This test file is the only consumer that exercises its env-var override path; all other consumers import the pre-evaluated constants.
-- **`tests/support/environment.ts` (`@tests/environment`)** — Supplies `setEnvironment`, which this file calls inside `reloadWith` to inject `NODE_SEED_*_PASSWORD` values before the module re-evaluation.
-- **`@api/schemas.zod`** — Source of the `SignupBody` schema; the test imports `SignupBody.shape.password` to derive the policy oracle.
+- `scenarios/accounts.ts` (imported as `@scenarios/accounts`) is the module under test. It supplies `SEED_ADMIN_PASSWORD`, `SEED_USER_PASSWORD`, `SEED_TWO_FACTOR_BACKUP_CODES`, `SEED_STAFF_TOTP_SECRET` and `seedCredentials`. It is also re-imported dynamically after env changes.
+- `tests/support/environment.ts` (imported as `@tests/environment`) provides `setEnvironment`, which sets the password override env vars (`undefined` for unset) before each reload.
 
 ## Notes
-
-- The entire test hinges on the module-reload pattern. Adding a new env-var-driven constant to `@scenarios/accounts` requires adding it to both `reloadWith`'s parameter list and the relevant assertion — the module will not pick up a new variable unless the import is re-executed.
-- The policy check is intentionally coupled to the *signup* schema (`SignupBody`), not to a separate "seed" schema. This means a future relaxation of the signup policy automatically relaxes the seed requirement, and vice-versa.
-- The `twoFactor` persona is the only non-staff entry expected to carry `backupCodes`; no assertion guards against *extra* properties on other personas beyond the explicit `not.toHaveProperty('totpSecret')` check on `user`.
+- The overrides are read at module scope, so any case exercising them must reload the module via `reloadWith`. The statically imported constants reflect the environment at first import.
+- The password policy comes from `SignupBody` in `@api/schemas.zod`. The policy test matters because the demo profile creates these accounts through the signup schema. A fallback the policy rejects would leave `npm run demo` without the accounts the frontend's e2e logs in as.

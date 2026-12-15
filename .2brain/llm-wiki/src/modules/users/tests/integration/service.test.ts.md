@@ -1,50 +1,42 @@
 ---
 source: src/modules/users/tests/integration/service.test.ts
-sha256: 5a2eff69dee90ea2d7bb41079112be6d4869ba2bf83e7b3afe0234d41e815da4
-generated_at: 2026-11-14T22:38:43.810065+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 74f78aa31d93db2e23956f467451c7d4f443aa3fea58fb6e308519a8c75aa613
+context_sha256: 559e8f61f477e5d0f64fc934755427b0be51ed80dca130553891c78675c3e31b
+generated_at: 2026-12-14T14:46:38.128138+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/service.test.ts
 
 ## Purpose
-
-Integration test suite for `userService` exercising validation, search, and the admin create / update / delete flows against an in-memory MongoDB wired up by `setupTestDb`. It verifies business-level behavior (pagination, filtering, role assignment, image hand-off, terms recording) end-to-end without hitting a real database or filesystem.
+Integration tests for `userService`, covering search/filtering, `getById`, and the admin create/update/delete flows. They run against the in-memory Mongo that `setupTestDb()` wires up, with the audit port, analytics emitter and image store mocked.
 
 ## Key elements
-
-- **`setupTestDb()`** — boots the in-memory Mongo instance for the whole file; called once at module scope.
-- **`expectCreated(...)`** — helper that calls `userService.create`, asserts the success envelope, and unwraps the `UserDocument`, keeping individual create tests one assertion shorter.
-- **`seedActiveAndDeleted()`** — seeds three users whose `active` and `deletedAt` fields deliberately disagree, backing the three "active filter" cases.
-- **`describe('userService.search', …)`** — covers default pagination, text/email/username partial-match filters, `active` vs. soft-delete distinction, pagination math, empty-collection meta, and phone decryption through `presentAccount` on a `.lean()` result.
-- **`describe('userService.getById', …)`** — verifies a real Mongoose document is returned (has `.save`), and `undefined` for missing/absent IDs.
-- **`describe('userService.create', …)`** — verifies document creation, post-commit image-handoff failure logging, absence of `termsAcceptedAt`/`termsVersion` for admin-created users, role granting via `accessService`, and moderator-created customers holding no role.
-- **`jest.mock` for audit / analytics / image-store** — replaces the non-configurable real exports with plain jest mocks so `observePort` can clear and re-hand them; image-store keeps `applyImageWriteback` real and stubs only `imageStore.remove`.
-- **`callerContextAs('admin' | 'moderator')`** — simulates authenticated caller context; distinct from `systemCallerContext` (kernel) which is imported for system-level caller paths.
+- **`expectCreated(...args)`**: helper that awaits `userService.create`, asserts `result.success`, and returns the `UserDocument`. Used by every create case except the breach one.
+- **`seedActiveAndDeleted()`**: seeds three users whose `active` and `deletedAt` facts disagree (enabled, disabled, active-but-deleted). It backs the three `active` filter tests.
+- **`describe('userService.search')`**: covers default pagination, filters by text, email (case-insensitive partial match), username and `active`, pagination, and empty-collection meta. It also checks that `presentAccount` decrypts `phone` on a `.lean()` search item.
+- **`describe('userService.getById')`**: returns a real Mongoose document for an existing id, and `undefined` for an unknown or missing id.
+- **`describe('userService.create')`**: covers creation as `admin`, with these cases:
+  - a failed post-commit image hand-off still answers success and logs `'Post-commit step failed: image enqueue.'`;
+  - no terms acceptance is recorded for admin-created users;
+  - a named role is granted as a membership, checked via `accessService.rolesOf(..., DEPLOYMENT_TENANT_ID)`;
+  - a moderator can create a plain customer who holds no role.
+- **Module mocks**:
+  - `@infrastructure/observability/audit` is replaced by `auditPortMock()` from `@tests/ports`.
+  - `@infrastructure/observability/analytics` keeps the real exports but swaps in a mock for `emitAnalyticsEvent`.
+  - `@infrastructure/adapters/image-store` keeps the real exports (including `applyImageWriteback`) and stubs `imageStore.remove`.
 
 ## Relationships
-
-- **`src/infrastructure/observability/audit.ts`** — fully mocked via `auditPortMock()`; tests assert audit events are emitted for create/update/delete flows.
-- **`src/infrastructure/observability/analytics/index.ts`** — mocked; `emitAnalyticsEvent` is a jest mock so tests can assert which `usersAnalyticsEvents` fired.
-- **`src/infrastructure/adapters/logger.ts`** — spied on to assert the post-commit image-handoff failure is logged with the correct `userId`.
-- **`src/infrastructure/http/response.ts`** — `ResponseSuccess` / `ResponseReject` types shape the envelope assertions in `expectCreated` and reject-path tests.
-- **`src/kernel/access/tenant.ts`** — `DEPLOYMENT_TENANT_ID` is the tenant argument passed to the access module when verifying granted roles.
-- **`src/kernel/permissions.ts`** — `systemCallerContext` is imported for tests that exercise system-level (non-user) caller paths.
-- **`src/kernel/registry.ts`** — `PersonalDataSubject` type used when registering or asserting entries in the erasure registry.
-- **`src/kernel/events.ts`** — `markDomainEventsWired`, `onDomainEvent`, `resetDomainEvents` manage the domain-event bus between tests (e.g. `USER_SETUP_REQUESTED`).
-- **`src/kernel/outbox.ts`** — `outboxEventModel`, `relayOutbox`, `settleOutboxNudges` are used to assert that outbox rows are written and relayed as part of create/update flows.
-- **`src/modules/access/index.ts`** — `accessService` is the read path used to verify that `create` grants the named role and that a plain customer gets none.
-- **`src/modules/access/services/index.ts`** — service-layer access checks exercised during create/update permission assertions.
-- **`src/modules/access/tests/factories.ts`** — `seedMembership` inserts a pre-existing role membership for tests that depend on an already-granted role.
-- **`src/modules/users/erasure-registry.ts`** — `setPersonalDataErasers` / `personalDataErasers` are used to register and assert eraser wiring during create/delete.
-- **`src/modules/users/audit.ts`** — `usersAuditActions` enumerates the audit action names asserted against the mocked audit port.
-- **`src/modules/users/analytics.ts`** — `usersAnalyticsEvents` enumerates the analytics event names asserted against the mocked analytics port.
+- **`src/infrastructure/observability/audit.ts` and `src/infrastructure/observability/analytics/index.ts`**: mocked so `observePort` can clear and hand out the mock functions. They are paired with `usersAuditActions` (`src/modules/users/audit.ts`) and `usersAnalyticsEvents` (`src/modules/users/analytics.ts`) for asserting emitted audit and analytics events.
+- **`src/infrastructure/adapters/logger.ts`**: the logger's `error` method is spied on to verify the post-commit image-failure log.
+- **`src/infrastructure/http/response.ts`**: provides the `ResponseSuccess`/`ResponseReject` types used to unwrap `create` results.
+- **`src/kernel/permissions.ts`**: `systemCallerContext` is imported; the visible tests use `callerContextAs('admin')`.
+- **`src/kernel/events.ts` and `src/kernel/outbox.ts`**: imports for domain-event wiring (`markDomainEventsWired`, `onDomainEvent`, `resetDomainEvents`) and outbox relay (`outboxEventModel`, `relayOutbox`, `settleOutboxNudges`), alongside the `USER_SETUP_REQUESTED` event. The visible portion doesn't show their use.
+- **`src/kernel/registry.ts` and `src/modules/users/erasure-registry.ts`**: `personalDataErasers`, `setPersonalDataErasers` and the `PersonalDataSubject` type, presumably for erasure and delete cases.
+- **`src/modules/access/index.ts`, `src/modules/access/services/index.ts`, `src/modules/access/tests/factories.ts`**: `accessService` is used to verify role membership. `seedMembership` is imported to seed memberships. `src/kernel/access/tenant.ts` supplies `DEPLOYMENT_TENANT_ID`.
 
 ## Notes
-
-- The audit and analytics `jest.mock` calls **must** resolve to a plain jest mock (not the real, non-configurable export) because `observePort` (from `@tests/ports`) needs to `.mockClear()` and reassign the mock between tests. The inline comment in the file calls this out explicitly.
-- The image-store mock intentionally keeps `applyImageWriteback` real (a pure in-memory mutation) and stubs only the filesystem-touching `imageStore.remove`.
-- `search()` returns **lean** (plain-object) results via `.lean()` in the repository; `getById` returns a **hydrated** Mongoose document. The phone-decryption test exists specifically to confirm `presentAccount` handles both shapes.
-- The `active` filter and `deletedAt` are **independent** columns; a user can be `active: true` and `deletedAt: <date>` simultaneously. The seed helper and two filter tests document this intentionally.
-- `termsAcceptedAt` / `termsVersion` are **never** set by `userService.create` — admin creation does not imply the user saw the terms text.
-- Role granting during create goes through the access module (membership document), not a field on the user document itself.
+- The `jest.mock` for the audit and analytics ports must provide a plain mock function, because the real exports are non-configurable and `observePort` could not otherwise clear or hand them out.
+- `search()` uses the lean path, so `presentAccount` receives a plain object rather than a hydrated document.
+- The `active` filter is independent of soft deletion: `active: true` includes a deleted-but-active account.
+- Create tests use `callerContextAs('admin')` rather than an anonymous context, because a real route guard would already have enforced `create:User`.

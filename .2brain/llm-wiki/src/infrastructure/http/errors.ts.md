@@ -1,49 +1,53 @@
 ---
 source: src/infrastructure/http/errors.ts
-source_sha256: 6e3e25216e3efd317e116d0810304663836320023934ae387caf24bfafd32640
-context_sha256: 5dcfeee933a4e9b0dee9fd062ea3693ec91bdcb299b4c991077611c93a48b3df
-generated_at: 2026-11-22T02:47:57.403889+00:00
+source_sha256: 1fd69fb98a2d7b194d40166bb04b2c8706360e8db47bb3c7562dcfaaaf521bea
+context_sha256: 8b8d262d4b67236b996085215c7794cffedf37a62d705b806a950064ae933925
+generated_at: 2026-12-14T10:57:00.418415+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/errors.ts
 
 ## Purpose
-The database-error interpreter: the single place where a driver failure (Mongo, Mongoose, or an unreachable Redis) is mapped to an HTTP status, so every model answers a duplicate key, bad ObjectId, or outage the same way. It deliberately has no "throw with a status from anywhere" facility; middleware with a `Response` in hand calls `rejectResponse` directly.
+The single place where a database or dependency failure (Mongo, Mongoose, or an unreachable Redis) is mapped to an HTTP status, so every model answers a duplicate key, a bad ObjectId, or an outage the same way. It deliberately has no "throw with a status from anywhere" facility. A middleware that already holds the `Response` calls `rejectResponse` directly instead.
 
 ## Key elements
-- `ConflictError` — base class for domain errors that deserve 409 (a write refused for what it would make true, not because it was malformed). Modules subclass it (for example `access`'s `AccessInvariantError`); `infrastructure` itself names no module.
-- `isInfrastructureError(error)` — true for Mongo/Redis connection errors, query timeouts, or `ServiceBusyError`; these mean 503 (server problem) rather than a request problem.
-- `databaseErrorInterpreter(error)` — returns a `[httpCode, message]` tuple. Mapping, in order:
-  - own `kind` property (CastError) → 422 "Invalid identifier"
-  - duplicate key → 409 "Already exists"
-  - `name === 'BSONError'` → 422 "Invalid identifier"
-  - `name === 'ValidationError'` → 422 "Invalid request"
-  - `ConflictError` → 409 (uses the error's message)
-  - `PreconditionFailedError` → 412 "Precondition failed"
-  - query timeout → 503 "Query timed out"
-  - other infrastructure errors → 503 "Service unavailable"
-  - any other object → 500 with its string `message` or "Unknown error"
-  - non-objects → 500 "Unknown error"
-- `rejectServiceUnavailable(response, error?)` — sends a 503 via `rejectResponse` with code `QUERY_TIMEOUT` for query timeouts, otherwise `SERVICE_UNAVAILABLE` (messages from i18n `t(...)`). `rejectResponse` adds `Retry-After`.
-- `logDatabaseFailure` (private) — logs `warn` for 4xx and `error` for 5xx. For 5xx it records the error on the active span. It increments `queryTimeoutsTotal` on timeouts. For a 500 the log headline is the error class name rather than its message, which may quote data.
-- `rejectDatabaseError(response, context, error)` — the entry point for controller `.catch` handlers. It derives the status, logs it with the `x-request-id` header value, and responds. 503 goes through `rejectServiceUnavailable`; everything else goes through `rejectResponse(response, status)`. The driver message is logged, never returned to the client.
-- A further variant, documented as the same behavior for code that returns an envelope instead of sending one (services with no `Response`), continues past the portion of the file shown here.
+- **`ConflictError`**: base class for domain errors that deserve 409. Modules subclass it, and the interpreter recognises the whole family via `instanceof`. Infrastructure names no module.
+- **`isInfrastructureError(error)`**: true for a Mongo connection error, a Redis connection error, a query timeout, or a `ServiceBusyError`. These mean the server is at fault and map to 503.
+- **`databaseErrorInterpreter(error)`**: returns a `[httpCode, message]` tuple. Branches, in order:
+  - an own `kind` property (CastError): 422 "Invalid identifier"
+  - a duplicate key: 409 "Already exists"
+  - `name === 'BSONError'`: 422 "Invalid identifier"
+  - `name === 'ValidationError'`: 422 "Invalid request"
+  - `ConflictError`: 409
+  - `PreconditionFailedError`: 412
+  - a query timeout: 503 "Query timed out"
+  - any other infrastructure error: 503 "Service unavailable"
+  - otherwise 500, using the error's string `.message` or "Unknown error"
+  - a non-object rejection: 500 "Unknown error"
+- **`rejectServiceUnavailable(response, error?)`**: sends a 503 with code `QUERY_TIMEOUT` for a killed query, or `SERVICE_UNAVAILABLE` otherwise. Messages come from i18n `t(...)`. `rejectResponse` adds `Retry-After`.
+- **`rejectDatabaseError(response, context, error)`**: the entry point for controller `.catch` handlers. It derives the status, logs the failure, and sends the response. For 503 it uses `rejectServiceUnavailable`, and for other statuses `rejectResponse(response, status)`. The driver's message is logged but never returned to the client.
+- **`rejectDatabaseEnvelope(context, error)`**: the same logic for services that have no `Response` and return an envelope instead. Its body is cut off in the source I was given, so I can't describe its internals.
+- **`logDatabaseFailure`** (internal): logs at `warn` for 4xx and `error` for 5xx. For 5xx it also calls `recordErrorOnActiveSpan`. A query timeout increments `queryTimeoutsTotal`. A 500 headline uses the error's class name rather than its message, since the message can quote data.
 
 ## Relationships
-- Imports `logger` from `src/infrastructure/adapters/logger.ts` (serializes the `error` key, attaches the stack and scrubs the message) and `isRedisConnectionError` from `src/infrastructure/adapters/redis.ts`.
-- Imports `isDuplicateKey`, `isConnectionError` and `isQueryTimeout` from `src/infrastructure/persistence/mongo-errors.ts`, and `PreconditionFailedError` from `src/infrastructure/persistence/versioning.ts`.
-- Imports `ServiceBusyError` from `src/infrastructure/runtime/busy.ts`.
-- Imports `recordErrorOnActiveSpan` from `src/infrastructure/observability/tracer.ts` and `queryTimeoutsTotal` from `src/infrastructure/observability/metrics-database.ts`.
-- Imports `t` from `src/infrastructure/i18n/index.ts` for 503 messages.
-- Imports `generateReject` and `rejectResponse` from `src/infrastructure/http/response.ts`, which builds the actual response envelope.
-- Takes the `ErrorCode` type from `@api/error-codes`.
-- Used by controllers' `.catch` handlers (`src/infrastructure/http/controller.ts`, `src/modules/account/controllers/get-refresh-token.ts`), the global error handler (`src/app/error-handling.ts`), and services such as `src/modules/access/services/grants.ts`. These usages are inferred from the graph and the file's docs, not visible in the shown portion.
+- **`src/infrastructure/http/response.ts`**: provides `rejectResponse` and `generateReject`, which build the actual reject responses.
+- **`src/infrastructure/persistence/mongo-errors.ts`**: supplies `isDuplicateKey`, `isConnectionError`, and `isQueryTimeout`.
+- **`src/infrastructure/persistence/versioning.ts`**: supplies `PreconditionFailedError`, mapped to 412.
+- **`src/infrastructure/adapters/redis.ts`**: supplies `isRedisConnectionError`.
+- **`src/infrastructure/runtime/busy.ts`**: supplies `ServiceBusyError`, mapped to 503.
+- **`src/infrastructure/adapters/logger.ts`**: the log sink. Its `serializeError` attaches stack traces and scrubs messages, and the logger stamps `trace_id`.
+- **`src/infrastructure/observability/tracer.ts`**: `recordErrorOnActiveSpan` marks the trace on 5xx.
+- **`src/infrastructure/observability/metrics-database.ts`**: `queryTimeoutsTotal` counter.
+- **`src/infrastructure/i18n/index.ts`**: `t()` supplies the 503 messages.
+- **`@api/error-codes`**: type-only `ErrorCode` import.
+- **Consumers**: controllers call `rejectDatabaseError` (for example `src/infrastructure/http/controller.ts`). `src/app/error-handling.ts` is described by the file's comments as sharing the 503 answer through `rejectServiceUnavailable`. Modules such as `src/modules/access/services/grants.ts` are the kind of caller that would subclass `ConflictError`.
 
 ## Notes
-- `BSONError` and `ValidationError` are matched by `name`, not `instanceof`, because `bson` is a transitive dependency of two packages and `instanceof` against the wrong copy silently returns false. `ConflictError` uses `instanceof` because it is defined only here.
-- The `kind` check uses `Object.prototype.hasOwnProperty.call`, so it works on null-prototype objects.
-- Branch order matters: the query-timeout and infrastructure checks come before the generic 500 fallback.
-- `ErrorCode` and `Response` are imported type-only. The file sits on `contracts:bundle`'s module-load path, which runs before `@api/error-codes` exists.
-- New status mappings belong in `databaseErrorInterpreter`, not in controllers.
-- For a genuine need to throw an error with a status, the file's header points to `http-errors` (already present transitively via Express) rather than a bespoke class.
+- `ErrorCode` is imported type-only. This file sits on the `contracts:bundle` module-load path, which runs before `@api/error-codes` exists.
+- `BSONError` and `ValidationError` are matched by `name`, not `instanceof`, because `bson` is a transitive dependency of two packages and `instanceof` against the wrong copy silently returns false. `ConflictError` uses `instanceof` because the class is defined only here.
+- The `kind` check uses `Object.prototype.hasOwnProperty.call` so it works on null-prototype objects.
+- The branch order matters. The infrastructure check comes before the generic 500 fallback, which would otherwise treat an outage as a bug.
+- The interpreter's 500 branch reads `.message` without requiring an `Error` instance.
+- A new status mapping belongs in the interpreter, not in a controller.
+- The doc comments point to `docs/understand/defences/disclosure.md`'s sibling docs on request flow and layering only indirectly; the rule that infrastructure names no module comes from the layering docs referenced in the source.

@@ -1,45 +1,43 @@
 ---
 source: src/modules/account/controllers/post-signup.ts
-generated_at: 2026-11-22T03:27:27.022901+00:00
+generated_at: 2026-12-14T11:29:25.172964+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/controllers/post-signup.ts
 
 ## Purpose
-Express controller for `POST /account/signup`. It is a thin HTTP adapter over `accountService.signup`. It accepts JSON only, with no image upload, because an unregistered caller writes nothing to the store. On success it also signs the new user in by issuing session cookies.
+Express controller for `POST /account/signup`. It is a thin HTTP adapter over `accountService.signup`. It accepts JSON only, because no image or other upload is written before registration. It maps the service result to a 201 `Account` response, a rejection, or a database-error response. On a real signup it also starts email verification and signs the new user in.
 
 ## Key elements
 - `postSignup(request, response)`: the exported handler.
-  - It passes `request.body ?? {}` unparsed to `accountService.signup(body, callerContextOf(request))`. Validation, including the unknown-field and repeat-password/terms rules, lives in the service. A missing body therefore gets the same 422 as empty fields.
-  - It builds a session proof `{ amr: [AMR.password], provedAt: Date.now() }` for the first session.
-- `SIGNUP_LOCATION = '/account'`: the location value sent with every 201. It is the same for everyone, because the caller's account is `/account` and never an id.
-
-Outcome branches:
-- **Service failure:** increments `authSignupTotal{status:'failure'}` and calls `rejectResponse(response, result.status, result.errors)`.
-- **`data.isNew` is true** (rung 2 email policy refused the address, so nothing was saved):
-  - It calls `logAntibotRefusal('email-policy', ...)` and increments `authSignupTotal{status:'refused'}`.
-  - It answers a normal-looking 201 with `accountUserService.toAccount(data, null)`, and sends no verification email.
-- **Real signup:**
-  - It increments `authSignupTotal{status:'success'}`.
-  - It fires `accountService.sendVerificationEmail` without awaiting it. A failure is only logged through `logger.error`.
-  - It calls `issueSession(request, response, data.id, proof)` and then sends a 201 with the `Account` body.
-- **Rejection or exception:** the final `.catch` increments the failure counter and calls `rejectDatabaseError(response, 'signup', error)`.
+  - Passes `request.body ?? {}` unparsed to `accountService.signup`. The service does the validation, so every caller gets the same 422. A missing body gives the same 422 as a body of empty fields.
+  - Builds a session proof `{ amr: [AMR.password], provedAt: Date.now() }`.
+  - On `!result.success`: increments `authSignupTotal{status:'failure'}` and calls `rejectResponse` with the service's status and errors.
+  - On `data.isNew` (the email-policy "rung 2" refusal, where no account was created): calls `logAntibotRefusal('email-policy', …, 201)`, increments `status:'refused'`, and returns the same 201 as a real signup.
+  - On a real signup:
+    - Increments `status:'success'`.
+    - Calls `accountService.sendVerificationEmail` fire-and-forget. A failure is logged with `logger.error` and does not affect the response.
+    - Calls `issueSession(request, response, data.id, proof)`, then sends `createdResponse<Account>`.
+  - A final `.catch` increments `failure` and calls `rejectDatabaseError(response, 'signup', error)`.
+- `SIGNUP_LOCATION` (`'/account'`): the Location value for every 201. It is the same for refused and real signups, so the header reveals nothing.
 
 ## Relationships
-- `../services` (`accountService`): performs the signup and queues the verification email.
-- `../session/session` (`issueSession`) and `../domain/session-proof` (`AMR`): create the first session cookies and record the password proof.
-- `src/modules/users/friends/account.ts` (`accountUserService.toAccount`): maps the user document to the `Account` response. The role is passed as `null`.
-- `@infrastructure/http/response` (`rejectResponse`, `createdResponse`) and `@infrastructure/http/errors` (`rejectDatabaseError`): shape the HTTP responses.
-- `@infrastructure/http/request` (`callerContextOf`): extracts the caller context for the service calls.
-- `@infrastructure/http/middlewares/antibot-log` (`logAntibotRefusal`): logs a refused address.
-- `../metrics` (`authSignupTotal`) and `@infrastructure/adapters/logger`: metrics and error logging.
-- `@types`: supplies the `Account` and `SignupRequest` types.
-- `../routes`: the route file that mounts this handler.
+- `src/modules/account/services/index.ts`: supplies `accountService`, whose `signup` and `sendVerificationEmail` are called here.
+- `src/modules/account/session/session.ts`: `issueSession` sets the session cookies.
+- `src/modules/account/domain/session-proof.ts`: `AMR.password` supplies the proof method.
+- `src/modules/users/friends/account.ts`: `accountUserService.toAccount(data, null)` builds the response body. The role is `null` because self-service signup grants none.
+- `src/infrastructure/http/response.ts`: provides `createdResponse` and `rejectResponse`.
+- `src/infrastructure/http/errors.ts`: provides `rejectDatabaseError`.
+- `src/infrastructure/http/request.ts`: provides `callerContextOf`.
+- `src/infrastructure/http/middlewares/antibot-log.ts`: `logAntibotRefusal` records refused signups.
+- `src/modules/account/metrics.ts`: provides the `authSignupTotal` counter.
+- `src/infrastructure/adapters/logger.ts`: logs verification-email queue failures.
+- `src/types/index.ts`: provides the `Account` and `SignupRequest` types.
+- `src/modules/account/routes.ts`: wires this handler to the route.
 
 ## Notes
-- **Indistinguishable refusal:** a refused address returns the same 201 body and `Location` as a real signup. The only difference is that no `Set-Cookie` is sent. The comments acknowledge that the 409 for an address already in use already leaks existence, and that rung 2 is off by default.
-- **Cookies only:** the body stays `Account`. The frontend's `POST /account/refresh` bootstrap mints the access token, as it does after the OAuth callback.
-- **Session role:** the user is signed in as `unverified`. Verification is informational and does not block the account.
-- **Express 5 body:** `request.body` can be unset when no parser matched the content-type, hence the `| undefined` type and the `?? {}` fallback.
-- **`isNew` check:** `Document#isNew` stays true until `.save()`. That is how the handler tells a refused signup from a real one.
+- The refused and real 201 bodies are identical. The only difference is that the refused response has no Set-Cookie, because no session is issued. The code comments accept this as near-indistinguishable, since rung 2 is off by default and the 409 for an address already in use already reveals that the address exists.
+- The session is cookie-only. The frontend calls `POST /account/refresh` to get its access token, as it does after the OAuth callback.
+- The new user is signed in as `unverified`. The email-verification step does not block access.
+- `request.body` is typed `| undefined` because Express 5 leaves it unset when no parser matches. Multer does not guard against this.

@@ -1,39 +1,43 @@
 ---
 source: tests/integration/journeys/the-hold-that-was-never-paid.test.ts
-sha256: 7e97537adc47132d5593cedbfe408088905c9a29fdd83a3b98607d16428e697c
-generated_at: 2026-11-14T23:16:13.395329+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7e97537adc47132d5593cedbfe408088905c9a29fdd83a3b98607d16428e697c
+context_sha256: e847ac28500fd177576c2f45a3605c9dd23be6c48f7741cde3cd4fdc5cd12465
+generated_at: 2026-12-14T15:41:18.103020+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/the-hold-that-was-never-paid.test.ts
 
 ## Purpose
-
-Integration journey test verifying that the reservation sweep correctly expires two kinds of unpaid holds — an abandoned 3-D Secure card challenge and a bank transfer that was never sent. In each case the sweep must release reserved stock, cancel the order, and send the shopper a notification email.
+An end-to-end journey test for the reservation sweep. An order reserves stock when placed. If payment never arrives, the `sweep:reservations` job must release the stock, cancel the order and email the shopper. Two variants are covered: an abandoned 3-D Secure card challenge, and an unsent bank transfer.
 
 ## Key elements
-
-- **`HOUR_MS`** — local constant (3 600 000 ms) used to express the bank-transfer hold advance.
-- **`awaiting(staff)`** — helper that calls `GET /payments?displayStatus=incomplete&method=bank_transfer` and returns the list of order IDs staff still sees as pending.
-- **`describe('an abandoned 3-D Secure challenge')`** — places an order, opens a payment intent, confirms with a `pm_card_authentication_required` card, advances the clock 16 min past the 15-min hold, drains the `sweep:reservations` queue, then asserts stock restored, order canceled, ledger shows `['expire', 'reserve']`, and one `orders.order-hold-expired` email sent.
-- **`describe('a bank transfer nobody sent')`** — same pattern with `paymentMethod: 'bank_transfer'`; advances 169 h past the 168-h hold, asserts the order drops off the awaiting list, stock restored, and one `payments.transfer-expired` email sent.
-- **`setupTestDb()`** — ensures an isolated database per run.
-- **`beforeEach(useOutboxMail)` / `afterEach`** — captures outbound mail; restores real Jest timers.
+- `HOUR_MS`: one hour in milliseconds, used to jump past the 168 h transfer hold.
+- `awaiting(staff)`: calls `GET /payments` filtered by `displayStatus: 'incomplete'` and `method: 'bank_transfer'`. It parses the response with `ListPayments200Response` and returns the `orderId`s.
+- `describe('an abandoned 3-D Secure challenge')`:
+  - Places a 2-unit order, opens a payment intent and confirms it with `pm_card_authentication_required`.
+  - Checks stock is `{onHand: 10, reserved: 2}`.
+  - Advances the clock 16 minutes (past the 15-minute card hold) and drains `sweep:reservations`.
+  - Asserts the order is `canceled`, stock is `{onHand: 10, reserved: 0}`, the ledger is `['expire', 'reserve']`, and one `orders.order-hold-expired` mail was sent.
+- `describe('a bank transfer nobody sent')`:
+  - Places a 1-unit order with `paymentMethod: 'bank_transfer'` and checks it appears in the awaiting list.
+  - Advances 169 hours and drains the sweep.
+  - Asserts the order is `canceled`, the awaiting list is empty, stock is released, the ledger is `['expire', 'reserve']`, and one `payments.transfer-expired` mail was sent.
+- `beforeEach(useOutboxMail)` and `afterEach` with `jest.useRealTimers()`.
 
 ## Relationships
-
-- **`src/modules/products/tests/factories.ts`** — `createProduct` seeds a product with known `onHand` and `reserved` counts.
-- **`tests/support/clock.ts`** — `freezeDate` pins the clock; `advanceDate` jumps past the hold window.
-- **`tests/support/drain.ts`** — `drain('sweep:reservations')` enqueues and processes the reservation-sweep job.
-- **`tests/support/http.ts`** — `api`, `authenticateAs`, `loginBearer` for all HTTP calls and fresh token acquisition.
-- **`tests/support/journey-orders.ts`** — `newShopper`, `placeOrder`, `openIntent`, `confirmCard`, `orderOf`, `stockOf`, `ledgerOf` provide the order/payment lifecycle helpers.
-- **`tests/support/journey-mail.ts`** — `useOutboxMail` captures mail; `mailsTo` asserts delivery of specific template IDs.
-- **`tests/support/body-of.ts`** — `bodyOf` parses the typed response body from `api()` calls.
-- **`tests/support/contract.ts`** — imported at module level to activate API contract assertions.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb` initialises the test database.
+- `setup-test-db.ts`: `setupTestDb()` sets up the database for the suite.
+- `factories.ts` (products): `createProduct` seeds a product with 10 on hand.
+- `http.ts`: provides `api`, `authenticateAs` (admin) and `loginBearer`.
+- `clock.ts`: `freezeDate` and `advanceDate` control time.
+- `drain.ts`: `drain` runs queued jobs, either all of them or the named `sweep:reservations` job.
+- `journey-orders.ts`: provides `newShopper`, `placeOrder`, `openIntent`, `confirmCard`, `orderOf`, `stockOf` and `ledgerOf`.
+- `journey-mail.ts`: `useOutboxMail` and `mailsTo` capture and inspect sent emails.
+- `body-of.ts`: `bodyOf` validates the response body against a schema.
+- `contract.ts`: imported for its side effects (`@tests/contract`).
+- `api.ts`: not imported by name; the file reaches the API through `http.ts`.
 
 ## Notes
-
-- Advancing the clock invalidates every previously issued bearer token. Both tests therefore re-acquire tokens via `loginBearer` *after* `advanceDate` — the `staffBefore` token obtained before the jump is not reused.
-- The sweep does nothing until `drain('sweep:reservations')` is called; the test relies on this explicit trigger rather than a timer.
-- Ledger assertions (`['expire', 'reserve']`) document the expected *order* of stock mutations (expire before the original reserve entry in the returned list), not merely the set of entries.
+- Advancing the clock lapses the access tokens, so the test calls `loginBearer` again for both the owner and staff after the sweep. The module header states this.
+- Both tests call `freezeDate()` first and rely on `afterEach` to restore real timers.
+- The ledger order `['expire', 'reserve']` is asserted as returned by `ledgerOf`. Its ordering semantics are not visible in this file.

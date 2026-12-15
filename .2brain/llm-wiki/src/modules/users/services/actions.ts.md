@@ -1,34 +1,40 @@
 ---
 source: src/modules/users/services/actions.ts
-sha256: e46c99de16f0a267e5add06f3d7b1411a84f72c8cabd17e4f61a13dbf42b6e32
-generated_at: 2026-11-14T22:25:53.480149+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 1877d454a6eed2078f7c7f0cf812ee4d062012330ce22d293fb77641fb8f3f1c
+context_sha256: 1ed963b3f172b2a44d86e3dc257a49835ca47fb19277ae9a7c24bb1f5f21addb
+generated_at: 2026-12-14T14:38:19.478328+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/actions.ts
 
 ## Purpose
-
-Computes the `User.actions` boolean block for a single account — the set of operations a given caller is permitted to perform against that account. It exists so that a client can render only the actions the server will actually accept, keeping the UI and the authorization boundary in lockstep. The function is pure: all external lookups (staff-role check, caller's rule set) are performed by the caller and passed in as plain values.
+Computes the `User.actions` block: a set of boolean flags describing what one caller may do to one account. Each flag combines the caller's held permission keys, the protection of staff accounts (`mayChangeAccount` from the `access` module) and the account's own state. This lets clients avoid offering moves the server would refuse. The presenter only maps the finished block.
 
 ## Key elements
-
-- **`ActionsSubject`** — a `Pick` of `UserWire` containing only the fields the action flags depend on (`id`, `active`, `deletedAt`, `purgeAt`, `purchaseHold`, `purchaseHoldFlaggedAt`). Lets callers pass a minimal slice instead of the full wire type.
-- **`userActionsFor`** (exported const) — the sole logic entry point. Accepts an `ActionsSubject`, two booleans pre-resolved by the caller (`ownerHoldsRole`, `ownerHoldsTenantRole`), the `Caller` object, and an injectable `now` (defaulting to `new Date()` for the purge-window check). Returns a `UserActions` object with flags: `update`, `assignRole`, `revokeRole`, `delete`, `hardDelete`, `restore`, `placePurchaseHold`, `liftPurchaseHold`, `activate`, `deactivate`.
+- `ActionsSubject`: a `Pick` of `UserWire` (`id`, `active`, `deletedAt`, `purgeAt`), which is the only part of an account the function reads.
+- `userActionsFor(user, ownerHoldsRole, ownerHoldsTenantRole, caller, now = new Date())`: pure function (no lookup, no I/O) that returns a `UserActions` object with these flags:
+  - `update`: reachable and the caller holds `update:User`.
+  - `assignRole`: the caller holds `assign:Role` and the account is not deleted.
+  - `revokeRole`: same as `assignRole`, and the owner also holds a role in the tenant.
+  - `delete`: reachable, the caller holds `delete:User`, and the account is not deleted.
+  - `hardDelete`: reachable and the caller holds `delete:User`.
+  - `restore`: reachable, the caller holds `delete:User`, the account is deleted, and its `purgeAt` has not passed `now`.
+  - `activate` / `deactivate`: reachable and the caller holds `ban:User`, with the account currently inactive / active.
 
 ## Relationships
-
-- **`src/kernel/ability.ts`** — imports `heldRules` to resolve the caller's held rule set into a `Set<string>` checked via `.has(...)`.
-- **`src/modules/access/domain/protection.ts`** / **`src/modules/access/index.ts`** — imports `mayChangeAccount` (re-exported through the access index) to gate staff-account protection; the function's `reachable` result drives every `update:*` / `delete:*` / `ban:*` flag.
-- **`src/modules/users/model.ts`** — imports `UserWire` to define `ActionsSubject`.
-- **`src/modules/users/services/purchase-hold.ts`** — imports `hasPurchaseHoldToClear` to decide whether `liftPurchaseHold` is surfaced.
-- **`src/types/auth-context.ts`** / **`src/types/index.ts`** — imports `Caller` and `UserActions` types used in the signature and return value.
-- **`src/modules/users/services/read.ts`** — upstream consumer; performs the staff-role and caller-key lookups once per request/page, then delegates to `userActionsFor`.
-- **`src/modules/users/tests/unit/actions.test.ts`** — unit-test coverage for the flag logic.
+- `@kernel/ability` (`src/kernel/ability.ts`): `heldRules(caller)` supplies the set of rule keys the caller holds.
+- `@modules/access` (`src/modules/access/index.ts`): `mayChangeAccount` applies the staff-account protection. The implementation sits in `src/modules/access/domain/protection.ts`.
+- `../model` (`src/modules/users/model.ts`): supplies the `UserWire` type that `ActionsSubject` narrows.
+- `@types` (`src/types/index.ts`, `src/types/auth-context.ts`): supplies the `Caller` and `UserActions` types.
+- `src/modules/users/tests/unit/actions.test.ts`: unit tests for this function.
+- `src/modules/users/services/read.ts` is a graph neighbor, but this file's content shows no direct interaction with it. The doc comment says the caller makes the two role lookups, once per request or per page.
 
 ## Notes
-
-- **Ban-class flags are unified.** `placePurchaseHold`, `liftPurchaseHold`, `activate`, and `deactivate` all key off `ban:User` rather than a distinct rule; an inactive account *is* a ban. Support does not hold `ban:User` separately.
-- **`assignRole` vs. `revokeRole`.** `assignRole` is the permission *grant* (anyone holding `assign:Role` passes staff protection); `revokeRole` additionally requires the target to hold a tenant-level role (`ownerHoldsTenantRole`).
-- **Restore window.** `restore` is suppressed once `purgeAt` has elapsed relative to `now` — the row is then awaiting the purge job with no rollback path.
-- **No I/O inside the function.** The two lookups (staff role, caller keys) must be resolved by the caller; this keeps `userActionsFor` trivially testable and safe to call multiple times per page.
+- The role lookups (`ownerHoldsRole`, `ownerHoldsTenantRole`) are inputs, not fetched here. `ownerHoldsRole` covers a staff role in the tenant or over the installation. `ownerHoldsTenantRole` covers only the tenant, the one role `revoke-role` accepts.
+- Role flags depend on the `assign:Role` grant, not on `mayChangeAccount`. Anyone holding `assign:Role` already passes that protection, and nobody else reaches the role door.
+- Both `activate` and `deactivate` depend on `ban:User`, because an inactive account counts as a ban. Per the comments, support has no `ban:User`.
+- An undefined `active` is treated as `true`.
+- A row scheduled for erasure by its owner and past `purgeAt` cannot be restored, because it waits only for the purge job.
+- `now` defaults to the current time and can be injected for tests.
+- Further documentation is referenced at `docs/modules/users.md#actions`.

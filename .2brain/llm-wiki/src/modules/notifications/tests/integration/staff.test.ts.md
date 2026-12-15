@@ -1,49 +1,54 @@
 ---
 source: src/modules/notifications/tests/integration/staff.test.ts
-source_sha256: 68344cc7a5fbae0e476fc92d7b8ac30c8a48d4bca48014da38e2150bf093c912
+source_sha256: e94cee7d32020541ee7db5d45aa5d1f05c17439c40699fbf841d2be40a92daa1
 context_sha256: c22bcc239244755bfff0e99cdd4a1d096bb7061524f05185eab24b951f212e97
-generated_at: 2026-11-22T05:57:50.103686+00:00
+generated_at: 2026-12-14T13:11:11.081176+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/tests/integration/staff.test.ts
 
 ## Purpose
-Integration test for staff "work notices". It registers the real enabled modules, emits domain events, and checks what lands in each member's notification bell. It covers who gets notified, deduplication on redelivery, mail behavior, role- and tenant-based visibility, retention, and the data export.
+Integration test for staff "work notices" in the notifications module. It registers the real modules (`registerModules(enabledModules)`) and emits domain events at one end. It then reads each member's notification "bell" through `notificationsService` at the other end. It covers who gets notified, deduplication on redelivery, mail behavior, retention, the data export, and role- and tenant-based visibility.
 
 ## Key elements
-- **Mocked `enqueueEmail`** (`mockEnqueueEmail`): replaces the mail queue so cases can assert which mail was enqueued. It is reset in `beforeEach`.
-- **`setupTestDb()`**: sets up the test database.
-- **`beforeEach` / `afterEach`**: `beforeEach` calls `resetDomainEvents()` and `registerModules(enabledModules)`. `afterEach` calls `resetDomainEvents()` again.
-- **`staff(role, email, locale?)`**: creates a user with the given role and `authenticatorEnabledAt` set, so the account counts as able to act.
-- **`readerAs(role, userId)`**: builds a tenant-scoped caller in `DEPLOYMENT_TENANT_ID` via `callerInScope` and `asRole`.
-- **`bellOf(role, userId)`**: returns `notificationsService.listVisible(...).items` for that reader.
-- **`disabled(subscriptionId?, disabledAt?)`**: builds a `WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` payload.
-- **Test groups**:
-  - *Webhook subscription auto-disabled*:
-    - Managers are notified (`notifications.staff.webhook-disabled`, `audience: 'staff'`), moderators are not, and no mail is sent.
-    - Redelivery of the same event does not notify twice, but a later `disabledAt` does notify again.
-    - Accounts without an authenticator app, and banned accounts, get nothing.
-  - *Outbox event dead* (`OUTBOX_EVENT_DEAD`):
-    - Only admins are notified, with code `notifications.staff.outbox-dead` and severity `error`.
-    - Dedup is per `eventId`.
-  - *Reader's current role*:
-    - A member whose role changes to `support` no longer sees the notice in the list, and a lookup by id returns 404.
+- **`mockEnqueueEmail`**: `jest.mock` replaces `@infrastructure/adapters/mailer`, so the tests assert on the mail queue and not on email content. It is reset in `beforeEach`.
+- **`setupTestDb()`**: sets up the test database. `beforeEach` and `afterEach` also call `resetDomainEvents()`, and `beforeEach` re-registers the modules.
+- **`staff(role, email, locale)`**: creates a user with the given role and `authenticatorEnabledAt` set. Such a user counts as an account that "can act".
+- **`readerAs(role, userId)`**: builds a tenant-scoped caller in `DEPLOYMENT_TENANT_ID` with `callerInScope(asRole(...))`.
+- **`bellOf(role, userId)`**: returns the `items` from `notificationsService.listVisible` for that reader.
+- **`disabled(subscriptionId, disabledAt)`**: builds the payload for a `WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` event.
+- **Test groups:**
+  - **Webhook auto-disabled:**
+    - Managers get a `notifications.staff.webhook-disabled` notice, with `audience: 'staff'` and `params.subscriptionId`.
+    - Moderators get none, and no mail is enqueued.
+    - Repeated delivery of the same event creates one notice. A later `disabledAt` creates a new one.
+    - Accounts without an authenticator app, and banned (`active: false`) accounts, get nothing.
+  - **Outbox event dead (`OUTBOX_EVENT_DEAD`):**
+    - Only admins are told. Notices are deduplicated per `eventId`, and the severity is `error`.
+    - The notice code is `notifications.staff.outbox-dead`.
+  - **Visibility follows the reader's current role:**
+    - Reading as `support` hides the notice from the list, and `get` returns status 404.
     - A reader in another tenant sees nothing.
-    - Staff and own messages share one list, newest first.
-  - *Retention*: tests the env overrides `NODE_NOTIFICATIONS_STAFF_MAX_PER_USER` and `NODE_NOTIFICATIONS_STAFF_TTL_DAYS`.
-  - *Data export*: `listStaffNotices` returns only `{code, createdAt}`, and `list` excludes staff notices.
+    - Staff notices and the user's own (`audience: 'own'`) notices appear in one list, newest first.
+  - **Retention:**
+    - `NODE_NOTIFICATIONS_STAFF_MAX_PER_USER=2` caps the staff notices at 2 without affecting the `own` one.
+    - `NODE_NOTIFICATIONS_STAFF_TTL_DAYS=10` sets `expiresAt` about 10 days out.
+    - Both are set through `withEnvironmentOverrides`.
+  - **Data export:** `listStaffNotices` returns only `{ code, createdAt }`. `list(userId)` returns no staff notices.
 
 ## Relationships
-- Drives `notificationsService` (`listVisible`, `get`, `list`, `listStaffNotices`) from `modules/notifications/services` and reads `notificationModel` from `modules/notifications/model` directly.
-- Emits `WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` (from `modules/webhooks`) and `OUTBOX_EVENT_DEAD` (from `kernel/outbox`) through `emitDomainEvent` and `resetDomainEvents` in `kernel/events`.
-- Wires production behavior with `registerModules` (`kernel/registry`) and `enabledModules` (`src/modules.ts`).
-- Mocks `enqueueEmail` from `infrastructure/adapters/mailer`.
-- Uses `callerInScope` (`kernel/permissions`), `DEPLOYMENT_TENANT_ID` (`kernel/access/tenant`), and `asRole` (`tests/support/callers`) to build callers.
-- Uses `createUser` (`users/tests/factories`) and `createNotification` (`notifications/tests/factories`) for fixtures.
-- Uses `DAY_MS` (`domain-primitives/time`) for the retention life calculation.
+- **`@kernel/events`**: provides `emitDomainEvent` and `resetDomainEvents`. These drive the tests.
+- **`@kernel/registry`** and **`src/modules.ts`**: `registerModules(enabledModules)` wires the real module set.
+- **`@modules/webhooks`** and **`@kernel/outbox`**: export the event names `WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` and `OUTBOX_EVENT_DEAD`.
+- **`@kernel/permissions`** and **`@kernel/access/tenant`**: `callerInScope` and `DEPLOYMENT_TENANT_ID` define the reader scope.
+- **`tests/support/callers.ts`**: `asRole` supplies the base caller.
+- **`@modules/notifications/services`** and **`model`**: `notificationsService` is the system under test. `notificationModel` is queried directly for counts and stored records.
+- **`@infrastructure/adapters/mailer`**: `enqueueEmail` is mocked.
+- **Factories**: `users/tests/factories` provides `createUser`. `notifications/tests/factories` provides `createNotification`.
+- **`@domain-primitives/time`**: `DAY_MS` is used in the TTL assertion.
 
 ## Notes
-- Imports use the aliases `@tests/*`, `@modules/*`, `@kernel/*`, `@infrastructure/*` and `@domain-primitives/*`. `enabledModules` is imported by relative path.
-- Staff notice visibility is evaluated against the reader's role at read time, not the role held when the notice was created.
-- Retention is tested with a staff cap of 2 and a TTL of 10 days. This leaves the buyer's own notification unaffected, so the staff cap is separate from the buyer cap.
+- Every fixture user is created through `staff()`, which sets `authenticatorEnabledAt`. Only the "cannot act" test calls `createUser` directly, to omit it or set `active: false`.
+- Role checks are made at read time, not at write time. The same stored notice becomes invisible when read as a different role.
+- The retention test asserts a life of just over 9.9 and at most 10 days, so it depends on the real clock.

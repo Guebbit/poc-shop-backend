@@ -1,35 +1,37 @@
 ---
 source: tests/unit/infrastructure/surfaces/create-search-controller.test.ts
-sha256: 42e90a8c9e0eb26beeb7984076d0dbef91a2d1ea001fa55ddd1f43111f097c03
-generated_at: 2026-11-08T10:25:34.374870+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5ad5c16708821babbaa3ec939912bcfb5e7103f7c518a0f5614e26785f3ef5f7
+context_sha256: 19a44af505a6fb980325e08b5d8ce30261bed65f334104bfea1ab57542eecd37
+generated_at: 2026-12-14T16:31:30.771660+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/surfaces/create-search-controller.test.ts
 
 ## Purpose
-
-Unit tests for the `createSearchController` factory. Pins the shared contract every list-and-search module relies on: `id` as a batch filter, the sort-token grammar, the `extendInput` overlay precedence, and the exact status-code / body shapes for success, refusal (422), and failure (500).
+Unit tests for `createSearchController`, the factory that builds the search-controller handler shared by list-and-search modules. They pin the behaviors the factory owns: `id` treated as a batch filter, the sort grammar, the module overlay (`extendInput`), and the refusal (422) and failure (500) responses.
 
 ## Key elements
-
-- **`schema`** – Minimal Zod schema (`id?: string[]`) used by the batch-filter tests.
-- **`sortSchema`** – Zod schema exercising the real sort grammar: `sort?: ('price' | '-price' | 'title')[1..3]` plus an optional `userId` overlay field.
-- **`makeRequest` / `makeResponse`** – Local helpers that wrap `asStub` to produce type-safe Express `Request` / `Response` fakes with the few methods the controller touches.
-- **`describe` blocks** – One per concern:
-  - *id is a batch filter* – repeated query key and single-value → both arrive as arrays.
-  - *the module overlay* – `extendInput` value replaces caller input; `extendInput` receives the already-split sort array.
-  - *the answer* – 200 + `json(result)` on success.
-  - *refusals and failures* – 422 for invalid body sort / out-of-enum tokens (search never called); 500 + single `status` call when `runSearch` rejects; blank sort strings (`','`, `' '`) strip the key entirely.
+- `schema` — a zod query schema with an optional `id: string[]`.
+- `sortSchema` — a zod schema mirroring the contract's sort grammar: 1–3 tokens from `price`, `-price` and `title`, plus an optional `userId`.
+- `makeRequest(query)` — builds a stubbed Express `Request` (empty `params`, `body: undefined`, `is: () => false`) via `asStub`.
+- `makeResponse()` — builds a stubbed `Response` with jest mocks for `setHeader`, `getHeader`, `removeHeader`, `status` and `json`. The last two are chainable.
+- Test groups:
+  - **id is a batch filter** — a repeated `id` key yields every value, and a single value becomes a one-element array.
+  - **module overlay** — the `extendInput` value overrides a caller-supplied `userId`. The overlay receives split sort tokens (`['price', '-price']`), not the raw CSV.
+  - **the answer** — a successful search responds with `status(200)` and the result as the JSON body.
+  - **refusals and failures**:
+    - A body `sort` of `[]` gets 422 and no search.
+    - Body sorts that are a CSV inside an item, a padded token, a bare string, or an empty string get 422 and no search (`it.each`).
+    - Query sorts given as a CSV or a repeated key are split into the expected arrays.
+    - A token outside the enum gets 422.
+    - A rejected search gets exactly one `status(500)` call, never a 200. The JSON body is an object with `type: 'about:blank'` and a numeric `status`.
+    - A blank query sort (`,` or a space) reaches `runSearch` with no `sort` property at all.
 
 ## Relationships
-
-- **`src/infrastructure/surfaces/create-search-controller.ts`** – The system under test; every `it` block calls `createSearchController` with a fresh config and asserts on the resulting handler.
-- **`tests/support/stub.ts`** – Provides `asStub<T>`, a typed partial-object helper used by `makeRequest` and `makeResponse` (and directly in the body-sort tests) to build Express request/response fakes without a full supertest setup.
+- Imports `createSearchController` from `src/infrastructure/surfaces/create-search-controller.ts` and calls it with `{ entity, schema, runSearch, extendInput? }`.
+- Uses `asStub` from `tests/support/stub.ts` (imported as `@tests/stub`) to create typed `Request` and `Response` stubs.
 
 ## Notes
-
-- **Sort split is asymmetric.** A CSV `sort` in the *query* is split into a token array before schema validation; a `sort` in the *body* is passed through raw and therefore fails the `z.enum` check, yielding 422. Tests explicitly verify both paths.
-- **Blank sort values** (`','`, `' '`) are treated as "no sort" — the `sort` key is absent from the input handed to `runSearch`, not an empty array.
-- **Overlay precedence is absolute.** A caller-supplied `userId` is discarded in favor of the `extendInput` return value; the test asserts the final input equals `{ userId: 'from-session' }`.
-- **500 path asserts exactly one `status` call.** This guards against a double-send (e.g., a 200 followed by a 500) if error handling regresses.
+- Only the query string is split on commas. Body `sort` values must already be well-formed arrays, otherwise they get 422.
+- Cases that never expect a search use a bare `jest.fn()` for `runSearch` and assert it was not called.

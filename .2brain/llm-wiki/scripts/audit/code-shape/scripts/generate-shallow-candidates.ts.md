@@ -1,28 +1,31 @@
 ---
 source: scripts/audit/code-shape/scripts/generate-shallow-candidates.ts
-generated_at: 2026-11-22T01:51:36.652063+00:00
+source_sha256: d9b559b9dafcb76de2c2bbccae0b9813cf31db2c00aa9abecbf07858328a1f8d
+context_sha256: d86066d1569fb789289fadfc934ca4c3f7d6a8a70b8ff31de5add3c8e1abf7fe
+generated_at: 2026-12-14T10:12:19.950806+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/audit/code-shape/scripts/generate-shallow-candidates.ts
 
 ## Purpose
-CLI entry point for the `code-shape` audit's "shallow candidates" pass. It builds a TypeScript program for the whole repo, runs `findShallowCandidates` over a chosen scope, and writes the result to `<out>/shallow.json` inside the run's report folder. It is kept separate from `./shallow-candidates.ts` so that module's counting logic can be unit-tested without executing this script's side effects.
+A `tsx` CLI entry point that runs the `code-shape` audit's shallow-candidate analysis over the repo and writes the result to `<out>/shallow.json`, where `<out>` is the run's report folder. It is kept separate from `./shallow-candidates.ts` so that file's counting logic can be unit-tested without triggering this script's side effects.
 
 ## Key elements
 - **Usage**: `npm run audit:shallow -- --out <dir> [path...]`. Positional arguments are repo-relative path prefixes.
-- **`DEFAULT_SCOPE`**: `src`, `scripts`, `scenarios`, `tests/support`. This is used when no paths are given.
-- **`--out` parsing**: reads `--out <dir>` from `process.argv`. If it is missing, the script throws a usage error. The remaining arguments (with `--out` and its value removed) become `scopeArguments`.
-- **`OUTPUT`**: `<REPO_ROOT>/<out>/shallow.json`.
-- **Program construction**: reads `tsconfig.json` with `ts.readConfigFile`, expands it with `ts.parseJsonConfigFileContent`, and creates one `ts.createProgram` for the whole project so the checker can resolve every import.
-- **Report**: calls `findShallowCandidates(program, REPO_ROOT, scope)`. It creates the output directory, then writes `{ scope, ...report }` as pretty-printed JSON.
-- **Console summary**: prints the counts of `smallAndRare`, `passThroughs`, `optionalNeverPassed` and `lazyFiles`, followed by the output path relative to the repo root.
+- `DEFAULT_SCOPE`: `src`, `scripts`, `scenarios`, `tests/support`. It is used when no paths are given.
+- `--out` parsing: finds `--out` in `process.argv` and throws a usage error if it is missing. `scopeArguments` is the remaining arguments after `--out <dir>` is removed.
+- `OUTPUT`: `<REPO_ROOT>/<out>/shallow.json`.
+- `program`: the whole project as one TypeScript program, built from `tsconfig.json` via `ts.parseJsonConfigFileContent` so the checker can resolve every import.
+- `report`: the result of `findShallowCandidates(program, REPO_ROOT, scope)`.
+- Output: creates the output directory, writes `{ scope, ...report }` as pretty-printed JSON, and logs counts for `smallAndRare`, `passThroughs`, `optionalNeverPassed` and `lazyFiles`, plus the relative output path.
 
 ## Relationships
-- Imports `findShallowCandidates` from `./shallow-candidates`, which holds the analysis. This file only handles arguments, program setup and output.
-- Imports `REPO_ROOT` from `scripts/modules-on-disk.ts`. It uses it to resolve the output path, locate the project config, and make the output path repo-relative in the console message.
+- Imports `findShallowCandidates` from `./shallow-candidates`. That module does the analysis, and this file only drives it.
+- Imports `REPO_ROOT` from `scripts/modules-on-disk.ts`. It uses it as the base for locating the TypeScript config, resolving the program, and resolving the output path.
 
 ## Notes
-- All work runs at module top level with no exported functions. Importing the file triggers the audit.
-- Output goes only to the `--out` folder, per the audit rules cited in the file (rules 1 and 4 of the audit's `RULES.md`).
-- The program covers every file in the parsed `tsconfig.json` file list, regardless of scope. The scope is only passed to `findShallowCandidates`.
+- All work runs at module top level, so importing this file runs the audit.
+- The `--out` flag is mandatory. The comments cite `scripts/audit/RULES.md` (rules 1 and 4): the audit writes only to the report folder.
+- `--out` is resolved against `REPO_ROOT`, not the current working directory.
+- The scope paths are not checked against the filesystem here. They are passed straight to `findShallowCandidates`.

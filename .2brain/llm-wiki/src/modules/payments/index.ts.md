@@ -1,28 +1,33 @@
 ---
 source: src/modules/payments/index.ts
-generated_at: 2026-11-22T06:45:27.160613+00:00
+source_sha256: 7b756209e0dbc912b78912333e040f2032d8da9f3aa298e3837408879d2cd5dc
+context_sha256: 19cb823df2358006ee38ca4712660c76074bc7b49c066d832a65f2fc4f4342f1
+generated_at: 2026-12-14T13:39:20.821125+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/index.ts
 
 ## Purpose
-Public barrel for the payments module. Per its doc comment, it is the only surface a sibling module may import. It re-exports the module's services, domain, events, emails and model types. `paymentRepository` and the model's runtime stay internal. All writes must go through the provider-confirmed choreography in `services/settlement.ts`, never through a direct document write from outside.
+Public barrel for the payments module. It is the only surface sibling modules may import from. It re-exports the module's services, domain, events, emails and model types. Internals such as `paymentRepository` and the model's runtime stay private, so writes can't bypass the provider-confirmed settlement flow in `src/modules/payments/services/settlement.ts`.
 
 ## Key elements
-- `export * from './services'`: public service functions.
+- `export * from './services'`: the module's service functions.
 - `export * from './domain'`: domain exports.
-- `export * from './events'`: payments event exports.
-- `export * from './emails'`: payments email exports.
-- `export type * from './model'`: model types only. The model's runtime values are deliberately not exported.
+- `export * from './events'`: the module's events.
+- `export * from './emails'`: the module's email exports.
+- `export type * from './model'`: model types only, with no runtime values.
 
 ## Relationships
-- Re-exports `src/modules/payments/services/index.ts`, `src/modules/payments/domain/index.ts`, `src/modules/payments/events.ts`, `src/modules/payments/emails.ts` and `src/modules/payments/model.ts` (types only).
-- Other modules linked to it in the graph include `src/modules/cart/services/checkout.ts`, `src/modules/invoicing/module.ts`, `src/modules/invoicing/services/issue-credit-note.ts` and `src/modules/returns/module.ts`.
-- Several tests also depend on it: `src/modules/account/tests/contract/shop.contract.test.ts`, the cart integration tests (`src/modules/cart/tests/integration/checkout-interleavings.test.ts`, `src/modules/cart/tests/integration/product-removal-protects-orders.test.ts`) and the invoicing integration tests (`src/modules/invoicing/tests/integration/credit-note-catch-up.test.ts`, `src/modules/invoicing/tests/integration/issue-credit-note.test.ts`).
-- `scenarios/support/doubles/payments/levers.ts` is also linked to it in the graph.
+- Re-exports from `src/modules/payments/services/index.ts`, `src/modules/payments/domain/index.ts`, `src/modules/payments/events.ts`, `src/modules/payments/emails.ts` and `src/modules/payments/model.ts` (types only).
+- Other modules import payments through this barrel. Neighbors in this graph that do so include:
+  - `src/modules/cart/services/checkout.ts`
+  - `src/modules/invoicing/module.ts`
+  - `src/modules/invoicing/services/issue-credit-note.ts`
+  - `src/modules/returns/module.ts`
+- Several test files also depend on it: the cart integration tests, the invoicing credit-note tests and the account shop contract test.
+- `scenarios/support/doubles/payments/levers.ts` is also a neighbor.
 
 ## Notes
-- The barrel contains no logic, only re-exports.
-- Using `export type *` for the model keeps the runtime model and `paymentRepository` out of the public surface.
-- The doc comment also references two documentation pages on the "published language — the barrel" and the payments module's neighbourhood.
+- Because the model is exported as `export type *`, consumers get types but no model runtime. Anything outside the module needs a service to write payment data.
+- The file's doc comment points to `docs/understand/strategic-ddd.md` (the "published language — the barrel" section) and `docs/modules/payments.md`.

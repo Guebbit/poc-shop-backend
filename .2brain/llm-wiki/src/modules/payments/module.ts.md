@@ -1,52 +1,48 @@
 ---
 source: src/modules/payments/module.ts
-source_sha256: 569ce4aad1a5c0e5a57977a67a6fe39706ebab79ac68aeea181eb3fb5dca687a
-context_sha256: 2f6daf9c3344d22e5576e090a2b3193b4afd0e5f0f7b4a2fe8e8090b741fced5
-generated_at: 2026-11-22T06:46:22.647021+00:00
+source_sha256: 6976f9be8b795deaa820c62614be827b5e56c753b7e92473e3feaa5bde5a9f52
+context_sha256: d8ec4e9d02b4c4ae77f4d317bd89c05757bf6dbbd200aa5dff1c8708f4ec15a3
+generated_at: 2026-12-14T13:39:46.333587+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/module.ts
 
 ## Purpose
-Manifest entry for the `payments` module. It declares how payments plugs into the app: HTTP mounts, background jobs, public (webhook) events, rate limits, config slices, personal-data hooks, domain-event subscriptions, locales/templates and a demo scenario. Payments sits behind a provider port (`./providers`) and depends on orders: a payment freezes an order's total, and a refunding `ORDER_CANCELED` opens the refund.
+Manifest entry for the `payments` module. It declares everything the app tier needs to mount and wire payments: routes, jobs, config, public webhook events, rate limits, personal-data hooks, domain-event subscriptions, locales and templates. Payments covers an order's money behind a provider port (`./providers`). The module depends on orders: a payment freezes an order's total, and a refunding `ORDER_CANCELED` opens the refund.
 
 ## Key elements
-- **Default export** (`satisfies AppModule`) — the module manifest:
-  - `name: 'payments'`.
-  - `mounts`: `router` at `/payments`, and `orderRouter` at `/orders` (serves `POST /orders/{id}/payments`).
+- **`publicEvents`** (local const): maps domain events to public webhook events through `toPublicEvent`.
+  - `PAYMENT_SUCCEEDED` becomes `payment.succeeded` and `PAYMENT_FAILED` becomes `payment.failed`. Both carry `paymentId` and `orderId`.
+  - `PAYMENT_REFUNDED` becomes `payment.refunded`. It adds `refundId`, `amount` and `currency`.
+  - `PAYMENT_REFUND_FAILED` becomes `payment.refund_failed`. It adds `failureReason` and `final`.
+  - `PAYMENT_REFUND_REVERSED` becomes `payment.refund_reversed`. It adds `failureReason`.
+  - `PAYMENT_DISPUTE_OPENED` becomes `payment.dispute_opened` and `PAYMENT_DISPUTE_UPDATED` becomes `payment.dispute_updated`. Both pass the domain payload through unchanged (`{ ...payload }`).
+- **Default export** (`satisfies AppModule`), with these fields:
+  - `mounts`: `router` at `/payments`, and `orderRouter` at `/orders` (used for `POST /orders/{id}/payments`).
+  - `languageNeutralReads`: `['/payments/methods']`.
   - `jobs`: `paymentsJobs`.
-  - `rateLimits`: `paymentsRateLimits` (webhook and card-testing budgets).
-  - `rawBodyPaths: ['/webhook']` — the provider signs the exact bytes it sends. The path is relative to the first mount's `basePath`.
+  - `rateLimits`: `paymentsRateLimits`.
+  - `rawBodyPaths`: `['/webhook']`. The provider signs the exact bytes it sends, and the path is relative to the first mount's `basePath`.
   - `config`: `paymentsConfig.slice` and `paymentProviderProbe.slice`.
-  - `personalData`: one `payments` section. `collect` calls `paymentService.findOwnPaymentsForExport`. `erase` calls `paymentService.detachUserId`, which detaches the user and does not delete the payment, inside the hard-delete transaction.
-  - `subscribe()`: registers the domain-event listeners (see Relationships).
-  - `locales` and `templates`: the `locales` and `templates` directories next to this file.
-  - `scenario: { shop: ['payment.refunded'] }` — a seeded refunded payment for the admin screen. The row's id is the order's id.
-- **`publicEvents`** (module-local const) — maps domain events to webhook-visible events:
-  - `PAYMENT_SUCCEEDED` → `payment.succeeded`
-  - `PAYMENT_FAILED` → `payment.failed`
-  - `PAYMENT_REFUNDED` → `payment.refunded` (adds `amount`/`currency`)
-  - `PAYMENT_REFUND_FAILED` → `payment.refund_failed` (adds `failureReason`/`final`)
-  - `PAYMENT_REFUND_REVERSED` → `payment.refund_reversed`
-  - `PAYMENT_DISPUTE_OPENED` → `payment.dispute_opened`
-  - `PAYMENT_DISPUTE_UPDATED` → `payment.dispute_updated`
-
-  The dispute events pass the whole domain payload through (`{ ...payload }`).
+  - `personalData`: one `payments` section. `collect` calls `paymentService.findOwnPaymentsForExport`. `erase` calls `paymentService.detachUserId`, which detaches the user and doesn't delete. The payment survives the account, inside the same hard-delete transaction.
+  - `subscribe`: registers the domain-event listeners described below.
+  - `locales` and `templates`: the `locales` and `templates` directories next to the file.
+  - `scenario`: `{ shop: ['payment.refunded'] }`. This names a refunded payment, reached by cancelling a card-paid order, so the admin refunded-payment screen has a row to open.
 
 ## Relationships
-- **`@kernel/registry`**: provides the `AppModule` and `PublicEventTarget` types. The webhooks publisher reads `publicEvents` generically through `resolvePublicEvents`, so it does not import the payment event constants by name. `src/modules.ts` presumably assembles this manifest, but that is not visible in this file.
-- **`@kernel/events`**: `onDomainEvent` and `DomainEventMap` are used to subscribe and to type the payloads.
-- **`@modules/orders`** (`src/modules/orders/index.ts`): supplies `ORDER_CANCELED` and `ORDER_CREATED`, which this module subscribes to.
-  - `ORDER_CANCELED` closes any open card intent, then issues a refund when the event's `refund` is set.
-  - `ORDER_CREATED` opens a bank-transfer payment for the order.
-- **`./config`**: `paymentsConfig` supplies the config slice.
-- **`./providers`, `./jobs`, `./rate-limits`, `./routes`, `./order-routes`, `./services`, `./events`**: sibling files that this manifest wires together.
-- **Other modules' tests** (cart and invoicing integration tests) and **`src/modules/invoicing/module.ts`** are listed as graph neighbors. This file shows no direct interaction with them.
+- **`src/kernel/registry.ts`**: supplies the `AppModule` and `PublicEventTarget` types. The `publicEvents` map is read generically through the registry's `resolvePublicEvents`, according to the code comment.
+- **`src/kernel/events.ts`**: supplies `onDomainEvent` and `DomainEventMap`, which type the payloads and register the listeners.
+- **`src/modules/orders/index.ts`**: supplies `ORDER_CANCELED` and `ORDER_CREATED`, which this module subscribes to. Orders' `openapi.yaml` documents the `/orders/{id}/payments` route that `orderRouter` serves.
+- **`./config` and `./events`**: `paymentsConfig` supplies the config slice, and `./events` supplies the payment event constants. This file imports `./events` directly, not through the module's own barrel.
+- **Tests**: the cart integration tests (backorder, stock, preorder, merge and others) and the invoicing credit-note tests are graph neighbors. This file doesn't reference them.
 
 ## Notes
-- `./events` is imported directly and not through the module's own barrel, per CLAUDE.md "Module barrels".
-- The `ORDER_CANCELED` handler returns a promise, and a rejection makes the outbox relay redeliver. Closing the open card intent is best-effort and never rethrown. The refund is the durable half. `meta.eventId` is the stable outbox row id, so a redelivery after staff voided the refund cannot pay again.
-- `PAYMENT_REFUND_FAILED` and `PAYMENT_REFUND_REVERSED` share the `mailRefundUndeliverable` listener. The listener reads the record, so a refusal that is not the card's mails nobody.
-- The dispute payloads are described as already public: ids, closed codes and money, no free text.
-- A payment survives account erasure, the same as the order it paid for.
+- Subscriptions in `subscribe`:
+  - `ORDER_CANCELED` first calls `cancelOpenIntentForOrder`, which closes an unfinished card intent best-effort. If `refund` is set, it then calls `refundForOrder(orderId, { cause, informedAt }, eventId)`.
+  - `ORDER_CREATED` calls `paymentService.openTransferPayment`, so a bank-transfer payment opens with the order.
+  - `PAYMENT_SUCCEEDED` calls `mailPaymentReceived`, and `PAYMENT_REFUNDED` calls `mailRefundIssued`.
+  - `PAYMENT_REFUND_FAILED` and `PAYMENT_REFUND_REVERSED` both call `mailRefundUndeliverable`.
+- The refund is the durable half of a cancel. Its event is an outbox row, so a rejection makes the relay redeliver it. `meta.eventId` is the stable outbox row id, and the refund remembers it. A redelivery after staff voided the refund therefore can't pay again.
+- The dispute events' domain payloads are already public: ids, closed codes and money, with no free text.
+- Per the code comment, the provider selector is probed beside its registry (`paymentProviderProbe`) because the resolver imports the config.

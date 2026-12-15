@@ -1,42 +1,45 @@
 ---
 source: src/modules/delivery/services/reship.ts
-generated_at: 2026-11-22T04:58:30.216053+00:00
+generated_at: 2026-12-14T12:33:48.226208+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/reship.ts
 
 ## Purpose
-Implements the replacement-after-a-return flow: goods already delivered are sent again under the legal guarantee. Returned units are reopened on the same fulfillment orders they originally shipped from (no new order, invoice or revenue). The stock hold is topped up, any shortfall is owed on a fulfillment order on hold, and the order returns to `processing` so the replacement ships through the normal shipping path. It runs inside the caller's transaction (a return's receipt).
+Implements sending delivered goods again as a replacement under the legal guarantee. It reopens the returned units on the same fulfillment orders they originally shipped from. It creates no new order, invoice or revenue. It tops up the stock hold and puts any part the shelf can't cover on an owed fulfillment order that starts on hold. It then moves the order back to `processing`, so the replacement ships through the normal shipping flow. It runs inside the caller's transaction (a return's receipt).
 
 ## Key elements
-- `reopenForReplacement(orderId, lines, session, actor)` — the exported entry point. All or nothing: any refusal aborts the caller's transaction. Steps:
-  1. Reads the order (`orderService.readOrder`) and the order's fulfillment orders (`fulfillmentOrderRepository.findByOrderId`).
-  2. Calls `planReopening` to decide which units reopen on which fulfillment orders.
-  3. Calls `orderService.topUpStock` and keeps the lines with `owed > 0`.
-  4. Calls `reopenLines`, passing `shareOwed(...)` to split the owed units across the origin orders.
-  5. If anything is owed, creates an owed fulfillment order with `createOwedFulfillmentOrder`, using `promiseFor(owed, new Date())`. Titles are looked up from the existing lines.
-  6. Calls `reportProgress`.
-  7. Calls `orderService.reopenForFulfillment(orderId, session, actor)`.
-- `reopenLines` (internal) — for each reopening, finds the origin fulfillment order. It computes new lines with `withLoss`, then claims the order through `fulfillmentOrderRepository.claim` using the order's `revision` (optimistic concurrency). The new status comes from `statusOfLines`, which keeps the order on hold if it already was.
+- `reopenForReplacement(orderId, lines, session, actor)` is the only export. It does the following:
+  1. Reads the order through `orderService.readOrder`.
+  2. Loads the order's fulfillment orders.
+  3. Calls `planReopening` to decide which units reopen on which fulfillment order.
+  4. Calls `orderService.topUpStock` and treats any positive `owed` quantity as the part the shelf can't cover.
+  5. Reopens the lines with `reopenLines`.
+  6. If anything is owed, creates an owed fulfillment order through `createOwedFulfillmentOrder`, with a promise from `promiseFor`.
+  7. Calls `reportProgress`.
+  8. Calls `orderService.reopenForFulfillment(orderId, session, actor)` to step the order back to `processing`.
+- `reopenLines` (internal) handles each planned reopening:
+  - It finds the origin fulfillment order.
+  - It rebuilds the lines with `withLoss`, handing the owed units to the owed order via `shareOwed`.
+  - It recomputes the status with `statusOfLines`, keeping `on_hold` if the origin was on hold.
+  - It saves the change with `fulfillmentOrderRepository.claim`, using the origin's `revision` as an optimistic-concurrency check.
 
 ## Relationships
-- `../domain` — supplies the pure logic: `planReopening`, `shareOwed`, `statusOfLines`, `withLoss`, and the types `ProductQuantity` and `Reopening`.
-- `../repository` and `../model` — `fulfillmentOrderRepository` (`findByOrderId`, `claim`) and the `FulfillmentOrderDocument` type.
-- `./act` — `refuse` throws the 409 refusals (`ActRefusal`).
-- `./progress` — `reportProgress` refreshes order progress after units reopen.
-- `./owed` — `createOwedFulfillmentOrder` and `promiseFor` handle the part the shelf cannot cover.
-- `@modules/orders` — `orderService` provides `readOrder`, `topUpStock` and `reopenForFulfillment`.
-- `@types` — `FulfillmentOrderKind` and `FulfillmentOrderStatus` enums.
+- **`domain/reship.ts`, `domain/lost.ts`, `domain/fulfillment.ts`, `domain/index.ts`**: supply the pure logic imported through the domain barrel: `planReopening`, `shareOwed`, `statusOfLines`, `withLoss`, and the `ProductQuantity` and `Reopening` types.
+- **`repository.ts` / `model.ts`**: `fulfillmentOrderRepository` provides `findByOrderId` and `claim`. `FulfillmentOrderDocument` is the document type.
+- **`act.ts`**: provides `refuse`, which raises the `ActRefusal` errors.
+- **`progress.ts`**: `reportProgress` is called after the units are reopened.
+- **`owed.ts`**: provides `createOwedFulfillmentOrder` and `promiseFor` for the owed part.
+- **Orders module** (`src/modules/orders/index.ts`): `orderService` provides `readOrder`, `topUpStock` and `reopenForFulfillment`.
+- **`src/types/index.ts`**: provides the `FulfillmentOrderKind` and `FulfillmentOrderStatus` enums.
 
 ## Notes
-- Every failure is a 409 `DELIVERY_NOT_REOPENABLE` (`delivery.not-reopenable`). The triggers are:
-  - a missing order;
-  - `planReopening` returning nothing, i.e. the order shipped fewer units than come back;
-  - a lost `claim` (revision conflict);
-  - `reopenForFulfillment` returning falsy, i.e. the order is not in a state it can ship from.
-- Per the inline comment, a `delivered` or `shipped` order steps back to `processing`; any other state cannot be sent to.
-- The caller must refresh the availability entry itself; this function does not.
-- `reopenLines` silently skips a reopening whose origin fulfillment order is not found in the list.
-- The owed order is created with `orders[0]?.orderId ?? order._id` as its order id.
-- The file's module doc points to `docs/modules/delivery.md#replacement-after-a-return` for background.
+- It is all or nothing. Every refusal is a 409 `DELIVERY_NOT_REOPENABLE` that aborts the caller's transaction. This happens when:
+  - the order is missing,
+  - `planReopening` returns nothing (fewer units shipped than come back),
+  - a `claim` fails, which means a concurrent change to the fulfillment order,
+  - the order can't step back to `processing`.
+- The availability entry is not refreshed here. The caller must do that.
+- Only `delivered` or `shipped` orders can be reopened; any other state is refused.
+- The owed order's line titles are looked up from the existing fulfillment orders' lines.

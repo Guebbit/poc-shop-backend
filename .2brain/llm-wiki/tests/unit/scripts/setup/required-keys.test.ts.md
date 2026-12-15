@@ -1,29 +1,25 @@
 ---
 source: tests/unit/scripts/setup/required-keys.test.ts
-sha256: 3db1694356f5434fd2ce8a52040883b28d3158853708506649c3c980d1620649
-generated_at: 2026-11-08T10:43:12.518196+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a92371abacf112b95fb4385e4b0bfe064b4a41389c60a11c24c04765624e10f3
+context_sha256: 7dc02954e6a4c2a0c5a2d15254140a6afd26be9bf6118ddf4672485a96389767
+generated_at: 2026-12-14T16:51:14.829083+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/setup/required-keys.test.ts
 
 ## Purpose
-
-Unit tests for the `fillableKeys` helper, verifying that the list of placeholder keys returned for `npm run setup` is complete (well-known secrets present), correct (non-placeholder variables excluded), and free of duplicates. The test suite exists to lock in the contract that `fillableKeys` derives its answer from module declarations rather than a hand-maintained list.
+Unit tests for `fillableKeys()`, which lists every placeholder environment variable that `npm run setup` can fill. The list is derived from the enabled modules and app-level checks rather than a hand-maintained list, so a new module's secret is covered as soon as it declares one. The tests therefore avoid hard-coding per-module expectations.
 
 ## Key elements
-
-- **`describe('fillableKeys')` block** — calls `fillableKeys()` once at describe scope and asserts on the returned array in three `it` blocks.
-- **"finds at least the well-known session and metrics secrets"** — asserts the output includes `NODE_TOKEN_ACCESS`, `NODE_TOKEN_REFRESH`, and `NODE_METRICS_TOKEN` (uses `arrayContaining`, so the list is allowed to grow).
-- **"never includes an entry with no placeholder to replace"** — asserts `NODE_URL` is *not* in the result; that variable is an operator-supplied value, not a stand-in for `setup` to fill.
-- **"carries no duplicate keys"** — asserts `new Set(names).size === names.length`, guarding against two modules declaring the same variable.
+- `describe('fillableKeys')`: calls `fillableKeys()` once and runs three assertions against the returned entries (each has a `key` field).
+- Well-known secrets test: the key names must include `NODE_TOKEN_ACCESS`, `NODE_TOKEN_REFRESH` and `NODE_METRICS_TOKEN`.
+- No-placeholder test: `NODE_URL` must not appear. It is required, but it is an operator's own value with no placeholder to replace.
+- No-duplicates test: each key appears once, even when several modules declare it.
 
 ## Relationships
-
-- **`scripts/setup/required-keys.ts`** — sole dependency; exports the `fillableKeys` function under test. This file is the only consumer in the test tree that exercises that export.
+- Imports `fillableKeys` from `scripts/setup/required-keys.ts`, the only unit under test. The tests check its output shape and contents, and nothing is mocked.
 
 ## Notes
-
-- The test intentionally uses `expect.arrayContaining` rather than strict equality, so adding a new module secret does not break the suite. The header comment in the file makes this design intent explicit.
-- `NODE_URL` is a required variable but is excluded from `fillableKeys` by contract; the negative assertion here is the guard that keeps it that way.
-- The `keys` array is computed once per `describe` block (not per test), so all three assertions operate on the same snapshot.
+- The first line, `// requires-module: account, observability`, is a header comment that declares the modules this test needs. The well-known session and metrics secrets presumably depend on those modules being enabled. This is an inference, since the file doesn't show how the header is consumed.
+- The header comment says this file should never need editing when a module adds a secret. Only the three baseline keys are asserted.

@@ -1,34 +1,32 @@
 ---
 source: tests/cross-cutting/replace-patch-parity.test.ts
-sha256: 90e3fad93a3e5e4fac2395221dc7ab5fb30c81b9c2d74e5a85d72a5aa12c9b7b
-generated_at: 2026-11-14T23:07:07.501206+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d95d4a34f445d1ca9ecc59623a07b7ae91861358fa662d3455416fce19db3d82
+context_sha256: 8909c440ad2a5856a0d0e54e36702abef3a60f2f25fa7871b74b9c6b4d52256d
+generated_at: 2026-12-14T15:28:38.929687+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/replace-patch-parity.test.ts
 
 ## Purpose
-
-Guarantees that the `Replace<Entity>Request` (PUT) and `Update<Entity>Request` (PATCH) schemas for every factory-backed resource declare the **same set of property names**. A field added to one schema but forgotten on the other is independently valid YAML in both files, so no per-module check catches it; this cross-cutting test fills that gap.
+A Jest-style test that checks every path in the bundled OpenAPI contract that has both a PUT and a PATCH. It asserts that the two request bodies declare the same writable fields. The shared `createUpdateController` factory depends on this: a field added to one body and forgotten on the other would be valid YAML in each schema alone. Pairs are discovered by path, so there is no list to maintain.
 
 ## Key elements
-
-- **`SchemaShape`** (interface) — `{ module, name, properties: Set<string> }`, a single `components.schemas` entry reduced to its declared property names.
-- **`REPLACE_OR_UPDATE`** (regex constant) — matches `Replace<Entity>Request` or `Update<Entity>Request` and captures the shared entity name.
-- **`schemas()`** — walks `MODULES_ROOT`, reads each module's `openapi.yaml` fragment, and returns every schema's property set.
-- **`pairedSchemas()`** — groups the above by entity name; keeps **only** entities where exactly one `Replace*` and one `Update*` exist (a lone schema is dropped, not treated as a pass).
-- **Canary test** (`finds exactly the known Replace/Update pairs`) — asserts the paired set equals an explicit `known` map filtered by `isDeployed`, catching a silent regex/naming drift that would make the parity test vacuously pass.
-- **Parity test** (`declares the same property names…`) — for every pair, diffs the two property sets and reports which properties exist on only one side.
+- `Schema`, `Operation`, `Spec`: minimal local types covering only what the test reads (`$ref`, `allOf`, `oneOf`, `properties`, `additionalProperties`, `requestBody.content`, `paths`).
+- `spec`: the bundled contract, read once via `readSpec()` and cast to `Spec`.
+- `resolve(ref)`: follows a local `#/...` `$ref` through the spec. Throws `unresolvable $ref` if the pointer leads nowhere.
+- `shapeOf(schema)`: returns `{ names, extra }`. It follows `$ref` and `allOf`, and collects property names with `readOnly` ones excluded. `extra` is the concatenated `additionalProperties` text from the parts and the schema itself.
+- `extraOf(schema)`: turns `additionalProperties` into comparable text. A boolean becomes its string. A schema becomes its sorted property names in braces, using the non-null `oneOf` member if there is one. Descriptions are ignored, so wording that differs by design between PUT and PATCH does not count.
+- `pairs`: every `[route, pathItem]` entry that has both `put` and `patch`.
+- Tests:
+  - A canary that `/notes/{id}` is among the pairs, so an empty sweep fails.
+  - A parameterized test (`it.each(pairs)`) that compares writable names and `additionalProperties` shape for each content type that PUT and PATCH share.
 
 ## Relationships
-
-- **`tests/support/paths.ts`** — imported as `@tests/paths`; supplies `MODULES_ROOT` (the directory scanned for per-module fragments) and `isDeployed(module)` (filters the expected-pairs canary to modules that are actually deployed).
-- **`tests/cross-cutting/validation-attributes.test.ts`** — sibling cross-cutting test in the same directory; both enforce cross-module schema invariants by reading per-module fragments rather than the merged bundle.
+- Imports `readSpec` from `@tests/spec-walk` (`tests/support/spec-walk.ts`) to load the bundled contract. This is the contract a client sees, which is why it is read from the bundle.
 
 ## Notes
-
-- **Fragments, not bundle.** The test deliberately reads each module's own `openapi.yaml`. The merged/bundled spec would make a failure point to a generated line that nobody edits.
-- **Exact-set canary.** The first assertion uses `toEqual` on a fully enumerated list, not `>= N`. A resource whose naming drifts out of the regex would otherwise shrink the sweep to zero and let the parity test pass vacuously.
-- **Adding a resource.** When a new entity moves onto `createUpdateController`, its name must be added to the `known` map or the canary will fail.
-- **Multipart is out of scope.** The factory validates the JSON-shaped schema for both content types, so multipart-only fields are intentionally not compared here.
-- **`isDeployed` coupling.** If a module is removed from deployment, the expected pair set shrinks accordingly — the test won't fail on a missing module, only on a property mismatch among the modules that are present.
+- `application/merge-patch+json` is PATCH-only and skipped. Only content types present on both operations are compared, and at least one must be shared.
+- A body that declares nothing, with no names and no extra, fails. Otherwise it would compare equal to anything.
+- `required` is deliberately not compared, since PUT and PATCH are expected to differ there.
+- The comparison is name-based: property types are not compared.

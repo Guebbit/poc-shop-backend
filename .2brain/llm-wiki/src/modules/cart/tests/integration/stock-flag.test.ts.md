@@ -1,47 +1,37 @@
 ---
 source: src/modules/cart/tests/integration/stock-flag.test.ts
-source_sha256: 8183e503510f05018e2e8b613192665757921dd9d19c9c8d843b08dd21ec66d8
-context_sha256: c1a326d830752dd15b32c8291bbacb60251cc92ab9d7c3d28f5ce5e24ca8f85b
-generated_at: 2026-11-22T04:42:02.872610+00:00
+source_sha256: 5805d3df375139e1e6484dca51bf705981e05c973552b942d1953630731e5cce
+context_sha256: 0eb65041f8d6cb97dae9f023a3b48680fa8edc6059c7457823ac780637cfbe4f
+generated_at: 2026-12-14T12:26:14.693127+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/integration/stock-flag.test.ts
 
 ## Purpose
-Integration tests for the per-line `availability` flag in the cart view. They check that every cart answer labels each line with a name (`in_stock`, `insufficient_stock`, `out_of_stock`, `removed`), using the same rule as checkout and the merge. They also check that the flag is only a name and never exposes the number of units left, because exact stock is reserved for `read:StockLevel`.
+Integration tests for the per-line stock answer in the cart view (`cartService.getForView`). Each cart line carries `availability`, `quantityAvailable` and `canIncrease`, matching `GET /products/{id}/availability`. The tests also check the cart-level `checkoutable` flag. A cart reserves nothing, so a line can exceed the available number after a sale.
 
 ## Key elements
-- `beforeEach` / `afterEach` — set `NODE_CART_LINE_MAX_QUANTITY` to `'999'` through `overrideEnvironment`, then reset it. The tests need lines up to the contract's 999 ceiling, above the shop's lower default.
-- `flagOf(userId)` — calls `cartService.getForView` and returns the `availability` of the first item.
-- `keysOf(value)` — recursively collects every key in a JSON value, including nested objects and arrays.
-- `shortCartBody(onHand, bearer)` — creates a product at `onHand`, adds 999 of it to the caller's cart through `POST /cart/items`, then fetches `GET /cart` and `POST /cart/merge`. It returns the product id and both response bodies.
-- `anonymised(body, id)` — replaces the product id with `PRODUCT` so responses for different products can be compared.
-- `describe('GET /cart’s line availability')` — service-level cases:
-  - `in_stock` while the line fits, and `insufficient_stock` after `inventoryService.adjust` reduces stock.
-  - A line equal to the quantity for sale counts as fitting.
-  - `out_of_stock` when `onHand` is 0.
-  - Units held by another confirmed order count as not for sale (10 on the shelf, 6 held: 4 fit, 5 do not).
-  - `removed` for a soft-removed product and for a hard-deleted one, in the window before the cart cleanup runs.
-  - Each line in one answer is flagged independently.
-- `describe('the availability never carries a number')` — HTTP-level cases:
-  - `GET /cart` and `POST /cart/merge` return identical bodies, apart from the product id, for 1 unit on the shelf and for 500.
-  - No key in either response matches `/available|onhand|reserved|remaining|left|stock/i`.
+- `setupTestDb()`: sets up the test database for the suite.
+- `beforeEach` / `afterEach`: override `NODE_CART_LINE_MAX_QUANTITY` to `'999'`, then reset the overrides. This lifts the shop's lower default so lines can reach the contract ceiling.
+- `lineOf(userId)`: helper that returns the first item of `getForView`.
+- `describe('GET /cart’s line stock answer')` covers these cases:
+  - Stock on hand shows as `quantityAvailable`, and the line may grow up to it (`canIncrease: true`).
+  - A line equal to the number can't increase but is still `checkoutable`.
+  - After a sale (a negative stock adjustment), a line above the number has `canIncrease: false` and the cart is not `checkoutable`.
+  - A sold-out line is `out_of_stock` with `quantityAvailable` 0.
+  - Units held by another confirmed order are not counted as for sale. A buyer orders 6 of 10 via `orderConfirm`, and a second shopper sees 4.
+  - A product removed (soft, or hard-deleted) reads as `out_of_stock` with 0. The hard-delete case also makes the cart not `checkoutable`.
+  - Multiple lines are answered independently: `[50, 3]`.
 
 ## Relationships
-- `cartService` (`../../services`) — supplies `getForView`, `addItemById` and `orderConfirm`.
-- `cartRepository` (`../../repository`) — `setShippingMethod` prepares the order-confirm case.
-- `inventoryService` (`@modules/inventory`) — `adjust` changes stock.
-- `productService` (`@modules/products`) — `removeById` soft- or hard-removes a product.
-- `@modules/payments/module` — passed to `registerCheckoutModules` from `tests/support/checkout-modules.ts` so `orderConfirm` can run.
-- `resetDomainEvents` (`@kernel/events`) — clears listeners.
-- `overrideEnvironment` / `resetEnvironmentOverrides` (`@infrastructure/config/store`) — set and reset the quantity ceiling.
-- Test support:
-  - `testCallerContext` from `tests/support/callers.ts`.
-  - The product, user and address factories (`createProduct`, `createUser`, `giveAddress`).
-  - `setupTestDb`, `api`, `authenticateAs` and `authenticateAsRole`, imported through the `@tests/...` aliases.
+- **Cart**: uses `cartService` (`addItemById`, `getForView`, `orderConfirm`) from `../../services`, and `cartRepository` from `../../repository` to set the buyer's shipping method to `'pickup'` before ordering.
+- **Inventory / products**: `inventoryService` (from `@modules/inventory`) is used to adjust stock. `productService` (from `@modules/products`) is used to remove products.
+- **Test factories**: `createUser`, `createProduct` (with `onHand`) and `giveAddress` come from the users, products and addresses test factories.
+- **Test support**: `setupTestDb`, `testCallerContext` and `registerCheckoutModules` come from `@tests/*`. `registerCheckoutModules` is called with `paymentsModule` from `@modules/payments/module` for the order-confirm case.
+- **Config and events**: `overrideEnvironment` and `resetEnvironmentOverrides` come from the config store. `resetDomainEvents` comes from `@kernel/events`.
 
 ## Notes
-- `resetDomainEvents()` is called on purpose in the `removed` tests. Without it, the real removal event would pull the line out of every cart and leave nothing to flag.
-- In the order-hold case, `resetDomainEvents()` runs before `registerCheckoutModules([paymentsModule])`, so only the payments module is wired up when the order is confirmed.
-- The comparison test authenticates as two different roles (`user` and `customer`) so that each product gets its own cart.
+- `resetDomainEvents()` is called before removing a product so no listeners run. A real removal pulls the line out of every cart, so this keeps the "window before the pull" state that the tests assert on.
+- In the order-confirm test, `resetDomainEvents()` runs before `registerCheckoutModules([paymentsModule])`, so only the payments module's listeners are active.
+- The doc reference is `docs/modules/cart.md#line-availability`.

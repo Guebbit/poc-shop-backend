@@ -1,44 +1,43 @@
 ---
 source: tests/unit/infrastructure/adapters/antibot-providers/altcha.test.ts
-sha256: dd12b21d7adba8c0f99929fe1ed0fcc08ed03fefe7043032a08776e2999f9555
-generated_at: 2026-11-08T10:05:13.782394+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f88b104abaa141d482c5ab6675bef4ba60dc6f4364a2c34c81ce8e6a8edf1253
+context_sha256: 14b25e1094e5e7db4d75937f57a50cf551290a8a6185ecb8cc3d4e28179d4d95
+generated_at: 2026-12-14T16:11:43.322586+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/antibot-providers/altcha.test.ts
 
 ## Purpose
-
-Unit tests for the self-hosted Altcha anti-bot provider and its single-use store. Simulates the full browser round-trip (issue → solve → verify) plus the critical refusal paths: double-spend, wrong signature, missing signature, missing nonce, and missing secret.
+Unit tests for the self-hosted Altcha antibot provider and its single-use record store. The provider tests act like a browser widget: they fetch a challenge, solve it with `altcha-lib`'s own solver, and submit the payload. They also cover the key refusal cases: a solution replayed, and a payload not signed by this server.
 
 ## Key elements
-
-- **`solvedPayload()`** (local helper) — calls `altchaProvider.issueChallenge`, solves it with `altcha-lib`'s `solveChallenge` + `deriveKey`, and returns the base64 widget payload. Every provider test reuses this to get a realistic input.
-- **`describe('the altcha provider')`** — 9 tests covering:
-  - `publicParameters` echoes the caller-supplied challenge URL.
-  - Issued challenge carries a signature, configured cost (500), and `PBKDF2/SHA-256` algorithm.
-  - Happy-path verification returns `'ok'`.
-  - Re-submission of the same payload returns `'refused'` (double-spend).
-  - Concurrent submission of the same payload: one `'ok'`, one `'refused'`.
-  - A payload signed with a *different* secret is refused.
-  - Missing secret → `'refused'` (no throw).
-  - A forged signature does **not** mark the challenge id as spent (signature checked before claim).
-  - An unsigned server payload is refused and does not pollute the store.
-  - A payload with no `nonce` (challenge id) is refused.
-- **`describe('the single-use record')`** — 3 tests for `altcha-store`:
-  - `claim`/`isSpent` lifecycle: claim once → spent; second claim returns `false`.
-  - Over-long ids (> 256 chars) are treated as already spent and never claimable.
-  - TTL sweep: a record older than 10 minutes expires (fake timers), newer one persists.
+- **`beforeEach`**: sets `NODE_ANTIBOT_ALTCHA_SECRET` to a fixed signing secret and `NODE_ANTIBOT_ALTCHA_COST` to `'500'`. The cost is kept low so solving is fast; the comment says production defaults to 100_000.
+- **`solvedPayload()`**: helper that calls `altchaProvider.issueChallenge()`, solves it with `solveChallenge({ challenge, deriveKey })` (PBKDF2), and returns `btoa(JSON.stringify({ challenge, solution }))`.
+- **`describe('the altcha provider')`**:
+  - `publicParameters` echoes the caller's challenge URL.
+  - `issueChallenge` returns a signed challenge with cost 500 and algorithm `PBKDF2/SHA-256`.
+  - `verify` returns `'ok'` for a genuine solution and `'refused'` for a second use of it.
+  - Replay is refused both before the record is swept (+4 min) and after the challenge expires (+11 min), using fake timers.
+  - Two concurrent verifications of one payload yield exactly one `'ok'` and one `'refused'`.
+  - A payload verified after the secret changes is refused.
+  - A missing secret gives `'refused'` rather than a throw.
+  - A forged signature is refused and records nothing, so the genuine payload still verifies afterwards.
+  - An unsigned server-style payload is refused and `isSpent` stays `false` for its id.
+  - A payload with no `nonce` (no challenge id) is refused.
+- **`describe('the single-use record')`**: tests `claim` and `isSpent` directly.
+  - An id can be claimed once, then reports spent.
+  - An id over 256 characters (257 in the test) counts as spent and cannot be claimed.
+  - Records expire after 11 minutes, with the oldest swept from the front.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/antibot-providers/altcha.ts`** — the system under test; `altchaProvider` (with `publicParameters`, `issueChallenge`, `verify`) is the primary object under assertion.
-- **`src/infrastructure/adapters/antibot-providers/altcha-store.ts`** — `claim` and `isSpent` are tested directly in the second `describe` block and indirectly through double-spend / concurrency tests.
-- **`tests/support/environment.ts`** — `setEnvironment` is called in `beforeEach` and inside individual tests to swap `NODE_ANTIBOT_ALTCHA_SECRET` and `NODE_ANTIBOT_ALTCHA_COST` between cases.
+- `src/infrastructure/adapters/antibot-providers/altcha.ts`: provides `altchaProvider` (`publicParameters`, `issueChallenge`, `verify`), the main subject under test.
+- `src/infrastructure/adapters/antibot-providers/altcha-store.ts`: provides `claim` and `isSpent`, tested both directly and through `verify`.
+- `tests/support/environment.ts`: provides `setEnvironment`, imported as `@tests/environment`. It sets the secret and cost env vars per test.
+- `scripts/contracts/shared-rules-render.ts`: no interaction is visible in this file.
 
 ## Notes
-
-- Cost is set to **500** in tests (vs. 100 000 in production) so the `altcha-lib` solver stays fast; this is a deliberate test-only override, not a default.
-- The "records nothing for a wrong signature" test exists to guard a specific ordering: the store must not `claim` before the signature is validated, or a forged request could burn a legitimate challenge id.
-- The TTL test uses `jest.useFakeTimers` with a `try/finally` to restore real timers; the 10-minute threshold is the store's expiry window.
-- `setEnvironment` in `beforeEach` calls are sequential (two calls per reset), not a single merged object — each call overwrites the full environment snapshot.
+- The store is not reset between tests. The fake-timer tests start at `Date.now()` so earlier records don't look "from the future".
+- Fake timers are always restored in `finally`.
+- The forged-signature test reuses the same challenge id. This checks that the signature is verified before the id is claimed.
+- Test data uses the `altcha-lib` API directly (`solveChallenge`, `altcha-lib/algorithms/pbkdf2`).

@@ -1,35 +1,37 @@
 ---
 source: src/modules/orders/tests/contract/export-schema-drift.contract.test.ts
-generated_at: 2026-11-22T06:25:10.708123+00:00
+source_sha256: c3be38177a2ec9e44dd45a3041431a2a8306bb6a9d6b624240204eb00de54a58
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T13:27:56.700915+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/contract/export-schema-drift.contract.test.ts
 
 ## Purpose
-A contract test that keeps two hand-maintained pairs of OpenAPI schemas in step. `ExportOrder` and `OrderTimelineExportEntryBase` restate `Order` and `OrderTimelineEntryBase` flat, rather than composing them with `allOf`. Closed sibling schemas can never validate together, and the Zod generator cannot compose them. Because the property lists exist twice, this test is what catches them drifting apart. It reads the module's own `openapi.yaml`, not the bundle.
+A contract test that keeps two hand-maintained pairs of OpenAPI schemas in step: `Order` / `ExportOrder` and `OrderTimelineEntryBase` / `OrderTimelineExportEntryBase`. The export schemas restate their sources flat instead of composing them with `allOf`. Two closed siblings can never validate together, and the Zod generator cannot compose them. The property lists therefore exist twice, and this test catches drift between them. It reads the module's own `openapi.yaml`, not the bundle.
 
 ## Key elements
-- `ObjectSchema` (interface): minimal shape the checks use, with `properties`, optional `required`, and optional `additionalProperties`.
-- `spec`: the module's `openapi.yaml`, loaded with `readFileSync` and parsed with `yaml`. It is resolved relative to `__dirname` as `../../openapi.yaml`, which is the orders module's own spec at `src/modules/orders/openapi.yaml`.
-- `order`, `exportOrder`, `timelineEntry`, `timelineExportEntry`: the four schemas destructured from `components.schemas` (`Order`, `ExportOrder`, `OrderTimelineEntryBase`, `OrderTimelineExportEntryBase`).
-- `expectMirror(source, exported, field, inSource)`: asserts the two schemas are equal apart from one allowed field.
-  - `field` must exist on the larger schema. `inSource` says whether that is the source (`actions`) or the export (`orderId`).
-  - Property names, ignoring `field`, must match when sorted.
-  - `required` lists, ignoring `field`, must match when sorted.
-  - Every shared property must have a deeply equal definition in both schemas.
-- Test suites:
-  - `ExportOrder mirrors Order`:
-    - Differs only by `actions`, and `ExportOrder` has `additionalProperties: false`.
-    - `Order` requires `actions`. `ExportOrder` never does.
-  - `OrderTimelineExportEntryBase mirrors OrderTimelineEntryBase`:
-    - Differs only by `orderId`.
-    - The export entry requires `orderId`.
+- `ObjectSchema` (interface): the minimal schema shape the checks use: `properties`, optional `required`, optional `additionalProperties`.
+- `spec`: the module's own `openapi.yaml`, located by a path relative to this test file and parsed with `yaml`.
+- `order`, `exportOrder`, `timelineEntry`, `timelineExportEntry`: the four schemas destructured from `components.schemas`.
+- `expectMirror(source, exported, field, inSource)`: asserts that the two schemas are identical apart from one `field`.
+  - `inSource` says which side holds the extra field. The larger schema must list it in `properties`.
+  - Property names must match once that field is removed.
+  - `required` lists must match once that field is removed.
+  - Every property the smaller schema shares must have a deep-equal definition in both schemas.
+- Test `ExportOrder mirrors Order`:
+  - `ExportOrder` differs only by `actions`, and `ExportOrder.additionalProperties` must be `false`.
+  - `Order.required` contains `actions`, and `ExportOrder.required` does not.
+- Test `OrderTimelineExportEntryBase mirrors OrderTimelineEntryBase`:
+  - The export base differs only by `orderId` (the extra field is on the export side).
+  - `orderId` must be required on the export base.
 
 ## Relationships
-It has no graph neighbors and imports no other project files. Its only external input is the orders module's `openapi.yaml`, read from disk. The module doc comment mentions a separate test covering the timeline's variants, but that is only a comment reference.
+No graph neighbors. It depends only on the module's own OpenAPI contract file, plus `node:fs`, `node:path` and `yaml`.
 
 ## Notes
-- The timeline base schemas are open (no `additionalProperties: false`) so they can be composed. The variants close the whole entry. Only `ExportOrder` is asserted closed here.
-- The tests use `describe`/`it`/`expect` as globals, with no imports. `toSorted()` is used for order-insensitive comparison.
-- The shared-field loop compares `exported.properties[name]` against `source.properties[name]` for each name in the smaller schema.
+- The timeline bases are intentionally open (no `additionalProperties: false` check). The variants close the whole entry, and the header gives this as the reason.
+- The `ExportOrder` closed-ness (`additionalProperties: false`) is asserted, but the timeline export base's is not.
+- Required lists are compared as sorted copies, so order doesn't matter.
+- The test uses `toSorted()` and the global `describe`/`it`/`expect` (a Jest/Vitest-style runner).

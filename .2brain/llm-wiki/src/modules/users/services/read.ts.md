@@ -1,43 +1,38 @@
 ---
 source: src/modules/users/services/read.ts
-sha256: ffa13a9ebf2f24c077889929dd48b08c1df071ca9fb2365e43c9893660cc0a48
-generated_at: 2026-11-14T22:30:31.536703+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 4c0451f1c788d877dd8943cb989c03e5f9f13e1164b5889dfe8833a7f5ea0032
+context_sha256: 46838484eee1f4f154985754e939c3e16b1375819f4f54748f2e656f617a3503
+generated_at: 2026-12-14T14:40:42.431976+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/read.ts
 
 ## Purpose
-
-Admin-facing read operations for the user module: searching, fetching by ID or email, and projecting already-loaded user documents into the outward contract shapes (`User`, `UserListItem`, `StaffContact`). It sits between the repository (raw documents) and the HTTP layer (serialised responses), adding role resolution, permission-aware actions, and pagination.
+Read-side service functions for the users module: admin search, single-document lookups, staff contact resolution, and conversion of user documents or rows into the contract shapes (`User`, `UserListItem`) returned to callers. It sits between the user repository, the access service (roles) and the presenter.
 
 ## Key elements
-
-- **`search(filters)`** — Returns a page of `UserWire` rows plus `PaginatedMeta`. Delegates to `userRepository.search`, passing a computed scope for the time-sensitive `purchaseHold` filter.
-- **`getById(id?)`** — Single-document fetch by ID; resolves `undefined` when the id is absent.
-- **`findByEmail(email)`** — Looks up a user by email, deliberately including credential fields so callers (reset/setup flows) can attach a token immediately.
-- **`staffContacts(ids)`** — Narrows a list of account IDs to staff who are live, enabled, and have an authenticator armed; returns `{ id, email, locale }` tuples.
-- **`toUserContract(user, caller)`** — Projects one loaded `UserDocument` into the full `User` contract: resolves current roles via `accessService`, computes `userActionsFor`, and hands both to `presentUser`.
-- **`toUserListItems(rows, caller)`** — Batch-projects a page of `UserWire` rows into `UserListItem` shapes using two bulk queries (`rolesOfMany`, `staffHoldersAmong`) instead of per-row lookups.
-- **`StaffContact`** (interface) — Minimal contact record (id, email, locale) consumed by notification/digest services.
-- **`searchScopeOf`** (private) — Builds the MongoDB scope object for `purchaseHold` (date comparison) and `purchaseHoldReview` (flag existence) filters.
+- `search(filters)` – Delegates to `userRepository.search` with `UNSCOPED`, so `active` is an ordinary searchable filter independent of `deletedAt`. No tenant filter is applied. Returns `{ items: UserWire[], meta: PaginatedMeta }`.
+- `getById(id?)` – Returns `undefined` when no id is given, otherwise the document (a `null` result becomes `undefined`).
+- `StaffContact` – Interface with `id`, `email` and `locale`.
+- `staffContacts(ids)` – Returns `[]` for empty input. Otherwise it calls `userRepository.findStaffContacts` and maps results to `StaffContact`, with locale falling back to `getDefaultLocale()`. Per its doc comment, only live, enabled accounts with an authenticator app armed are included; the repository does that filtering.
+- `toUserContract(user, caller)` – For one loaded document, fetches current roles via `accessService.rolesOf(id, DEPLOYMENT_TENANT_ID)`. It then builds `actions` with `userActionsFor` and returns `presentUser(...)`.
+- `toUserListItems(rows, caller)` – Batch version for a page of `UserWire` rows. It makes one `rolesOfMany` query and one `staffHoldersAmong` call, with no per-row lookups. Each row goes through `presentUserListItem` with its actions.
+- `findByEmail(email)` – Calls `userRepository.findOneWithCredentials({ email })`. Resolves to the document, or `null`/`undefined` when none matches.
 
 ## Relationships
-
-- **`src/modules/users/repository.ts`** — All data access (`search`, `findById`, `findOneWithCredentials`, `findStaffContacts`) goes through `userRepository`.
-- **`src/modules/access/index.ts`** — `accessService` (imported from this barrel) provides `rolesOf`, `rolesOfMany`, and `staffHoldersAmong` used by the projection functions.
-- **`src/kernel/access/tenant.ts`** — Supplies `DEPLOYMENT_TENANT_ID`, the tenant scope passed to every `accessService` call.
-- **`src/modules/users/presenter.ts`** — `presentUser` and `presentUserListItem` turn documents + roles + actions into the final wire shapes.
-- **`src/modules/users/services/actions.ts`** — `userActionsFor` computes the per-caller permission flags embedded in each projected row.
-- **`src/modules/users/model.ts`** — Source of the `UserDocument` and `UserWire` type contracts.
-- **`src/infrastructure/persistence/search.ts`** — Provides the `PaginatedMeta` type for the search response.
-- **`src/infrastructure/i18n/index.ts`** — `getDefaultLocale` fallback in `staffContacts`.
-- **`src/modules/notifications/services/staff.ts`** — Downstream consumer of `StaffContact` for routing notices.
-- **`src/types/auth-context.ts`** — Source of the `Caller` type used in every projection function's signature.
+- **`../repository`** – `userRepository` supplies `search`, `findById`, `findStaffContacts` and `findOneWithCredentials`.
+- **`@infrastructure/persistence/create-repository`** – Provides the `UNSCOPED` marker used by `search`.
+- **`@infrastructure/persistence/search`** – Provides the `PaginatedMeta` type.
+- **`@modules/access`** – `accessService` provides role and staff-holder lookups.
+- **`@kernel/access/tenant`** – `DEPLOYMENT_TENANT_ID` is the tenant passed to the role lookups.
+- **`../presenter`** – `presentUser` and `presentUserListItem` shape the output.
+- **`./actions`** – `userActionsFor` computes the per-caller `actions`.
+- **`../model`** – Supplies the `UserDocument` and `UserWire` types.
+- **`@infrastructure/i18n`** – `getDefaultLocale` provides the locale fallback for `staffContacts`.
 
 ## Notes
-
-- `purchaseHold: true` is a *point-in-time* question (is the hold still active?), so it is expressed as a scope with `$gt: new Date()` rather than a stored-column filter. `purchaseHoldReview: true` is orthogonal — it asks whether the flag was ever set, regardless of the hold's expiry. The two combine via AND when both are present.
-- `findByEmail` intentionally bypasses the repository's `select: false` credential exclusion. If callers start stripping credentials upstream, the token-push pattern in reset/setup flows will break silently.
-- `toUserListItems` expects pre-loaded `UserWire` rows (the lean shape from `search`). Passing a full `UserDocument` will type-check but is unnecessary and carries extra fields into the presenter.
-- `staffContacts` drops ineligible users silently (no error, no log). Callers that need to know *why* someone was excluded must inspect the document fields themselves.
+- `findByEmail` includes credentials deliberately. The callers (reset-request and setup-request) push a token onto the document, and `select: false` would leave that field undefined.
+- The users model has no tenant field, so `search` applies no tenant filter. The doc comment explains that each tenant is its own database.
+- The list rows (`UserListItem`) are a smaller shape than `User`. Full details come from the detail read, which `toUserContract` serves.
+- A user document holds no role of its own. Roles are always resolved fresh from the membership store.

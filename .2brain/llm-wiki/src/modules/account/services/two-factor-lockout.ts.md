@@ -1,41 +1,45 @@
 ---
 source: src/modules/account/services/two-factor-lockout.ts
-source_sha256: 50169d764822db136d29832a8beffc1d368396df4fcd8a2395a1b4a1ec0a9efd
-context_sha256: 48f0118ff8dce2f32ef65276448fe8c907de0ac2014813304257c3c1b0c3f9e6
-generated_at: 2026-11-22T03:43:38.116255+00:00
+source_sha256: cd9a0a3709bbb1587c2a5d9eb74a6a6542c5ec1e4b6adbf00f50caeea5e2e3b1
+context_sha256: f5b650baff81175f88beb9b01b9982f4a70c8c4f60c43de93674aa8bf7d4d6b5
+generated_at: 2026-12-14T11:42:01.863801+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/services/two-factor-lockout.ts
 
 ## Purpose
-Checks a submitted code against an account's armed second factors (and backup codes) behind a per-account wrong-code cap. Every flow that asks for a code goes through this file, so the lockout rules live in one place.
+Checks a typed code against an account's armed two-factor methods, behind a per-account wrong-code cap. Every flow that asks for a code goes through this file. It also turns the outcome into a success or rejection response.
 
 ## Key elements
-- `FactorVerdict` – `'matched' | 'wrong' | 'locked'`.
-- `verifyArmedFactor(user, code, context)` – reserves an attempt with one atomic write (`reserveMfaAttempt`, using `MFA_MAX_FAILURES` / `MFA_LOCK_MS`). If no reservation was made it returns `'locked'` without comparing anything. If this attempt triggered the lock, it calls `notifyLocked`. Otherwise it verifies the code, and a match resets the counter (`resetMfaAttempts`).
-- `settleVerdict(verdict, user, onMatch)` – maps a verdict to a response. `matched` runs `onMatch`, `locked` returns `rejectLocked`, and `wrong` returns `rejectWrongCode`.
-- `proveSecondFactor(user, code, context)` – the `otp` half of `POST /account/reauth`. It returns 422 if `twoFactorEnabledAt` is unset, and otherwise verifies and persists the method state with `persistTwoFactorMethods`. Per its docs, a wrong code also gives 422 and a locked account gives 429.
-- `withVerifiedCode(userId, code, context, precondition, onMatch)` – the shared shape for the caller's own 2FA actions (remove a method, disable 2FA, regenerate backup codes). It loads the caller via `withOwnAccount` and runs `precondition`, which can reject before any attempt is spent. It then verifies the code and runs `onMatch`. Errors become `rejectDatabaseEnvelope('auth', error)`.
+- **`verifyArmedFactor(user, code, context)`** reserves an attempt first with one atomic write (`reserveMfaAttempt` with `MFA_LOCK_POLICY`). If no reservation is granted, it returns `'locked'` and compares nothing. Otherwise it cleans the code and walks the factors. A match calls `resetMfaAttempts`. A miss goes to `settleMiss`.
+- **`FactorVerdict`** is the verdict type: `'matched' | 'matched-by-backup-code' | 'wrong' | 'locked' | 'off'`.
+- **`settleVerdict(verdict, user, onMatch)`** maps a verdict to a response:
+  - A match runs `onMatch(byBackupCode)`.
+  - `locked` saves the spent state with `saveSpent`, then calls `rejectLocked`.
+  - `off` calls `rejectFactorsOff`.
+  - Anything else calls `rejectWrongCode`.
+- **`proveSecondFactor(user, code, context)`** is the `otp` half of `POST /account/reauth`. It returns 422 if `twoFactorEnabledAt` is unset. A right code persists the method state with `persistTwoFactorMethods` and returns `{ byBackupCode }`.
+- **`withVerifiedCode(userId, code, context, precondition, onMatch, proof?)`** is the shared shape for remove-method, disable-feature and regenerate-backup-codes. It loads the caller with `withOwnAccount` and runs the `precondition`, which can short-circuit with a rejection. It then verifies the code and runs `onMatch`. It records `byBackupCode` on the optional `proof` note and maps database errors through `rejectDatabaseEnvelope('auth', …)`.
 - Internal helpers:
-  - `verifyInOrder` walks the armed factors sequentially and stops at the first match.
-  - `verifyAnyFactor` tries the armed factors, then backup codes.
-  - `consumeBackupCode` hashes the code with the account's salt, compares it against every stored digest using `constantTimeEqual`, and spends the code via `accountUserService.spendBackupCode`.
+  - `consumeBackupCode` hashes the code with the account's salt and compares it to every stored digest using `constantTimeEqual`, with no early exit. A match is spent with `spendBackupCode`.
+  - `verifyInOrder` walks the armed factors sequentially and recursively.
+  - `verifyAnyFactor` tries the factors, then backup codes.
+  - `settleMiss` counts the miss and decides between `'off'`, `'wrong'` and `'locked'`.
 
 ## Relationships
-- `src/modules/account/services/two-factor-outcomes.ts` supplies `armedEntries`, `rejectWrongCode`, `rejectLocked` and `notifyLocked`.
-- `src/modules/account/services/caller.ts` supplies `withOwnAccount`.
-- `src/modules/account/two-factor/index.ts` supplies `MFA_LOCK_MS`, `MFA_MAX_FAILURES`, `hashBackupCode` and the `TwoFactorMethodHandler` type. Each armed factor's handler provides `verify`.
-- `src/modules/users/friends/account.ts` (`accountUserService`) holds the persistence: `reserveMfaAttempt`, `resetMfaAttempts`, `spendBackupCode` and `persistTwoFactorMethods`.
-- `src/infrastructure/security/constant-time.ts` supplies `constantTimeEqual`.
-- `src/infrastructure/http/response.ts` and `src/infrastructure/http/errors.ts` supply `generateSuccess`, `generateReject` and `rejectDatabaseEnvelope`.
-- `src/infrastructure/i18n/index.ts` supplies `t` for the "not enabled" message.
-- `CallerContext` (from `@types`) provides the locale fallback for the lock notice.
+- **`two-factor-outcomes.ts`** supplies `armedEntries`, `notifyLocked`, `rejectFactorsOff`, `rejectLocked`, `rejectWrongCode`, `saveSpent` and the `ProofNote` type.
+- **`../two-factor`** (`index.ts`) supplies `MFA_LOCK_POLICY`, `MFA_MAX_TOTAL_FAILURES`, `cleanTypedCode`, `hashBackupCode` and the `TwoFactorMethodHandler` type. Each handler's `verify` does the per-factor check.
+- **`caller.ts`** supplies `withOwnAccount`.
+- **`src/infrastructure/security/constant-time.ts`** supplies `constantTimeEqual`.
+- **`src/infrastructure/http/response.ts`** and **`errors.ts`** supply `generateSuccess`, `generateReject` and `rejectDatabaseEnvelope`.
+- **`infrastructure/i18n`** supplies `t`, used for the "not enabled" message.
+- **`accountUserService`** (from `@modules/users/friends/account`) does all the persistence: reserve, reset and count attempts, spend backup codes, and persist methods.
 
 ## Notes
-- The attempt is reserved before the comparison, so a parallel burst cannot all read "under the cap" together.
-- Backup codes are tried only after every armed factor has declined. Otherwise a stolen backup list could shadow a working authenticator.
-- The backup-code loop never exits early, so its timing does not reveal which stored position matched. The spend is a single conditional pull, so of two requests with the same code only one succeeds.
-- Factors are verified strictly sequentially, because each handler mutates its own entry (a replay high-water mark, a burned code) and a losing branch must not spend anything.
-- Enrolment `/confirm` deliberately does not use this file, since it checks a factor that is not armed yet.
-- `proveSecondFactor` persists a spent backup code or TOTP step itself, so the caller has nothing left to write.
+- **Backup-code order:** Backup codes are tried only after every armed factor has declined. This stops a stolen backup list from shadowing a working authenticator.
+- **Sequential walk:** The factor walk is strictly sequential. Each handler mutates its own entry, and a losing branch must not spend anything. An unreadable factor does not stop the walk.
+- **Running total:** `mfaTotalFailures` is checked against `MFA_MAX_TOTAL_FAILURES`. When it is reached, the app and emailed codes are stopped (`stopped`) and only backup codes are tried.
+- **What counts as a miss:** A miss is added to the running total only when a readable app or a live emailed code was actually compared.
+- **Lock notice:** The lock notice is sent only after such a real compare.
+- **Enrolment:** Enrolment `/confirm` deliberately does not use this path, because its factor is not armed yet.

@@ -1,34 +1,32 @@
 ---
 source: src/modules/account/two-factor/totp.ts
-generated_at: 2026-11-22T04:12:10.060292+00:00
+generated_at: 2026-12-14T12:02:25.100674+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/two-factor/totp.ts
 
 ## Purpose
-Pure crypto layer for TOTP two-factor: encrypting/decrypting the stored TOTP secret and verifying user-entered codes, with no database access. It is kept side-effect-free so it can be unit-tested with fixed clocks and known secrets; the adapter that reads and writes the user document is the sibling `methods/totp.ts` (under `src/modules/account/two-factor/methods/`).
+Pure crypto layer for TOTP two-factor: encrypting and decrypting TOTP secrets, building the enrollment URI, and verifying codes. It has no database access, so it can be unit-tested with fixed clocks and known secrets. The adapter that reads and writes the user document is the sibling module in the neighbor list (`src/modules/account/two-factor/methods/totp.ts`), which the file's own header names as `methods/totp.ts`.
 
 ## Key elements
-- `totpBinding(methodId)` — returns the `SecretBinding` (`purpose: 'totp'`, AAD `users:twoFactorMethods.secret:<methodId>`). Also what a re-encryption job rewraps under.
-- `encryptTotpSecret(plaintext, methodId)` — encrypts a base32 secret with the TOTP key ring from `getTotpEncryptionKeyRing()`, returning versioned ciphertext for the method entry's `secret`.
-- `decryptTotpSecret(stored, methodId)` — reverses the above; throws on malformed format, wrong key, or auth-tag mismatch (tampering or wrong key version).
-- `buildOtpauthUri(secret, label)` — builds the `otpauth://` enrollment URI via otplib's `generateURI`. The frontend renders the QR code; the backend generates no image.
-- `TotpVerification` — `{ valid, timeStep? }`; `timeStep` is present only when valid and is meant to be stored as the entry's `lastUsedStep`.
-- `verifyTotpCode(secret, code, afterTimeStep?)` — async verification via otplib `verify` with ±1 step (30 s) tolerance. `afterTimeStep` rejects codes at or before that step (replay protection); leave it `undefined` for the first verification (enrollment confirm).
+- `totpBinding(methodId)`: returns the `SecretBinding` with purpose `'totp'` and AAD `users:twoFactorMethods.secret:<methodId>`. Re-encryption jobs also rewrap under this binding.
+- `encryptTotpSecret(plaintext, methodId)`: encrypts a base32 secret with `encryptVersionedSecret`, using the TOTP key ring and the binding above.
+- `decryptTotpSecret(stored, methodId)`: the inverse. It throws on a malformed format, wrong key, wrong key version, or tampering (auth tag mismatch).
+- `buildOtpauthUri(secret, label)`: builds the `otpauth://` URI with otplib's `generateURI`. The frontend renders it as a QR code. The issuer is the display-name part of `NODE_SMTP_SENDER` (text before `<`), falling back to `'Account'`.
+- `TotpVerification`: the result type `{ valid, timeStep? }`. `timeStep` is set only when the code is valid, and the caller should store it as the entry's `lastUsedStep`.
+- `verifyTotpCode(secret, code, afterTimeStep?)`: async verification through otplib `verify`. Skew tolerance is ±30 s (one step). Codes at or before `afterTimeStep` are rejected as replays. Omit `afterTimeStep` on a first-ever verification, such as an enrollment confirm.
 
 ## Relationships
-- `src/infrastructure/security/versioned-secret.ts` — supplies `encryptVersionedSecret`, `decryptVersionedSecret` and the `SecretBinding` type; the wire format lives there.
-- `src/modules/account/session/config.ts` — supplies `getTotpEncryptionKeyRing()`.
-- `src/infrastructure/adapters/config.ts` — `mailConfig().NODE_SMTP_SENDER` provides the issuer name in the otpauth URI.
-- `src/modules/account/two-factor/methods/totp.ts` — the adapter that uses these functions and persists results on the user document.
-- `src/modules/account/services/reencrypt.ts` — the re-encryption service; the `totpBinding` doc comment names re-encryption jobs as a consumer of the binding.
-- `src/modules/account/two-factor/index.ts` — neighboring module entry point in the same directory.
-- `src/modules/account/tests/unit/two-factor.test.ts`, `src/modules/account/tests/integration/reencrypt.test.ts`, `tests/support/authenticator.ts`, `scenarios/users.ts` — test and scenario code that exercises or supports TOTP flows.
+- `src/infrastructure/security/versioned-secret.ts`: supplies `encryptVersionedSecret`, `decryptVersionedSecret` and the `SecretBinding` type. It defines the ciphertext wire format.
+- `src/modules/account/session/config.ts`: supplies `getTotpEncryptionKeyRing()`.
+- `src/infrastructure/adapters/config.ts`: supplies `mailConfig()`, read for the issuer name.
+- `src/modules/account/two-factor/methods/totp.ts`: the adapter built on this module.
+- `src/modules/account/services/reencrypt.ts`, `src/modules/account/services/two-factor-enrollment.ts`, `src/modules/account/two-factor/index.ts`: neighbors in the dependency graph. The binding comment says re-encryption rewraps under `totpBinding`.
+- `src/modules/account/tests/unit/two-factor.test.ts`, `src/modules/account/tests/integration/reencrypt.test.ts`, `tests/support/authenticator.ts`, `scenarios/users.ts`: test and support files linked to this module.
 
 ## Notes
-- The tolerance equals one step on each side. The code comments say widening it weakens the six-digit code's guessing resistance.
-- The AAD is bound to the method entry's `_id`, so a ciphertext only decrypts on the entry it was written for.
-- The issuer is the display-name part of `NODE_SMTP_SENDER` (text before `<`, trimmed), falling back to `'Account'`.
-- otplib `verify` throws on malformed tokens (wrong length, non-digits). `verifyTotpCode` catches this and returns `{ valid: false }`, so a non-TOTP input such as a ten-character backup code fails quietly and the verification chain can try other factors.
-- `timeStep` is read with an `'in'` check because `verify`'s return type is a TOTP/HOTP union. The strategy is never passed, so it defaults to TOTP.
+- The AAD is the method entry's `_id`, so a ciphertext only decrypts on the entry it was written to. Copying it to another entry fails.
+- Widening the tolerance weakens the six-digit code's guess resistance. It is not a harmless allowance for slow clocks.
+- `verifyTotpCode` never rejects. otplib throws on malformed tokens such as the wrong length or non-digits, and the `.catch` turns that into `{ valid: false }`. The verification chain then goes on to try other factors, and a ten-character backup code always trips that guardrail.
+- `timeStep` is read with an `'in'` check because `verify`'s return type is a TOTP/HOTP union. No `strategy` is passed, so it defaults to TOTP.

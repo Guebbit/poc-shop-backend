@@ -1,38 +1,38 @@
 ---
 source: src/modules/tasks/tests/unit/emails.test.ts
-sha256: 703055c94ba3832f5fcb2603a986acf8f6c1b847893f22021ff9b57e238614fe
-generated_at: 2026-11-08T08:41:18.467848+00:00
-model: ollama:qwen3.8:27b
+source_sha256: eed431d0c684e409a63b8844ef4df0e4b2220c2cb5a074613c4aee72284a98bf
+context_sha256: 692f572bbf6dd70caaa473c1da6b48d00105bb6d67cfb3724ed7918ecd822d59
+generated_at: 2026-12-14T14:30:49.385806+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/unit/emails.test.ts
 
 ## Purpose
-
-Unit tests for the two email-builder functions exported by `src/modules/tasks/emails.ts`. They pin down the operator-facing subject-line grammar, the shape and locale of the template data payload, the reminder-variant copy, and the privacy guarantee that no sender address leaks into an erasure-notice payload.
+Unit tests for the contact-request notification email built by `contactRequestEmail` and the erasure notice built by `erasureNoticeEmail`. The contact mail goes to an operator rather than a customer. The tests pin down how its subject, data fields, plain-text part and fallbacks are produced.
 
 ## Key elements
-
-- **`REQUEST`** – A single typed `ContactRequest` fixture (id, name, email, subject, message, createdAt) shared by most assertions to keep them concise.
-- **`describe('contactRequestEmail', …)`** – The bulk of the file. Verifies:
-  - Template key is `tasks.contact`.
-  - Subject is `{translated prefix} [#last-8-of-id] [privacy?] : {task subject}`; the task subject is always the trailing segment.
-  - `reminder: 'overdue'` vs `'due-soon'` produce distinct subject prefixes and `data.title` copy while preserving the task subject and `[#ref]`.
-  - Sender fields (name, email, subject, message, createdAt) pass through unchanged.
-  - `category` maps to a display word (`privacy` → "Personal data", `order` → "Order", absent → "Uncategorised").
-  - `orderNumber`, `/tasks/{id}` link, and the sender's message body all appear in both `data` and the plain-text `mail.text` part.
-  - A missing **or empty** `name` falls back to a translated placeholder (never blank, never a raw i18n key).
-  - Every form label (`labelName`, `labelEmail`, etc.) is a non-empty translated string.
-  - `data.locale` reflects the locale argument and translated copy differs between `en` and `it`.
-- **`describe('erasureNoticeEmail', …)`** – Confirms the subject lists only `[#ref]` identifiers for the deleted messages and that `mail.data` contains no `@` (no email addresses).
+- **`REQUEST`**: a fixed `ContactRequest` fixture (id, name, email, subject, message, createdAt) used as the base input. Individual tests override fields with spread.
+- **`describe('contactRequestEmail')`** checks that:
+  - The template is `tasks.contact`.
+  - The mail subject is a translated prefix followed by `: <task subject>`.
+  - A `reminder` of `'overdue'` or `'due-soon'` gives a distinct subject and title. The subjects start with "Overdue" and "Contact request due soon" respectively.
+  - Every subject carries a stable `[#<last 8 chars of id>]` reference, the same for the first mail and for reminders.
+  - A privacy-category request adds `[privacy]` to the subject, and other requests do not.
+  - The sender's name, email, subject, message and `createdAt` pass through to `data` unchanged, because they are the reply-to details.
+  - The category prints as a word (`privacy` → "Personal data", `account` → "Account"), or as "Uncategorised" when none is given.
+  - `data.reference`, `data.link` (containing `/tasks/<id>`) and the plain-text `text` part (message, reference, link) are present.
+  - The reminder title contains the short id and the sender email.
+  - A missing or empty name falls back to the same translated placeholder, never a blank or a raw `tasks.*` key.
+  - Every `label*` field is non-empty and not an untranslated key.
+  - The locale is carried into `data.locale`, and the Italian title differs from the English one.
+- **`describe('erasureNoticeEmail')`**: for two task ids, the subject is exactly `An account was erased: delete the mails for [#702aaaaa] [#702bbbbb]`. `data` contains no `@`, so it exposes no email addresses.
 
 ## Relationships
-
-- **`src/modules/tasks/emails.ts`** (sole import) – Provides `contactRequestEmail`, `erasureNoticeEmail`, and the `ContactRequest` type. This test file is the only consumer in the graph that exercises those builders in isolation; no other module is imported.
+Imports `contactRequestEmail`, `erasureNoticeEmail` and the `ContactRequest` type from `src/modules/tasks/emails.ts`, the only module under test. The tests use no mocks and call these functions directly, with locale `'en'` or `'it'`.
 
 ## Notes
-
-- The name-fallback test intentionally checks **both** `undefined` and `''` to lock in `||` (not `??`) semantics in the implementation; the form UI permits an empty string.
-- The `[privacy]` tag appears in the subject **only** when `category === 'privacy'`; the test asserts its absence otherwise.
-- The `[#ref]` in the subject is always the **last 8 characters** of the Mongo-style id (`id.slice(-8)`), and it must be identical between the first mail and any reminder.
-- `mail.text` is the plain-text MIME part; tests assert it is a superset of the relevant `data` values (message, order number, link), not merely the HTML body.
+- The name fallback is tested for both `undefined` and `''`. The in-test comment says the implementation uses `||` rather than `??`.
+- The fallback is translated in the email builder, not in the template, which cannot choose between a value and a placeholder.
+- Assertions on English copy ("Personal data", "Uncategorised", "Overdue…") depend on the English translations. Changing that copy will break these tests.
+- `describe`, `it` and `expect` are used without imports, so they come from the test runner's globals.

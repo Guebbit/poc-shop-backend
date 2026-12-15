@@ -1,31 +1,30 @@
 ---
 source: src/modules/users/role-routes.ts
-sha256: 92e68aedb6c1d5a5e17d23829b747f798bc0d98fee03895aefff94cbac765e81
-generated_at: 2026-11-14T22:25:13.485927+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a864925809171788247b76f1d50a13651d366652be9fc0699faa42e16532093e
+context_sha256: 359406c269901aa3f6d69fcc26e7a8b65c4d1e788bb8a75ddaa480eab167b9dd
+generated_at: 2026-12-14T14:37:30.096118+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/role-routes.ts
 
 ## Purpose
-
-Dedicated Express router that exposes the only two staff-role mutation endpoints — `POST /users/:id/assign-role` and `POST /users/:id/revoke-role`. It exists as a separate router (rather than living in `./routes`) so that it can require `isAuth` exclusively, rejecting API-key callers with a 401 before any role logic runs.
+Defines the Express router for the "role door": `POST /users/:id/assign-role` and `POST /users/:id/revoke-role`, the only way an existing account gains or loses a staff role. It is a separate router from `./routes` because it must use `isAuth` rather than `isAuthOrCredential`. The `assign:Role` permission is `credential: false`, so API keys must never manage staff roles.
 
 ## Key elements
-
-- **`router`** (export) — the sole export; an Express `Router` instance with two `POST` routes.
-- **`/:id/assign-role`** — grants the named role to an existing account. Guard chain: `getAuth → isAuth → requirePermission('assign','Role') → postAssignRole`.
-- **`/:id/revoke-role`** — removes the account's staff role. Same guard chain, terminating in `postRevokeRole`.
+- `router` — the exported Express `Router`.
+- `POST /:id/assign-role` — runs `getAuth`, `isAuth`, `requirePermission('assign', 'Role')`, then `postAssignRole`.
+- `POST /:id/revoke-role` — runs the same guard chain, then `postRevokeRole`.
 
 ## Relationships
-
-- **`src/kernel/middlewares/authorizations.ts`** — source of `getAuth`, `isAuth`, and `requirePermission`; the three middlewares that gate every route in this file.
-- **`src/modules/users/controllers/post-user-role.ts`** — provides the two controller handlers (`postAssignRole`, `postRevokeRole`) that execute after the guards pass.
-- **`src/modules/users/module.ts`** — mounts this router *after* the general `./routes` router, ensuring a key's request is answered by the earlier router (401) and never reaches the `isAuth` guard here.
-- **`src/modules/users/tests/unit/role-routes.test.ts`** — unit tests for the two routes and their guard ordering.
+- `src/kernel/middlewares/authorizations.ts` — provides `getAuth`, `isAuth` and `requirePermission`, which guard each route.
+- `src/modules/users/controllers/post-user-role.ts` — provides the handlers `postAssignRole` and `postRevokeRole`.
+- `src/modules/users/module.ts` — not imported here. Per the file's comments, this router is mounted after the router in `./routes`.
+- `src/modules/users/tests/unit/role-routes.test.ts` — the unit test for this router.
 
 ## Notes
-
-- Guards are attached **per route**, not on the router itself, so a stray key request to any other `/users` path is handled by the earlier router and never short-circuited to a 401 from this file.
-- `assign:Role` is declared `credential: false` in the access model; the router's choice of `isAuth` (vs. `isAuthOrCredential`) is the enforcement point. The permission rule itself also carries the step-up requirement and the `ROLE_MANAGEMENT_REQUIRED` refusal — no extra middleware is needed.
-- No `If-Match` / ETag concurrency control: the last caller naming different roles wins; a repeat of the same role returns **409**.
+- **Mount order matters.** It is mounted after `./routes`, which lets API keys in. A key's request falls through to this router and `isAuth` answers it 401.
+- **Guards are per route, not router-wide.** A key calling any other `/users` path therefore still gets the answer from the earlier router, not a 401 from here.
+- **No extra step-up checks.** The `assign:Role` rule in `access` already carries the critical step-up and the `ROLE_MANAGEMENT_REQUIRED` refusal.
+- **No `If-Match`.** If two callers name different roles, the last one wins. A repeat of the same request answers 409.
+- Further background is in `docs/modules/users.md#the-role-door`.

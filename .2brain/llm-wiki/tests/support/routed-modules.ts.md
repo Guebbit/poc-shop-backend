@@ -1,29 +1,27 @@
 ---
 source: tests/support/routed-modules.ts
-sha256: f23e8b9a47f4265c537e8aa5426c7944bdab6bbcad346527573e39e3305dacfe
-generated_at: 2026-11-08T09:58:46.026332+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 97a103906598002791cf7da958c11f776460ce9e5e8debc1a3ffb296364016b4
+context_sha256: e0cad4ba4ee65fef74711f8ae70da1a20c275781616c1e278db8967960b6e80a
+generated_at: 2026-12-14T16:04:39.472037+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/routed-modules.ts
 
 ## Purpose
-
-Provides a pre-built map of every Express router mounted by an enabled module, so cross-cutting test files can iterate over all routers without hard-coding a list. It reads the module registry (`src/modules.ts`) at import time, meaning a newly enabled module is automatically included.
+Test support module that builds a map of every module that mounts an Express router, derived from the module registry (`src/modules.ts`). Cross-cutting tests use it to iterate over all routers without maintaining a hand-written list. A newly enabled module with `mounts` on its manifest is covered automatically.
 
 ## Key elements
-
-- **`ROUTED_MODULES: Record<string, Router>`** — Map of router key → Express `Router`. Keys are the module's directory name under `src/modules/`, optionally suffixed with `@<subpath>` for routers a module mounts under another resource's URL. Built by calling `routedModulesOf(enabledModules)`.
-- **`routersOfModule(name: string): Router[]`** — Returns all routers whose key belongs to the given module name (i.e., the segment before any `@`). Returns an empty array if the module has no routers.
+- `ROUTED_MODULES: Record<string, Router>` — every routed module, keyed by its directory name under `src/modules/`. Built by calling `routedModulesOf(enabledModules)`.
+- `routersOfModule(name)` — returns all routers one module serves: its own and any it mounts under another resource's URL. It matches keys on the part before `@` (`key.split('@', 1)[0] === name`). It returns an empty array if the module has none.
 
 ## Relationships
-
-- **`src/modules.ts`** — Supplies `enabledModules`, the single source of truth for which modules are active. This file is a thin adapter over that registry.
-- **`tests/support/routes.ts`** — Supplies the `routedModulesOf` helper used to build `ROUTED_MODULES`. This file is deliberately kept separate from `routes.ts` (see Notes).
-- **`tests/cross-cutting/account-protection-routes.test.ts`**, **`authenticated-controllers.test.ts`**, **`write-routes-are-guarded.test.ts`** — Consumer tests that import `ROUTED_MODULES` or `routersOfModule` to drive assertions against every mounted router.
+- `src/modules.ts` — supplies `enabledModules`, the registry this file reads from.
+- `tests/support/routes.ts` (`@tests/routes`) — supplies `routedModulesOf`, which does the actual router collection.
+- Consumed by the cross-cutting tests: `account-protection-routes.test.ts`, `authenticated-controllers.test.ts`, `limiters-before-the-idempotency-key.test.ts`, `upload-limiter-routes.test.ts` and `write-routes-are-guarded.test.ts`.
+- `write-routes-are-guarded.test.ts` also catches a module folder that exists on disk but is missing from the registry.
 
 ## Notes
-
-- **Separation from `routes.ts` is intentional.** `routes.ts` contains mock factories (`cacheMock`, etc.) that are read back via `jest.requireActual('@tests/routes')` inside a `jest.mock` factory. Importing real routers into that same module would drag real middleware (`rate-limit`, `cache`, `upload`, `route-flag`) into the `requireActual` call mid-evaluation, causing each factory to resolve to `undefined`. Keeping this file separate ensures `requireActual('@tests/routes')` only touches pure helpers.
-- **Consumers must still mock middleware first.** Any test that imports this file must declare its own `jest.mock` calls for the middleware factories *before* the import, exactly as if it imported the routers directly.
-- **On-disk modules not in the registry** are not caught here; that gap is covered by `write-routes-are-guarded.test.ts`.
+- This is a separate file from `@tests/routes` on purpose. That file's mock factories (`cacheMock` and others) are read via `jest.requireActual('@tests/routes')` inside `jest.mock(...)` factories. Importing the real routers there would pull in the real `rate-limit`, `cache`, `upload` and `route-flag` middlewares while that module is still evaluating, and each factory would come back `undefined`. Keeping this file apart means `@tests/routes` touches only pure helpers.
+- A consuming test must declare its own `jest.mock` calls for the middleware factories before importing this file (see the header of `@tests/routes`).
+- Keys can contain `@`, which marks a router mounted under another resource's URL. Use `routersOfModule` to collect all of a module's routers instead of looking up `ROUTED_MODULES[name]` directly.

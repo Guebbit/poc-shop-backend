@@ -1,51 +1,44 @@
 ---
 source: src/modules/orders/tests/contract/api.contract.test.ts
-source_sha256: c8cd40ec24243ae9973b45951ff3c5acf7bca3a70a9c9fd946d878d464acc9f7
-context_sha256: 09e2db2397c5a2b3b79a5839c486bbba0b3ee69937215150237e9489e55b688f
-generated_at: 2026-11-22T06:24:57.932633+00:00
+source_sha256: 65b8c55be73880baa49a5138f35313ca04a53fa4400cca98f12792e8e1c17bfc
+context_sha256: c4ba3a1245633eadd51541ea218ac1c722342d54b1cd37b8f0078ecc527b2698
+generated_at: 2026-12-14T13:27:44.183624+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/contract/api.contract.test.ts
 
 ## Purpose
-HTTP-level contract tests for the `/orders` resource. The suite exists because the list endpoint once returned `totalItems`/`totalQuantity`/`totalPrice` while `openapi.yaml` required a single `total`, and `GET /orders/{id}` returned a different shape per caller role. Neither was caught because no test crossed HTTP. Both role branches of `getById` are asserted for that reason.
+HTTP-level contract tests for the `/orders` resource. The suite exists because the list endpoint once returned `totalItems`/`totalQuantity`/`totalPrice` while `openapi.yaml` required a single `total`. `GET /orders/{id}` also answered a different shape per caller role. Neither bug was caught, because no test crossed HTTP. Both role branches of `getById` are asserted for that reason.
 
 ## Key elements
-- `seedOrderFor(user, status?)` — helper that creates a product and an order with one line (quantity 2), optionally with a given status.
-- `describe('GET /orders — the filters it now publishes')`:
-  - `status` narrows the list. The paid order is reached through `orderRepository.updateStatusIfIn`, not by writing the column.
-  - A moderator's `userId` filter is honoured, not just an admin's.
-  - `id` works as a batch filter, while a repeated `userId` still returns 422 because it stayed scalar.
-- `describe('GET /orders')`:
-  - Unrestricted (admin) and scoped (user) callers get 200. The scoped caller sees only their own orders and `meta.totalItems` is 1.
-  - `deleted=true` is ignored for a customer and returns an empty list.
-  - List items carry `id`, `totalPrice` and `actions`, and omit `email`, `userId`, `items`, `shippingAddress`, `billingAddress` and `notes`.
-  - A customer's list has the same shape and includes `orderNumber`.
+- **`seedOrderFor(user, status?)`**: local helper. It creates a product and an order with one line (quantity 2) via the factories. The download-scope suite belongs to `invoicing`, not this file.
+- **`GET /orders — the filters it now publishes`**:
+  - `status` narrows the list. The paid order is reached through `orderRepository.updateStatusIfIn(id, ['pending'], 'paid')`, not by writing the column directly.
+  - A moderator's `userId` filter is honoured. The bug being pinned: `display:Order` is held by name, not through the scope wildcard, so the filter used to be dropped for moderators.
+  - `id` is a batch filter. A repeated `userId` must still return 422, because `userId` and `productId` stayed scalar.
+- **`GET /orders`**:
+  - The admin list returns 200.
+  - `deleted=only` is ignored for a customer.
+  - List items expose the table fields and `actions`. They hide `email`, `userId`, `items`, `shippingAddress`, `billingAddress` and `notes`.
+  - `deleted` absent returns live orders only. `only` returns soft-deleted orders. `include` returns both.
+  - A customer's own list has the same shape.
   - The single-order read keeps `totalItems`, `totalQuantity` and `email`.
-- `describe('GET /orders/{id}')`:
-  - Both the unscoped (admin) and scoped (user) paths return 200.
-  - A malformed id returns 404 for both roles, via `it.each` over `admin` and `user`.
-- `describe('POST /orders/{id}/cancel')`:
-  - An owner (`user`) can cancel their own pending order, with status `canceled`.
-  - An admin can cancel someone else's pending order.
-  - An admin can cancel an equal's (admin) order.
-  - An operator on a stale session gets 401 `REAUTH_REQUIRED` and nothing is cancelled. This test is cut off in the visible content, and the file continues beyond that point.
+- **`GET /orders/{id}`**:
+  - The unscoped path (admin) and the scoped path (user) each return 200.
+  - A malformed id returns 404 for both roles, via `it.each`. `requireId` prevents the 422 that `databaseErrorInterpreter` would give a `BSONError` (see `get-order.ts`).
+- **`POST /orders/{id}/cancel`**:
+  - The owner can cancel a pending order.
+  - An admin can cancel another user's order.
+  - An admin can cancel an equal's (admin peer) order, because holding the key is the whole rule.
+  - All three expect 200 and `status: 'canceled'` (the last case's assertion is cut off in the visible content).
 
 ## Relationships
-- Test support:
-  - `tests/support/contract.ts` (side-effect import via `@tests/contract`).
-  - `setupTestDb()` from `tests/support/setup-test-db.ts`.
-  - `api`, `authenticateAs`, `authenticateAsRole` and `loginBearer` from `tests/support/http.ts`.
-  - `freezeDate` and `advanceDate` from `tests/support/clock.ts`.
-- Factories: `createProduct` (`src/modules/products/tests/factories.ts`), `createOrder` and `toOrderItem` (`src/modules/orders/tests/factories.ts`) and `createUser` (`src/modules/users/tests/factories.ts`), used to seed data.
-- `orderRepository` (`src/modules/orders/repository.ts`): `updateStatusIfIn` moves an order to `paid`.
-- `orderModel` and `orderEventModel` (`src/modules/orders/model.ts`), `toObjectId` (`src/infrastructure/persistence/create-repository.ts`), `markPaid` (`src/modules/orders/friends/payments.ts`), `OrderStatus` (`src/types/index.ts`) and `reauthWindowSeconds` (`src/kernel/config.ts`) are imported. The visible portion does not show how they are used.
-- `src/modules/orders/services/status.ts` is a graph neighbor, but the visible portion shows no direct import of it.
+- `@tests/contract`, imported for its side effects, plus `@tests/http` (`api`, `authenticateAs`, `authenticateAsRole`, `loginBearer`), `@tests/setup-test-db` (`setupTestDb()` is called at module level), and `@tests/clock` (`freezeDate`, `advanceDate`) come from `tests/support/`.
+- The orders factories (`createOrder`, `toOrderItem`), `products/tests/factories` (`createProduct`) and `users/tests/factories` (`createUser`) seed the data.
+- `../../model` provides `orderModel` and `orderEventModel`. `../../repository` provides `orderRepository`. `../../friends/payments` provides `markPaid`. `@infrastructure/persistence/create-repository` provides `toObjectId`. `@kernel/config` provides `reauthWindowSeconds`. `@types` provides `OrderStatus`.
+- In the visible part, `loginBearer`, `orderModel`, `orderEventModel`, `toObjectId`, `markPaid`, `freezeDate`, `advanceDate` and `reauthWindowSeconds` are imported but not used. They are presumably used later in the file. `src/modules/orders/services/status.ts` and `tests/support/api.ts` are graph neighbors with no visible direct use.
 
 ## Notes
-- Contract suite for the orders routes; `@tests/contract` is imported for its side effects.
-- Invoicing's download-scope tests belong to that module, so orders are seeded here with real lines but nothing is asserted about downloads.
-- Scope is proven by absence: tests add another user's order to the same collection and assert it does not appear.
-- The malformed-id 404 relies on `requireId`, which stops a `BSONError` from becoming a 422. The comment points to `get-order.ts`.
-- The operator cancel route asks for a fresh session, while the customer's own cancel is never prompted.
+- Tests exercise real HTTP with bearer tokens, so authorization (role and scope) is part of what is verified, not just response shape.
+- Several comments record the specific regression each test guards. Check them before changing or removing a test.

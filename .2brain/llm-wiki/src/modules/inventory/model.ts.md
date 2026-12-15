@@ -1,35 +1,47 @@
 ---
 source: src/modules/inventory/model.ts
-generated_at: 2026-11-22T05:19:42.486496+00:00
+source_sha256: 8d80b44a989e5f68b78794678865f5aceca8f6207f9d704e4d5885f9e46c458d
+context_sha256: 8f63c4c00db9fd9e63a9633aed432ee1c9937502eeeb4b458d0dc8064bf9881b
+generated_at: 2026-12-14T12:39:04.347616+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/model.ts
 
 ## Purpose
-Defines the three Mongoose collections the inventory module owns: the stock movement ledger, the per-product stock level, and the order hold (reservation). The stock level is the only place `onHand`/`reserved` live; the product record holds no stock.
+Defines the three Mongoose collections the inventory module owns: the stock level (the only place `onHand`/`reserved` live, since the product record holds no stock), the stock-movement ledger, and the reservation (hold). It holds the schemas, document types, indexes, serialization transforms and model instances. Queries live in `./repository` and rules in `./services`.
 
 ## Key elements
-- **`MOVEMENT_REASONS`**: array built from `Object.values(StockMovementReason)`, used as the ledger schema's `enum:` so it cannot drift from the contract.
-- **`StockMovementDocument` / `StockMovementModel` / `stockMovementSchema` / `stockMovementModel`**: the append-only ledger. Fields: `productId` (ObjectId ref `Product`), `reason`, `onHandDelta`, `reservedDelta`, `backorderedDelta` (all default 0, one column per counter so summing each column replays the counter), optional `reference` (order) and `note`. The document type is derived from the contract's `StockMovement`, with storage-specific overrides (ObjectId `productId`, `Date` timestamps). Indexes: `stockmovements_productId_createdAt` and `stockmovements_createdAt`.
-- **`applyStockMovementTransform`**: serialization normalizer (`_id` → `id`, drops `__v`), built with `applySerialization`.
-- **`StockLevelDocument` / `StockLevelModel` / `stockLevelSchema` / `stockLevelModel`**: one row per product (unique `productId`). Counters: `onHand`, `reserved`, `available` (stored as `onHand - reserved`), `backorderLimit` (`number | null`; 0 closes backordering, `null` means no cap), `backordered`, and `version` (incremented on every write). Indexes: `stocklevels_available__id`, `stocklevels_backorderLimit` and `stocklevels_backordered`.
+- **`MOVEMENT_REASONS`**: array of the contract's `StockMovementReason` values, used as the schema's `enum:` so the two can't drift.
+- **`StockMovementDocument` / `StockMovementModel` / `stockMovementSchema` / `stockMovementModel`**: the ledger, collection `StockMovement`.
+  - Types derive from the contract's `StockMovement`. Only `productId` (an `ObjectId`) and the timestamps (`Date`s) are restated.
+  - Stores one delta column per counter (`onHandDelta`, `reservedDelta`, `backorderedDelta`, each defaulting to 0). Summing a column over a product's rows reproduces that counter.
+  - Also has `reason`, an optional `reference` (the order) and an optional operator `note`.
+  - Indexes: `stockmovements_productId_createdAt` and `stockmovements_createdAt`.
+- **`applyStockMovementTransform`**: serialization transform (`_id` → `id`, drops `__v`) that the repository factory's lean reads need.
+- **`StockLevelDocument` / `StockLevelModel` / `stockLevelSchema` / `stockLevelModel`**: one row per product, collection `StockLevel`.
+  - Counters: `onHand`, `reserved`, `available` (stored `onHand - reserved`), `backordered`, `backorderLimit` (`0` closes backordering, `null` means no cap) and `version`.
+  - `productId` is unique.
+  - Indexes: `stocklevels_available__id`, `stocklevels_backorderLimit` and `stocklevels_backordered`.
 - **`applyStockLevelTransform`**: serialization transform for stock levels.
-- **`ReservationItem`**: one claimed line, with `productId`, `quantity` and optional `kind` (`HoldKind`; absent reads as `stock`).
-- **`ReservationStatus` / `OPEN_RESERVATION_STATUSES`**: statuses are `held`, `committed`, `shipped` and `released`. The open set, which still sets units aside, is `held` and `committed`.
-- **`ReservationDocument` / `ReservationModel` / `reservationSchema`**: the hold. One per order (unique `orderId`), with an embedded `items` array (`reservationItemSchema`, no `_id`, `quantity` min 1), `status`, `expiresAt` and optional `committedAt`. The file shown cuts off partway through `reservationSchema`, so its remaining fields, indexes and model export are not covered here.
+- **`ReservationItem`**: a claimed line with `productId`, `quantity` and an optional `kind` (`HoldKind`, read as `stock` when absent).
+- **`ReservationStatus`** (`held | committed | shipped | released`): the states a hold can be in.
+- **`OPEN_RESERVATION_STATUSES`**: `held` and `committed`, the states where a hold still sets units aside.
+- **`ReservationDocument` / `ReservationModel` / `reservationSchema`**: the hold. It has `orderId` (unique), embedded `items`, `status`, `expiresAt` and an optional `committedAt`. Part of the schema falls outside the visible content.
 
 ## Relationships
-- Imports `applySerialization` from `@infrastructure/persistence/serialize` (`src/infrastructure/persistence/serialize.ts`) for the transforms, and `StockMovementReason`/`StockMovement` from `@types`.
-- Imports the `HoldKind` type from `./domain`, which resolves to the `src/modules/inventory/domain/index.ts` neighbor.
-- Comments point to `./repository` (`src/modules/inventory/repository.ts`) for queries, including `applyDelta`, `conditionFor`, `applyTransition` and `stockBoard`. They point to `./services` (`services/holds.ts`, and the `reserve` and `allocate` services) for rules. These comments also describe the `PRODUCT_CREATED` listener's `openLevel` upsert.
-- The module's tests (`src/modules/inventory/tests/factories.ts` and the contract and integration tests) and `scenarios/flows/backdate.ts` are listed as graph neighbors, but the visible content shows no interaction with them.
+- **`./repository`**: holds the queries over these models. Its `applyDelta` `$inc` writes and `conditionFor` guards are what enforce the counter floors. `stockBoard` relies on the stored `available` column.
+- **`./services` (`allocate`, `reserve`, `holds`)**: hold the rules. The comments mention `reserve`/`adjust` guards, and the `released → held` transition in `src/modules/inventory/services/holds.ts`.
+- **`./domain` (`index`, `transitions`)**: supplies the `HoldKind` type. The comments say `applyTransition` is the writer of the counters.
+- **`@infrastructure/persistence/serialize`**: `applySerialization` builds the transforms.
+- **`@types`**: supplies `StockMovementReason` and `StockMovement`.
+- **`src/modules/inventory/index.ts`, the tests and factories, `scenarios/flows/backdate.ts`, `src/infrastructure/persistence/serialize.ts`**: graph neighbors. The visible content doesn't show how they use this file.
 
 ## Notes
-- The schema has no `min: 0` on `onHand`, `reserved`, `available` or `backordered`. Their writes go through `$inc`, which Mongoose does not validate. The real floor is the `$gte` guard in the update filter, in `repository.ts`.
-- `available` is stored, not derived, so the stock board's `maxAvailable` filter can use an index.
-- A unique `orderId` makes reserving idempotent: a retried insert fails and no counter moves.
-- The hold keeps its own copy of the items so releasing does not need the `orders` module, which would create a dependency cycle.
-- There is deliberately no contract type for reservations, because they are never serialized to clients.
-- A `released` hold can be taken again (`released → held`). `shipped` is terminal.
-- The `kind` comments conflict: `ReservationItem` documents `stock | preorder` (via `HoldKind`), while the item sub-schema's enum is `['stock', 'backorder']`.
+- None of the three stock counters (`onHand`, `reserved`, `available`) has `min: 0`. Their writes go through `$inc`, which Mongoose doesn't validate. The real floor is a `$gte` guard in the update filter. `backorderLimit` does have `min: 0`.
+- Index names are given explicitly. Mongo fails at startup if the same key is requested under a different name.
+- The unique `orderId` on the reservation is what makes reserving happen exactly once: a retried checkout's insert fails and no counter moves.
+- The unique `productId` on the stock level makes the `openLevel` upsert (from the `PRODUCT_CREATED` listener) safe to retry.
+- Reservations are deliberately not backed by a contract type, because they are never serialized to a client.
+- Each hold copies the items it claimed. This avoids a dependency cycle with `orders` and returns exactly what was taken.
+- `reservationItemSchema`'s `kind` enum is `['stock', 'backorder']`, while the doc comments on `ReservationItem.kind` and `StockLevelDocument.backordered` say `preorder`.

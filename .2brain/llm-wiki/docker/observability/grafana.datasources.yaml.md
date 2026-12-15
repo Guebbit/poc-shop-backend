@@ -1,32 +1,33 @@
 ---
 source: docker/observability/grafana.datasources.yaml
 source_sha256: f6ba9f74df9d28a1dc4aeaf3ca7e71c0de22bb41535843ea27654e80a3397c22
-context_sha256: a0bb5c0a42bc351b597524cba809375b53b32c598784d3573a14efa0ef8b47cc
-generated_at: 2026-11-22T01:32:15.989023+00:00
+context_sha256: 7093d540a28dad0988c4cfcbc1304890ddfa9c33800cbfd4ef2b7a459fdc6ab6
+generated_at: 2026-12-14T09:52:44.781019+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/grafana.datasources.yaml
 
 ## Purpose
-Grafana datasource provisioning file. It auto-registers Tempo, Prometheus, and Loki at container start, so nobody has to configure them in the UI after each restart. It also wires cross-links between the three (trace to logs, trace to service graph, log to trace).
+Grafana datasource provisioning file. It declares the Tempo, Prometheus, and Loki datasources so Grafana connects to them automatically on every container start, with no manual UI setup.
 
 ## Key elements
-- **Tempo** (`uid: tempo`, `http://tempo:3200`, default datasource): trace queries.
+- **Tempo** (`uid: tempo`, `http://tempo:3200`): the default datasource (`isDefault: true`), used for trace queries.
   - `serviceMap.datasourceUid: prometheus` reads service-graph metrics from Prometheus.
-  - `tracesToLogsV2` links to Loki (`datasourceUid: loki`), filtering by trace ID but not span ID. Its `tags` mapping turns the span attribute `service.name` into the Loki stream label `service`.
-- **Prometheus** (`uid: prometheus`, `http://prometheus:9090`): metrics and alert rule visualization. Queries use GET.
-- **Loki** (`uid: loki`, `http://loki:3100`): log search. A `derivedFields` entry named `TraceID` matches `"trace_id":"(\w+)"` in log lines and links to Tempo through `$${__value.raw}`.
-- All three use `access: proxy`, so Grafana makes the requests server-side. Their URLs use Docker service hostnames.
+  - `tracesToLogsV2` links from a trace to Loki (`datasourceUid: loki`). It filters by trace ID, not span ID, and maps the span attribute `service.name` to the Loki stream label `service`.
+- **Prometheus** (`uid: prometheus`, `http://prometheus:9090`): metrics and alert rule visualizations. It uses the GET HTTP method.
+- **Loki** (`uid: loki`, `http://loki:3100`): structured log search.
+  - A `derivedFields` entry named `TraceID` matches `"trace_id":"(\w+)"` in log lines. It turns the captured ID into a link to the Tempo datasource using `$${__value.raw}`.
+- All three use `access: proxy` and are addressed by Docker service hostnames.
 
 ## Relationships
-- `tempo.config.yaml`, `prometheus.config.yaml`, and `loki.config.yaml` configure the backends this file points at. The hostnames and ports here (`tempo:3200`, `prometheus:9090`, `loki:3100`) must match those services.
-- `grafana.dashboard-providers.yaml` is the sibling Grafana provisioning file. This file covers datasources and that one covers dashboards.
+- **otel-collector.config.yaml**: the service-graph series that Tempo's `serviceMap` reads from Prometheus are derived by the collector's `servicegraph` connector. This file only says which Prometheus to read them from.
+- **loki.app.rules.yaml**: both concern the Loki side of the stack. This file points Grafana at Loki, and the rules file defines Loki rules. The only link visible here is that shared backend.
+- **grafana.dashboard-providers.yaml**: a sibling Grafana provisioning file. This one provisions datasources, and the other presumably provisions dashboards. Dashboards would refer to these datasources by `uid`.
 
 ## Notes
-- The datasource `uid` values (`tempo`, `prometheus`, `loki`) are what the cross-references use. Changing one breaks the links that point to it.
-- Keep the `tracesToLogsV2.tags` mapping. Without it, Grafana falls back to its defaults and builds a query on `service_name`, which this stack never sets. The Loki panel then opens empty with no error.
-- `service` is the label Alloy promotes from the `service` field Winston writes on every record. It is also the label Alloy attaches to frontend telemetry. One mapping therefore covers both halves of a stitched trace.
-- The service-graph series read through `serviceMap` are derived by the collector's servicegraph connector, not by this file. This setting only selects which Prometheus to read them from.
-- `trace_id` in the derived-field regex is the OpenTelemetry Logs Data Model name. The logger renames other fields but not this one.
-- The `$$` in `$${__value.raw}` is an escape. Grafana's provisioning expands `$` as an environment variable, so a literal `$` must be written as `$$`.
+- The `uid` values (`tempo`, `prometheus`, `loki`) are referenced across datasources. Changing one breaks the `serviceMap`, `tracesToLogsV2`, and `derivedFields` links.
+- The `tags` mapping in `tracesToLogsV2` is required. If it is omitted, Grafana falls back to default labels such as `service.name`. It would then build `{service_name="api"}`, a label this stack never sets, so the logs panel opens empty with no error.
+- `service` is the label Alloy promotes from the `service` field Winston adds to each record. Alloy also attaches it to frontend telemetry. One mapping therefore covers both halves of a stitched trace.
+- `trace_id` is the OpenTelemetry Logs Data Model field name. The regex expects it written exactly that way in JSON logs.
+- The `$$` in `$${__value.raw}` escapes Grafana's provisioning env-var interpolation, so the literal `${__value.raw}` reaches Grafana.

@@ -1,38 +1,45 @@
 ---
 source: src/modules/account/services/index.ts
-source_sha256: ca47a657f16f334bb1d5b5eeafaac5f9feadc512b37050b45bbf4e79f115e474
-context_sha256: d5c491ba32ce9fff0964aa1dbcc38a6375eb2192dc956efbe2ab616af44bcc6c
-generated_at: 2026-11-22T03:37:42.842166+00:00
+source_sha256: b4ae8bacfc003ba02d0d462f43218b2deec1392a9b8cfa1d0abf3fbc454d8f29
+context_sha256: 9fd777d82d98abeaefe2efe570dcdcea96f2db8f8cfd5ed7601be54be5721fec
+generated_at: 2026-12-14T11:37:45.077265+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/services/index.ts
 
 ## Purpose
-Barrel and single entry point for the account module's service layer. It groups the per-flow service files (one file per flow) into two objects, `accountService` and `twoFactorService`, and re-exports a few constants and error classes. The point is that callers use one door for operations while pure values stay as named exports.
+Barrel and single entry point for the account module's service layer. It gathers the per-flow service files (one file per flow) into two namespace objects, `accountService` and `twoFactorService`. It also re-exports a few constants and error classes. Callers import operations from these two objects, not from the individual flow files.
 
 ## Key elements
-- **`accountService`**: object of account operations. It covers signup, login, logout and session revoke, account deletion (schedule, restore, purge), password reset and change, profile, email change, email verification, one-time token rejection recording, sessions list/get, reauth, and OAuth link management. It also has maintenance reapers (previous emails, expired exports, inactive accounts), TOTP secret re-encryption, `sendAccountMail`, and the public config helpers `sessionConfig` and `oauthProviders`.
-- **`twoFactorService`**: object for 2FA. It has `twoFactorStatus`, `setupTwoFactorMethod`, `sendMethodCode`, `confirmTwoFactorMethod`, `removeTwoFactorMethod`, `disableTwoFactor`, `regenerateBackupCodes`, and the login-time pair `sendLoginCode` and `verifyLoginChallenge`.
-- **Re-exported constants**:
-  - Token types from `../token-types`: `PASSWORD_RESET_TOKEN_TYPE`, `ACCOUNT_RESTORE_TOKEN_TYPE`, `EMAIL_VERIFY_TOKEN_TYPE`, `EMAIL_CHANGE_TOKEN_TYPE`, `EMAIL_CHANGE_UNDO_TOKEN_TYPE`.
+- **`accountService`**: object that exposes the account operations:
+  - Auth and sessions: `signup`, `login`, `logoutEverywhere`, `logoutCurrentSession`, `sessionRevoke`, `sessionsList`, `sessionGet`, `refreshAccessToken`.
+  - Reauth: `reauth`, `reauthMethods`, `sendReauthCode`.
+  - Password: `validatePasswordChange`, `passwordChangeWithCurrent`, `requestPasswordReset`, `requestAccountSetup`, `completePasswordReset`.
+  - Profile and email: `updateProfile`, `getOwnProfile`, `requestEmailChange`, `cancelPendingEmailChange`, and the verification functions (`sendVerificationEmail`, `requestEmailVerification`, `requestEmailVerificationFor`, `resendPendingEmailVerificationFor`, `confirmEmailVerification`, `confirmEmailChange`, `undoEmailChangeByToken`).
+  - Deletion and restore: `scheduleAccountDeletion`, `restoreAccountByLink`, `restoreAtSignIn`, `purgeScheduledDeletions`.
+  - OAuth: `startOAuthLink`, `recordOAuthFailure`, `listOAuthLinks`, `unlinkOAuthProvider`.
+  - Maintenance and reaping: `reapLapsedPreviousEmails`, `reapExpiredExports`, `reapInactiveAccounts`, `reencryptTotpSecrets`, `recordOneTimeTokenRejected`.
+  - Mail and public config: `sendAccountMail`, `sessionConfig`, `oauthProviders`.
+- **`twoFactorService`**: object for two-factor auth. Enrollment and management: `twoFactorStatus`, `setupTwoFactorMethod`, `sendMethodCode`, `confirmTwoFactorMethod`, `removeTwoFactorMethod`, `disableTwoFactor`, `regenerateBackupCodes`. Login challenge: `sendLoginCode`, `verifyLoginChallenge`.
+- **Named re-exports**:
+  - Token type constants from `../token-types`: `PASSWORD_RESET_TOKEN_TYPE`, `ACCOUNT_RESTORE_TOKEN_TYPE`, `EMAIL_VERIFY_TOKEN_TYPE`, `EMAIL_CHANGE_TOKEN_TYPE`, `EMAIL_CHANGE_UNDO_TOKEN_TYPE`.
   - `termsVersion` from `../consent-record`.
-  - `operatorIdentity`.
-  - `RESET_REQUEST_SECONDS`.
-  - `amrAfterReauth`.
-  - `VERIFY_RESEND_SECONDS`.
-- **Re-exported OAuth errors**: `OAuthEmailUnverifiedError`, `OAuthAccountUnverifiedError`, `OAuthAccountUnavailableError`, `OAuthAccountExistsError`, `OAuthIdentityTakenError`, `OAuthLinkExpiredError`.
+  - `erasureLedgerRetentionMs` from `../config`.
+  - `RESET_REQUEST_SECONDS`, `VERIFY_RESEND_SECONDS`, `amrAfterReauth`.
+  - OAuth error classes: `OAuthEmailUnverifiedError`, `OAuthAccountUnverifiedError`, `OAuthAccountUnavailableError`, `OAuthAccountExistsError`, `OAuthIdentityTakenError`, `OAuthLinkExpiredError`.
 
 ## Relationships
-- Imports each flow file as a namespace (`./signup`, `./login`, `./logout`, `./refresh`, `./oauth`, `./two-factor-enrollment`, `./two-factor-challenge`, and so on) and exposes selected functions from them.
-- `../consent-record` and `../token-types` supply re-exported values (`termsVersion` and the token-type constants).
-- The account controllers (delete-account, get-session, get-sessions, get-oauth-links, get-oauth-callback, get-2fa, post-2fa-backup-codes, and others) are consumers. They call operations through these two objects. `src/app/config-routes.ts` is also a graph neighbor.
-- It sits above `../session/` (JWT signing, refresh cookie, expiry). Code outside the module does not import `../session/` directly; it goes through `../index`.
+- **`../config`**: `erasureLedgerRetentionMs` is re-exported from here. The comment says other modules that mirror the erasure ledger should keep their rows for the same window.
+- **`../consent-record`**: `termsVersion` is re-exported from here.
+- **Controllers** (`../controllers/*`, such as `delete-account`, `get-session`, `get-sessions`, `get-oauth-links` and `post-2fa-backup-codes`): they are the callers of these services. The file doesn't import them. The service-to-operation mapping implies, for example, that session controllers use `sessionsList`/`sessionGet`/`sessionRevoke`, and OAuth controllers use the OAuth operations. This mapping is inferred from names, not shown in this file.
+- **`../session/`**: sits below this layer (JWT signing, refresh cookie, shared expiry). Nothing outside the module imports it directly. Access goes through `../index`.
+- **`./export` and `./export-job`**: deliberately not part of these objects. Only the export controllers and the module's own wiring file import them directly.
+- **`./export-rows`**: published here, only through `reapExpiredExports`. It touches only this module's own store.
 
 ## Notes
-- The accounts and 2FA objects are kept separate because neither group calls the other. This keeps a caller of `accountService.login` from being coupled to 2FA types.
-- Constants, error classes and pure helpers are named exports. Operations are reached only through the two objects.
-- `./export` and `./export-job` are deliberately not part of these objects. Only the export controllers and the account module's own `module.ts` import them directly, because they are this module's own wiring (queue, file store, mail budget).
-- Export data does not reach into sibling modules. Each module declares its own `personalData` section, and the account module's `module.ts` passes in the resolved list.
-- `./export-rows` is published through `accountService.reapExpiredExports`. It touches only this module's own store.
-- The address book lives in `@modules/addresses`, a separate module.
+- The file has two objects because the two groups never call each other. This keeps callers of `accountService.login` from being coupled, in TypeScript, to 2FA.
+- Operations are reachable only through the two objects, not as named exports. Constants, error classes and pure helpers are the exception and stay named exports.
+- Export data does not reach into sibling modules. Each module declares its own `personalData` section, and the module's wiring file passes in the resolved list.
+- The address book is a separate module, `@modules/addresses`, and is not part of `accountService`.
+- Layering rationale: `docs/understand/layers.md#layer-stack-inside-one-module`.

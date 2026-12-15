@@ -1,41 +1,35 @@
 ---
 source: src/modules/users/tests/integration/admin-user-grant-atomicity.test.ts
-sha256: 84aaf8d6d1fd7c8086fc2bc6c3cdad4aa9c26abd1626e9b1c80006de2eed0493
-generated_at: 2026-11-14T22:33:30.460195+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 6c021032dcf17f19d5d718a6870cb42ae2053ab0339e80a620bc5d57ed18aa7f
+context_sha256: 78e8a3f50741ba9d8e783ed73dfe8ec9944ae634dfa6dcfd8d16802ba24fe911
+generated_at: 2026-12-14T14:43:12.548386+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/admin-user-grant-atomicity.test.ts
 
 ## Purpose
-
-Integration tests that verify the atomicity guarantee between user creation/role assignment and the underlying role-grant (membership) write. If the membership write fails, no partial user row should remain. Also asserts that a role-escalation attempt is rejected and audited without any write.
+Integration test verifying that an admin user create, or a role-assignment call (the "role door"), is atomic with its role grant. The grant is checked, and a refusal audited, before any write. If the role write fails, the whole write rolls back instead of leaving a half-made account. The `users` module performs the writes. The `access` module, which `users` depends on, owns the `membershipModel` write that the tests force to fail.
 
 ## Key elements
-
-- **`failMembershipWrites`** – Spies on `membershipModel.findOneAndUpdate` and returns a stub whose `exec` rejects with `"mongo is down"`, simulating an infrastructure failure at the access layer.
-- **`jest.mock('@infrastructure/observability/audit', …)`** – Replaces `emitAuditEvent` with a spy function so `observePort` can track calls; delegates `recordAudit` to the real `buildAuditEvent` to construct the event payload.
-- **`describe('userService.create')`** – Two tests:
-  - *Role-escalation refusal*: a `moderator` requesting `role: 'admin'` gets a 403, `userRepository.create` is never called, and an audit event with `action: ROLE_ASSIGNED`, `outcome: 'failure'` is emitted.
-  - *Membership-write failure*: with both the membership write **and** `deleteOne` forced to reject, the service rejects and `findOne` confirms no row was persisted.
-- **`describe('the role door')`** – One test: `assignUserRole` on an existing customer, with the membership write failing, results in neither a role change nor an `updatedAt` bump on the user record.
+- **`jest.mock('@infrastructure/observability/audit')`**: keeps the real module but replaces `emitAuditEvent` with a plain `jest.fn()`. It also replaces `recordAudit` with a version that builds the event via `buildAuditEvent` and passes it to that mock. It does nothing when there is no context.
+- **`setupTestDb()`** and **`afterEach(jest.restoreAllMocks)`**: set up a test database and undo the spies after each test.
+- **`failMembershipWrites()`**: spies on `membershipModel.findOneAndUpdate` so its `exec()` rejects with `Error('mongo is down')`.
+- **`userService.create` tests**:
+  - A `moderator` creating a user with role `admin` gets `{ success: false, status: 403 }`. `userRepository.create` is never called, and a failure-outcome `ROLE_ASSIGNED` audit event carrying `role: 'admin'` is emitted.
+  - With the membership write failing and `userRepository.deleteOne` also forced to reject, creating a `support` user as `admin` rejects. No user row remains for that email, so the result does not depend on a compensating delete.
+- **`the role door` test**: for an existing `customer`, `userService.assignUserRole(..., 'support', admin)` rejects with `'mongo is down'`. The user's `updatedAt` is unchanged, so neither the stamp nor the role was committed.
 
 ## Relationships
-
-- **`src/modules/users/services/index.ts`** – Provides `userService`, the unit under test (`create`, `assignUserRole`).
-- **`src/modules/users/repository.ts`** – The persistence layer whose `create` and `deleteOne` methods are spied on to assert no partial writes occurred.
-- **`src/modules/users/tests/factories.ts`** – Supplies `createUser` (seeds a real row via the test DB) and re-exports `userRepository` for assertions and `deleteOne` mocking.
-- **`src/modules/access/tests/factories.ts`** – Exports `membershipModel` (spied in `failMembershipWrites`) and `accessAuditActions` (asserted in the audit spy).
-- **`src/modules/access/audit.ts`** – Owner of the `membershipModel` write that is forced to fail; also defines the audit action constants referenced in assertions.
-- **`src/infrastructure/observability/audit.ts`** – Mocked to replace `emitAuditEvent` with a spy; the real `recordAudit`/`buildAuditEvent` are preserved for event construction.
-- **`tests/support/setup-test-db.ts`** – Initialises a real database for the integration run.
-- **`tests/support/callers.ts`** – `callerContextAs('moderator' | 'admin')` builds the authenticated caller context passed to service calls.
-- **`tests/support/ports.ts`** – `observePort` wraps the mocked `emitAuditEvent` spy so test bodies can assert on emitted events.
-- **`tests/support/stub.ts`** – `asStub` creates a minimal object (with `exec`) whose return value is a rejected promise, typed against the real model return.
+- `src/modules/users/services/index.ts`: supplies `userService`, the unit under test.
+- `src/modules/users/repository.ts`: `userRepository` is imported via `../factories` and spied on (`create`, `deleteOne`). It is also queried with `findOne` and `findById` to check what is stored.
+- `src/modules/users/tests/factories.ts`: provides `createUser` and `userRepository`.
+- `src/modules/access/tests/factories.ts`: provides `membershipModel`, the write that is forced to fail, and `accessAuditActions`.
+- `src/infrastructure/observability/audit.ts`: partially mocked. Its real `buildAuditEvent` is kept, while `emitAuditEvent` and `recordAudit` are replaced.
+- `src/modules/access/audit.ts`: not imported directly. The audit action constants are reached through the access factories.
+- `tests/support/setup-test-db.ts`, `callers.ts`, `ports.ts`, `stub.ts`: helpers for the DB setup, `callerContextAs(role)`, `observePort` (used to observe the mocked `emitAuditEvent`), and `asStub`.
 
 ## Notes
-
-- The audit mock is mandatory because `observePort` (in `tests/support/ports.ts`) requires a plain spy at the top level of the mocked module; a real async function would not be observable.
-- The "leaves no row" test intentionally also rejects `deleteOne`, encoding the design decision that the atomicity guarantee must hold even if a compensating delete itself fails.
-- `afterEach(jest.restoreAllMocks)` restores all spies; the audit mock persists across tests via `jest.mock` (module-level), while individual `jest.spyOn` calls are torn down per test.
-- The `membershipModel` write lives in the **access** module, not the users module — the failure is injected at that boundary to test the cross-module transactional contract.
+- `observePort` needs a plain `jest.fn()` behind the module namespace, which is why the audit module is mocked by hand (see `tests/support/ports.ts`).
+- The `moderator` caller can create accounts but cannot grant `admin`, which is what makes the escalation case a refusal.
+- The `userRepository.deleteOne` rejection in the create test rules out a compensating-delete rollback. Atomicity has to come from the write itself.

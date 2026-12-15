@@ -1,47 +1,49 @@
 ---
 source: scripts/mutation/baseline.ts
-generated_at: 2026-11-22T02:07:36.068132+00:00
+source_sha256: 9490c4e3968a9f6cfeaa6740240ffb8580117c21c241bb0223bac6e1f4440f5a
+context_sha256: b9f292407593ab64b9c79bce1b392d9a9f2257d99beb1109c1a212a795dc2c9c
+generated_at: 2026-12-14T10:25:55.346594+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/mutation/baseline.ts
 
 ## Purpose
-Implements the per-file mutation ratchet. Stryker's thresholds are global, so a strong file can mask a weak one. This module instead records each file's mutation score in a committed baseline JSON file and compares later runs against it. A file that drops fails, a file that improves is raised, and a new file is recorded at whatever it first scores. Baselines are never lowered automatically. Lowering one is a deliberate human decision made in a commit.
+Implements the per-file mutation-score ratchet. Stryker's thresholds are global, so a strong file can hide a weak one. This module reads Stryker's JSON report, computes a score per file, and compares those scores with a committed baseline JSON file. A file that drops below its baseline regresses, an improved file raises its baseline, and a new file is recorded at whatever it first measures. Nothing here lowers a baseline on its own. Lowering one is a human decision made in a commit.
 
 ## Key elements
-- `REPORT_PATH`: the path where Stryker's JSON reporter writes its report (set to `tmp/reports/mutation/mutation.json`).
-- `BASELINE_PATH`: the path of the committed ratchet file (set to `mutation-baseline.json`).
-- `SCORE_TOLERANCE` (`1`): the allowed drop in percentage points before a file counts as regressed. It absorbs timeout/survivor measurement noise and is not intended as slack.
+- `REPORT_PATH` and `BASELINE_PATH`: the locations of the Stryker JSON report and the committed baseline file.
+- `SCORE_TOLERANCE` (`1`): a measurement error bar, not slack. Whether a hanging mutant counts as a timeout or a survivor depends on machine load.
 - Types:
-  - `MutationBaseline` holds `generatedAt` and `files`, a map of path to score.
-  - `FileVerdict` is `held | improved | regressed | new | removed`.
-  - `FileComparison` holds `file`, an optional `baseline`, an optional `current` and a `verdict`.
-- `scoresFromReport(report)`: computes the per-file score as a percentage rounded to 2 decimals.
+  - `MutationBaseline`: `{ generatedAt, files }`, where `files` maps path to percentage.
+  - `FileVerdict`: `'held' | 'improved' | 'regressed' | 'new' | 'removed'`.
+  - `FileComparison`: a file's baseline, current score and verdict.
+- `scoresFromReport(report)`: turns a Stryker report into per-file percentages rounded to two decimals.
   - `Killed` and `Timeout` count as killed.
-  - `RuntimeError`, `CompileError` and `Ignored` are dropped from the denominator.
+  - `RuntimeError`, `CompileError` and `Ignored` are excluded from the denominator.
   - A file with no viable mutants scores 100.
-- `readReport()`: reads the single report at `REPORT_PATH` relative to `process.cwd()`. It throws if the report is missing.
-- `readReportsUnder(dir)`: recursively finds every `*mutation.json` under a directory and merges the scores. It is used for sharded sweeps, where shards partition the file set so keys don't collide.
-- `readBaseline()` / `writeBaseline()`: read the baseline, returning `undefined` if absent, and write it as 4-space JSON with a trailing newline.
-- `compareToBaseline(current, baseline?)`: returns a sorted `FileComparison[]` over the union of files.
-  - `new`: the file has no baseline.
-  - `removed`: the file is absent from the current run.
-  - `regressed`: the score is below the baseline minus the tolerance.
-  - `improved`: the score is above the baseline.
+- `readReport()`: reads the single report at `REPORT_PATH` and throws a helpful error if it is missing.
+- `readReportsUnder(directory)`: recursively finds every `*mutation.json` under a directory and merges the scores. It is used for sharded sweeps, where each shard uploads its own report.
+- `readBaseline()` / `writeBaseline()`: read the baseline (returns `undefined` if absent) and write it as 4-space-indented JSON with a trailing newline.
+- `compareToBaseline(current, baseline?)`: returns a sorted per-file verdict list.
+  - `new`: the file is not in the baseline.
+  - `removed`: the file is not in the run.
+  - `regressed`: `now < before - SCORE_TOLERANCE`.
+  - `improved`: `now > before`.
   - `held`: anything else.
-- `compareMerged(current, baseline?)`: the same comparison with `removed` entries filtered out, for partial mid-sweep runs.
-- `nextBaseline(current, baseline?)`: builds the baseline for a full run. It contains only the files in `current`, each taking `max(old, new)`.
-- `mergeIntoBaseline(current, baseline?)`: the merge-job variant. It keeps all existing entries and raises only the files that were measured, using the same max rule.
-- `missingFromReport(current, baseline?)`: lists baseline files absent from the report, sorted. It guards against recording a partial run.
-- `formatRegressions(comparisons)`: builds a human-readable summary of regressed files showing baseline and current scores. It returns an empty string when nothing regressed. The rest of the file is not shown here.
+- `compareMerged(current, baseline?)`: the same comparison, but with `removed` entries filtered out. For partial, mid-sweep runs.
+- `nextBaseline(current, baseline?)`: builds the baseline for a full run from `current`'s keys only, taking `max(before, score)` per file. Scores never go down.
+- `mergeIntoBaseline(current, baseline?)`: for partial or merged runs. It keeps all existing entries and applies the same `max` rule only to the files that were measured.
+- `missingFromReport(current, baseline?)`: lists the baseline files absent from a run. This guards against recording a partial run.
+- `formatRegressions(comparisons)`: a human-readable summary of regressed files, showing baseline and current percentages. It returns an empty string when nothing regressed. The rest of the file is not visible here.
 
 ## Relationships
-The neighbor scripts `check-baseline.ts`, `pull-report.ts`, `run-diff.ts` and `run-shards.ts` are the consumers. They use this module's read, compare and write helpers for the report and baseline. The unit test `tests/unit/scripts/mutation/baseline.test.ts` covers it.
+- Neighbors in `scripts/mutation/` (`check-baseline.ts`, `pull-report.ts`, `run-diff.ts`, `run-shards.ts`) are related to this file through the dependency graph. They presumably consume these helpers for checking, merging and recording, but this page does not show their code.
+- `tests/unit/scripts/mutation/baseline.test.ts` and `tests/unit/scripts/mutation/ci/waves.test.ts` are the related unit tests.
 
 ## Notes
-- All paths resolve against `process.cwd()`, so scripts must be run from the repo root.
-- Use `compareToBaseline` and `nextBaseline` only for whole-scope runs. Use `compareMerged` and `mergeIntoBaseline` for partial or sharded results. Otherwise, files not yet measured would be reported as removed or dropped from the baseline.
-- Recording a partial run (for example `--mutate` on one file) would erase the other files' baselines, so check `missingFromReport` first.
-- A regressed file keeps its old, higher baseline, so it keeps failing until it is genuinely fixed.
-- The frontend keeps its own copy of this module with the same shape.
+- **Partial runs:** recording a partial run with `nextBaseline` would silently drop every unmeasured file. Use `missingFromReport` to guard full updates and `mergeIntoBaseline` / `compareMerged` for sharded sweeps.
+- **`removed` is reported, not an error.** A file leaving the `mutate` scope silently is how a weak file gets "fixed", so it is surfaced.
+- **Regressions keep the old baseline.** The file stays failing until it is genuinely fixed, rather than being re-baselined by the next `--update`.
+- **Paths:** `readReport`, `readBaseline` and `writeBaseline` resolve paths against `process.cwd()`.
+- **Frontend copy:** the header says the frontend keeps its own copy of this module with the same shape.

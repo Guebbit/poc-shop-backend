@@ -1,46 +1,50 @@
 ---
 source: tests/integration/checkout-money-reconciliation.test.ts
-sha256: 286cff2c4b5b42539f1b625794b08586238775c2c6677c7f8cc2be546f6a04fd
-generated_at: 2026-11-08T09:35:50.214736+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0d52eca599437f2cce9a937db74a6bfe44ca932941157d59c5d099734cbad498
+context_sha256: 983e19e3fed91c2761ec29c1857635607991fdeae27148db49bf8af2698761fc
+generated_at: 2026-12-14T15:34:27.306208+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/checkout-money-reconciliation.test.ts
 
 ## Purpose
-
-Integration test that drives three real HTTP endpoints — `GET /cart`, `POST /cart/checkout`, and `POST /payments` — with the same basket and asserts all three return the **identical** total in integer minor units. It complements the pure-logic property test (`delivery/tests/unit/money-reconciliation.property.test.ts`) by exercising the paths where a number is assembled a second time over the wire. Covers non-whole-cent prices, the free-shipping boundary, and a currency (JPY) whose minor unit is a whole unit rather than a hundredth.
+Integration test asserting that one basket produces the same amount, to the last minor unit, at three HTTP doors: the cart view (`GET /cart`), the order created by `POST /cart/checkout`, and the payment intent from `POST /payments`. It complements the pure property suite in `src/modules/delivery/tests/unit/money-reconciliation.property.test.ts` by catching places where a number is assembled a second time. Expected values come from an independent integer-minor-unit oracle in the test, not from the code under test.
 
 ## Key elements
-
-- **`minorUnitsOf(price, exponent)`** — Converts a decimal price string to integer minor units using half-up rounding, reading digits directly (no float multiplication) so the oracle stays exact.
-- **`expectedMinor(lines, method, exponent)`** — The independent oracle: per-unit rounded minor units × quantity + flat shipping (zeroed when the lines' decimal total meets `freeAbove`).
-- **`spelled(minor, exponent)`** — Formats integer minor units back to the wire's decimal-string form (`"19.90"` at 2 places, `"1990"` at 0) by digit manipulation, never division.
-- **`expectedPrices(lines, method, exponent)`** — Returns the expected `total`, `itemsTotal`, and `shipping` strings for the three doors.
-- **`expectReconciled(prices, expected)`** — Shared assertion block: order `totalPrice`, intent `amount`, cart `itemsTotal`, and cart `shippingCost` must each match the oracle.
-- **`priceThroughHttp(shopper, lines, method, canceller?)`** — Drives one basket through cart → checkout → payment intent → order cancel, returning the three price representations.
-- **`newShopper()`** — Creates an authenticated user with a saved address via `authenticateAs` + `giveAddress`.
-- **`EUR_CASES`** — Eight hardcoded edge-case baskets (sub-cent prices, free-shipping boundary, zero-price items, multi-line express).
-- **`RUN`** — Shared fast-check config: fixed seed `20_261_005`, run count from `PROPERTY_RUNS_WITH_DATABASE`, `endOnFailure: true`.
-- **`SHIPPING`** — Local constant mirroring the three shipping methods and their `flat`/`freeAbove` rules.
+- `RUN` — fast-check config with a fixed seed (`20_261_005`), `numRuns` from `PROPERTY_RUNS_WITH_DATABASE`, and `endOnFailure: true`.
+- `BasketLine`, `Case`, `Prices`, `Shopper` — types for a basket line, a named table row, the three observed prices, and an authenticated shopper.
+- `SHIPPING` — the shipping rules mirrored in the test: standard is flat 5 and free at or above `100.00`, express is flat 15, pickup is 0.
+- `newShopper()` — authenticates a user and gives them an address.
+- `minorUnitsOf(price, exponent)` — converts decimal text to minor units from the digits, rounding half up, with no float arithmetic.
+- `expectedMinor(...)` — the oracle. It rounds each unit to a minor unit, multiplies by quantity, then adds shipping priced on the lines' decimal total.
+- `spelled(minor, exponent)` — formats minor units as the wire's decimal string by moving digits, never dividing.
+- `expectedPrices(...)` — derives the expected total, items total and shipping strings.
+- `priceThroughHttp(shopper, lines, method, canceller?)` — creates products, adds them to the cart, sets the shipping method, then reads the cart, checks out and creates the payment intent. It then cancels the unpaid order so the shopper stays under the open-order limit.
+- `expectReconciled(prices, expected)` — asserts the order and intent against the expected total, and the cart's `itemsTotal` and `shippingCost` against their expected parts.
+- `EUR_CASES` — a table of edge cases at 2 decimal places:
+  - float drift
+  - tenths
+  - just under, and exactly on, the free-shipping line
+  - express on odd cents
+  - sub-cent prices
+  - a free item
+- Tests:
+  - an `it.each` over `EUR_CASES`
+  - a fast-check property over generated baskets (1–3 lines, whole-cent and sub-cent prices, any shipping method)
+  - two JPY tests (exponent 0) run under `NODE_DEFAULT_CURRENCY: 'JPY'`, one of whole yen and one of per-unit fractional-yen rounding
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `tests/support/http.ts` | Imports `api` (supertest wrapper) and `authenticateAs` (creates a user + bearer token). |
-| `tests/support/checkout-as.ts` | Imports `checkoutAs` to perform `POST /cart/checkout` and receive the order id. |
-| `tests/support/setup-test-db.ts` | Calls `setupTestDb()` at module top to prepare the test database. |
-| `tests/support/environment.ts` | Imports `withEnvironmentOverrides` to swap `NODE_DEFAULT_CURRENCY` for the JPY block. |
-| `tests/support/knobs.ts` | Imports `PROPERTY_RUNS_WITH_DATABASE` for the fast-check run count. |
-| `src/modules/addresses/tests/factories.ts` | Imports `giveAddress` to seed a shipping address for each shopper. |
-| `src/modules/products/tests/factories.ts` | Imports `createProduct` to create catalogue items with the generated price. |
-| `src/modules/delivery/tests/unit/fulfillment.test.ts` | Not imported; referenced in the module doc-comment as the pure-logic counterpart that this file complements. |
+- `tests/support/http.ts` supplies `api()` and `authenticateAs()`, used for all requests and for logging in the shopper and the admin.
+- `tests/support/checkout-as.ts` supplies `checkoutAs(bearer)`, which performs the checkout call.
+- `tests/support/setup-test-db.ts` is called once at module level via `setupTestDb()`.
+- `tests/support/environment.ts` supplies `withEnvironmentOverrides`, used to switch the currency to JPY.
+- `tests/support/knobs.ts` supplies `PROPERTY_RUNS_WITH_DATABASE`, the run count for the property test.
+- `src/modules/addresses/tests/factories.ts` supplies `giveAddress`, and `src/modules/products/tests/factories.ts` supplies `createProduct`.
 
 ## Notes
-
-- **Canceller pattern:** Each basket leaves an unpaid order. Because a single shopper hits `CART_OPEN_ORDER_LIMIT_REACHED` after a few, the property test reuses one shopper but cancels via a *second* admin bearer (`admin.bearer`). A shopper cancelling their *own* order would trigger a purchase hold that blocks their next checkout.
-- **Float safety in the oracle:** `minorUnitsOf` and `spelled` operate on digit strings, never on `Number` arithmetic at the cent level, so `1.005 × 100` drift can never contaminate the expected value.
-- **Sub-cent prices:** The fast-check generator produces 3-decimal prices (e.g. `"0.123"`). The comment notes the product factory may reject these via the API, yet the three views must still agree on whatever amount is stored.
-- **JPY exponent is 0:** Shipping's flat fee is expressed in whole-yen units; the test asserts no code path silently multiplies by 100.
-- **Seed is fixed** (`20_261_005`) for reproducibility; run count is environment-controlled via the `knobs` module.
+- The property test reuses a single shopper across baskets. A shopper's own cancels pause their checkout (purchase hold), so the admin's bearer is passed as `canceller`. Table cases use a fresh shopper each time and the default self-cancel.
+- Each basket leaves an unpaid order, which is cancelled to stay under `CART_OPEN_ORDER_LIMIT_REACHED`.
+- The factory writes sub-cent prices that the API would refuse, on purpose, to check that the three views still agree.
+- `SHIPPING` duplicates the rules from `src/modules/delivery/domain/rates.ts`, so a change to the real rates needs a matching change here.
+- The order and intent amounts are compared with `toBe` to the same string, so those wire values must be the same type as the expected string, not a number.

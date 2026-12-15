@@ -1,31 +1,33 @@
 ---
 source: src/modules/inventory/metrics.ts
-source_sha256: b214682f5502da1e2c35b61852902b7fcfd1b4602791f9fba8a21648d1e5df52
+source_sha256: 2464042f1dc6e55a244ebce1b7b39437906cac88fd9e6cef250714897fd2dee4
 context_sha256: 6fa9ee8b9279ebf2c9cce50b42c8386da570cb0a0c93614885a8ce2b738ca841
-generated_at: 2026-11-22T05:19:23.641334+00:00
+generated_at: 2026-12-14T12:38:43.149112+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/metrics.ts
 
 ## Purpose
-Declares the Prometheus gauges owned by the inventory module and registers them on the shared `metricsRegistry`. The gauges live in the module rather than in `infrastructure` (rationale is in `src/modules/account/metrics.ts`). All values are computed at scrape time through each gauge's `collect()` callback.
+Declares the Prometheus gauges that the inventory module owns, and registers them on the shared `metricsRegistry`. They live in the module rather than in `infrastructure`, following the same convention as `src/modules/account/metrics.ts`. Each gauge is computed at scrape time through `collect`, so values are read fresh from the repositories and services whenever Prometheus scrapes.
 
 ## Key elements
-- `_productsLowStockTotal` (`products_low_stock_total`): number of products whose available units are at or under the low-stock threshold. It counts availability, not units on hand, so a product whose stock is fully reserved counts as low. Value comes from `inventoryService.lowStockCount()`.
-- `_inventoryReservedUnitsTotal` (`inventory_reserved_units_total`): total units held by open reservations, from `stockLevelRepository.sumReserved()`. A total that keeps climbing while sales stay flat points to unresolved holds, such as abandoned checkouts or payment confirmations that stopped arriving.
-- `_inventoryOverdueHolds` (`inventory_overdue_holds`): holds still open more than 10 minutes past their deadline, meaning the reservation sweep could not expire them. Value comes from `reservationRepository.countHeldPastDeadline(cutoff)`, where cutoff is `Date.now() - OVERDUE_HOLD_GRACE_MS`.
-- `OVERDUE_HOLD_GRACE_MS` (not exported): 10 minutes, twice the 5-minute sweep interval in `docker/crontab`. A single late or still-draining sweep tick doesn't trip the gauge.
+- `_productsLowStockTotal` (`products_low_stock_total`): number of products whose available units are at or under the low-stock threshold. It sets its value from `inventoryService.lowStockCount()`. It counts availability, not on-hand units, so a product whose stock is all reserved still counts as low.
+- `_inventoryReservedUnitsTotal` (`inventory_reserved_units_total`): units held by open reservations across the catalogue. It sets its value from `stockLevelRepository.sumReserved()`.
+- `OVERDUE_HOLD_GRACE_MS`: constant for 10 minutes, which is twice the 5-minute sweep interval defined in `docker/crontab`.
+- `_inventoryOverdueHolds` (`inventory_overdue_holds`): holds still `held` more than the grace period past their deadline. It sets its value from `reservationRepository.countHeldPastDeadline(now - OVERDUE_HOLD_GRACE_MS)`.
+
+The file has no exports. Each gauge is bound to an unused underscore-prefixed variable, because constructing a `Gauge` with `registers: [metricsRegistry]` is what registers it.
 
 ## Relationships
-- `src/infrastructure/observability/metrics-registry.ts`: provides `metricsRegistry`, which every gauge registers on. Its two process gauges use the same underscore-variable pattern.
-- `src/modules/inventory/repository.ts`: provides `stockLevelRepository` (`sumReserved`) and `reservationRepository` (`countHeldPastDeadline`).
-- `src/modules/inventory/services/index.ts`: provides `inventoryService`, which this file uses for the low-stock gauge's value. Per the docblock, it combines this module's counters with the `products` module's visibility rule.
-- `src/modules/inventory/module.ts` and `src/modules/inventory/tests/integration/service.test.ts`: no interaction is visible in this file.
+- `src/infrastructure/observability/metrics-registry.ts`: supplies `metricsRegistry`, the registry all three gauges register on.
+- `src/modules/inventory/repository.ts`: supplies `stockLevelRepository` (`sumReserved`) and `reservationRepository` (`countHeldPastDeadline`).
+- `src/modules/inventory/services/index.ts`: supplies `inventoryService`, whose `lowStockCount()` feeds the low-stock gauge.
+- `src/modules/inventory/module.ts` and `src/modules/inventory/tests/integration/service.test.ts` are graph neighbors, but this file's content shows no direct interaction with either.
 
 ## Notes
-- Each gauge is bound to an unused `_`-prefixed variable. Constructing the `Gauge` registers it, and nothing reads the handle.
-- The file exports nothing. It only takes effect if something imports it for its side effects.
-- `inventory_overdue_holds` is read from Mongo at scrape time. The sweep runs as a one-shot job in the `cron` container, which Prometheus doesn't scrape, so a counter incremented there would never be seen.
-- A hold the sweep can't expire keeps its units reserved. It shows up in `inventory_overdue_holds` on every scrape until someone fixes it.
-- The file's docblocks point to further documentation on the pipeline and on holds that keep failing to expire.
+- The overdue-holds gauge is read from Mongo at scrape time because the reservation sweep runs as a one-shot job in the `cron` container, which Prometheus never scrapes. A counter incremented there would not be visible.
+- A hold the sweep cannot expire keeps its units reserved. It also appears in `inventory_overdue_holds` on every tick until it is fixed manually. See `docs/modules/inventory-reservations.md#when-a-hold-keeps-failing-to-expire`.
+- A steadily rising `inventory_reserved_units_total` with flat sales suggests holds are never resolved. Possible causes are abandoned checkouts the sweep isn't reaching, or a payment integration that has stopped confirming.
+- `lowStockCount` also applies the `products` module's visibility rule. See that function's docblock.
+- Further background is in `docs/modules/inventory.md#the-pipeline`.

@@ -1,32 +1,33 @@
 ---
 source: tests/load/browse.js
-sha256: 1ede7db00349ffa602cef59cb0800a7390be00394c72d19e2943edbece24f35b
-generated_at: 2026-11-08T09:50:29.494231+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:53:14.238518+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/load/browse.js
 
 ## Purpose
-
-A k6 load test that simulates an anonymous visitor reading the storefront under rising load. Unlike `npm run bench` (flat concurrency, single URL, no assertions), this script ramps traffic, exercises multiple endpoints in a realistic sequence, and asserts pass/fail verdicts via thresholds so a shell script can gate or alert on results.
+A k6 load-test script for the anonymous read path of the storefront. It ramps virtual users, walks several catalogue endpoints, and uses `thresholds` to produce a pass/fail verdict the shell can act on. It complements `npm run bench` (`hit.js`), which hits one URL at flat concurrency and only reports numbers.
 
 ## Key elements
-
-- **`options` (exported)** — k6 runner config: a 20 s ramp-up → 40 s hold at 20 VUs → 10 s ramp-down, plus `thresholds` for `p(95)<400` ms, `http_req_failed` rate < 1 %, and `checks` pass rate > 99 %.
-- **`default()` (exported)** — the per-VU iteration. Walks two groups:
-  - `catalogue` — `GET /products`, asserts 200 and non-empty `items` array; then follows the first item's `id` to `GET /products/:id` to exercise the detail/cache path.
-  - `facets` — `GET /products/facets`, asserts 200.
-- **`BASE_URL`** — read from `__ENV.BASE_URL`, defaults to `http://localhost:3000`.
+- `BASE_URL`: read from the `BASE_URL` env var, defaulting to `http://localhost:3000`.
+- `options.stages`: ramp to 20 VUs over 20s, hold at 20 for 40s, then ramp down to 0 over 10s.
+- `options.thresholds`:
+  - `http_req_duration`: `p(95)<400`.
+  - `http_req_failed`: `rate<0.01`.
+  - `checks`: `rate>0.99`.
+- Default function (one iteration per VU loop):
+  - `catalogue` group: `GET /products`, checking for status 200 and a non-empty `items` array. If the first item has an id, it then fetches `GET /products/{id}` and checks for 200.
+  - `facets` group: `GET /products/facets`, checking for status 200.
 
 ## Relationships
-
-No recorded graph neighbors.
+No graph neighbors are listed, and the file imports nothing from the repository. It depends only on k6's `k6/http` and `k6` (`check`, `group`) modules. It interacts with the outside world in two ways:
+- It sends HTTP requests to a running storefront API at `BASE_URL`, using the `/products`, `/products/{id}` and `/products/facets` endpoints.
+- It is run through `npm run bench browse`. Its header comments describe it as a companion to `hit.js`, which is also run via `npm run bench`. `hit.js` is the flat-concurrency benchmark, and its p95 is the figure used to seed this script's thresholds.
 
 ## Notes
-
-- **Thresholds are placeholders.** They are intentionally set at values the API "comfortably meets" so the suite passes on first run. Before trusting them, benchmark with `npm run bench`, read the p95, and set the threshold to roughly **1.4×** that number to leave regression headroom.
-- **Not a merge gate.** Load results are machine-dependent and noisy on shared CI runners. Run manually against a controlled stack or on a dedicated nightly environment.
-- **Ramp shape matters.** The rising edge is deliberate: it surfaces connection-pool exhaustion that a flat concurrency profile would miss.
-- **`items.0.id` is a soft dependency.** If the list returns no items, the detail fetch is silently skipped — the test still passes as long as the list check itself holds.
-- **Invocation:** `BASE_URL=http://localhost:3000 npm run bench:k6`.
+- The threshold values are placeholders, set where the API comfortably passes. To seed real ones, start the stack, run `npm run bench`, read the p95, and set `p(95)` to roughly 1.4x it. They are meant to catch regressions, not to express ambitions.
+- It is deliberately not a CI gate. Load results depend on the machine, so shared runners make it noisy. Run it by hand against a stack you control, or nightly against a fixed environment.
+- Usage: `BASE_URL=http://localhost:3000 npm run bench browse`. `VUS` and `DURATION` apply only to `hit.js`. This script's load comes from `stages`.
+- The detail fetch is intentional. It exercises the id lookup and its cache, rather than repeating one endpoint.
+- The ramps exist so that a connection pool that only breaks under a rising edge has a chance to fail.

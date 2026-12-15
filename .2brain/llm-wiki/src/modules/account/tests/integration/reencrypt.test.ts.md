@@ -1,34 +1,36 @@
 ---
 source: src/modules/account/tests/integration/reencrypt.test.ts
-source_sha256: 65a6f6eee091d256b29d39cf65667592b96db8eb04f882713a63ab499388d2d0
+source_sha256: e2af4da493d7730d65c99c8b9c291fd18bfc17ab8a70fcef755bafcfffa490a3
 context_sha256: 345894e97753c418a35a435a2436b3bf6e633d3314d2d19f1fc21b428e764564
-generated_at: 2026-11-22T03:59:20.432812+00:00
+generated_at: 2026-12-14T11:52:12.426617+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/reencrypt.test.ts
 
 ## Purpose
-Integration test for the account module's `reencrypt` walk. After a TOTP encryption key rotation, an enrolled two-factor secret stamped `v1` should be rewritten to `v2` and still decrypt under its method id. The stored secret is the ciphertext itself, so its key version is read directly from the document.
+Integration tests for the account module's `reencrypt` walk, which runs after a TOTP key rotation. They check two things. A secret still stamped with the old key's label is rewritten under the new key's label. It still decrypts under its method id after the rewrite. The tests also cover dry-run behavior. The stored value is the ciphertext itself, so its key version is read directly from the stored document.
 
 ## Key elements
-- `setupTestDb()`: called at module level to set up the test database.
-- `ROTATED_TOTP_KEY`: `'v2:new-totp-key-material,v1:test-totp-encryption-key'`. It simulates a deployment mid-rotation, with a new `v2` key in front and the worker's bare (`v1`) test key behind.
-- `describe('account reencrypt')` with one test, "moves an enrolled secret to v2 and it still decrypts under its method id":
-  - Creates a user with one TOTP method. Its secret comes from `encryptTotpSecret('JBSWY3DPEHPK3PXP', String(methodId))`, using a fresh `Types.ObjectId` as the method id.
-  - Inside `withEnvironmentOverrides({ NODE_TOTP_ENCRYPTION_KEY: ROTATED_TOTP_KEY }, ...)`, calls `accountModule.reencrypt(false)` and expects `report.rewritten` to be `1`.
-  - Reloads the user with `userRepository.findByIdWithCredentials`. It asserts `keyVersionOf(secret)` is `'v2'` and that `decryptTotpSecret(secret, String(methodId))` returns the original plaintext.
+- `ROTATED_TOTP_KEY` is a two-entry key ring, `'new-totp-key-material,test-totp-encryption-key'`. The new key is in front and the worker's own test key is behind. It simulates a deployment mid-rotation.
+- `NEW_KEY` is the first entry from `parseVersionedKeyRing(ROTATED_TOTP_KEY)`. Its `.version` is the label the tests expect on rewritten secrets.
+- `userWithBothSecrets()` creates a user with an enrolled TOTP method. It then sets a `pendingAuthenticator` through `userRepository.updateMany`. Both secrets are encrypted with `encryptTotpSecret`, using their own ids as the context.
+- Tests in `describe('account reencrypt')`:
+  - **Enrolled secret:** with the rotated ring, `reencrypt(false)` rewrites 1 secret. Its `keyVersionOf` equals `NEW_KEY.version`, and it still decrypts with the method id.
+  - **Pending authenticator secret:** this has the same expectations. The decrypt context is the pending id.
+  - **Dry run, readable ring:** `reencrypt(true)` reports `unreadable: []` and `rewritten: 0`. The stored secrets are unchanged.
+  - **Dry run, wrong ring:** with `NODE_TOTP_ENCRYPTION_KEY` set to `'some-other-key-material'`, the report lists exactly two unreadable entries. They are `users.twoFactorMethods.secret` and `users.pendingAuthenticator.secret`, each with the user's `documentId`. `found['users.twoFactorMethods.secret']` is `{ unknown: 1 }`. The serialized report never contains the ciphertext. `rewritten` is 0.
 
 ## Relationships
-- `src/modules/account/module.ts`: the default export `accountModule` supplies the `reencrypt` method under test.
-- `src/modules/account/two-factor/totp.ts`: `encryptTotpSecret` and `decryptTotpSecret` seed the `v1` secret and verify the result after rotation.
-- `src/infrastructure/security/versioned-secret.ts`: `keyVersionOf` reads the stamped version from the stored ciphertext.
-- `src/modules/users/tests/factories.ts`: `createUser` builds the fixture user, and `userRepository` is re-exported for use here.
-- `src/modules/users/repository.ts`: the repository behind `findByIdWithCredentials`, used to read back the stored secret.
-- `tests/support/setup-test-db.ts`: `setupTestDb` provides the database lifecycle for the test.
-- `tests/support/environment.ts`: `withEnvironmentOverrides` temporarily sets the rotated key env var.
+- `setupTestDb` (`tests/support/setup-test-db.ts`) is called at module level to set up the test database.
+- `withEnvironmentOverrides` (`tests/support/environment.ts`) temporarily overrides `NODE_TOTP_ENCRYPTION_KEY` while `reencrypt` runs.
+- `createUser` and `userRepository` come from `src/modules/users/tests/factories.ts`. They seed users and read them back with `findByIdWithCredentials`. `src/modules/users/repository.ts` is the users repository module behind `userRepository`.
+- The default export of `src/modules/account/module.ts` is imported as `accountModule`. Its `reencrypt(dryRun)` method is the code under test.
+- `encryptTotpSecret` and `decryptTotpSecret` from `src/modules/account/two-factor/totp.ts` create the fixture ciphertexts and verify the results.
+- `keyVersionOf` and `parseVersionedKeyRing` from `src/infrastructure/security/versioned-secret.ts` read and derive the key version labels.
 
 ## Notes
-- The user and secret are created before the key override. They are therefore encrypted under the default bare `v1` test key, and only the `reencrypt` call and the assertions run under the rotated key.
-- The method id is used as the encryption context (second argument) for both encrypt and decrypt, so the secret is bound to its method id.
-- `reencrypt(false)` is called with a `false` argument. The file does not show what this parameter means.
+- The tests that use the rotated ring run `reencrypt(false)` inside `withEnvironmentOverrides`. Each secret is encrypted before the override applies, so it carries the old key's label.
+- The first dry-run test runs without an override, so it uses the worker's default test ring.
+- The report holds only the field name and document id for unreadable secrets, never the secret value. The last test asserts this.
+- The first two tests build their fixtures inline rather than through `userWithBothSecrets()`, so each test checks one secret in isolation.

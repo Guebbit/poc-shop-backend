@@ -1,36 +1,33 @@
 ---
 source: src/modules/users/services/reencrypt.ts
-sha256: 8face9787d99719b13ab0173c4d2802921d481670e95f0fac631ee519f7a30ad
-generated_at: 2026-11-08T08:51:28.533607+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 382fc5c132437590681eed437f3996f1230f207b710cda2951204b74bbab19c4
+context_sha256: eef37aa41ec0e2e5139c641a84b63bf4d71b55f4306bfdd4e171864c02d7593d
+generated_at: 2026-12-14T14:41:06.519531+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/reencrypt.ts
 
 ## Purpose
-
-Provides user-scoped re-encryption operations for the two encrypted fields stored on the `users` collection: phone numbers (PII) and per-method 2FA secrets. It is the user-module half of the key-rotation pipeline orchestrated by the `reencrypt` ops script in `@infrastructure/security/reencrypt`. It deliberately never imports the `account` module; 2FA secret metadata is passed in by the caller that owns that ring.
+Provides the `users` collection's part of key rotation: it re-encrypts the stored encrypted fields (the phone and the 2FA secrets) onto the newest key of their ring. It is run by the ops script `reencrypt` and delegates the actual work to `userRepository.reencrypt`. This file only says which documents to select and which fields to walk.
 
 ## Key elements
-
-- **`reencryptUserPhones(dryRun?: boolean)`** — Re-encrypts every user's `phone` field onto the newest key in the PII ring. Builds an `EncryptedField` per document with binding derived from `piiBinding(phoneAad(userId))`. Delegates the actual read/write to `userRepository.reencrypt`.
-- **`TwoFactorSecretRing`** (interface) — The contract the `account` module satisfies to hand over its secret ring. Exposes `ring: readonly VersionedKey[]` and `bindingOf(methodId) → SecretBinding`.
-- **`reencryptTwoFactorSecrets(secrets: TwoFactorSecretRing, dryRun?: boolean)`** — Re-encrypts each enrolled `twoFactorMethods[].secret` onto the newest key of the caller-supplied ring. Selects the normally-hidden `twoFactorMethods` array and builds one `EncryptedField` per method entry, binding via `secrets.bindingOf(method._id)`.
-- **`EncryptedField`** (type import) — The shared shape consumed by the repository's `reencrypt` method; defines `path`, `stored`, `binding`, and `label`.
+- **`reencryptUserPhones(dryRun = false)`**: re-encrypts every user's `phone` onto the newest PII key. It selects users where `phone` exists and uses the PII key ring from `getPiiEncryptionKeyRing()`. Each field is bound with `piiBinding(phoneAad(String(user._id)))` and labelled `users.phone`.
+- **`TwoFactorSecretRing`** (interface): what the owner of a 2FA secret ring passes in.
+  - `ring`: the ring the secrets are written under.
+  - `bindingOf(methodId)`: returns the `SecretBinding` for a method entry's `_id`.
+- **`reencryptTwoFactorSecrets(secrets, dryRun = false)`**: re-encrypts every `twoFactorMethods.<index>.secret` and the `pendingAuthenticator.secret` (a replace waiting to be armed). It uses the ring and binding rule from `secrets`. It selects users that have either field, and it adds `+twoFactorMethods +pendingAuthenticator` to the query because those fields are hidden by default (`select: false`).
+- Both functions take `dryRun`, which counts what a real run would move and writes nothing. Both return whatever `userRepository.reencrypt` returns.
 
 ## Relationships
-
-- **`@infrastructure/security/pii-encryption`** — Imports `getPiiEncryptionKeyRing` (current PII ring) and `piiBinding` (AAD-aware binding for phone).
-- **`@infrastructure/security/versioned-secret`** — Imports `VersionedKey` and `SecretBinding` types used by `TwoFactorSecretRing`.
-- **`@infrastructure/security/reencrypt`** — Imports the `EncryptedField` type that structures each per-document field descriptor.
-- **`../model`** — Imports `UserDocument` (shape of a user row) and `phoneAad` (computes the AAD value for phone encryption).
-- **`../repository`** — Calls `userRepository.reencrypt(…)` to perform the actual Mongo read-reencrypt-write loop.
-- **`../services/index.ts`** — Re-exports the two functions so the user service barrel is the public entry point.
-- **`account` module** (not a direct import) — Constructs a `TwoFactorSecretRing` and calls `reencryptTwoFactorSecrets`; the boundary keeps user and account modules decoupled.
+- **`src/infrastructure/security/reencrypt.ts`**: supplies the `EncryptedField` type (`path`, `stored`, `binding`, `label`) that the `fieldsOf` callbacks return. It is the generic re-encryption machinery this module plugs into.
+- **`src/infrastructure/security/pii-encryption.ts`**: supplies `getPiiEncryptionKeyRing` and `piiBinding` for the phone.
+- **`src/infrastructure/security/versioned-secret.ts`**: supplies the `SecretBinding` and `VersionedKey` types used in `TwoFactorSecretRing`.
+- **`src/modules/users/model.ts`**: supplies `phoneAad` and the `UserDocument` type.
+- **`src/modules/users/repository.ts`**: supplies `userRepository`, whose `reencrypt` method does the work.
+- **`src/modules/users/friends/account.ts`**: owns the 2FA secret ring. According to the module doc, it passes the ring and binding in, so this file never imports it.
 
 ## Notes
-
-- `twoFactorMethods` is declared with `select: false` on the model. `reencryptTwoFactorSecrets` explicitly opts in with `select: '+twoFactorMethods'`; omitting this would silently skip all secrets.
-- `dryRun` defaults to `false`. When `true`, the repository counts candidate documents but performs no writes — safe for pre-prod validation.
-- The phone binding uses the **user's** `_id` as AAD; the 2FA secret binding uses the **method's** `_id`. Mixing these up would break decryption.
-- This module is intentionally thin: all read/write logic lives in `userRepository.reencrypt`. Adding a new encrypted user field means adding one more `EncryptedField` entry, not a new function.
+- **No import of `account`**: the 2FA functions take their ring and binding as the `secrets` parameter, so this module stays independent of `account`.
+- **Binding by `_id`**: phones are bound to the user's `_id` and 2FA secrets to the method's `_id`, both stringified.
+- **Path format**: array entries are addressed by index (`twoFactorMethods.0.secret`), so the path depends on the array position at read time.

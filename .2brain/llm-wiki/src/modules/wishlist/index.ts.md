@@ -1,30 +1,29 @@
 ---
 source: src/modules/wishlist/index.ts
-sha256: 0f22743dd22e8bb53819fc5c6a148ebefb06865a88ed5dc0a37b7a42ae1146bb
-generated_at: 2026-11-08T09:12:41.859000+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 90f1e9ddb017eb239aaac0899248baff306ab49ed2b8af6a15ed56e79a37ebd0
+context_sha256: 63b11b5faef442840c9e5d989fb4cf28ad3c6ed9e7825605934647255eef3c58
+generated_at: 2026-12-14T15:03:56.456076+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/index.ts
 
 ## Purpose
-
-Public barrel (module facade) for the Wishlist module. It is the **only** import surface a sibling module is allowed to use, per the strategic DDD rule documented in `docs/theory/strategic-ddd.md` §5. Internal consumers (tests, other wishlist files) import sub-modules directly; everything outside the module goes through this file.
+Public barrel for the wishlist module. Its doc comment states it is the only surface a sibling module may import, so other modules depend on wishlist through this file rather than its internals.
 
 ## Key elements
+- `export * from './service'` — re-exports the service's runtime exports.
+- `export * from './events'` — re-exports the module's events.
+- `export type * from './model'` — re-exports model types only (type-level, no runtime values).
+- `export type * from './presenter'` — re-exports presenter types only.
 
-- `export * from './service'` — re-exports all value and type exports (functions, classes, constants) from the wishlist service layer.
-- `export * from './events'` — re-exports all value and type exports (event definitions, emitters) from the wishlist events layer.
-- `export type * from './model'` — re-exports **types only** (interfaces, type aliases) from the wishlist domain model; no runtime values are exposed.
-- `export type * from './presenter'` — re-exports **types only** (view-model interfaces, state shapes) from the wishlist presenter layer.
+The file defines no logic of its own.
 
 ## Relationships
-
-- **Re-exports** (direct dependency): `service.ts`, `events.ts`, `model.ts`, `presenter.ts` — this file's sole runtime role is to re-export their public symbols.
-- **Consumers** (import *from* this barrel): sibling modules such as `src/modules/shop-tasks/module.ts` and cross-module tests (`src/modules/cart/tests/integration/product-restored-meanwhile.test.ts`, `src/modules/shop-tasks/tests/integration/notices.test.ts`) import wishlist symbols exclusively through this entry point.
+- `src/modules/wishlist/service.ts` and `src/modules/wishlist/events.ts` are re-exported in full, so their values and types are part of the public API.
+- `src/modules/wishlist/model.ts` and `src/modules/wishlist/presenter.ts` are exposed as types only. Consumers cannot import runtime values from them via this barrel.
+- `src/modules/shop-tasks/module.ts` and the integration tests (`src/modules/cart/tests/integration/product-restored-meanwhile.test.ts`, `src/modules/shop-tasks/tests/integration/notices.test.ts`) are listed as graph neighbors. Their dependency on this file is inferred from the graph, not visible in the file itself.
 
 ## Notes
-
-- The split between `export *` and `export type *` is intentional: `service` and `events` export runtime values (functions, classes), while `model` and `presenter` are exposed as type-only. Do not change a `type` export to a value export (or vice-versa) without checking whether the sub-module actually produces runtime output.
-- Because this is the sole external surface, adding a new sub-module file does **not** make it automatically visible to siblings — it must be explicitly re-exported here.
-- Sibling modules must never deep-import (e.g. `import … from '../wishlist/service'`); that bypasses the facade and violates the DDD boundary rule.
+- The `export type *` form guarantees that model and presenter exports stay type-only at the barrel boundary.
+- The doc comment points to `docs/understand/strategic-ddd.md` (the "published language — the barrel" section) and `docs/modules/wishlist.md` for the rationale and the module's neighbourhood.

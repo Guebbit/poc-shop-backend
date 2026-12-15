@@ -1,35 +1,35 @@
 ---
 source: src/infrastructure/http/schemas.ts
 source_sha256: b74b2e759be6ea5cad02eb260757e7dfd8461b82ae145d374a3201a616591ff1
-context_sha256: 02c58efeb23406b6fa2b438fa25c10245934995fc3437017aeb4d1c459636d1d
-generated_at: 2026-11-22T02:54:07.689154+00:00
+context_sha256: 842b165321ce064eb40a13c998d7d7487a5f4c907a199144c42304b908b6c8d6
+generated_at: 2026-12-14T11:05:44.262865+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/schemas.ts
 
 ## Purpose
-Shared Zod schemas for contract scalars that more than one endpoint accepts as HTTP input (pagination, hard-delete flag, booleans, locale, trimmed text). `readInput` decodes a transport but does not validate, so these schemas are written once here instead of being re-derived per controller. Bounds are declared locally rather than imported from the orval-generated client, and `tests/cross-cutting/contract-scalars.test.ts` checks they match the generated constants.
+Shared Zod schemas for contract scalars that more than one endpoint accepts (pagination, hard-delete flag, locale, booleans, trimmed text). `readInput` decodes a transport but does not validate, so this file validates these scalars once instead of per controller. Bounds are declared here rather than imported from the orval-generated client. `tests/cross-cutting/contract-scalars.test.ts` checks they match the generated constants.
 
 ## Key elements
-- `blankToUndefined(value)` — maps `''`, `null` and `undefined` to `undefined`, so an untouched form field counts as absent rather than causing a 422.
-- `trimmedInto(field)` — trims a string first, then pipes it into the generated field schema. A whitespace-only value therefore fails the contract's `minLength: 1`, and no bounds are restated.
-- `wellFormedLocale(field)` — adds a `.refine` that the tag is well-formed BCP 47 (via `isWellFormedLocale`). Works on optional or nullable fields; absent and `null` pass.
-- `hardDeleteSchema` — boolean that defaults to `false` (soft delete) when absent or blank.
-- `pageSchema` — coerced integer, 1 to `PAGE_MAX` (10,000), optional.
-- `pageSizeSchema` — coerced integer, 1 to `PAGE_SIZE_MAX` (100), optional.
-- `paginationSchema` — `z.strictObject` of `page` and `pageSize`. Unknown keys give a 422.
-- `optionalBooleanSchema` — decodes string spellings with `parseFormBoolean`, then validates as an optional boolean. It has no default.
-- Private constants: `PAGE_SIZE_MAX`, `PAGE_MAX`, `HARD_DELETE_DEFAULT`.
+- `blankToUndefined(value)`: maps `''`, `null` and `undefined` to `undefined`, so an untouched form field counts as absent rather than causing a 422.
+- `trimmedInto(field)`: trims a string, then pipes it into a generated field schema. Whitespace-only input then fails the contract's `minLength: 1`, and no bounds are restated.
+- `wellFormedLocale(field)`: refines a generated `Locale` field with `isWellFormedLocale` (BCP 47 grammar). Absent or `null` values pass, so it works on optional and nullable fields.
+- `hardDeleteSchema`: boolean that defaults to `false` (soft delete). Blank input counts as absent.
+- `pageSchema`: coerced integer, 1 to 10,000, optional.
+- `pageSizeSchema`: coerced integer, 1 to 100, optional.
+- `paginationSchema`: strict object of `{ page, pageSize }`. Unknown keys fail with a 422.
+- `optionalBooleanSchema`: decodes string spellings via `parseFormBoolean`, then validates as an optional boolean with no default.
+- Module-private constants: `PAGE_SIZE_MAX` (100), `PAGE_MAX` (10,000), `HARD_DELETE_DEFAULT` (`false`).
 
 ## Relationships
-- Imports `parseFormBoolean` from `src/infrastructure/http/request.ts`. `optionalBooleanSchema` uses it to decode text booleans.
-- Imports `isWellFormedLocale` from `src/infrastructure/i18n` (index.ts). `wellFormedLocale` uses it. `locale-tag.ts` is a related i18n neighbor.
-- Used by controllers and services in the neighbor list: account, api-keys, audit-logs, delivery, example, inventory, plus `create-delete-controller.ts` in surfaces and `title-rule.ts`. They draw on these shared scalars for pagination, delete mode, boolean, locale and trimmed-text inputs. Which scalar each one uses is not visible here.
+- Imports `parseFormBoolean` from `src/infrastructure/http/request.ts` for `optionalBooleanSchema`.
+- Imports `isWellFormedLocale` from `@infrastructure/i18n` for `wellFormedLocale`. The neighbor `src/infrastructure/i18n/locale-tag.ts` belongs to that locale area.
+- Used by the module controllers and services in the neighbor list, which presumably cover pagination, filters, locale and tag fields, and boolean flags. Examples are the inventory, audit-logs, delivery, api-keys and locales list endpoints, `update-account.ts`, and `signup.ts`.
+- `src/infrastructure/surfaces/create-delete-controller.ts` is the likely consumer of `hardDeleteSchema`.
 
 ## Notes
-- The delete flag is read as a value, never as presence. `?hardDelete=false` must stay soft, because the string `'false'` is truthy.
-- `pageSchema` and `pageSizeSchema` do not default. `normalizePagination` in `@infrastructure/persistence/search` is the only place defaults are set.
-- The page bounds cap the deepest Mongo `skip` at about 1,000,000 documents.
-- The constants are duplicated from `openapi.yaml` on purpose. Importing orval's per-operation constants would pull a domain name into `infrastructure`.
-- `hardDeleteSchema` and `pageSchema` are `z.preprocess` schemas, not plain Zod types. Anything unrecognised fails validation and is not guessed at.
+- `'false'` is truthy, so the boolean schemas read the value rather than its presence. Unrecognised values fail with a 422 and are not guessed.
+- `pageSchema` and `pageSizeSchema` stay undefined when absent. `normalizePagination` (`@infrastructure/persistence/search`) owns the defaults.
+- `PAGE_MAX × PAGE_SIZE_MAX` caps the deepest Mongo `skip` at 1,000,000 documents.
+- The bounds are duplicated on purpose. Importing the orval constants would put a domain's name in `infrastructure`, and orval flattens each shared component into about forty per-operation constants.

@@ -1,42 +1,41 @@
 ---
 source: src/modules/antibot/openapi.yaml
-source_sha256: 1089d120c7ca215852315de48adc91d012ad185600d3eeeb5de51856dea66660
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T04:19:38.896272+00:00
+source_sha256: a322b751cad1cdc9e0fe88013800de407029c0b04321ff5b3867759901f36d07
+context_sha256: e7633d8fa573f7e17b8466f24dc62516efd6944082d4723342560ef8f990af9a
+generated_at: 2026-12-14T12:06:24.513730+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/antibot/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract (v0.1.0) for the `antibot` module. It declares the human-check challenge endpoint, the module's error codes, and the schemas the module owns, including `AntibotConfig`, which `GET /config` publishes.
+OpenAPI 3.1 module contract for the antibot module. It declares the human-check challenge endpoint and the schemas the module owns. These include `AntibotConfig`, which `GET /config` publishes.
 
 ## Key elements
-- **Tag `Antibot`** (`x-family: Core`): the human-check challenge a protected form asks for before it submits.
-- **`GET /antibot/challenge`** (`getAntibotChallenge`, no auth via `security: []`):
-  - Returns a challenge from a self-hosted provider. Only `altcha` issues one.
-  - The default `none` and vendor-hosted providers answer 404. The description treats this as a truthful statement about the deployment, not an error.
-  - The challenge shape is the provider's own and is meant to be passed to its widget verbatim.
-  - The 200 response is `AntibotChallenge`. The 404 refs a shared `NotFound` response.
-- **`x-error-codes`**:
-  - `ANTIBOT_NO_CHALLENGE` (404): no challenge is active for the session.
-  - `ANTIBOT_VERIFICATION_FAILED` (403): the token is missing, expired, or rejected by the provider.
-- **Schemas** (all `additionalProperties: false`):
-  - `AntibotConfig`: `provider` (active name, default `none`, meaning send no token), `parameters` (string map the client needs to render the widget, such as a site key or script URL; public), and `rungs`.
-  - `AntibotRungs`: a summary of which rungs are active.
-    - `identityBudgets` is a boolean, always `true`.
-    - `emailPolicy` is one of `off`, `disposable`, `mx`, set by `NODE_ANTIBOT_EMAIL_POLICY`. The default `off` never refuses an address.
-  - `AntibotChallenge`: ALTCHA's shape, with `parameters` and an HMAC `signature` proving this server issued them.
-  - `AntibotChallengeParameters`:
-    - Required: `algorithm`, `nonce`, `salt`, `cost`, `keyLength`, `keyPrefix`.
-    - Optional: `keySignature`, `memoryCost`, `parallelism`, `expiresAt` (Unix seconds).
+- **Tag `Antibot`** (`x-family: Core`): the tag the module's operations file themselves under.
+- **`x-error-codes`**: declares `ANTIBOT_NO_CHALLENGE` (404, "No challenge is currently active for this session.").
+- **`GET /antibot/challenge`** (`getAntibotChallenge`):
+  - Declares `security: []`, so no auth is required.
+  - Only a self-hosted provider (`altcha`) issues a challenge. The default `none` and vendor-hosted providers answer 404, which the description calls a truthful statement about the deployment rather than an error.
+  - It returns `AntibotChallenge` on 200. The 404 reuses the shared `NotFound` response and maps to `ANTIBOT_NO_CHALLENGE`.
+- **`AntibotConfig`**: the fields are `provider`, `parameters` and `rungs`.
+  - `provider` is the active implementation's name. `none` means no challenge is required, so the client sends no token.
+  - `parameters` is a string map the client needs to render the widget, such as a site key or script URL. It is public and empty for `none`.
+  - `rungs` is an `AntibotRungs`.
+- **`AntibotRungs`**: a status summary of every rung on the deployment.
+  - `identityBudgets` is a boolean. It is always `true` (rung 1), with no off switch.
+  - `emailPolicy` is one of `off`, `disposable` or `mx` (rung 2, `NODE_ANTIBOT_EMAIL_POLICY`). `off` is the default and never refuses an address.
+- **`AntibotChallenge`**: ALTCHA's challenge shape. It has `parameters` and an HMAC `signature` proving this server issued them.
+- **`AntibotChallengeParameters`**: what the solver needs to derive the key.
+  - Required: `algorithm`, `nonce`, `salt`, `cost`, `keyLength`, `keyPrefix`.
+  - Optional: `keySignature`, `memoryCost`, `parallelism`, `expiresAt` (unix seconds).
 
 ## Relationships
-- The graph lists no neighbors for this file, so no dependency-graph interactions are recorded.
-- Its description says `GET /config` publishes `AntibotConfig`. That endpoint is not defined in this file.
+- `shared/contracts/openapi.root.yaml`: the 404 response `$ref`s `components/responses/NotFound` in this file, via a relative path.
+- `src/modules/antibot/openapi.root.yaml`: the module's root spec, a sibling of this file. This file's `$ref`s and error-code declarations are not shown to depend on it, so the exact link (likely assembly or merging of the module contract) is not visible here.
 
 ## Notes
-- `ANTIBOT_VERIFICATION_FAILED` is declared in `x-error-codes` but no operation here references it. It presumably applies to token checks on protected forms elsewhere.
-- Only the 404 on `/antibot/challenge` is tied to an error code, through the operation-level `x-error-codes`.
-- `AntibotChallenge` is deliberately declared and not free-form. Adding another self-hosted provider would change this schema.
-- The `rungs` schema describes rung 1 (identity budgets), rung 2 (email policy), and rung 3 (the provider). It offers one answer to "what is active on this deployment".
+- All object schemas set `additionalProperties: false`, except `AntibotConfig.parameters`, which is a string-to-string map.
+- `AntibotChallenge` is deliberately typed to ALTCHA's shape rather than left free-form. Adding another self-hosted provider would change this schema.
+- Clients should pass the challenge to the provider's widget verbatim.
+- The `rungs` object reports every rung's status in one place, so clients don't have to query each rung separately.

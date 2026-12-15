@@ -1,28 +1,35 @@
 ---
 source: src/modules/account/rules.yaml
-source_sha256: 2af5feb3ee7a583642b823812d0d74f7ef5f300946f13baf6e2c9998366a5ae3
-context_sha256: 270fa87b0a20afb4e1689824dc3a36082794db543f1c91cc06d3bb43497e0566
-generated_at: 2026-11-22T03:35:18.694021+00:00
+source_sha256: e9c214ca335d89a968ada61891f3b35fee1c9374527161dcce5662a41396824f
+context_sha256: 4c133e8e18d45dbdab792e2f46851e01faeec4c35cdffea393ec2e9bd013de63
+generated_at: 2026-12-14T11:35:13.027836+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/rules.yaml
 
 ## Purpose
-Plain-data source of truth for Account's two-factor numbers (lockout policy and delivered-code parameters). It is written as data so a PHP counterpart can copy the same values. It is not read at boot: `npm run regenerate` generates a TypeScript file from it.
+Plain-data definition of Account's two-factor authentication numbers: lockout policy and delivered-code (email/SMS) settings. The header says a PHP twin copies these values. The file isn't read at boot. `npm run regenerate` writes a generated TypeScript rules file from it. Values carry units in their key names, and the file has no expressions, so durations are written out in full.
 
 ## Key elements
-- `twoFactor.lockout.maxFailures` (`10`): wrong codes an account may accumulate against its armed 2FA before locking. The comment notes NIST SP 800-63B allows at most 100.
-- `twoFactor.lockout.lockMs` (`900000`): lock duration once `maxFailures` is reached (15 minutes).
-- `twoFactor.deliveredCodes.digits` (`6`): length of codes sent via delivered methods (email, SMS).
-- `twoFactor.deliveredCodes.ttlMs` (`600000`): how long a delivered code is accepted (10 minutes).
-- `twoFactor.deliveredCodes.resendSeconds` (`30`): minimum seconds between two deliveries of the same method; the client counts this down.
-- `twoFactor.deliveredCodes.maxAttempts` (`5`): wrong guesses a single code tolerates before it is burned. Per the comment, this is what protects six-digit codes, not the hash.
+All keys sit under `twoFactor`.
+
+**`lockout`** (per-account wrong-code policy):
+- `maxFailures: 10`: wrong codes an account may have reserved against its armed 2FA before it locks.
+- `lockMs: 900000`: first lock of a run lasts 15 minutes. Each further lock in the run doubles it.
+- `lockMaxMs: 7200000`: the longest a lock may last, 2 hours.
+- `maxTotalFailures: 100`: wrong codes in a row, across all windows, after which app and emailed codes stop and only a backup code works. A right code resets the count. A password reset does not.
+
+**`deliveredCodes`** (short numeric codes sent by email or SMS):
+- `digits: 6`
+- `ttlMs: 600000`: a code is accepted for 10 minutes.
+- `resendSeconds: 30`: minimum gap between two deliveries of the same method, which the client counts down.
+- `maxAttempts: 5`: wrong guesses before a code is burned. The comments name this, not the hash, as the protection for six digits.
 
 ## Relationships
-- `src/modules/account/module.ts` is the neighboring module file. Per the file header, this YAML is not read at boot. The content shown does not say how `module.ts` uses these values.
+- `src/modules/account/cases/code-normalization.cases.yaml`, `src/modules/account/rules.breached-passwords.txt` and `src/modules/api-keys/module.ts` are graph neighbors, but the file's content doesn't reference them, so no direct interaction is visible here.
 
 ## Notes
-- Units are in key names (`Ms`, `Seconds`). Rules files contain no expressions, so durations are written out in full (e.g. `900000`, not `15 * 60 * 1000`).
-- Edit this file, then run `npm run regenerate` so the generated output stays in sync; do not hand-edit the generated output.
-- The PHP twin copies these numbers, so changes here need to be mirrored there to stay consistent.
+- Edit this file, not the generated output, then regenerate. Keep the PHP twin in sync, since it copies these numbers.
+- The 10-failure window and the 100-failure total relate to NIST SP 800-63B 3.2.2, which the comments cite as allowing at most 100 consecutive wrong codes.
+- Units are in the key names (`Ms` for milliseconds, `Seconds` for seconds). `resendSeconds` is the only value in seconds.

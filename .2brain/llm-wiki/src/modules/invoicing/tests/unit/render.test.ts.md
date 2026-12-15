@@ -1,35 +1,40 @@
 ---
 source: src/modules/invoicing/tests/unit/render.test.ts
-source_sha256: bcd35ab2d55858ebfa9a70e1204b22dcbdb29758f4aa34f89acffedb96df07a9
-context_sha256: ba006924a2a82858df52f2e069d8921cc806dfedeaba5450026090200102f6ad
-generated_at: 2026-11-22T05:40:47.178432+00:00
+source_sha256: 47d9634fb981c10c4d16e58415aa907f3627fece7ce1992413c34acf36a27b26
+context_sha256: c23d0f48a899c6cae433e31402ced8fa195ba7f65c7a31d90a9a029566a5c1ca
+generated_at: 2026-12-14T12:51:13.089501+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/tests/unit/render.test.ts
 
 ## Purpose
-Unit tests for `renderInvoicePdf` and `renderCreditNotePdf`, which put a stored copy of the PDF in front of the renderer. The PDF provider is mocked (no Chromium), while the document store is real, backed by a per-test temporary directory. The tests assert the caching behaviour: the second download comes from the stored file, a retention of `0` stores nothing, and a failing store never fails the download.
+Unit tests for `renderInvoicePdf` and `renderCreditNotePdf`, covering the stored-copy layer in front of the PDF renderer. The e-invoicing provider is mocked (no Chromium), while the document store is real, writing to a temp directory. The tests check these behaviours: the second download is served from the stored file, a retention of `0` stores nothing, and a failing store never fails the download.
 
 ## Key elements
-- `renderDocument` — a `jest.fn()` standing in for the provider's `render`. `jest.mock('../../providers')` makes `resolveEInvoicingProvider` return it. It returns a distinct body per call (`pdf-1`, `pdf-2`, …), so stored and fresh output can be told apart.
-- `jest.mock('@infrastructure/adapters/document-store')` — keeps the real module but wraps `readDocument` and `writeDocument` in `jest.fn` pass-throughs, so individual tests can make one of them reject.
-- `beforeEach` / `afterEach` — create and remove a temp dir `root`, and set `NODE_DOCUMENT_STORE_PATH` and `NODE_INVOICE_PDF_RETENTION_DAYS` (`'30'`) through `setEnvironment`. They also reset the provider mock.
-- `storedNames()` — returns the sorted file names in `root`.
-- `SELLER`, `anInvoice(id)`, `aCreditNote(id)` — minimal frozen-document fixtures built with `asStub`.
+- `renderDocument`: a `jest.fn` standing in for the provider's `render`. It returns `pdf-1`, `pdf-2` and so on, so a stored copy can be told apart from a fresh render.
+- `jest.mock('../../providers', ...)`: makes `resolveEInvoicingProvider` return a provider whose `render` delegates to `renderDocument`.
+- `jest.mock('../../providers/document-store', ...)`: keeps the real module but wraps `readDocument` and `writeDocument` in `jest.fn` pass-throughs, so single calls can be made to reject.
+- `beforeEach` / `afterEach`: create and remove a temp dir `root`. They set `NODE_DOCUMENT_STORE_PATH` to it and `NODE_INVOICE_PDF_RETENTION_DAYS` to `'30'`, and reset `renderDocument`.
+- `storedNames()`: returns the sorted file names in the store.
+- `anInvoice(id)` / `aCreditNote(id)`: build stub `InvoiceDocument` / `CreditNoteDocument` objects with a shared `SELLER`.
 - Test groups:
-  - **Stored copy** — renders once, then streams from disk. Files are named `invoice-<id>.pdf` and `credit-note-<id>.pdf`. A credit note is stored apart from its invoice. The provider receives `reversalOf: { number, reason }` for a credit note. A deleted file triggers a re-render.
-  - **Retention `0`** — nothing is written and every call renders.
-  - **Failing store** — a rejected write or read still returns the rendered bytes (`pdf-1`).
+  - **Stored copy:**
+    - The first download renders and the second is served from the stored file.
+    - Files are named `invoice-<id>.pdf` and `credit-note-<id>.pdf`, so documents never share a name.
+    - A credit note is stored beside the invoice with the same id.
+    - The provider receives `reversalOf: { number, reason }` for a credit note.
+    - A deleted file is rendered again.
+  - **Retention `0`:** nothing is stored and every download renders.
+  - **Failing store:** if `writeDocument` or `readDocument` rejects once, the download still returns a freshly rendered PDF.
 
 ## Relationships
-- `services/render` — the code under test (`renderInvoicePdf`, `renderCreditNotePdf`).
-- `infrastructure/adapters/document-store` — the real implementation is used, with `readDocument` and `writeDocument` wrapped as mocks.
-- `model` — supplies the `InvoiceDocument` and `CreditNoteDocument` types for the fixtures.
-- `tests/support/environment` (`setEnvironment`) — sets the env vars that configure the store path and retention.
-- `tests/support/stub` (`asStub`) — builds partial documents typed as the full model.
+- `src/modules/invoicing/services/render.ts`: the code under test (`renderInvoicePdf`, `renderCreditNotePdf`).
+- `src/modules/invoicing/providers/document-store.ts`: used for real, with `readDocument` and `writeDocument` wrapped as mocks.
+- `src/modules/invoicing/model.ts`: supplies the `InvoiceDocument` and `CreditNoteDocument` types for the stubs.
+- `tests/support/environment.ts`: `setEnvironment` sets the env vars.
+- `tests/support/stub.ts`: `asStub` casts partial objects to the document types.
 
 ## Notes
-- The store functions are replaced with `jest.fn` wrappers instead of using `jest.spyOn`. `spyOn` cannot redefine a namespace import's getter under the mutation run's swc transform (see `tests/support/ports.ts`).
-- The tests treat the store as an optimisation: a full disk or bad mount must not turn a download into a 500.
-- The fixtures carry only the fields the renderer reads (`_id`, `number`, `lines`, `seller`, `taxSummary`, plus `invoiceNumber` and `reason` for credit notes).
+- The store functions are replaced with `jest.mock` wrappers rather than `jest.spyOn`. `spyOn` cannot redefine a namespace import's getter under the mutation run's swc transform; the file points to `tests/support/ports.ts` for details.
+- The stubs contain only the fields the renderer reads: `lines`, `seller`, `taxSummary`, `number`, and `invoiceNumber` or `reason` for credit notes.

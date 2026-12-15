@@ -1,28 +1,29 @@
 ---
 source: src/modules/shop-tasks/tests/contract/api.contract.test.ts
 source_sha256: 30415aa16256f418a0926b7f478c06a670aa868b5df94076cd2721ead077a21e
-context_sha256: 5dcf1a4b1c0732691af0e24f2d27740c1bd042d5b6064928f296a51e5efd56a5
-generated_at: 2026-11-22T07:44:09.625723+00:00
+context_sha256: 9b402de1c039e647f20747f3a8db7445b6e3cb5632806c74abcde2699532ad79
+generated_at: 2026-12-14T14:11:55.458075+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/tests/contract/api.contract.test.ts
 
 ## Purpose
-Contract tests for the `GET /shop-tasks/summary` endpoint. They check that the endpoint responds successfully for an administrator and for a role that opens fewer screens (`warehouse`), and that the response is never stored by a shared cache.
+Contract tests for the `GET /shop-tasks/summary` endpoint. They check that the endpoint returns a successful response for an administrator and for a role that opens fewer screens (`warehouse`), and that the response is never stored by a shared cache.
 
 ## Key elements
 - `setupTestDb()`: called once at module level to prepare the test database.
-- `describe('GET /shop-tasks/summary')`: groups three tests, each of which authenticates and sends a GET request with the bearer token in the `Authorization` header.
-  - **Administrator**: authenticates via `authenticateAs('admin')` and expects status `200`.
-  - **Restricted role**: authenticates via `authenticateAsRole('warehouse')` and expects status `200`.
-  - **Caching**: authenticates as `admin` and expects the `cache-control` header to match `/no-store/`.
+- `describe('GET /shop-tasks/summary')`: the test suite, containing three tests:
+  - **Administrator**: authenticates via `authenticateAs('admin')`, calls the endpoint with the bearer token, and expects status `200`.
+  - **Reduced-screen role**: authenticates via `authenticateAsRole('warehouse')`, calls the endpoint, and expects status `200`.
+  - **Caching**: as admin, expects the `cache-control` response header to match `/no-store/`.
 
 ## Relationships
-- `@tests/contract` (`tests/support/contract.ts`): imported only for its side effects (`import '@tests/contract'`). The file's header comment says the tests check the response against the schema, but no schema assertion appears in this file, so that check presumably happens through this import.
-- `@tests/http` (`tests/support/http.ts`): provides `api()` (the HTTP client used for requests), `authenticateAs`, and `authenticateAsRole`. The last two return an object with a `bearer` value.
-- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): provides `setupTestDb()`.
+- Imports `setupTestDb` from `@tests/setup-test-db` (`tests/support/setup-test-db.ts`) to set up the database.
+- Imports `api`, `authenticateAs` and `authenticateAsRole` from `@tests/http` (`tests/support/http.ts`). `api()` is used to issue requests, and the authenticate helpers return a `bearer` value for the `Authorization` header.
+- Has a side-effect import of `@tests/contract` (`tests/support/contract.ts`). The file's header comment says the tests check the schema, but no schema assertion appears in this file, so that check presumably comes from this import.
+- `tests/support/api.ts` is a graph neighbor, but this file does not import it directly.
 
 ## Notes
-- The only explicit assertions in the file are the status code and the `cache-control` header. Schema conformance is not asserted directly here.
-- The three tests send the same request and differ only in the authenticated identity and the assertion.
+- The test titles say "matches the contract", but the only explicit assertion in the first two tests is `status === 200`. Any schema validation must happen through the `@tests/contract` import, whose behavior is not visible here.
+- The `no-store` check is the only assertion on response headers.

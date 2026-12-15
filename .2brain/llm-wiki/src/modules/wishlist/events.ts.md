@@ -1,29 +1,23 @@
 ---
 source: src/modules/wishlist/events.ts
-sha256: 7974b7cd1de64da9694cdd66fd28376ae14c500d8a0a9d20b9ec14ec3c8153cf
-generated_at: 2026-11-08T09:12:24.086946+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e4d8e361ffc800af1119dfcf8215e01dc091aa38a52e6f4640014c55be239ff8
+context_sha256: 95e97121135c1d4a753c84b9ff07a39bbb49a29e3c71d2ba569e66ff5ed0e008
+generated_at: 2026-12-14T15:03:43.991373+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/events.ts
 
 ## Purpose
-
-Declares the wishlist module's domain events by augmenting the kernel's `DomainEventMap` interface (via TypeScript module augmentation), so the event catalogue grows per-module without editing the kernel. Also exports a shared event-name constant so emitters and listeners reference a single spelling.
+Declares the domain event names the wishlist module emits. The events themselves are documented in `./asyncapi.domain-events.yaml`. This file exports the name as a constant so emitters and listeners use the same spelling.
 
 ## Key elements
-
-- **`declare module '@kernel/events'`** — Adds the `'wishlist.items_removed'` key to `DomainEventMap` with payload `{ userIds: string[]; productId: string; titles: Record<string, string> }`.
-- **`WISHLIST_ITEMS_REMOVED`** (exported const) — The string literal `'wishlist.items_removed'`; the canonical event name for emitters and listeners to share.
+- `WISHLIST_ITEMS_REMOVED`: the string constant `'wishlist.items_removed'`. It uses `satisfies DomainEventName`, so the compiler checks it against the kernel's event-name type.
 
 ## Relationships
-
-- **`src/modules/wishlist/service.ts`** — The likely emitter: fires `WISHLIST_ITEMS_REMOVED` after pulling a deleted product from wishlists (per the JSDoc: "Emitted once per product deletion, after the pull").
-- **`src/modules/wishlist/index.ts`** — Module barrel; expected to re-export `WISHLIST_ITEMS_REMOVED` for consumers outside the wishlist folder.
-- **`src/modules/wishlist/tests/integration/items-removed.test.ts`** — Integration test that asserts this event is emitted (and with the correct payload shape) when a product is removed from wishlists.
+- `src/kernel/events.ts`: provides the `DomainEventName` type (imported type-only), which constrains the constant.
+- `src/modules/wishlist/service.ts`, `src/modules/wishlist/index.ts` and `src/modules/wishlist/tests/integration/items-removed.test.ts` are graph neighbors. They are likely the consumers of this constant, but the file itself does not show how they use it.
 
 ## Notes
-
-- The `titles` field is a snapshot copied from the `product.deleted` event; at the time this event fires the product record no longer exists, so listeners can only use `titles` to display a name.
-- The event is only emitted when **at least one** wishlist contained the product (i.e. `userIds` is non-empty).
-- The module uses `declare module` augmentation rather than a runtime registration call—no import side-effects are needed for the type to be visible; only the constant import is runtime.
+- `satisfies` validates the value without widening it, so the constant keeps its literal type `'wishlist.items_removed'`.
+- The name must also be a valid `DomainEventName`. The comment points to the AsyncAPI YAML as the source of truth for the event declaration.

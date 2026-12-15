@@ -1,39 +1,41 @@
 ---
 source: src/modules/cart/services/merge.ts
-source_sha256: ea9455d538b9f28f8267ffcb95929abce16362a040ac081f7f0cbbcf82217184
-context_sha256: 57f9f8792c92d4036c4fefdab2befca0b4e9e5bc72769cf8f146c14b9f8a66aa
-generated_at: 2026-11-22T04:36:30.956595+00:00
+source_sha256: eeb99af1b4f558c9d179fa4a651c189ab26d1d15805c1269ed8e8acde1700616
+context_sha256: 1575fa53ff41b1d02921ff9079adb5aa3ef11ac46369c9191d354534a9af8f44
+generated_at: 2026-12-14T12:21:32.850969+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/services/merge.ts
 
 ## Purpose
-Folds a guest (signed-out) cart into the signed-in user's cart in one call. It lives server-side so that refused lines can become persistent notifications (via the `cart.merge_refused` event) and so the response can report what each line became and whether it is short on stock, using the stock read and the cart's own caps in one place.
+Implements merging a signed-out (guest) cart into the signed-in user's cart in a single call, behind `POST /cart/merge`. It lives server-side so lines that can't be added become a persistent notification (via the `cart.merge_refused` event), and so stock reads and the cart's line caps are applied in one place.
 
 ## Key elements
-- `cartMerge(userId, lines, context)` — the `POST /cart/merge` entry point. Calls `mergeLines`, announces removed lines, then returns a `MergeResult` (`cart` view plus one `MergeLineResult` per submitted line, in request order).
-- `mergeLines(userId, lines, context)` — plans and writes the whole merge in one write. It reads the shelves once for the whole request. Each attempt reads the cart, plans in memory, and commits with `replaceLinesIfUnchanged` against the cart's `__v`. If the cart moved, it re-plans, up to `MERGE_ATTEMPTS` (3) times, then throws. It writes nothing when no line grew. Analytics tracking (`trackLineWrite`) runs only after a successful write. Also reused by `./reorder`.
-- `planLines` (private) — pure in-memory planning in request order. Each line sees the result of earlier lines, so a product listed twice accumulates. It delegates each decision to the domain's `planMergeLine`, using the line max, max lines, and whether the product is listed. It returns the full item list, per-line results, and which lines grew.
-- `announceRemoved` (private) — for lines with reason `removed` or `cart_full`, it looks up product titles with `productService.titlesOf`. It then emits `CART_MERGE_REFUSED` with `{ userId, lines }`. A failed titles lookup is logged and falls back to `{}` titles. It emits nothing if no line was refused.
-- `MergeResult`, `MergeOutcome` (cart, line results, and the `shelves` map, kept so callers don't re-read products), and `NO_SHELF` (the shelf used for an id the catalogue never held).
+- **`cartMerge(userId, lines, context)`**: the endpoint handler. It runs `mergeLines`, announces removed lines, and returns a `MergeResult`. The result has the cart view and one result per submitted line in request order. It also has `warnings`, which is included only when non-empty.
+- **`mergeLines(userId, lines, context)`**: the core merge, also reused by `./reorder`. It reads the shelves once for all requested products, plans against the cart, and writes all lines in one `replaceLinesIfUnchanged` call. If the cart changed since the read, it re-reads and re-plans, up to `MERGE_ATTEMPTS` (3). After that it throws. If no line grew, it writes nothing and bumps no version. Analytics (`trackLineWrite`) fire only after a successful write.
+- **`planLines`** (internal): an in-memory, no-write plan in request order. Each line starts from what earlier lines left, so a product listed twice sees its first line's result. It calls `planMergeLine` per line with the line max, max lines and stock. Per-line problems become results, never throws. `requested` is always the guest's number and `resulting` always the plan's. Stock clamps produce one `stockWarning` per clamped line.
+- **`announceRemoved`** (internal): for lines with reason `removed` or `cart_full`, it looks up product titles with `productService.titlesOf`. It then emits `CART_MERGE_REFUSED` with `{ userId, lines }`. It emits nothing if no line was refused.
+- **`MergeResult`, `MergeOutcome`**: exported types. `MergeOutcome` carries the written (or read) cart, line results, warnings and the `shelves` map, so callers needn't re-read products.
 
 ## Relationships
-- `../domain` (`planMergeLine`) — the decision rules for each line.
-- `./shelf` — `readShelf`, `isListed`, `shelfAvailability`, and the `Shelf` type; the stock/catalogue reads.
-- `./items` — `trackLineWrite` for analytics on written lines.
-- `./view` and `../presenter` — `toCartView` builds the returned `CartView`.
-- `../repository` — `findByUserId` and `replaceLinesIfUnchanged` (optimistic-concurrency write).
-- `../config` — `cartLineMax()` and `cartMaxLines()`.
-- `../events` and `@kernel/events` — `CART_MERGE_REFUSED` and `emitDomainEvent`.
-- `@infrastructure/adapters/logger` — logs failures of the titles lookup.
-- `../model` — `CartDocument` type.
-- `./reorder` — reuses `mergeLines`.
+- **`../domain` (`planMergeLine`)**: holds the per-line decision logic. This file feeds it the quantities, limits and stock.
+- **`../repository`**: `findByUserId` for reads and `replaceLinesIfUnchanged` for the version-checked write.
+- **`../config`**: supplies `cartLineMax()` and `cartMaxLines()`.
+- **`./shelf`**: `readShelf` and `isListed` give the product and stock per id.
+- **`./clamp`**: `stockWarning` builds the warnings.
+- **`./items`**: `trackLineWrite` records analytics for each grown line.
+- **`./view` and `../presenter`**: `toCartView` produces the returned `CartView`.
+- **`../model`**: provides the `CartDocument` type.
+- **`../events` and `@kernel/events`**: `CART_MERGE_REFUSED` is emitted through `emitDomainEvent`. The `notifications` module listens for it.
+- **`@infrastructure/adapters/logger`**: logs failed title lookups.
+- **`./reorder`**: reuses `mergeLines`.
+- **`./index`**: the services barrel. The file doesn't show what it exports from here.
 
 ## Notes
-- Stock never lowers a line's quantity. It only sets `availability`, which avoids leaking exact stock. Checkout remains the real stock gate.
-- Only products the catalogue does not show (`removed`) or new lines on a full cart (`cart_full`) are refused. A changed quantity is reported in the response, not as a notification.
-- `requested` is always the guest's number and `resulting` is always the plan's number.
-- One bad line is a result, never a throw, so it can't stop the rest.
-- Retrying the same request can't add a line twice, because the write is version-checked.
-- The notification is a courtesy and must never turn an already-written merge into a 500.
+- The write is all-or-nothing and version-checked, so a failure leaves the cart unchanged and a retried request can't add a line twice.
+- Unlisted products map to a `NO_SHELF` placeholder (no product, zero stock).
+- A failed title lookup is logged and replaced with an empty title map. The notice is a courtesy, so it never turns an already-written merge into an error. A product that no longer exists also gets an empty map.
+- Changed quantities appear only in the response, not in notifications. Only `removed` and `cart_full` lines are announced.
+- Checkout remains the real stock gate. Merge only clamps and warns.
+- The response cart is the one returned by the write, not a second read.

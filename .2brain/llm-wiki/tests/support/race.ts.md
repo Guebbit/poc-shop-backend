@@ -1,32 +1,37 @@
 ---
 source: tests/support/race.ts
-sha256: 310ad22390a1f7ea0445e5473fbf2fbca1bf28fc32a2ae4f3f21c4b3a77947f5
-generated_at: 2026-11-08T09:57:49.620623+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 310ad22390a1f7ea0445e5473fbf2fbca1bf28fc32a2ae4f3f21c4b3a77947f5
+context_sha256: 15c24b09f944de346751838254f97241fd49dcba6c6f67181c1ac209d3fc15b7
+generated_at: 2026-12-14T16:03:51.369472+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/race.ts
 
 ## Purpose
-
-A concurrency test harness that lets integration suites assert on the *distribution* of outcomes when N identical HTTP requests are fired simultaneously. It exists because mutation testing and serial suites cannot catch logic that is only wrong under parallelism (e.g., a signup race where nine losers must each get a distinct 4xx, not a 500 or a 429).
+The shared concurrency harness for integration tests. It fires N copies of a request at once and checks the outcomes, so suites can ask whether an operation still behaves correctly under contention. Mutation testing can't answer that question, because it runs one mutant against a serial suite.
 
 ## Key elements
-
-- **`RACE_SIZE`** — Participant count for races, driven by the `TEST_RACE_SIZE` env var via `countKnob`. Default 10, floored at 2.
-- **`raceN<T>(count, build)`** — Builds `count` request-thenables in a loop, then awaits them with `Promise.allSettled`. Returns the full array of `PromiseSettledResult<T>`. The build-then-await ordering is what guarantees genuine overlap (supertest fires when awaited).
-- **`statuses(results)`** — Maps each settled result to its HTTP status (fulfilled → `value.status`; rejected → `0`) and returns them sorted ascending.
-- **`countStatus(results, status)`** — Counts how many participants answered with exactly the given status code.
-- **`expectNoServerErrors(results)`** — Universal shape assertion every race test must call: no 5xx, no 429, no 0 (transport-level failure).
+- `RACE_SIZE`: default number of participants. It reads the `TEST_RACE_SIZE` knob through `countKnob` and defaults to 10, with a floor of 2 (a race of one contends with nothing).
+- `raceN(count, build)`: builds `count` requests first, then awaits them all with `Promise.allSettled`. Building before awaiting matters because supertest only starts a request when it is awaited. It returns the settled results.
+- `statuses(results)`: HTTP status of each participant, sorted ascending. A rejected participant reports as `0`.
+- `countStatus(results, status)`: counts the participants that answered with exactly that status.
+- `expectNoServerErrors(results)`: asserts that no participant returned a 5xx, a 429, or a `0` (no response at all). Every race should call it, whatever else it asserts.
 
 ## Relationships
-
-- **`tests/support/knobs.ts`** — Source of `countKnob`, the helper that resolves `RACE_SIZE` from the environment with a floor.
-- **Consumer test suites** (auth-races, auth-storage, order-status-races, wishlist-races, account-deletion-races, cart-races, payment-races) — Each imports `raceN`, `countStatus`, and `expectNoServerErrors` to drive and assert concurrent-request scenarios. They supply the `build` closure that constructs a supertest request per participant.
+- `tests/support/knobs.ts`: provides `countKnob`, which `RACE_SIZE` uses.
+- The race suites import these helpers to run and assert concurrent requests:
+  - `src/modules/account/tests/integration/auth-races.test.ts`
+  - `src/modules/account/tests/integration/auth-storage.test.ts`
+  - `src/modules/delivery/tests/integration/order-status-races.test.ts`
+  - `src/modules/wishlist/tests/integration/wishlist-races.test.ts`
+  - `tests/integration/concurrency/account-deletion-races.test.ts`
+  - `tests/integration/concurrency/cart-races.test.ts`
+  - `tests/integration/concurrency/payment-races.test.ts`
 
 ## Notes
-
-- `Promise.allSettled` is mandatory here, never `Promise.all`. A race is expected to produce rejections (e.g., duplicate-address signups); `all` would abort on the first and discard the outcomes under test.
-- `--runInBand` (used by `npm run test:integration`) serialises test *files* only; it does not serialise the `Promise.allSettled` block inside a single test. Removing it would not increase concurrency — it would introduce flakiness from a shared in-memory Mongo.
-- Rate limiters are raised (to 1000) in the environment setup, not disabled. If a limiter truncated the race, the "only one winner" assertion would pass vacuously. `expectNoServerErrors` guards against this by explicitly rejecting 429 rather than lumping it with other non-success codes.
-- Rejected (transport-level) supertest promises are mapped to status `0`, a value no real HTTP response uses, so they surface in `statuses` output instead of vanishing silently.
+- It uses `Promise.allSettled`, never `Promise.all`. Losing participants are the expected outcome, and `Promise.all` would discard exactly the results the tests assert on.
+- `--runInBand` only serialises test files. Requests inside a single test are still genuinely concurrent, so removing the flag would make tests flaky, not more concurrent.
+- The rate limiters are raised, not disabled (the header says the test setup environment sets the credential budgets to 1000). A 429 would truncate the race and let the test pass without measuring anything, so `expectNoServerErrors` rejects 429 explicitly instead of treating it as "not a success".
+- The `TEST_RACE_SIZE` knob only usefully goes down, since the raised limiters leave no smaller ceiling to hit on the way up.
+- The 5xx check exists because a race should be resolved by the database refusing a write, not by the process throwing. The header cites `databaseErrorInterpreter` and E11000 as an example.

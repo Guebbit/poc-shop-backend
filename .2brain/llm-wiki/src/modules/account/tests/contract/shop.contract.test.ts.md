@@ -1,41 +1,39 @@
 ---
 source: src/modules/account/tests/contract/shop.contract.test.ts
-source_sha256: 81e3177f7d5a49aed5951e64e3af1664e1e7166748bb3f24b49096ae139fd53b
-context_sha256: 54712cd4d7a4344414f927dac9ad1f7b845db6f84bb5b9191504b8cae999853d
-generated_at: 2026-11-22T03:51:20.572761+00:00
+source_sha256: a03fcd41bc038133b788cc08c2bb13b17a765bd27f2053ecd45d7ffe3cca1899
+context_sha256: 2579b06cc48e3aac6871ca054fb759de0490489e1a9fe69683021a38e1771eac
+generated_at: 2026-12-14T11:45:42.809494+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/contract/shop.contract.test.ts
 
 ## Purpose
-Contract tests for the parts of `/account` that reach into the shop: the personal-data export's orders, payments, invoicing, shipments and fulfillment orders, plus the address snapshot a checkout carries. It is kept separate from the rest of the `/account` contract so that removing the shop removes exactly this file.
+Contract tests for the parts of `/account` that reach into the shop: the orders and payments in the personal-data export, and the address snapshot a checkout carries. It is kept separate from the rest of the `/account` contract so that removing the shop only requires deleting this file.
 
 ## Key elements
-- `setupTestDb()` plus an `afterEach` that runs `settleInlineExports()` and then `emptyFileSandbox`. Exports are built in the background and written to the sandbox, so the hook waits for them and then sweeps the files.
-- `EXPECTED_EMPTY_SECTIONS` (currently `[]`): the sorted list of export sections the rich seed is expected to leave empty. A new empty section fails the test.
-- `EXPORTED_SESSION_KEYS`: the only metadata keys an exported session may carry (`id`, `createdAt`, `expiration`, `lastUsedAt`, `device`). It guards against credential leaks.
-- `describe('POST /account/export')`:
-  - Checks the caller's own profile, orders, payments (including `orderId`) and sessions, and that the response satisfies the contract.
-  - Seeds data in every section and asserts no empty sections and no `null` anywhere, using `nullPathsIn`.
-  - Checks that invoices and credit notes expose exactly `currency`, `grandTotal`, `issuedAt`, `number` and `orderId`. It also checks that the cart is exactly `{productId, quantity}`. The flow is create intent, confirm with `pm_card_visa`, wait for the invoice, refund, then wait for the credit note.
-  - Checks that a shipment (with tracking code `TRK-CARRIED01`) and a held fulfillment order (with `holdNote`) are exported.
-  - Checks that another user's orders are never included.
-- `describe('the address book at checkout')`: starts after the visible part of the file, so its contents are not documented here.
+- `setupTestDb()` and an `afterEach` that awaits `settleInlineExports()` and then `emptyFileSandbox`. Exports are built in the background and written to a sandbox, so each test waits for that to finish and then cleans up.
+- `EXPECTED_EMPTY_SECTIONS`: the sorted list of export sections the rich seed leaves empty. It is currently `[]`, so any newly empty section gets noticed.
+- `EXPORTED_SESSION_KEYS`: the only metadata keys an exported session may carry (`id`, `createdAt`, `expiration`, `lastUsedAt`, `device`). It guards against credentials leaking.
+- `describe('POST /account/export')` has four tests:
+  - Own data across collections: profile, orders, payments (including `orderId`) and sessions. The request returns 202 and the download returns 200. Sessions must be metadata only.
+  - No `null` anywhere in an account with data in every section, checked with `nullPathsIn`. It also asserts that the set of empty sections equals `EXPECTED_EMPTY_SECTIONS`. The seed covers addresses, notifications, orders, payments, shipped orders, returns, notes, system tasks, a held fulfillment order, cart, wishlist, stock alerts, API keys and tasks.
+  - Invoice, credit note and cart line each carry exactly their documented fields. The invoice and credit note expose `currency`, `grandTotal`, `issuedAt`, `number` and `orderId`. The cart is `[{productId, quantity}]`.
+  - A shipment (with `trackingCode` `TRK-CARRIED01`) and a held fulfillment order (with `holdNote`) both appear in the export.
+- `describe('the address book at checkout')`: has a `HOME` address fixture and a "checkout carries the snapshot the contract declares" test. It posts to `/account/addresses` and fills the cart. The visible content stops partway through this test.
 
 ## Relationships
-- `@tests/http`, `@tests/checkout-as`, `@tests/account-export` and `./support` (`loginWithCookie`) provide the HTTP and login helpers. `requestAndDownloadExport` requests the export and downloads the result.
-- `../../services/export` supplies `settleInlineExports`, which is imported specifically for the test lifecycle.
-- `accessService` and `DEPLOYMENT_TENANT_SLUG` from `@modules/access` ensure the tenant exists before the "no null" test.
-- `paymentService` creates and confirms payment intents. `refundOrderPayment` comes from the payments test factories.
-- `invoicingService` is polled via `eventually` for invoices and credit notes.
-- `deliveryService` is used to hold a fulfillment order. `carryOrderTo` and `fulfillmentOrdersOf` from the delivery factories move an order to shipped and read its fulfillment orders.
-- The test factories for addresses, examples, notifications, orders, products, users and system tasks seed the data.
-- `ResponseSuccess` from `@infrastructure/http/response` is used to type the payment intent result.
-- `@tests/callers` supplies `asAdmin`, `asCustomer`, `callerContextAs` and `testCallerContext`.
+- `../../services/export` supplies `settleInlineExports`.
+- `./support` supplies `loginWithCookie`.
+- `src/modules/access` (`accessService`, `DEPLOYMENT_TENANT_SLUG`) is used to `ensureTenant` for the deployment before the all-sections export.
+- `src/modules/payments` (`paymentService`) creates and confirms payment intents. `refundOrderPayment` comes from the payments test factories.
+- `src/modules/invoicing` (`invoicingService`) is polled with `eventually` for `findInvoiceForOrder` and `findCreditNotesForOrder`.
+- `src/modules/delivery` (`deliveryService`) and the delivery test factories (`carryOrderTo`, `fulfillmentOrdersOf`) set up shipments and held fulfillment orders.
+- Test factories from `addresses`, `notes`, `notifications`, `orders`, `tasks` and `products` seed the data.
+- `src/infrastructure/http/response.ts` supplies the `ResponseSuccess` type, used to cast the result of `createIntent`.
+- Shared helpers under `@tests/*` supply the HTTP client and auth, the export download, the contract setup, `eventually` and `nullPathsIn`.
 
 ## Notes
-- `import '@tests/contract'` applies the shared contract checks, including an `afterEach` that also catches nulls in responses.
-- The payments test comments that `paymentService.findOwnPaymentsForExport` is exercised only through this export. A broken pagination read would show up only here.
-- The fake PSP treats the `pm_card_visa` reference as always succeeding.
-- The invoice and credit note are created asynchronously, hence the `eventually` polling.
+- Importing `@tests/contract` registers the shared contract `afterEach`. The comments say it also catches `null` values, and the null test exists to name the offending path.
+- Payment assertions depend on `paymentService.findOwnPaymentsForExport` (in `src/modules/payments/services/retention.ts`). Per the comments, this test is the only one that exercises its pagination read.
+- Invoice and credit-note creation happen asynchronously, so the tests poll with `eventually`. Payments are confirmed with `pm_card_visa`, which the comments call the fake PSP's "always succeeds" reference.

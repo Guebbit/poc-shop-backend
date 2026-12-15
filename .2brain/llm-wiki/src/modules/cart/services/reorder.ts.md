@@ -1,38 +1,38 @@
 ---
 source: src/modules/cart/services/reorder.ts
-source_sha256: d631d0ff2d8bb77df8d210e3b07246c5c1cc4aa086fd1ecccb4bd2569bb952a0
+source_sha256: 0f49faa73c679b09f4d5c6d98cff2e93ddda89d9e6c49f707397028ad2d9a4a8
 context_sha256: 8915c91984b229b00892fac01c4ce7025b8e7241641a550665d3285a541942ec
-generated_at: 2026-11-22T04:36:52.185923+00:00
+generated_at: 2026-12-14T12:21:59.580877+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/services/reorder.ts
 
 ## Purpose
-Implements "reorder": copying the lines of a past order back into the caller's cart. It lives in the cart module (not orders) because the cart is what gets written while the order is only read, which keeps the declared `cart → orders` dependency direction and avoids an orders → cart cycle.
+Implements "reorder": copying the lines of a past order back into the caller's cart. It lives in the cart module rather than orders because the cart is what gets written and the order is only read. This matches the declared `cart → orders` dependency direction and avoids a cycle that an orders-owned `/orders/{id}/reorder` route would create.
 
 ## Key elements
-- `reorderIntoCart(authContext, orderId, context)` — the sole export. Returns `Promise<ResponseSuccess<MergeResult> | ResponseReject>`.
-  - Fetches the order via `orderService.getById(orderId, orderService.ownLiveScope(userId))`. A missing order gives a 404 (`cart.reorder.order-not-found`).
-  - Maps the order's items to `{ productId, quantity }` and passes them to `mergeLines`.
-  - If no line landed (every line is `removed` or `cart_full`):
-    - If any line was `cart_full`, it returns `lineLimitReached()`.
-    - Otherwise it returns a 409 with `ERROR_CODES.REORDER_UNAVAILABLE`.
-  - On success it returns 200 with `{ cart, lines }`, where `cart` is built by `toCartView`.
-  - Any thrown error goes through `rejectDatabaseEnvelope('cart', error)`.
-  - On a successful result only, it calls `recordAudit` (`USER_CART_REORDERED`, with `order_id` in metadata) and `emitAnalyticsEvent` (`CART_REORDERED`).
+- `reorderIntoCart(authContext, orderId, context)` is the only export. It returns `Promise<ResponseSuccess<MergeResult> | ResponseReject>`.
+  - It loads the order with `orderService.getById(orderId, orderService.ownLiveScope(userId))`. A missing order gives a 404 with the message `cart.reorder.order-not-found`.
+  - It maps `order.items` to `{ productId, quantity }` and passes them to `mergeLines`.
+  - If no line could be added, it rejects with 409. Every line counts as unaddable when its reason is `removed` or `cart_full`.
+    - If any line was `cart_full`, it returns `lineLimitReached()`, which is the `CART_LINE_LIMIT_REACHED` error.
+    - Otherwise it returns a reject with the "reorder unavailable" error code and the message `cart.reorder.unavailable`.
+  - Otherwise it returns 200 with `{ cart, lines, warnings? }`. The cart is rendered by `toCartView`, and `warnings` is included only when it is non-empty.
+  - Database errors are converted with `rejectDatabaseEnvelope('cart', error)`.
+  - On success it records an audit entry and emits an analytics event, both carrying `order_id`.
 
 ## Relationships
-- `@modules/orders` (`orderService`): reads the order. `getById` and `ownLiveScope` are the only calls used.
-- `./merge`: `mergeLines` applies the per-line rules, so reorder and merge cannot disagree. `MergeResult` is the response payload type.
-- `./items`: `lineLimitReached()` supplies the cart-full rejection.
-- `./view`: `toCartView` shapes the written cart for the response.
-- `../audit` and `../analytics`: provide `cartAuditActions` and `cartAnalyticsEvents`. They are recorded through `infrastructure/observability/audit` and `.../analytics`.
-- `infrastructure/http/response` and `infrastructure/http/errors`: build the success and reject envelopes and map database errors.
-- `infrastructure/i18n`: `t()` supplies the translated messages.
-- `@api/error-codes`: supplies `REORDER_UNAVAILABLE`.
+- `./merge`: `mergeLines` does the actual cart write and produces the per-line report (`removed`, `capped`, `cart_full`). Reorder reuses the merge rule so the two flows cannot disagree. `MergeResult` is the success payload type.
+- `./items`: `lineLimitReached()` supplies the full-cart rejection.
+- `./view`: `toCartView` builds the cart view in the response.
+- `@modules/orders` (`orderService`): supplies the order read and `ownLiveScope`. The cart module depends on orders, not the other way round.
+- `../audit` and `../analytics`: supply the cart audit action and cart analytics event constants for reorder. They are used through `recordAudit` (`infrastructure/observability/audit`) and `emitAnalyticsEvent` / `buildAnalyticsBase` (`infrastructure/observability/analytics`).
+- `infrastructure/http/response` and `infrastructure/http/errors`: provide `generateSuccess`, `generateReject` and `rejectDatabaseEnvelope`.
+- `infrastructure/i18n`: `t()` supplies the user-facing messages.
 
 ## Notes
-- Scoping uses `ownLiveScope`, not `callerScope`. `callerScope` is role-based, so an admin could read any order. Reorder must only read the caller's own orders, and `ownLiveScope` also excludes soft-deleted ones (`deletedAt: null`).
-- Per-line outcomes (`removed`, `capped`, `cart_full`) are reported in `lines` and are not failures, unlike `upsertCartItem` in `./items`. Only an order with nothing addable at all returns 409. A partly addable order returns 200.
-- Audit and analytics are emitted only when the result is a success, and they run after the error mapping. Rejections are not recorded here.
+- Scope is `ownLiveScope(userId)`, deliberately not `callerScope`. `callerScope` is a role-based read boundary, so an admin could otherwise refill their cart from another user's order. `ownLiveScope` also excludes soft-deleted orders (`deletedAt: null`).
+- Per-line problems (removed product, quantity capped, cart full) are not failures. Unlike `upsertCartItem` in `./items`, they only appear in the `lines` report of a 200 response. A 409 happens only when nothing at all could be added.
+- Audit and analytics run only when the result is a success. This includes the case where some lines were dropped.
+- A missing order and an order the caller does not own both give the same 404.

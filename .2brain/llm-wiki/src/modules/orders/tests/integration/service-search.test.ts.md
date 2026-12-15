@@ -1,43 +1,42 @@
 ---
 source: src/modules/orders/tests/integration/service-search.test.ts
-source_sha256: 6705d468367c9e3ea67b2396e4ddfb78b8066034f0de2e94359ae6ebdfe862da
-context_sha256: a13cc026c7af7673edbad5327c2cc264511f5dedc8fa36902152f70d5e6401d6
-generated_at: 2026-11-22T06:33:33.900608+00:00
+source_sha256: 4e52e56ae0ae7096d065ec89880d8e7b5084c6660fcefcae6bc46c3f6a2a16bf
+context_sha256: 1169822b0ea996a2cc797e5d9a909ad1fd15bb8e216f7bacb90b49882b766e0a
+generated_at: 2026-12-14T13:34:04.588659+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/service-search.test.ts
 
 ## Purpose
-Integration tests for `orderService.search`: filtering, pagination, the derived totals (`totalItems`, `totalQuantity`, `totalPrice`), the live `current` image on order lines, and the "Awaiting-transfer" admin view. It is the read half of the orders service tests; `service-crud.test.ts` covers the write half (`create`, `update`, `remove`, …).
+Integration tests for `orderService.search` and related read helpers. They cover filtering, pagination, the computed totals (`totalItems`, `totalQuantity`, `totalPrice`), and the live `current` image on order lines. The totals are derived by the aggregate pipeline and are never stored on the document. The write half of the service (`create`, `update`, `remove`, …) is covered in `service-crud.test.ts`.
 
 ## Key elements
-- `setupTestDb()` is called at module level to prepare the test database.
-- `describe('orderService.search — derived totals')` checks that results carry computed fields. These are not stored on the document. `applyOrderTransform` derives them, and `.aggregate()` bypasses the schema's `toJSON`, so the repository's `normalize` step is the only thing that adds them.
+- **`setupTestDb()`**: called at module level to prepare the test database.
+- **`describe('orderService.search — derived totals')`**: checks the three computed fields on single-line and multi-line orders.
   - `totalItems` is the number of distinct product lines.
   - `totalQuantity` is the sum of quantities.
   - `totalPrice` is the sum of price × quantity, returned as a string such as `'45.00'`.
-- `describe('orderService.search')` covers the main search behaviour:
-  - Default pagination, and `meta.totalItems` / `meta.totalPages` (an empty result gives 0 for both).
-  - Filters: `userId`, `email` (exact match, and case-insensitive), `paymentMethod` combined with `status`, order `id` (array), and `productId` (matches the embedded product).
-  - `page` / `pageSize` paging.
-  - A second `scope` argument, a raw Mongoose filter merged into the `$match` stage (for example `{ userId: user1._id }`).
-- `describe('orderService.search — current (live) image')` checks that `items[0].items[0].current` is resolved from the catalogue product on every read:
-  - Unchanged product: `{ imageUrl }`.
-  - Image replaced after purchase: the new `imageUrl`.
-  - Product that never had an image: `{}`.
-  - Product hard-deleted: `current` is left out (asserted with `toBeUndefined`).
-- `describe('orderService.search — the Awaiting-transfer view')` starts with a test that lists pending bank transfers by nearest `payBy`, soonest first. It creates orders with `paymentMethod` and `payBy` values.
+- **`describe('orderService.search')`**: covers these cases:
+  - default pagination, and an empty result (`totalItems` and `totalPages` are 0);
+  - filters by `userId`, `email` (exact and case-insensitive), `paymentMethod` combined with `status` (the admin "awaiting transfer" view), order `id` (an array), and `productId` (embedded product);
+  - `page`/`pageSize` paging with `meta.totalPages` and `meta.totalItems`;
+  - a scope filter passed as the second argument (`{ userId }`), which is a raw Mongoose filter merged into `$match`;
+  - `ownOrderIds` and `findOwnOrders`, which include soft-deleted orders (account export, erasure and timeline);
+  - `ownLiveOrderIds`, which excludes soft-deleted orders.
+- **`describe('orderService.search — current (live) image')`**: `current` is resolved live from the catalogue product on every read. The branches are an unchanged product, a product whose image changed since purchase, and a deleted product. The visible part of the file shows only the first two tests' setup. The `deleteProduct` and `saveProduct` imports suggest the other branches use them.
 
 ## Relationships
-- `src/modules/orders/services/index.ts`: supplies `orderService`, the unit under test.
-- `src/modules/orders/tests/factories.ts`: supplies `createOrder`, `toOrderItem` and `orderRepository`.
-- `src/modules/products/tests/factories.ts`: supplies `createProduct`, `saveProduct` and `deleteProduct`. The last two are used to change or remove a product after an order exists.
-- `src/modules/users/tests/factories.ts`: supplies `createUser`.
-- `tests/support/setup-test-db.ts`: supplies `setupTestDb`, imported through the `@tests` alias.
-- `src/modules/orders/repository.ts`: not imported directly. Its `normalize` step is what the derived-totals tests exercise.
+- `src/modules/orders/services/index.ts`: provides `orderService`, the unit under test.
+- `src/modules/orders/tests/factories.ts`: provides `createOrder`, `orderRepository` and `toOrderItem`. `createOrder` accepts overrides such as `status`, `paymentMethod` and `deletedAt`.
+- `src/modules/users/tests/factories.ts`: provides `createUser`.
+- `src/modules/products/tests/factories.ts`: provides `createProduct`, `saveProduct` and `deleteProduct`.
+- `src/infrastructure/persistence/create-repository.ts`: provides `UNSCOPED`, the "no scope" argument passed to most `search` calls.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb` (imported via the `@tests/setup-test-db` alias).
+- `src/modules/orders/repository.ts`: not imported directly. The tests exercise it through the service, and its `normalize` step is what adds the derived totals.
 
 ## Notes
-- Order lines store no image, so the `current` image tests rely on a live lookup against the product. Replacing or deleting the product changes the result without touching the order.
-- `orderRepository` is imported, but the visible part of the file does not use it.
-- Tests that need several users pass distinct `email` and `username` values to `createUser`.
+- `.aggregate()` bypasses the schema's `toJSON`. The repository's `normalize` step is the only thing that puts the totals on a result, so these tests check that every read path runs it.
+- Soft-deleted orders are created with a `deletedAt` ISO string.
+- Test IDs are compared as strings, for example `String(user._id)`. Order lists are sorted with `toSorted()` before comparison.
+- Tests that create multiple users pass explicit unique `email` and `username` values.

@@ -1,32 +1,28 @@
 ---
 source: tests/unit/app/main.test.ts
-sha256: af3889681d0bdc9ceee111ecb23722d1793f29cf0157232d35a75ec3d0aa7901
-generated_at: 2026-11-15T00:24:27.849851+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:08:59.891892+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/main.test.ts
 
 ## Purpose
-
-Verifies the **load order** of `src/main.ts`'s collaborators: environment bootstrap, infrastructure boot, tracing startup, and finally the HTTP/Mongo layer. This matters because `serve` pulls in Express and Mongoose, which OpenTelemetry must have already patched—so `startTracing()` must run before `serve` is imported. The test does not exercise any application behavior; it only asserts sequencing.
+Unit test for the process entry `src/main.ts`. It verifies the startup order: environment first, tracing next, development doubles after that, and `serve` last. `serve` loads express and mongoose, which OpenTelemetry must patch, so it has to be imported only after `startTracing()` has run.
 
 ## Key elements
-
-- **`order: string[]`** — Shared array that each mock appends to, recording the moment a collaborator is touched.
-- **`jest.mock` factories** — Replace four real modules with recording stubs:
-  - `@infrastructure/runtime/otel-sdk` — records `'tracing'` when `startTracing` is *called*.
-  - `@infrastructure/runtime/mongoose-boot` — records `'mongoose-boot'` at *module-load* time.
-  - `../../../src/infrastructure/config/dotenv` — records `'dotenv'` at *module-load* time.
-  - `../../../src/serve` — records `'serve'` at *module-load* time.
-- **`it('loads the environment, starts tracing, then serves')`** — Dynamically imports `../../../src/main`, flushes microtasks with `setImmediate`, then asserts `order` equals `['dotenv', 'mongoose-boot', 'tracing', 'serve']`.
+- `order: string[]`: a shared log that each mock appends to when it is touched.
+- Module mocks, each pushing a marker:
+  - `@infrastructure/runtime/otel-sdk`: `startTracing()` pushes `'tracing'`.
+  - `@infrastructure/runtime/mongoose-boot`: pushes `'mongoose-boot'` when the module loads.
+  - `src/infrastructure/config/dotenv`: pushes `'dotenv'` when the module loads.
+  - `src/app/development-doubles`: `loadDevelopmentDoubles()` pushes `'development-doubles'` and resolves.
+  - `src/serve`: pushes `'serve'` when the module loads.
+- The single test imports `src/main`, waits one `setImmediate` tick, then asserts `order` equals `['dotenv', 'mongoose-boot', 'tracing', 'development-doubles', 'serve']`.
 
 ## Relationships
-
-No graph neighbors are registered for this file.
+No graph neighbors; the file is self-contained within the dependency graph. At runtime it imports `src/main.ts` and replaces that entry's collaborators (listed above) with `jest.mock` doubles.
 
 ## Notes
-
-- The expected order places **`mongoose-boot` before `tracing`**, even though the file's doc-comment summarizes the entry as "environment → tracing → serve." The `mongoose-boot` module is a static import that executes before `startTracing()` is invoked; the test codifies that nuance.
-- `serve` is loaded via a **dynamic `import()`** inside the entry under test, so the test must `await setImmediate` to let that promise resolve before asserting. Forgetting this tick makes the test flaky or fail.
-- Two of the mocks record at *factory-execution* (module import) time and two record at *call* time. If the entry under test ever switches between static and dynamic import of a collaborator, the recorded position in `order` will shift and the assertion will catch it.
+- `serve` is loaded with a dynamic import, so the test yields with `setImmediate` to let that promise settle before asserting.
+- `jest.mock` factories push to `order` at module-load time for `dotenv`, `mongoose-boot` and `serve`. For `tracing` and `development-doubles`, the push happens when the function is called. The order therefore reflects both load order and call order.
+- The mocks use a mix of path aliases (`@infrastructure/...`) and relative paths.

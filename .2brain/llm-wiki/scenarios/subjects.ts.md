@@ -1,28 +1,27 @@
 ---
 source: scenarios/subjects.ts
-source_sha256: cceac07262c2b33fd6a8b5b41ed8bbbee1915e5d0244a52138676939b05c8266
-context_sha256: b0a876088f75cb18ef7d5662c1ae728afe0daa88065be5f1e0ad094d278ec3bd
-generated_at: 2026-11-22T01:46:09.606457+00:00
+source_sha256: c0cb71839c7c2cc00cc3c0de3e7b1a271e5b97b89bcd9415e41aaa195b49bdfd
+context_sha256: 4d4c24e3c78d8c561ebb8ebcc9f3a83cfeca7431d784a7129c2fddcf70501c77
+generated_at: 2026-12-14T10:07:59.550000+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/subjects.ts
 
 ## Purpose
-Exposes the ids and login credentials of the two foundation seed accounts (admin and ordinary user) as a single constant. It exists for consumers that can't import module code but still need to point at a specific seeded row, namely generated API client collections whose examples need a *working* request.
+Exposes the named ids and credentials of Core's two seeded accounts (admin and ordinary user) for consumers that can't import module code but still need to target a specific seeded row. Its main consumer is the generated API client collections, which use these values to build examples that need a *working* request.
 
 ## Key elements
-- `SUBJECTS` (const export, `as const`): an object with two entries, `admin` and `user`. Each has `id`, `email` and `password`.
-  - `id` comes from `SEED_ADMIN_ID` / `SEED_USER_ID`.
-  - `email` and `password` come from `seedCredentials.admin` / `seedCredentials.user`.
+- `SUBJECTS` (const, `as const`): an object with two entries, `admin` and `user`. Each holds `{ id, email, password }`.
+  - `admin.id` comes from `SEED_ADMIN_ID`, and `user.id` from `SEED_USER_ID`.
+  - Emails and passwords come from `seedCredentials.admin` and `seedCredentials.user`.
 
 ## Relationships
-- **`scenarios/accounts.ts`**: the only import (`@scenarios/accounts`). `SUBJECTS` re-exports its ids and credentials rather than duplicating them. The seed passwords come from app config there.
-- **`scripts/contracts/client-collections-bundle.ts`**: a graph neighbor. The header says the collections that read this file are loaded on demand, and that the bundler must never import anything generated. The file does not import the bundle script itself.
+- **`scenarios/accounts.ts`**: the only import. `SEED_ADMIN_ID`, `SEED_USER_ID` and `seedCredentials` are re-exported here, not duplicated. That file is the single place where credentials must stay fixed against the paired frontend's `.env` copy. The seed passwords come from app config.
+- **`scripts/contracts/client-collections-bundle.ts`** and **`tests/unit/scripts/contracts/client-collections-values.test.ts`**: graph neighbors of this file. The file's content doesn't show how either neighbor uses it.
 
 ## Notes
-- It deliberately imports nothing generated. `.dependency-cruiser.bootstrap.cjs` guards the bundler against reaching `api.generated/`.
-- It covers the foundation's two accounts only:
-  - A module's own pinned rows live beside its fixtures (e.g. `scenarios/product-ids.ts`).
+- Scope is deliberately limited to Core's two accounts.
+  - A module's own pinned rows live beside its fixtures (`scenarios/product-ids.ts`).
   - Values the flows produce are minted at boot and recorded by the runner (`GET /__test/scenario`), so they can't be literals here.
-- `scenarios/accounts.ts` is the single place credentials must stay fixed against the paired frontend's own `.env` copy. Change them there, not here.
+- The collections that read `SUBJECTS` are loaded on demand, and the bundler must never reach `api.generated/`. This file therefore must not import anything generated. `.dependency-cruiser.bootstrap.cjs` guards that rule.

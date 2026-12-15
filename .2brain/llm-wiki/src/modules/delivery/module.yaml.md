@@ -1,38 +1,30 @@
 ---
 source: src/modules/delivery/module.yaml
-sha256: 8b902ce423d10f073bb592e2ec01413b263986574123646dcbad294f429f3480
-generated_at: 2026-11-08T05:31:30.569808+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 10c8dcc64ac5f6a872698a690738b56b2108c95db47635433969a6d3793777e1
+context_sha256: ea762391619371186c39093a8ccb879f99ede42845661795f87d33d000361f0c
+generated_at: 2026-12-14T12:30:54.118127+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/module.yaml
 
 ## Purpose
-
-Declarative module definition for the **delivery** subdomain (group: `shop`). It scopes the delivery domain — shipping-rate rules, fulfillment orders, staff shipment operations (cut, arrive, lost, hold/release), and late-preorder buyer notifications — and declares the module's cross-module dependencies and two scheduled background jobs.
+Module manifest for the `delivery` module. It declares the module's summary, subdomain, tags, the modules it depends on, and the two scheduled jobs it owns. The summary describes the module's scope: shipping rates as pure rules, fulfillment orders, staff actions on shipments (cut, record arrival, report lost, hold/release a fulfillment order), and what a late preorder owes its buyer.
 
 ## Key elements
-
-- **`summary`** — One-line scope statement for the whole delivery subdomain.
-- **`subdomain: supporting` / `group: shop`** — Categorisation used by the module registry.
-- **`dependsOn`** — Ordered list of modules this one relies on:
-  - `inventory` — stock-allocation events that release held fulfillment orders.
-  - `orders` — the order a fulfillment order / shipment belongs to.
-  - `products` — moved-release-date events and the date values staff previews read.
-  - `shop` — the currency in which shipping rates are quoted.
-- **`jobs.reapDelivery`** — Cron `11 2 * * *`. Unsets a fulfillment-order hold note and a shipment loss note once each has been unchanged for its retention window.
-- **`jobs.sweepPreorders`** — Cron `20 2 * * *`. Idempotent daily sweep: notifies (exactly once) buyers of preorders whose expected date is within a day or already passed while goods are still outstanding. It neither asks for input nor cancels anything.
+- `subdomain: supporting` and `tags: [tier:shop]` classify the module.
+- `dependsOn` lists the modules it may use:
+  - `inventory`: the event a stock allocation announces, which releases a held fulfillment order.
+  - `orders`: fulfillment orders and shipments are about an order.
+  - `products`: the event a moved release date announces, which tells buyers who already paid. It also supplies the dates the staff preview reads.
+  - `shop`: the currency a rate is quoted in.
+- `jobs.reapDelivery` (`reap:delivery`, cron `11 2 * * *`): unsets a fulfillment order's hold note and a shipment's loss note once they have not changed for their retention window.
+- `jobs.sweepPreorders` (`sweep:preorders`, cron `20 2 * * *`): tells the buyer of a preorder that it will miss its date, once. It applies when the expected date is a day away or gone and the goods are still not here. It asks nothing and cancels nothing. It runs daily, looks a day ahead, and is idempotent.
 
 ## Relationships
-
-- **`src/modules/delivery/module.ts`** — TypeScript implementation this YAML configures (module metadata, job registration, API wiring).
-- **`src/modules/delivery/openapi.yaml`** — The OpenAPI contract for delivery's REST endpoints; this file's `summary` and `dependsOn` are the higher-level metadata that sits alongside it.
-- **`src/modules/inventory/module.ts` · `openapi.yaml`** — Source of the stock-allocation event that `reapDelivery` / hold-release logic reacts to.
-- **`src/modules/orders/module.yaml` · `openapi.yaml` · `asyncapi.webhooks.yaml` · `authorization.yaml`** — The order entity that fulfillment orders and shipments reference; order webhooks and auth rules the delivery operations build on.
-- **`src/modules/products/module.yaml`** — Release-date values and moved-date events that `sweepPreorders` and staff previews consume.
+- `src/modules/delivery/module.ts` is the code side of this manifest. The job names and the module's behavior declared here are presumably implemented there.
+- `src/modules/cart/module.ts` is a graph neighbor. This file doesn't list `cart` in `dependsOn`, so no dependency is declared in the manifest.
 
 ## Notes
-
-- `reapDelivery` and `sweepPreorders` both run in the 2:00–2:20 AM window but are independent; the sweep is explicitly documented as idempotent, while the reap is a retention-window cleanup (no stated idempotency guarantee).
-- The `shop` dependency is not represented by a file in the local graph (no `src/modules/shop/` neighbor listed); it is a logical/currency dependency only.
-- Job `name` fields (`reap:delivery`, `sweep:preorders`) follow a `verb:noun` convention distinct from the camelCase YAML keys — these are the identifiers the scheduler actually matches.
+- Both jobs run in the early morning, 02:11 and 02:20 (cron `11 2 * * *` and `20 2 * * *`).
+- `cart` is not among the declared `dependsOn` entries.

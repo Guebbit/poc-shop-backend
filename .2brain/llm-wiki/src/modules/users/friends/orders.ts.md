@@ -1,29 +1,24 @@
 ---
 source: src/modules/users/friends/orders.ts
-sha256: 6cdb2b7795e273644b83a89158e46d18aeb3bb7293713e54b95860a624e9b243
-generated_at: 2026-11-14T22:22:15.081257+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2f970dd3139ed0de756f2c3a422180dcb96cfa424a1bb0f9bedff540048f6ab4
+context_sha256: 2430dc164fec40b35a2ec4cfa83a98d82408d05ddd06c651826b14619eb64919
+generated_at: 2026-12-14T14:35:26.687680+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/friends/orders.ts
 
 ## Purpose
-
-A single re-export that exposes `takeAutomaticPurchaseHold` (defined in `src/modules/users/services/purchase-hold.ts`) as the **only** `users` write operation the `orders` module is permitted to invoke. It exists to enforce a strategic-DDD boundary: because `orders` owns the cancellation count that justifies a purchase hold, it must be the sole caller that triggers one, and this "friend" file is the gate through which that access is granted. See `docs/theory/strategic-ddd.md` §5.
+This file is the "friend" entry point that lets the `orders` module call one step from `users`: the shared opening for staff actions on an account. Placing and lifting a purchase hold counts as a staff act on an account, so it needs the same opening as any other: the account must exist, and a caller with a staff role may manage it.
 
 ## Key elements
-
-- **`takeAutomaticPurchaseHold`** (re-export) — the one function `orders` may call to place an automatic purchase hold on a user. No other function from the `users` domain is surfaced here.
+- `withClearedAccount` — re-exported from `../services/cleared-account`. This file defines no logic of its own.
 
 ## Relationships
-
-- **`src/modules/users/services/purchase-hold.ts`** — the actual implementation of `takeAutomaticPurchaseHold`. This file is a thin re-export of that function.
-- **`src/modules/orders/services/purchase-hold.ts`** — the `orders`-side counterpart that owns the cancellation-count logic and consumes `takeAutomaticPurchaseHold` through this friend file.
-- **`src/modules/users/tests/integration/purchase-hold.test.ts`** — integration tests exercising the hold flow, including the path through this re-export.
-- **`src/modules/cart/tests/integration/service.test.ts`** — cart integration tests that touch the purchase-hold boundary (indirectly, via the same service path).
+- `src/modules/users/services/cleared-account.ts` — the source of `withClearedAccount`, which this file re-exports.
+- `src/modules/orders/services/purchase-hold-records.ts` — the `orders` consumer. The header says `orders` places and lifts purchase holds, so this is likely where the export is used, but the import itself isn't visible here.
 
 ## Notes
-
-- This file contains **no logic** — it is purely an access-control seam. Do not add new re-exports without revisiting the strategic-DDD rule that `orders` is the *only* permitted caller of this write.
-- The `friends/` directory name is intentional: it signals "this is the only door `orders` may walk through" rather than a generic shared-utility barrel.
-- Import path for `orders`: `import { takeAutomaticPurchaseHold } from '…/users/friends/orders'`, **not** `…/users/services/purchase-hold`.
+- It is deliberately not part of the `users` public API. A sibling module that loaded the account without this step would skip the staff-role protection, so the check stays in one copy.
+- Only `orders` may import this file, and lint enforces that.
+- The file's header links to `docs/understand/strategic-ddd.md#_5-published-language-—-the-barrel` for the surrounding design rationale.

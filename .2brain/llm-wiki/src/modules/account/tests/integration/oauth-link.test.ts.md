@@ -1,52 +1,49 @@
 ---
 source: src/modules/account/tests/integration/oauth-link.test.ts
-source_sha256: b3aa7514770c1bf1aeb2178677ea1609ef83e3aa20f3bd5cbbad90fdfa192052
+source_sha256: 70d4cd821a2e0b2c84ce49663905a294389044fc19ee3eed34b24343a5973dfc
 context_sha256: c3b5f7e3a31707f650528d5f9a9d3770bd34c811edb664005575c4813d8f720d
-generated_at: 2026-11-22T03:57:33.624315+00:00
+generated_at: 2026-12-14T11:50:51.986773+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/oauth-link.test.ts
 
 ## Purpose
-Integration tests, run against the real test database, for the OAuth find-or-create logic in `src/modules/account/services/oauth.ts`. They cover `loginOrCreateFromOAuth`'s branches and the signed-in "connect a provider" flow, which is the only way a provider gets linked. The file sits in `tests/integration` rather than `tests/unit` because it touches the database (identity lookup, linking `$push`, user creation).
+Integration tests for the OAuth find-or-create logic (`loginOrCreateFromOAuth`) and the signed-in "connect a provider" flow in `src/modules/account/services/oauth.ts`. They run against the real test database (identity lookup, linking `$push`, user creation), which is why they live here and not in `tests/unit` with the pure provider logic.
 
 ## Key elements
-- **Module mocks**
-  - The audit port is replaced with `auditPortMock()` from `@tests/ports`.
-  - `emitAnalyticsEvent` is a `jest.fn()`, and the rest of the analytics module stays real.
-  - `rehostRemoteImage` resolves `undefined`, so no download happens.
-  - `enqueueEmail` is replaced by a stub that pushes `{ to, template, data }` into `mockOutbox`.
-- **`mockOutbox`**: collects queued mails. It is cleared in `beforeEach`, and `afterEach` calls `jest.clearAllMocks()`.
-- **`identity(overrides)`**: builds an `OAuthIdentity` that is verified by default (`providerId: 'subject-1'`, `oauth-user@example.com`).
-- **`oauthAccountsOf(userId)`**: re-reads `oauthAccounts` through `userRepository.findByIdWithCredentials`, because the field is `select: false`.
-- **`connecting(overrides)`**: creates a verified user and starts a link attempt with `startOAuthLink`. It returns `{ user, token }`.
-- **Case 1 (already-linked identity)**: resolves the existing account with `outcome: 'login'`. It creates no user and emits no audit or analytics event.
-- **Case 2 (verified email matches an existing account)**: refuses to link and leaves the account unchanged. The errors are:
-  - `OAuthAccountExistsError` for a normal account, and also for a 2FA account.
-  - `OAuthEmailUnverifiedError` when the provider doesn't vouch for the email.
-  - `OAuthAccountUnverifiedError` for an account that never proved its address. Its `verifiedAt` stays null.
-- **Connecting from a signed-in session**
-  - The link attempt token lives exactly 5 minutes (checked on the `oauth-link` token row via `tokenRowsOf`).
-  - `linkProviderToSignedInAccount` links to the account that started the attempt, whatever email the provider holds. It emits an `AUTH_OAUTH_LINKED` audit event.
-  - A mail with template `account.sign-in-method-changed` is queued. It names the provider and contains no URL.
-  - The token is single-use. A replay, or a missing or unknown token, throws `OAuthLinkExpiredError`.
-  - A link token used while the browser is signed in as a different user is refused. The visible part of this test ends before its assertions.
-- The imports also bring in `presentClaim`, `unlinkOAuthProvider`, `OAuthIdentityTakenError`, `OAuthAccountUnavailableError` and `accountAnalyticsEvents`. Their tests are not visible in the shown portion.
+- **Mocks**
+  - `@infrastructure/observability/audit` is replaced with `auditPortMock()` from `@tests/ports`, not spied on.
+  - `emitAnalyticsEvent` is replaced with `jest.fn()`, and the rest of the analytics module is kept.
+  - `rehostRemoteImage` resolves `undefined`, so only the signup handling of its result is tested and no download happens.
+  - `enqueueEmail` is replaced with a fake that pushes `{ to, template, data }` onto `mockOutbox`.
+- **`mockOutbox`**: the captured queued mails. It is cleared in `beforeEach`, and `afterEach` calls `jest.clearAllMocks()`.
+- **`identity(overrides)`**: builds a verified `OAuthIdentity` (`subject-1`, `oauth-user@example.com`).
+- **`oauthAccountsOf(userId)`**: reads `oauthAccounts` through `userRepository.findByIdWithCredentials`, because the schema marks the field `select: false`.
+- **`connecting(overrides)`**: creates a verified user and a link token from `startOAuthLink`.
+- **Case 1, already-linked identity**: resolves the existing account with outcome `login`. It creates no user and emits no audit or analytics event. Recording a login is the controller's job (`get-oauth-callback.ts`).
+- **Case 2, verified email matching an existing account**:
+  - The sign-in is refused with `OAuthAccountExistsError`, including for a 2FA account, and nothing is linked.
+  - `OAuthEmailUnverifiedError` is raised when the provider doesn't vouch for the email.
+  - `OAuthAccountUnverifiedError` is raised when the existing account never proved the address. This guards against pre-account takeover, and the account's `verifiedAt` stays null.
+- **Connecting from a signed-in session**:
+  - The connect attempt lasts 5 minutes (an `oauth-link` token row).
+  - The identity is linked to the account that started the attempt, whatever email the provider holds.
+  - It emits the `AUTH_OAUTH_LINKED` audit event.
+  - It mails `account.sign-in-method-changed`, naming the provider and containing no URL.
+  - The token is single-use, so a replay throws `OAuthLinkExpiredError`.
+  - A missing or unknown token throws `OAuthLinkExpiredError`.
+  - A link token used while signed in as a different user is refused (this test is cut off in the visible content).
 
 ## Relationships
-- **`../../services/oauth`**: the subject under test.
-- **`../../audit`** (`accountAuditActions`) and **`../../analytics`** (`accountAnalyticsEvents`): supply the event names asserted against.
-- **`@infrastructure/observability/audit` and `analytics`**: mocked ports. They are observed through `observePort` from `tests/support/ports.ts`.
-- **`@infrastructure/adapters/remote-image`**: mocked so the avatar download doesn't run.
-- **`@modules/users/tests/factories` and `../factories`**: `createUser` and `userRepository` seed and inspect users. `tokenRowsOf` reads token rows.
-- **`@tests/setup-test-db`**: `setupTestDb()` provides the database lifecycle.
-- **`@tests/callers`**: supplies `testCallerContext`.
-- **`../../oauth/providers/port`**: supplies the `OAuthIdentity` type.
+- Tests `src/modules/account/services/oauth.ts`: `loginOrCreateFromOAuth`, `linkProviderToSignedInAccount`, `startOAuthLink`, `presentClaim`, `unlinkOAuthProvider`, and the `OAuth*Error` classes. The visible part exercises only some of these.
+- Imports `OAuthIdentity` from `src/modules/account/oauth/providers/port.ts` and the `accountAuditActions` and `accountAnalyticsEvents` constants from `src/modules/account/audit.ts` and `src/modules/account/analytics.ts`.
+- Uses `tokenRowsOf` from `src/modules/account/tests/factories.ts` to inspect token rows.
+- Uses `createUser` and `userRepository` from `src/modules/users/tests/factories.ts` to seed and check data. `src/modules/users/repository.ts` is the repository behind that `userRepository`.
+- Uses `setupTestDb` (`tests/support/setup-test-db.ts`), `testCallerContext` (`tests/support/callers.ts`) and `observePort` (`tests/support/ports.ts`).
+- Mocks the audit and analytics ports in `src/infrastructure/observability/audit.ts` and `src/infrastructure/observability/analytics/index.ts`, and the adapter in `src/infrastructure/adapters/remote-image.ts`.
 
 ## Notes
-- A login via an already-linked identity deliberately emits no audit or metric. The controller (`get-oauth-callback.ts`) records login success once a session exists, so emitting here would hardcode `actorRole: 'user'` and skip `authLoginTotal`.
-- A sign-in whose email only matches an existing account never auto-links, as NIST SP 800-63C-4 §3.8.1 requires. The owner must connect from a signed-in session.
-- The unverified-account refusal guards against pre-account-takeover. It has its own error because the remedy is a password reset, which proves the mailbox.
-- The 5-minute lifetime is asserted as a literal, not the code's constant, because it is what the consent flow promises.
-- The audit port is replaced, not spied on, per the comment in `tests/support/ports.ts`.
+- Linking by email match alone is deliberately refused. The comments cite NIST SP 800-63C-4 §3.8.1: linking needs an authenticated session, so the owner connects the provider from their profile.
+- The 5-minute lifetime is asserted as a literal rather than the constant the code reads, because it is what the consent flow promises.
+- The login branch emits nothing, because the controller knows the real role and session. Emitting here would hardcode `actorRole: 'user'`.

@@ -1,30 +1,30 @@
 ---
 source: src/modules/stats/module.ts
 source_sha256: c6fd909a4d80514ee8069adc0226ff08441132d8eec9de33795c98d691fae651
-context_sha256: 4274aade466c8eb7167c637e56aafd6b508eacc416125b87383a812c72bdd4ed
-generated_at: 2026-11-22T07:51:18.792027+00:00
+context_sha256: 4cff72841e2105eabc68f8a687aee84562a4b6817c3ea7cdf8263b159b40d4a5
+generated_at: 2026-12-14T14:18:30.567054+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/stats/module.ts
 
 ## Purpose
-Manifest entry for the `stats` module, which provides the sales numbers behind the staff dashboard. Figures are composed on read from other modules; nothing is stored or precomputed. This file registers the module with the kernel, mounting its routes and declaring its locales and personal-data stance.
+Manifest entry for the `stats` module, which provides the sales numbers behind the staff dashboard. Nothing is stored or precomputed: figures are composed on read from other modules. This file declares the module to the kernel registry and mounts its routes.
 
 ## Key elements
-- **Default export** – an object satisfying `AppModule` (from `@kernel/registry`):
+- **Default export** – an `AppModule` object (checked with `satisfies AppModule`) with:
   - `name: 'stats'`
-  - `mounts: [{ basePath: '/stats', routes: router }]` – mounts the router from `./routes` at `/stats`.
-  - `personalData: []` – declares no personal data (all figures are aggregates; customers are counted by id).
-  - `locales` – path to the `locales` directory next to this file (`path.join(__dirname, 'locales')`).
+  - `mounts`: a single mount at `basePath: '/stats'` using `router` from `./routes`
+  - `personalData: []`: declares no personal data, since every figure is an aggregate and customers are counted by id
+  - `locales`: the `locales` directory next to this file (`path.join(__dirname, 'locales')`)
 
 ## Relationships
-- **`src/kernel/registry.ts`** – provides the `AppModule` type that the manifest must satisfy.
-- **`src/modules/stats/routes.ts`** – supplies `router`, mounted at `/stats`.
-- **`src/modules.ts`** – the module list that registers manifests like this one (inferred from its role as a neighbor; the file itself doesn't import it).
-- **`src/modules/payments/module.ts`, `src/modules/returns/module.ts`, `src/modules/shop/module.ts`** – sibling module manifests. Per the header comment, `stats` depends on `payments` and `returns` (plus `invoicing` and `orders`), each through its own barrel, and days follow `NODE_SHOP_TIMEZONE`, which `shop` owns. This file doesn't import them directly.
+- **`src/kernel/registry.ts`**: supplies the `AppModule` type that the manifest must satisfy.
+- **`src/modules/stats/routes.ts`**: supplies the `router` mounted at `/stats`.
+- **`invoicing`, `orders`, `payments`, `returns`**: per the header doc, stats depends on these. `invoicing` supplies every money figure. Each module is consumed through its own barrel and answers already grouped. This file does not import them. The dependency is documented here and implemented elsewhere in the module.
+- **`shop`**: owns the `NODE_SHOP_TIMEZONE` config that determines how days are bucketed. Stats has no config of its own.
+- **`src/modules/stats/openapi.yaml`**: not referenced in this file's code.
 
 ## Notes
-- Owns no collection and no cache; every money figure comes from `invoicing`, and dependencies are expected to return already-grouped answers.
-- Has no config of its own.
-- Uses `satisfies AppModule`, so the literal type is preserved while still being type-checked.
+- The module owns no collection and no cache, so there is nothing to migrate or invalidate.
+- Because `personalData` is empty, the module is expected to expose only aggregates. Adding per-person data would require updating this declaration.

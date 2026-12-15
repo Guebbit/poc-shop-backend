@@ -1,40 +1,47 @@
 ---
 source: tests/integration/scenarios/demo-routes.test.ts
-sha256: 4756c29362fbc6346caa1a1c3dd40e032ef49f3eb88dcbf14f08ff856085a4a3
-generated_at: 2026-11-08T09:47:20.829163+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 20b0aaf71831583c1914ad7d42f9c8dc1e19fa1c3f0d04ec79b084aadb882daa
+context_sha256: 97be45f0cdad9184f194b79d65503345f88661cfc6684f6287a2b1c57706b4f4
+generated_at: 2026-12-14T15:48:32.386866+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/scenarios/demo-routes.test.ts
 
 ## Purpose
-
-Integration tests for the `/__test/*` demo endpoints mounted by `installDemo` (from `scenarios/support/demo.ts`). The file verifies three things: (1) the real production app does **not** expose these routes, (2) each route handler returns the correct status code and body for valid/invalid input, and (3) side-effectful behavior (rate-limit reset, job execution, payment-refund injection) actually takes effect on the database or in-memory stores.
+Integration tests for the routes that `installDemo` (`scenarios/support/demo.ts`) adds under `/__test/*`. Most cases mount those routes on a throwaway Express app to exercise the handlers: body validation and the status codes a caller sees. The first case uses the real app to show that a plain `createApp()` without the demo extension answers 404 for `/__test/restore`.
 
 ## Key elements
-
-- **`testApp()`** – Minimal Express app carrying only the demo routes (`installDemo` + `resolveJobs(enabledModules)`). Used by every case whose subject is the handler itself.
-- **`drivableApp()`** – Express app with the full production middleware stack (`installSecurity`, `installRequestParsing`, `installRequestContext`, `installRoutes`, `installErrorHandling`) plus the demo routes. Required only for the `shop` scenario, which drives real application flows (login, checkout) against the app.
-- **`spentStore(escalation?)`** – Builds a `rateLimitStore` with a 10-minute window so counters persist for the duration of the test; optionally configures escalation.
-- **`mockFailNextEmptyDatabase`** – One-shot flag + `jest.mock` of `database-snapshot` that makes the next `emptyDatabase` or `restoreDatabaseCopy` call reject, simulating a seed failure.
-- **`attemptRefund(providerRef)`** – Thin wrapper around `fakePaymentProvider.refund` with fixed test parameters, used to assert that a refund-failure injection blocks/succeeds the refund.
-- **Describe blocks** – Cover `POST /__test/restore` (400 unknown scenario, 204 default shop, 500 seed failure, rate-limit reset), `GET /__test/jobs`, `POST /__test/jobs/:name` (404 unknown, 404 prototype property, `reap-orders` behavior), `POST /__test/payments/refund-failure`, and `POST /__test/payments/dispute`.
+- `mockFailNextEmptyDatabase` – a one-shot `{ armed }` switch. A `jest.mock` of `@scenarios/support/database-snapshot` wraps `emptyDatabase` and `restoreDatabaseCopy`. When armed, whichever is called next rejects once and then disarms. This keeps the failure case independent of which scenarios are already cached. The name must start with `mock` because `jest.mock` is hoisted. An `afterEach` always disarms it.
+- `testApp()` – an Express app with a JSON body parser and `installDemo(app, resolveJobs(enabledModules))` only. It is used for handler-level cases.
+- `drivableApp()` – mirrors the `src/app.ts` install order: `installSecurity`, `installRequestParsing`, `installRequestContext`, `installDemo`, `installRoutes`, `installErrorHandling`. Building the `shop` scenario drives the real API (login, checkout and so on) against the app that `installDemo` received, so it needs the full API.
+- `spentStore(escalation?)` – builds an initialised `rateLimitStore('restore-test', …)` with a 600 000 ms window.
+- `attemptRefund(providerRef)` – calls `fakePaymentProvider.refund` directly.
+- Test groups:
+  - **production has no demo surface**: `api().post('/__test/restore')` returns 404.
+  - **`POST /__test/restore`**:
+    - An unknown scenario name returns 400 as `application/problem+json`, with an error message naming the scenario.
+    - An empty scenario string, or an empty body, is treated as the default `shop` scenario and returns 204. `GET /__test/scenario` then reports `shop`, and products and orders exist.
+    - A seed failure returns 500 and leaves the emails outbox empty.
+  - **restore and the limiter counters**: restoring resets both flat and escalating rate-limit stores, including lockout and strikes, to a full allowance.
+  - **`GET /__test/jobs`**: lists the job lever names, including `reap-orders`, `reap-account-exports` and `sweep-webhook-retries`.
+  - **`POST /__test/jobs/:name`**:
+    - An unknown job returns 404, and so does an inherited property name such as `constructor`.
+    - `reap-orders` scrubs a canceled order whose user was detached past retention. It returns `{ job, result: 1 }` and the order email becomes `anonymized@deleted.invalid`. With nothing due it returns `result: 0`.
+  - **`POST /__test/payments/refund-failure`**: sets or lifts (with `reason: null`) a refund failure for an order, and the fake provider's refunds then reject or succeed accordingly. It also covers 404 and 400 cases for the same route (the file excerpt ends partway through this group).
 
 ## Relationships
-
-- **`scenarios/support/demo.ts`** – Provides `installDemo`, the function under test; this file asserts the contract of every route it registers.
-- **`scenarios/support/doubles/payments/fake.ts`** – Supplies `fakePaymentProvider`, the in-memory double whose `refund` method is used to verify that the refund-failure injection actually changes refund behavior.
-- **`scenarios/support/demo-clock.ts`** – Imported (`registerDemoClock`) for time control in scenarios that depend on wall-clock logic.
-- **`src/app/security.ts`, `src/app/request-context.ts`, `src/app/routes.ts`, `src/app/error-handling.ts`** – The same install functions `src/app.ts` uses; `drivableApp()` composes them in production order so the `shop` scenario can exercise real flows.
-- **`src/kernel/registry.ts` / `src/modules.ts`** – `resolveJobs(enabledModules)` resolves the job list passed to `installDemo`; the `GET /__test/jobs` test asserts the returned names match the enabled modules' declarations.
-- **`src/infrastructure/http/middlewares/rate-limit-store.ts`** – `rateLimitStore` is the store whose counters the limiter-reset tests increment and then verify are cleared.
-- **`src/modules/orders/model.ts`, `src/modules/payments/model.ts`, `src/modules/products/model.ts`** – Mongo models used to assert post-condition state (counts, field values).
-- **`src/modules/orders/tests/factories.ts`, `src/modules/payments/tests/factories.ts`, `src/modules/products/tests/factories.ts`** – Seed factories that create test fixtures (users, products, orders, payments) before exercising the routes.
+- `scenarios/support/demo.ts` – supplies `installDemo`, the subject under test.
+- `scenarios/support/demo-clock.ts` – imports `registerDemoClock` and the `DemoClock` type.
+- `scenarios/support/doubles/payments/fake.ts` – `fakePaymentProvider`, used to check that refund failures set through the lever take effect.
+- `src/app/security.ts`, `src/app/request-context.ts`, `src/app/routes.ts` and `src/app/error-handling.ts` – the install functions that `drivableApp()` composes.
+- `src/kernel/registry.ts` and `src/modules.ts` – `resolveJobs(enabledModules)` supplies the job table passed to `installDemo`.
+- `src/infrastructure/http/middlewares/rate-limit-store.ts` – the store used to check that restore resets limiter counters.
+- `src/modules/orders/model.ts`, `src/modules/products/model.ts` and `src/modules/payments/model.ts` – the models used to assert on database state.
+- `src/modules/orders/tests/factories.ts` and `src/modules/payments/tests/factories.ts` – the factories (`createOrder`, `toOrderItem`, `detachOrderUserId`, `payByCard`) used to arrange order and payment data.
+- `@tests/*` helpers (`setupTestDb`, `api`, `emptyFileSandbox`, `setEnvironment`, `asStub`) – test infrastructure.
 
 ## Notes
-
-- The `mockFailNextEmptyDatabase` identifier **must** be prefixed `mock*` — `jest.mock` is hoisted above imports and may only close over `mock`-prefixed bindings. This is a hard Jest constraint, not a convention.
-- `drivableApp()` exists for exactly one case (the `shop` default scenario). The `shop` build issues ~200+ real HTTP calls (login, checkout, etc.) through the app it was handed, so a bare `testApp()` would 500 on the first unhandled route.
-- The "production has no demo surface" test deliberately uses `api()` (which imports the real `src/app.ts`) rather than `testApp()`, because the whole point is that a plain `createApp()` does not call `installDemo`.
-- The `shop` restore test has a 120 s timeout — it drives a full application session, not a single HTTP call.
-- `afterEach` disarms `mockFailNextEmptyDatabase` so a skipped or failed case cannot poison the next scenario build.
+- `@tests/http`'s `api` pulls in the real `src/app.ts`. Importing it registers every enabled module, including `products`' translatables, so the `shop` seed needs no hand-built lookup.
+- `shop` seeding uploads a product picture through the real route, so `afterAll(emptyFileSandbox)` cleans up the files.
+- `testApp()` is not enough for a `shop` restore: with only `/__test/*` mounted, every flow request the seed makes would get a 404. Those cases use `drivableApp()` and set a 120 s timeout.

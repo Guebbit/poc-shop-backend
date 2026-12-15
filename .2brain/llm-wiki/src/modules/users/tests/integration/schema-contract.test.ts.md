@@ -1,33 +1,31 @@
 ---
 source: src/modules/users/tests/integration/schema-contract.test.ts
-sha256: a862341607288435d81dd161af6c493c1c0c40cc0248cf22df1786b96a30f5a7
-generated_at: 2026-11-08T08:56:46.537657+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a862341607288435d81dd161af6c493c1c0c40cc0248cf22df1786b96a30f5a7
+context_sha256: 25003176a4a5c3aa9c5a23131aa5e92c2acd6a6ce8f584f6f50d4627630c52ac
+generated_at: 2026-12-14T14:46:10.691677+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/schema-contract.test.ts
 
 ## Purpose
-
-Integration test that pins down **Mongoose schema-level guarantees** — `select: false` on credentials, password hashing, `toJSON` virtuals, and the unique email index — by running them against a real MongoDB instance. It exists because these are database-engine behaviours, not application logic; a mocked model would only confirm the mock's own defaults.
+Integration test that pins the user Mongoose schema's declarations (defaults, `required`, `select: false` on credentials, `unique` on email, JSON serialisation) against a real MongoDB. It runs against a real database because these behaviours belong to Mongoose itself, and a mocked model would only assert the mock's opinion.
 
 ## Key elements
-
-- **`describe('user schema')`** — single suite, five cases, no nested blocks.
-- **Password hidden on plain read** — asserts `findById` returns `password === undefined` (validates `select: false`).
-- **Credentials via explicit selector** — asserts `findByIdWithCredentials` returns a string password.
-- **Password hashing** — asserts the stored value is *not* `PLAIN_PASSWORD` and matches the `$argon2id$` prefix, distinguishing a real hash from an arbitrary string.
-- **`toJSON` shape** — asserts the virtual serialises `id` (string) and omits `_id`, `__v`, and `password`.
-- **Email uniqueness (e11000)** — inserts the same email twice and expects a duplicate-key rejection; guards the unique index that a signup concurrency race depends on.
+- `setupTestDb()` — called at module level to provision the test database for the suite.
+- `describe('user schema')` with five cases:
+  - **Hides password on ordinary read** — `userRepository.findById` returns a document whose `password` is not set (asserted with `toBeUndefined`, reflecting `select: false`).
+  - **Credentials only via explicit selector** — `userRepository.findByIdWithCredentials` returns `password` as a string.
+  - **Password is hashed** — stored value differs from `PLAIN_PASSWORD` and matches `/^\$argon2id\$/`.
+  - **Serialisation** — `toJSON()` yields `id` (equal to `String(_id)`) and omits `_id`, `__v` and `password`.
+  - **Email uniqueness at DB level** — creating a second user with the same email rejects with an error matching `/e11000|duplicate key/i`.
 
 ## Relationships
-
-- **`src/modules/users/repository.ts`** — `userRepository.findById` and `userRepository.findByIdWithCredentials` are the read paths under test.
-- **`src/modules/users/tests/factories.ts`** — `createUser` inserts documents; `PLAIN_PASSWORD` is the known-plaintext used to verify hashing.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` (called at module top-level) provisions and tears down a real Mongo instance for the suite.
+- `src/modules/users/repository.ts` — supplies `userRepository`, using `findById` and `findByIdWithCredentials` to check which fields are returned.
+- `src/modules/users/tests/factories.ts` — supplies `createUser` (creates users with a given email) and `PLAIN_PASSWORD` (the plaintext used for the hashing assertion).
+- `tests/support/setup-test-db.ts` — supplies `setupTestDb`, which sets up the real Mongo test database.
 
 ## Notes
-
-- `setupTestDb()` is invoked at **module scope**, not inside a `beforeAll`; the file relies on its side-effect to be active before any `it` runs.
-- The email-uniqueness case is deliberately a *guard*, not a race test. The actual concurrent-signup scenario lives in `account/tests/integration/auth-races.test.ts`; this case simply fails fast if a schema edit silently drops `unique`.
-- The file is annotated with `@module` and a block comment explaining *why* real Mongo is required — useful context when considering refactors toward in-memory fakes.
+- The uniqueness test guards the database index that `authService.signup` depends on. Signup's `findOne` → 409 check isn't atomic, so concurrent signups can both pass it, and only the unique index can reject the second insert. This test fails quickly if a schema edit drops `unique`. A comment in the file says a separate auth-races integration test under the account module drives the race itself.
+- Each test uses a distinct email address, which keeps the cases independent of one another.
+- Imports mix relative paths (`../../repository`) and aliases (`@tests/…`, `@modules/…`).

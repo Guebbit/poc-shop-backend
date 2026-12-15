@@ -1,36 +1,42 @@
 ---
 source: src/modules/products/services/search.ts
-generated_at: 2026-11-22T07:13:59.341545+00:00
+source_sha256: f3435df6035dbf8703f7e30a4cdd1340043f0f12427a522b4b38818e1f1a0acd
+context_sha256: 478ea890ba756403704b7743872214ee2b9657e7245dcbf5ed4a7bf33be220f2
+generated_at: 2026-12-14T13:54:14.091216+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/services/search.ts
 
 ## Purpose
-Service-layer catalogue search for products, with the caller's locale unioned into free-text matching, plus the public category/tag facets. It sits between the products controllers and the repository, so controllers never reach past the service layer.
+Product catalogue search for the products service layer. A free-text search is locale-aware. It returns products whose own columns match, plus products whose translated rows match in the caller's locale chain. The file also exposes the public catalogue facets.
 
 ## Key elements
-- `search(filters, scope?)`: base search (matches `POST /products/search`). If `text`/`title` yields a search pattern, it delegates to `searchWithTranslatedText`. Otherwise it calls `productRepository.search` directly. The result items then pass through `applyTranslations('product', …)`, one batched query, which does nothing when nothing is registered or no row matches.
-- `searchWithTranslatedText` (internal): builds the product's own match with `productRepository.buildWhere({ text, title })`. It then asks `searchTranslatedEntityIds` for products whose translated `title`/`description` match in the caller's locale chain, using `localeCandidatesFor(getCurrentLocale())` and `previewDraftTag()`. The final where clause is `$or: [ownMatch, { _id: { $in: translatedIds } }]`, or just `ownMatch` if no translated ids were found. It is combined with the scope via `withScope` and passed to `productRepository.search`.
-- `TRANSLATABLE_SEARCH_FIELDS`: `['title', 'description']`, the fields searched in translations. It is hardcoded here, not read from the translation registry.
-- `searchForCaller(filters, scope, context)`: wraps `search` and adds per-row `actions` through `standingOnRead(callerScope, context.caller)` and `withActions`. For a caller answered from the shared cache, these `actions` are all `false`.
-- `facets()`: a pass-through to `productRepository.facets()`, returning the public categories and tags with counts.
+- `search(filters, scope)`: base search, matching `POST /products/search`.
+  - With a pattern from `toSearchPattern(filters.text ?? filters.title)`, it calls `searchWithTranslatedText`. Otherwise it calls `productRepository.search(filters, scope)` directly.
+  - It then overlays translations on the result with `applyTranslations('product', items)`, in one batched query.
+- `searchWithTranslatedText` (internal): builds the product's own match with `productRepository.buildWhere({ text, title })`.
+  - It looks up translated entity ids with `searchTranslatedEntityIds`, using the locale chain from `localeCandidatesFor(getCurrentLocale())` and `previewDraftTag()`.
+  - If any ids come back, it ORs the own match with `_id $in` those ids. If none do, it uses the own match alone.
+  - It runs the repository search with `text` and `title` stripped from the filters, and merges the union into the scope with `withScope`.
+- `TRANSLATABLE_SEARCH_FIELDS`: `['title', 'description']`. It is hardcoded here and not read from the translation registry.
+- `searchForCaller(filters, scope, context)`: wraps `search()` for `GET /products` and `POST /products/search`. It sets each row's `actions` through `withActions`, using `standingOnRead(callerScope, context.caller)`.
+- `facets()`: pass-through to `productRepository.facets()`. It returns the public catalogue's categories and tags with counts.
 
 ## Relationships
-- **`src/modules/products/repository.ts`**: `productRepository.search`, `buildWhere` and `facets` do the actual querying and scoping.
-- **`src/kernel/translation.ts`**: provides `applyTranslations`, `searchTranslatedEntityIds` and `previewDraftTag`.
-- **`src/infrastructure/i18n/`** (`catalog.ts`, `context.ts`, `index.ts`): `getCurrentLocale` and `localeCandidatesFor` are imported from the i18n index and determine the locale chain.
-- **`src/infrastructure/persistence/search.ts`**: `toSearchPattern` and the `PaginatedMeta` type.
-- **`src/infrastructure/persistence/create-repository.ts`**: `toObjectId` and `withScope`.
-- **`src/modules/products/services/actions.ts`**: `standingOnRead` and `withActions`, used by `searchForCaller`.
-- **`src/modules/products/services/read.ts`**: `callerScope`, used by `searchForCaller`.
-- **`src/types/index.ts`** and **`src/types/auth-context.ts`**: `SearchProductsRequest`, `Product`, `FacetCount` and `CallerContext`.
-- **Consumers**: the neighbors `src/modules/products/services/index.ts`, `src/modules/products/controllers/get-catalog-facets.ts` and `src/modules/shop-tasks/tests/integration/tasks.test.ts` are linked to this file in the graph. This file's content does not show how they use it.
+- **`../repository`**: `productRepository` supplies `search`, `buildWhere` and `facets`. Filtering, pagination and normalization happen there.
+- **`./actions`**: `standingOnRead` and `withActions` supply per-row `actions` in `searchForCaller`.
+- **`./read`**: `callerScope` is the scope type referenced in the `search` docs and is passed to `standingOnRead`.
+- **`@infrastructure/i18n`** (`catalog.ts`, `context.ts` and `index.ts` are neighbors): `getCurrentLocale` and `localeCandidatesFor` give the caller's locale chain.
+- **`@kernel/translation`**: `applyTranslations`, `searchTranslatedEntityIds` and `previewDraftTag` handle the translation lookup and overlay.
+- **`@infrastructure/persistence/search`**: `toSearchPattern` and the `PaginatedMeta` type.
+- **`@infrastructure/persistence/create-repository`**: `toObjectId` and `withScope`.
+- **`@types`** (`src/types/index.ts`): `SearchProductsRequest`, `Product`, `FacetCount` and `CallerContext`.
+- **`src/modules/products/controllers/get-catalog-facets.ts`** is a graph neighbor. Its relationship to this file is not visible here.
 
 ## Notes
-- **Union semantics**: a product matches if its own column matches or a translation in the caller's locale chain matches. A product with no translation row is still found through its own column.
-- **Stripping `text`/`title`**: `searchWithTranslatedText` removes them from the filters before the second `buildWhere`. This avoids ANDing in a redundant match, since `$or` already carries the own-match.
-- **`withScope`, not a spread**: both the union and the scope may carry an `$or`, so merging them with a spread would let one overwrite the other.
-- **Why `searchForCaller` is a wrapper**: other callers of `search()`, such as unit tests, have no `CallerContext`. Searches are not reported from here, because the response cache hides most reads. The browser reports them instead (`modules/analytics`).
-- **`TRANSLATABLE_SEARCH_FIELDS`**: it must stay in sync with the repository's `searchable.text` and the `translatables` registration in `src/modules/products/module.ts`.
-- **`facets()`**: relies on the repository to limit results to active, non-deleted rows.
+- `search()` takes no `CallerContext`, so unit tests and other callers can use it without one. `searchForCaller` adds the caller-specific `actions`.
+- Merge the union into the scope with `withScope`, not a spread. Both the union and the scope may carry `$or`.
+- `text` and `title` are stripped before the second repository call so the own-match isn't ANDed in redundantly. `where.$or` already carries it.
+- Searches are not reported from this file. The response cache hides most reads, so the frontend sends search events to Umami after consent.
+- `facets()` only passes through today. It exists so controllers don't reach past the service layer into the repository (see `docs/understand/layers.md#what-each-layer-should-not-do`).

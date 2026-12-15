@@ -1,42 +1,45 @@
 ---
 source: tests/integration/journeys/a-receiver-that-stays-down.test.ts
-sha256: aec0e6719717d8c7382f1326753134e0b4e92bed260742e852e33be7dbebf500
-generated_at: 2026-11-08T09:39:22.052592+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 70653631fd5ae0ed02fb5d5e2415ebca1b5f962a915bfbe9914a3cef196b1ab5
+context_sha256: 1a8e634190d9aadee9f1324b65d81094996d561a14311963d3280942118bb902
+generated_at: 2026-12-14T15:39:39.612171+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/a-receiver-that-stays-down.test.ts
 
 ## Purpose
-
-Integration test for the webhook auto-disable journey: a subscription whose receiver endpoint always returns 500 accumulates failed retry chains, and after five dead chains **plus** three days of continuous failure, the system disables the subscription, notifies staff, and writes an audit row. Re-enabling resets the streak to zero.
+An end-to-end journey test for the webhooks auto-disable guard. A subscription points at an endpoint that always answers 500. The test checks that the subscription switches itself off only after five given-up retry chains and three days of failing. It also checks that staff are notified, that a system audit row is written, and that re-enabling the subscription starts a clean streak. It covers the chain across modules only; the retry ladder has its own tests.
 
 ## Key elements
+- `receiver` / `afterEach`: holds the `WebhookReceiver` for the current case. Cleanup restores real timers and stops the receiver.
+- `HOUR_MS`, `DAY_MS`: time constants.
+- `runLadder()`: walks every pending chain to its end. It runs six `drain('sweep:webhook-retries')` sweeps and advances the clock 11 hours after each, which is past the longest 10-hour wait.
+- The single test, `switches itself off after five dead chains and three failing days, then starts clean`. Its local helpers are:
+  - `subscription()`: fetches the subscription via `GET /webhooks/subscriptions`.
+  - `disabledNotices()`: lists `/notifications` filtered to code `notifications.staff.webhook-disabled`.
+  - `placeOne()`: places one order, which produces one `order.created` event, using a fresh shopper each time.
 
-- **`runLadder`** — async helper that simulates all six retry attempts by calling `drain('sweep:webhook-retries')` and advancing the frozen clock past the longest backoff wait (11 h) in each iteration.
-- **`placeOne`** — creates a fresh shopper (to avoid the two-unpaid-orders-per-account limit) and places a single-item order, producing one `order.created` event for the failing endpoint.
-- **`subscription()`** — fetches the target subscription via the list endpoint and returns the matching record.
-- **`disabledNotices()`** — fetches the admin's notification bell and filters for `notifications.staff.webhook-disabled`.
-- **`HOUR_MS` / `DAY_MS`** — time-unit constants used by `runLadder` and the three-day advancement.
-- **`afterEach`** — restores real timers and stops the webhook receiver.
+## Test flow
+1. Freeze the clock. Start a receiver that answers 500. Create a product. Authenticate as admin. Create a subscription for `order.created`.
+2. Place five orders and run the ladder. The subscription is still `enabled: true` with `consecutiveFailures: 5`, and there are no disabled notices.
+3. Advance 3 days, place one more order and run the ladder. The subscription is now `enabled: false` with `autoDisabledAt` set. There is exactly one staff notice with the subscription id in its params. The audit log has exactly one `system.webhook_subscription.auto_disabled` entry.
+4. `POST /webhooks/subscriptions/:id/enable` returns 200. The subscription is enabled with `consecutiveFailures: 0` and no `autoDisabledAt`. The stored record has no `failingSince`.
 
 ## Relationships
-
-- **`src/modules/products/tests/factories.ts`** — calls `createProduct` to seed a product for the order.
-- **`src/modules/webhooks/repository.ts`** — calls `webhookSubscriptionRepository.findById` to verify the DB-level `failingSince` field is cleared after re-enable.
-- **`tests/support/body-of.ts`** — wraps every API response to extract and Zod-validate the body.
-- **`tests/support/clock.ts`** — provides `freezeDate` / `advanceDate` to drive time deterministically.
-- **`tests/support/contract.ts`** — imported for global test-setup side effects (request validation contracts).
-- **`tests/support/drain.ts`** — triggers the `sweep:webhook-retries` job so each retry attempt actually executes.
-- **`tests/support/http.ts`** — provides `api`, `authenticateAs`, `loginBearer` for authenticated Supertest calls.
-- **`tests/support/journey-orders.ts`** — provides `newShopper` and `placeOrder` to generate `order.created` events.
-- **`tests/support/setup-test-db.ts`** — initializes the in-memory test database before the suite runs.
-- **`tests/support/webhook-receiver.ts`** — spins up a local HTTP receiver whose response code the test configures (`answerWith(500)`).
+- `setup-test-db` sets up the test database via `setupTestDb()`.
+- `body-of` supplies `bodyOf`, which parses responses against the response schemas.
+- `contract` is imported for its side effects.
+- `http` supplies `api`, `authenticateAs` and `loginBearer` for authenticated requests.
+- `clock` supplies `freezeDate` and `advanceDate`.
+- `drain` runs the queued retry-sweep job.
+- `webhook-receiver` provides the fake failing endpoint.
+- `journey-orders` supplies `newShopper` and `placeOrder`.
+- `src/modules/products/tests/factories.ts` supplies `createProduct`.
+- `src/modules/webhooks/repository.ts` supplies `webhookSubscriptionRepository`, which is used to read the stored `failingSince` directly. It is the only direct repository access in the test.
+- `tests/support/api.ts` is a graph neighbor, but the file imports `api` from `@tests/http` rather than from it.
 
 ## Notes
-
-- The test runs under **fake timers** (`freezeDate`); real time never passes. `afterEach` calls `jest.useRealTimers()` to clean up.
-- "Five dead chains" alone do **not** disable the subscription — the three-day `failingSince` window must also elapse. The test asserts both conditions independently.
-- The backoff ladder itself (exponential timing, max attempts) is covered by separate unit tests; this journey test only asserts the cross-module outcome (disable, notify, audit, re-enable reset).
-- `autoDisabledAt` is the wire-level marker of auto-disable (distinct from a manual pause); `failingSince` is the DB-level anchor for the three-day floor. Both are expected to be `undefined` after re-enable.
-- A new shopper is created per order because the domain allows at most two unpaid orders per account.
+- Each order uses a new shopper because an account may hold only two unpaid orders.
+- Five dead chains alone do not disable the subscription. The failing must also have lasted three days.
+- `autoDisabledAt` on the wire distinguishes an automatic disable from a manual pause.

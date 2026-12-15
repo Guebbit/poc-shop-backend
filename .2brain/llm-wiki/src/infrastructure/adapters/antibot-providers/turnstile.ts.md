@@ -1,34 +1,35 @@
 ---
 source: src/infrastructure/adapters/antibot-providers/turnstile.ts
-source_sha256: a7d174ef0591d71c967d263e917d3e1823479207d5581b7a8da08ea3c1bc3fba
-context_sha256: 690f94ab95550f90acdb869efc6a47584a7217f08a280f7777c9b7a45bbf6e86
-generated_at: 2026-11-22T02:34:32.054171+00:00
+source_sha256: 800a79a6fdc18e4b8212c3efd7880bc1a6a5994d5a92ade5e69ce3f5b48040a2
+context_sha256: 2db89ab85fe15763840a7ff53bd792b2b025296e9fb9149455b05a05fbedf7ab
+generated_at: 2026-12-14T10:46:16.084690+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/antibot-providers/turnstile.ts
 
 ## Purpose
-Reference implementation of the human-challenge port using Cloudflare Turnstile. It supplies the public parameters the client needs to render the widget and verifies the client's token server-side against Cloudflare's `siteverify` endpoint. It is shipped as an example, not a recommendation: selecting it means loading a third-party script and taking on the data-protection implications (see `src/modules/antibot/module.ts`).
+Reference implementation of the `HumanChallengeProvider` port using Cloudflare Turnstile. It exposes the public site key and script URL to the client and verifies the client's token server-side against Cloudflare's `siteverify` endpoint. The module doc notes that selecting it means accepting a third-party script in pages and the data-protection implications.
 
 ## Key elements
-- `turnstileProvider` (exported): a `HumanChallengeProvider` named `'turnstile'`.
-  - `publicParameters()` returns `{ siteKey, scriptUrl }`. The site key comes from `NODE_ANTIBOT_TURNSTILE_SITE_KEY` (empty string if unset). The script URL points to Cloudflare's Turnstile client script.
-  - `verify(token, remoteAddress)` calls `siteverify` and converts any rejection into `'refused'`.
-- `siteverify` (internal): POSTs a form-encoded body (`secret`, `response`, and optional `remoteip`) to `VERIFY_URL`. It returns `'ok'` only when the response is HTTP 200 and the parsed JSON has `success === true`. Everything else returns `'refused'`.
-- `secretKey` (internal): reads `NODE_ANTIBOT_TURNSTILE_SECRET` through `antibotConfig()` on each call. It throws if the secret is empty.
-- `VERIFY_URL` and `VERIFY_TIMEOUT_MS` (5000 ms): internal constants.
+- `turnstileProvider` (exported): `HumanChallengeProvider` named `'turnstile'`.
+  - `publicParameters()` returns `siteKey` (from `NODE_ANTIBOT_TURNSTILE_SITE_KEY`, or `''` if unset) and the Turnstile script URL (`scriptUrl`, hosted on `challenges.cloudflare.com`).
+  - `verify(token, remoteAddress)` calls `siteverify` and catches any rejection (timeout, network failure, malformed body), logs a warning, and returns `'refused'`.
+- `siteverify` (internal): POSTs a form-encoded body (`secret`, `response`, and optional `remoteip`) to `VERIFY_URL`. It uses a 5000 ms `AbortSignal.timeout` and `redirect: 'error'`. A non-OK status is logged and treated as refused. The body is read with `readCappedJson(response, DEFAULT_BODY_CAP_BYTES)`. Only `success === true` yields `'ok'`; everything else is `'refused'`.
+- `secretKey()`: reads `NODE_ANTIBOT_TURNSTILE_SECRET` from `antibotConfig()` on each call, so a rotation needs no restart. It throws if the secret is empty.
+- `logRefusal(errorCodes)`: logs at error level for `missing-input-secret` / `invalid-input-secret` (a deployment problem). It logs a warning for an empty code list or any code outside the known token-error set. It logs nothing for the visitor-token codes (`missing-input-response`, `invalid-input-response`, `timeout-or-duplicate`). It never logs the token or secret.
+- `SECRET_ERROR_CODES` / `TOKEN_ERROR_CODES`: the code sets that drive the logging above.
 
 ## Relationships
-- `./index` supplies the `HumanChallengeProvider` type that `turnstileProvider` implements.
-- `../antibot-verdict` supplies the `RungVerdict` type returned by `siteverify`. Only `'ok'` and `'refused'` are produced here.
-- `@infrastructure/adapters/config` supplies `antibotConfig()`, the source of the site key and secret.
-- `@infrastructure/http/read-capped-body` supplies `readCappedJson` and `DEFAULT_BODY_CAP_BYTES`, which bound how much of Cloudflare's response is read.
+- `./index`: supplies the `HumanChallengeProvider` type this file implements. The index presumably registers it, but that wiring is not visible here.
+- `../antibot-verdict`: supplies the `RungVerdict` type (`'ok'` / `'refused'` are the values returned here).
+- `@infrastructure/adapters/config`: `antibotConfig()` provides the site key and secret.
+- `@infrastructure/adapters/logger`: the `logger` used to report failures and refusals.
+- `@infrastructure/http/read-capped-body`: `readCappedJson` and `DEFAULT_BODY_CAP_BYTES` bound the size of Cloudflare's response body.
+- `tests/unit/infrastructure/adapters/antibot-providers/turnstile.test.ts`: the unit tests for this module.
 
 ## Notes
-- It fails closed. A non-OK status, timeout, redirect, oversized or malformed body, network error, or missing secret all end as `'refused'`, never a pass.
-- A missing secret makes `secretKey` throw. The throw happens inside the `siteverify` call, so `verify`'s `.catch` turns it into `'refused'`. A misconfigured deployment therefore refuses every caller rather than passing them.
-- The secret is read fresh on each verification, so rotating it needs no restart.
-- The request uses `AbortSignal.timeout(5000)` so a slow Cloudflare doesn't hold a signup open. `redirect: 'error'` means redirects are not followed.
-- Only Cloudflare's `success` flag is read from the response. The body is treated as `unknown`.
-- `remoteip` is optional and is sent only when a remote address is provided.
+- Fail-closed: every failure path (non-200, timeout, redirect, oversized or malformed body, missing `success`) returns `'refused'`, never a pass.
+- `secretKey()` is called inside `siteverify` while the request is built. A missing secret throws synchronously there, before any promise exists. The `.catch` in `verify` only covers rejections from the returned promise, so this synchronous throw seems to escape `verify` instead of being turned into `'refused'`.
+- Error codes from the response are filtered to strings before logging, since the body is untrusted.
+- `// Stryker disable all` blocks wrap the logging calls to exclude them from mutation testing.

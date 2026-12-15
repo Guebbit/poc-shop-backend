@@ -1,38 +1,36 @@
 ---
 source: src/modules/wishlist/module.ts
-sha256: b2f1df87221d1ad259082e185275c263b29175793b4bad25424ab25cf95020f7
-generated_at: 2026-11-14T22:53:02.403264+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ed2a85f36588ede92f19788eea4d00c52411bb87c7aaea8df883056102536b64
+context_sha256: 98fe2d7cd3320c15fcca82c79ea935aef3cb5ab17a14942a76b4c26aa2af97ef
+generated_at: 2026-12-14T15:04:15.857811+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/module.ts
 
 ## Purpose
-
-Module manifest for the wishlist feature. Wires together the module's routes, config, data-portability/erasure hooks, and domain-event subscriptions into a single `AppModule` export that the kernel registry can mount. It exists so the wishlist's cross-cutting concerns (lifecycle hooks, event reactions, locale resolution) live in one place rather than scattered across service or route files.
+Declares the wishlist module's manifest entry (an `AppModule`). The wishlist is one document per user holding only product references. The file wires up its HTTP routes, config slice, personal-data hooks, a domain-event subscription, and locales. It deliberately avoids importing modules that would create import cycles.
 
 ## Key elements
-
-- **`default` (AppModule manifest)** — The module object: name, route mounts, config slices, `personalData` hooks, `subscribe`, and `locales` path.
-- **`personalData.collect`** — Exports a user's wishlist lines via `wishlistService.exportLines` for data-portability.
-- **`personalData.erase`** — Removes all lines for a user; joins the caller's existing hard-delete transaction through the `session` parameter (`wishlistService.removeByUserId`).
-- **`subscribe()`** — Registers a `PRODUCT_DELETED` listener: checks `productService.isLive(productId)` before calling `wishlistService.removeByProductId`, so a restored product (retried delivery) does not trigger a spurious removal.
-- **`mounts`** — Registers the wishlist router under the `/wishlist` base path.
-- **`locales`** — Points the kernel to `./locales` for i18n strings.
+- **Default export** (`satisfies AppModule`): the module manifest.
+  - `name: 'wishlist'`.
+  - `mounts`: mounts `router` at `/wishlist`.
+  - `config`: registers `wishlistConfig.slice`.
+  - `personalData`: one `wishlist` section.
+    - `collect` returns `wishlistService.exportLines(subject.userId)`.
+    - `erase` calls `wishlistService.removeByUserId(userId, session)`. It joins the caller's hard-delete transaction.
+  - `subscribe`: registers a `PRODUCT_DELETED` handler with `onDomainEvent`. It calls `wishlistService.removeByProductId(productId, titles)`, unless `productService.isLive(productId)` is true.
+  - `locales`: `path.join(__dirname, 'locales')`.
 
 ## Relationships
-
-- **`src/kernel/registry.ts`** — Imports the `AppModule` type that the default export satisfies.
-- **`src/kernel/events.ts`** — Imports `onDomainEvent` to subscribe to domain events.
-- **`src/modules/products/index.ts`** — Imports `PRODUCT_DELETED` event constant and `productService` (used in the event handler to check liveness).
-- **`src/modules/wishlist/routes.ts`** — Imports the `router` that gets mounted at `/wishlist`.
-- **`src/modules/wishlist/service.ts`** — Imports `wishlistService` for all data operations (export, remove by user, remove by product).
-- **`src/modules/wishlist/config.ts`** — Imports `wishlistConfig` for the config slice.
-- **`tests/integration/erasure.test.ts`** — Integration test exercising this module's account-erasure data hook.
-- **`src/modules/cart/tests/integration/product-restored-meanwhile.test.ts`** — Tests the "skip removal if product is live again" guard in the `PRODUCT_DELETED` handler.
+- `src/kernel/registry.ts`: supplies the `AppModule` type that the manifest must satisfy.
+- `src/kernel/events.ts`: supplies `onDomainEvent`, used to subscribe to `PRODUCT_DELETED`.
+- `src/modules/products/index.ts`: supplies `PRODUCT_DELETED` and `productService`, used for the `isLive` check.
+- `src/modules/wishlist/routes.ts`, `service.ts`, `config.ts`: supply the router, the `wishlistService` (export, removal by user, removal by product), and `wishlistConfig`.
+- The header comment says the module depends on products and cart. The cart dependency is for move-to-cart, which writes a line. `src/modules/cart/module.ts` is not imported in this file.
+- Tests such as `tests/integration/erasure-shop.test.ts` and `src/modules/cart/tests/integration/product-restored-meanwhile.test.ts` exercise this behavior. The file itself doesn't reference them.
 
 ## Notes
-
-- The `PRODUCT_DELETED` handler is intentionally non-trivial: it performs an async `isLive` check before deleting, because a retried event delivery can arrive *after* a product restore. Removing the line in that case would mislead a shopper ("removed") about a product that is back on sale.
-- Cart and user-account cleanup are handled via domain events and the `personalData` hook respectively, deliberately *not* through direct imports, to keep the module dependency graph acyclic.
-- `erase` does not open its own transaction; it relies on the `session` object passed in by the caller (typically the account-erasure orchestrator) to participate in the same hard-delete transaction.
+- Cleanup is decoupled on purpose. Product deletion arrives through a domain event, and account erasure goes through this module's own `personalData.erase` hook. Neither is an import, so the import graph stays acyclic.
+- The `isLive` guard exists because a retried `PRODUCT_DELETED` delivery can arrive after the product is restored. Removing the line then would tell a shopper "removed" about a product that is on sale.
+- Per the header comment, the module has no business rules worth modelling. Deleting it would cost a convenience, not a capability.

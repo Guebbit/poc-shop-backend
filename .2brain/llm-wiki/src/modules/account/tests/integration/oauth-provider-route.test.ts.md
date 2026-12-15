@@ -1,41 +1,45 @@
 ---
 source: src/modules/account/tests/integration/oauth-provider-route.test.ts
-source_sha256: 2a4cdaa06dd81fe47d7d1dcde1e8ec7bc0f753922651031b72051e7ec50454f1
-context_sha256: f5fa0b3729c213bd6be36cfce0d2a8ff2f75e423e914d874a9bd668c71f3f130
-generated_at: 2026-11-22T03:57:59.438493+00:00
+source_sha256: 46efc54c0b7cc47bfc4b1675bc1b310188b8c11a410e1343d47a9fb4871a4967
+context_sha256: 9168a43fc8480cdf22d81bf6c5037a7f4ffc9cde5565bffdacf0cfad31062364
+generated_at: 2026-12-14T11:51:18.690625+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/oauth-provider-route.test.ts
 
 ## Purpose
-Integration test for the OAuth callback route (`GET /account/oauth/{google,github}/callback`) using the real Google and GitHub providers, with `fetch` mocked at the providers' servers. It covers what unit tests cannot see: the redirect URI is built from `NODE_URL` and the request's raw query, so a forged `Host` can't change it, and foreign, missing or repeated parameters fail the login. It also checks how the callback spends the credential rate-limit budgets.
+Integration test for the `/account/oauth/:provider/callback` route. It runs the real Google and GitHub providers and mocks only `fetch` at the providers' servers. It checks what unit tests can't see. The redirect URI sent to the provider is built from `NODE_URL` and not from the request's `Host`. Foreign, missing, or repeated query parameters fail the login. Failed callbacks spend the address rate-limit budget, and successful ones don't.
 
 ## Key elements
-- `setupTestDb()` is called at module level. `beforeEach` sets the environment (`NODE_URL`, `NODE_FRONTEND_URL`, outbox mail transport, Google and GitHub client ids and secrets). `afterEach` calls `jest.restoreAllMocks()`.
-- `googleIdToken()` signs an RS256 Google ID token with `jose`, using a key pair generated in `beforeAll`.
-- `mockProviders(idToken)` spies on `globalThis.fetch` and answers the Google token endpoint, the GitHub access-token endpoint, `/user/emails` and `/user`. Any other URL rejects with "unexpected fetch". It returns the spy.
-- `start(provider)` hits `/account/oauth/:provider`, expects a 302, and returns the `state` from the redirect's `location` header plus the `__Host-oauth_state` and `__Host-oauth_verifier` cookies.
-- `extraQuery(provider)` appends Google's `iss` parameter (RFC 9207) to the callback query for Google only.
-- `describe.each(['google','github'])` has two cases:
-  - A successful sign-in with a forged `Host: evil.example` and `X-Forwarded-Proto: http`. It asserts the token request's `redirect_uri` is `${API_BASE}account/oauth/<provider>/callback`.
-  - A repeated `code` redirects with `error=provider_error` and makes no provider request.
-- The Google issuer check asserts that a wrong or missing `iss` fails the login with `error=provider_error` and makes no fetch.
-- `addressRemaining(response)` reads `r=` for `"credentials-address"` from the `RateLimit` header.
-- `addressCost(callback, cookies)` fires two probe requests and returns the difference in remaining address budget.
-- `FORGED_COOKIES` and `githubCallback(login)` are helpers for the budget tests.
-- The budget tests assert the following:
-  - A forged cookie pair with `?error=` costs 1.
-  - A garbage code that reaches the provider exchange (fetch answered `invalid_grant`) costs 1, for both providers.
-  - A successful callback costs 0.
+- **Setup**: `setupTestDb()` is called at module level. `beforeAll` generates an RS256 key pair with `jose`. `beforeEach` sets the environment: `NODE_URL` (`https://api.example/`), the frontend URL, the outbox mail transport, and Google/GitHub client ids and secrets. `afterEach` calls `jest.restoreAllMocks()`.
+- **`googleIdToken()`**: signs a Google ID token whose `aud` is the test client id.
+- **`mockProviders(idToken)`**: spies on `globalThis.fetch` and answers by URL: Google's token endpoint, GitHub's access-token, `/user` and `/user/emails` endpoints. Any other URL rejects with "unexpected fetch". It returns the spy so tests can inspect calls.
+- **`extraQuery(provider)`**: adds Google's RFC 9207 `iss` parameter to the redirect query. GitHub gets nothing extra.
+- **`start(provider)`**: calls `GET /account/oauth/:provider` and expects a 302. It returns the `state` from the `location` header and the `__Host-oauth_state` and `__Host-oauth_verifier` cookies.
+- **`addressRemaining(response)`**: parses `r=` for `"credentials-address"` from the `RateLimit` header. It throws if the header has no address budget.
+- **`addressCost(callback, cookies)`**: fires the callback twice and returns the difference in remaining budget. The second request shows the outcome of the first, because the refund lands after the response.
+- **`githubCallback(login)`**: fires the GitHub callback for a login that `start` began.
+- **`FORGED_COOKIES`**: a fake state/verifier cookie pair.
+
+Test groups:
+- **`describe.each(['google','github'])` callback**:
+  - A successful sign-in sends `redirect_uri` equal to `${API_BASE}account/oauth/<provider>/callback`. This holds even with a forged `Host: evil.example` and `X-Forwarded-Proto: http`.
+  - A repeated `code` redirects with `error=provider_error`, and no provider request is made.
+- **Google issuer check (RFC 9207)**: a redirect that names another issuer, or none, fails with `provider_error` and no fetch.
+- **Credential budgets**:
+  - A forged pair with `?error=access_denied` costs 1 address-budget unit.
+  - A garbage code that reaches either provider's exchange (mocked 400 `invalid_grant`) costs 1 unit.
+  - A successful callback costs 0 units.
 
 ## Relationships
-- `@tests/http`: `api()` supplies the HTTP client for every request.
-- `@tests/setup-test-db`: `setupTestDb()` prepares the database.
-- `@tests/environment`: `setEnvironment()` configures the env vars per test.
-- `@tests/cookies`: `cookieHeader()` extracts the state and verifier cookies from the login-start response.
+- `@tests/http` provides `api()`, the HTTP client used for all requests.
+- `@tests/setup-test-db` provides `setupTestDb()`, which prepares the database.
+- `@tests/environment` provides `setEnvironment()`, which sets the `NODE_*` configuration per test.
+- `@tests/cookies` provides `cookieHeader()`, which extracts the OAuth cookies from the start response.
+- The neighbor `tests/support/api.ts` is not imported directly. Only `@tests/http` is imported here.
 
 ## Notes
-- The success case for both providers uses `mockProviders(await googleIdToken())`. The ID token is only used by the Google branch.
-- The `addressCost` comment says the limiter writes `r=` before the handler runs and a refund lands after the response. That is why a second probe request is needed to see the first one's cost.
-- The budget tests send forged cookies (`x`/`y`). The comment says both state and verifier checks only compare the cookie to the query, so no real login is needed to reach the error and exchange paths.
+- Every success-path test calls `mockProviders(await googleIdToken())`, even for GitHub. The token is only used by Google's endpoint.
+- The mocked `fetch` is used on the success path as well as the failure paths. Tests that expect no provider contact assert `expect(spy).not.toHaveBeenCalled()`.
+- The limiter writes `r=` before the handler runs and refunds after the response. `addressCost` therefore needs two probe requests.

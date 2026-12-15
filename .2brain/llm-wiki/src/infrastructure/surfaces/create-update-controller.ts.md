@@ -1,37 +1,56 @@
 ---
 source: src/infrastructure/surfaces/create-update-controller.ts
-source_sha256: 8cfd2b4af7fe7c511474270267d96c7b3ae5c3ec611ec597290a0a133fa64a9f
-context_sha256: 581f99de94ae04b23c93cd73d21d2310993ce70bdbe565ef22d8282a21a45b50
-generated_at: 2026-11-22T03:11:10.461816+00:00
+source_sha256: 4b564cee2280acb812e13b3134325db5c8f23b965d0bb959f351bf8cac8680c2
+context_sha256: f6978091ccf76aecd7098aeecff690cc5ab89df22afcf8fddfa0f576c44ad4bd
+generated_at: 2026-12-14T11:18:26.769592+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/surfaces/create-update-controller.ts
 
 ## Purpose
-Provides the shared update controller for resources that accept both PUT (replace) and PATCH (merge). A single pipeline handles both verbs; only the front of it differs (which schema validates the body, whether omitted fields are filled with `null`, and an optional completion step for PUT). It exists so each module only declares what differs per entity.
+Provides the shared update controller for resources that accept both PUT (replace) and PATCH (merge). Both verbs run one pipeline, and only the front of it differs. PUT validates against a replace schema and fills omitted clearable fields with `null`. PATCH validates against a patch schema as-is. In both cases `update(id, changes)` receives the result, where a value means `$set` and `null` means `$unset`.
 
 ## Key elements
-- **`UpdateIdSource`** – union type: the row id comes either from a path param (`notFoundKey`, optional `idParam`) or from a caller-supplied `idFrom(request)` (for routes with no id in the path).
-- **`PatchControllerSpec<TPatch, TRow>`** – per-entity spec: `entity`, `versioned` (whether `If-Match`/`412` is honored), `patchSchema`, optional multipart `input` declaration, `update(id, changes, request)` (module merge returning a `ServiceResult`), and `present(row, request)` (projection to contract shape).
-- **`UpdateControllerSpec`** – extends the patch spec with `replaceSchema`, optional `completeReplace` (nulls stored map keys the body omitted) and `keptWhenOmitted` (fields whose omission keeps the stored value on PUT, e.g. an uploaded image).
-- **`clearableFields(schema)`** – returns the names of fields whose schema accepts `null`; these are what a PUT clears by omission.
-- **`idOf`** (private) – resolves the id via `idFrom` or `requireId`; returns `undefined` if a refusal was already sent.
-- **`pipelineOf`** (private) – builds the shared handler: resolve id → `readInput` (surface `'create'`) → `parseBody` → `fillOmittedWithNull` → optional `complete` → `update()` (wrapped in `withIfMatch` if versioned) → `refused` check → `setEtag` (PATCH only) → `present` → `successResponse(…, 200)`; errors go through `catchAs`.
-- **`createPatchController(spec)`** – PATCH-only handler (no PUT offered), named via `operationName('update', entity)`.
-- **`createUpdateController(spec)`** – returns `{ replace, update }`: a PUT handler and a PATCH handler over one pipeline.
+- **`createUpdateController(spec)`** returns `{ replace, update }`, which are two named express handlers over one pipeline. `replace` is the PUT handler and `update` is the PATCH handler.
+- **`createPatchController(spec)`** builds a PATCH-only handler, for resources where the body cannot be the whole record. It offers no PUT.
+- **`clearableFields(schema)`** lists the field names whose schema accepts `null`. These are the fields a PUT clears by omission.
+- **`UpdateIdSource`** is a union that says where the row id comes from. It is either a path param (`notFoundKey`, plus an optional `idParam` when the param is not `:id`) or a caller-supplied `idFrom(request)`.
+- **`PatchControllerSpec`** has these fields:
+  - `entity`
+  - `versioned`
+  - `patchSchema`
+  - `input` (multipart string fields)
+  - `update(id, changes, request)`
+  - `present(row, request)`
+- **`UpdateControllerSpec`** extends `PatchControllerSpec` with these fields:
+  - `replaceSchema`
+  - `completeReplace` (optional)
+  - `keptWhenOmitted` (optional)
+- **`pipelineOf` (internal)** builds the shared handler. The steps are:
+  1. Resolve the id.
+  2. Read and validate the body.
+  3. Fill omitted fields with `null`.
+  4. Optionally run `complete`.
+  5. Call `update`, wrapped in `withIfMatch` when the resource is versioned.
+  6. Send the refusal envelope or the presented row with status 200.
 
 ## Relationships
-- Imports from `@infrastructure/http/*`: `controller` (`parseBody`, `refused`, `catchAs`, `namedHandler`, `operationName`, `ServiceResult`), `request` (`readInput`), `ids` (`requireId`), `preconditions` (`setEtag`, `withIfMatch`), `response` (`successResponse`).
-- Uses `fillOmittedWithNull` from `src/infrastructure/object-guards.ts`.
-- Consumed by module update controllers: account, addresses, example, locales, orders, products, users, and webhooks (`update-subscription.ts`), each supplying a spec.
-- `scripts/docs/generate-role-matrix.ts` is a graph neighbor of this file; its interaction is not visible here.
+- `@infrastructure/http/controller` supplies `parseBody`, `refused`, `catchAs`, `namedHandler`, `operationName` and the `ServiceResult` type.
+- `@infrastructure/http/request` supplies `readInput`. It is called with `surface: 'create'`, the body-only surface.
+- `@infrastructure/http/ids` supplies `requireId`, which resolves path ids.
+- `@infrastructure/http/preconditions` supplies `withIfMatch` and `setEtag`.
+- `@infrastructure/http/response` supplies `successResponse`.
+- `@infrastructure/object-guards` supplies `fillOmittedWithNull`.
+- The module controllers call `createUpdateController` or `createPatchController` with an entity spec. They are `update-account`, `update-address`, `update-locale`, `update-note`, `update-order`, `update-product`, `update-user` and the webhooks `update-subscription`.
+- `scripts/docs/generate-role-matrix.ts` is a graph neighbor. This file shows no direct interaction with it.
 
 ## Notes
-- PUT omission clears only nullable fields; a non-nullable field omitted is left unchanged, so the PUT schema should mark it `required` (omission becomes a 422).
-- `keptWhenOmitted` fields are excluded from the PUT fill list, but an explicit `null` still clears them.
-- `ETag` is set only on PATCH responses; PUT answers none (RFC 9110 §9.3.4, enforced by `dropUnownedValidators`).
-- With `versioned: false`, `If-Match` is ignored entirely so the route never returns an undeclared `412`.
-- The id check uses `=== undefined`, not falsy: an `idFrom` value may be `''`, which is an id matching no row (the update's own 404), not a sent refusal.
-- Body is read with the body-only `'create'` surface because the id is already resolved and a path param in the object would fail the strict schema.
-- `fills` and `complete` are computed once per controller, not per request.
+- **Versioning:** When `versioned` is `false`, `If-Match` is ignored entirely, so the route never answers a `412` its contract does not declare.
+- **ETag:** Only PATCH sets an `ETag` on the response. A PUT answers none, per RFC 9110 §9.3.4.
+- **Null-clearing:** The module's `update` must turn `null` into `$unset` rather than storing `null`. The spec points to `clearedOrValue` for this.
+- **`keptWhenOmitted`:** Fields listed here are excluded from the PUT fill, so omitting them keeps the stored value. An explicit `null` still clears them. Uploaded files such as `imageUrl` are the intended case.
+- **Non-nullable fields:** A field that cannot be `null` is never cleared by omission. The PUT schema should mark such a field `required`, so omitting it is a 422.
+- **Id handling:** A malformed path id is refused before the body is read. The check is `=== undefined`, so an `idFrom` result of `''` goes on to `update` and gets its 404.
+- **Body parsing:** `readInput` uses the `create` surface so that a path param does not fail the body's strict schema.
+- **Setup cost:** The replace fills are computed once per controller, not per request.

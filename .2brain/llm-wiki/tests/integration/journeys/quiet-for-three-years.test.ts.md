@@ -1,41 +1,39 @@
 ---
 source: tests/integration/journeys/quiet-for-three-years.test.ts
-sha256: e02cb8b4741a09da787fb5e0dd1a5b0f8a6d48f13912af7bb7acf80dc3612e9e
-generated_at: 2026-11-08T09:40:35.137306+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e02cb8b4741a09da787fb5e0dd1a5b0f8a6d48f13912af7bb7acf80dc3612e9e
+context_sha256: 4f7e144f4385be17c7853d6340d87bc9ec79041b2f94d33db47852238dc61fe6
+generated_at: 2026-12-14T15:40:50.515054+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/quiet-for-three-years.test.ts
 
 ## Purpose
-
-End-to-end journey test that verifies the staged inactivity lifecycle of user accounts (minimise → warn → deactivate → delete). It confirms that each stage is reversible until the final hard-delete, that the correct modules (addresses, orders, wishlist, users, signup) react at each stage, and that staff accounts are never swept while they keep signing in.
+An end-to-end integration "journey" test for inactive-account handling. It moves a frozen clock forward over several years and checks that the shop lets go of dormant accounts in stages (minimise, warn, soft-delete, hard-delete). Each stage has a way back until the last. Staff accounts are never swept while they keep signing in. It checks the chain across modules (addresses, orders, wishlist, users, signup). Each stage's own rule is tested elsewhere.
 
 ## Key elements
-
-- **`it('lets go in stages, with a way back until the last')`** — the single test. Creates three shoppers with wishlist items and orders, then advances the clock in four jumps (1096 d, 365 d, 31 d, 31 d) running `reap:inactive-accounts` after each. Asserts the job result counters, mail delivery, login success/failure, data retention, and that a hard-deleted email can re-sign-up.
-- **`NOTHING`** — `{ minimised: 0, warned: 0, softDeleted: 0, hardDeleted: 0 }`; the zero-state spread into each `toEqual` expectation.
-- **`staffNow()`** (closure inside the test) — re-authenticates the admin via `loginBearer` after each time jump, because every account ages and sessions expire.
-- **`beforeEach`** — enables outbox mail and sets `NODE_INACTIVE_ACCOUNT_DAYS=1460` so minimising (1095 d) and hard-deletion are both active.
-- **`afterEach`** — restores real timers (`jest.useRealTimers()`).
+- `it('lets go in stages, with a way back until the last')`: the single test. It seeds one product, an admin, and three shoppers (`minimisedThenBack`, `silent`, `warnedThenBack`). Each shopper adds the product to their wishlist and places an order. It then steps the clock and runs the `reap:inactive-accounts` job.
+- `beforeEach`: switches mail to the outbox and sets `NODE_INACTIVE_ACCOUNT_DAYS` to `'1460'`. The default of 0 disables deletion, and minimising starts at 1095 days.
+- `afterEach`: restores real timers with `jest.useRealTimers()`.
+- `DAY_MS`: one day in milliseconds, used for clock jumps.
+- `NOTHING`: a zeroed result (`minimised`, `warned`, `softDeleted`, `hardDeleted`). Each stage's expectation spreads it and overrides one counter.
+- `staffNow()`: a local helper that logs the admin in again after each clock jump, since every account ages with the clock.
 
 ## Relationships
-
-- **`@tests/setup-test-db`** — `setupTestDb()` initialises a clean DB per test.
-- **`@tests/http`** — `api()`, `authenticateAs('admin')`, `loginBearer()` drive all HTTP interactions and re-authentication.
-- **`@tests/clock`** — `freezeDate()` / `advanceDate()` control time; the test never uses real wall-clock.
-- **`@tests/drain`** — `runJob('reap:inactive-accounts')` triggers the reaper; `drain()` flushes async side-effects (mail) before assertions.
-- **`@tests/environment`** — `setEnvironment` sets the inactivity-threshold env vars.
-- **`@tests/journey-mail`** — `useOutboxMail()` intercepts mail; `mailsTo(email, subject)` asserts delivery counts.
-- **`@tests/journey-orders`** — `newShopper()` creates a user with orders; `placeOrder` records a purchase.
-- **`@tests/body-of`** — `bodyOf(res, Schema)` extracts a Zod-validated body from a response.
-- **`@tests/contract`** — imported for side effects (API contract/schema registration).
-- **`@modules/products/tests/factories`** — `createProduct` supplies a concrete product for wishlist and order fixtures.
-- **`@modules/users/tests/factories`** — `PLAIN_PASSWORD` is the known password used in the 401 and re-signup assertions.
+- `@tests/setup-test-db`: `setupTestDb()` provides the database.
+- `@tests/contract`: imported for its side effects.
+- `@tests/http`: supplies `api`, `authenticateAs` and `loginBearer` for requests and sign-ins.
+- `@tests/clock`: `freezeDate` and `advanceDate` drive the timeline.
+- `@tests/drain`: `runJob` runs `reap:inactive-accounts`. `drain` flushes queued work such as warning mail.
+- `@tests/journey-mail`: `useOutboxMail` and `mailsTo` check for warning mails sent to the shoppers.
+- `@tests/journey-orders`: `newShopper` and `placeOrder` create the shoppers and their orders.
+- `@tests/environment`: `setEnvironment` sets the retention threshold.
+- `@tests/body-of`: `bodyOf` parses responses (addresses, orders, wishlist, user search) against response schemas.
+- `@modules/users/tests/factories`: `PLAIN_PASSWORD`, used for the 401 login check and re-signup.
+- `@modules/products/tests/factories`: `createProduct` seeds the product.
 
 ## Notes
-
-- The test is deliberately a *cross-module* integration check; individual stage rules (e.g. exactly what "minimise" removes) are covered by dedicated unit tests.
-- `drain()` must be called after `runJob` and before any mail assertion — mail is sent asynchronously by the job.
-- The 401 assertion on the soft-deleted user uses `PLAIN_PASSWORD` directly (not a bearer) to prove the credential is rejected, not just the session.
-- `NODE_INACTIVE_ACCOUNT_DAYS=1460` (4 years) is chosen so that the 1095-day minimisation threshold is already exceeded at the first jump but hard-deletion (1460 d) is not, giving the test its four distinct stages.
+- Timeline: +1096 days gives 3 minimised and no warning. +365 days gives 2 warned. +31 days gives 1 soft-deleted. Another +31 days gives 1 hard-deleted. The soft-deleted `silent` user gets a 401 on login, and after hard deletion staff search finds nothing and the same email can sign up again (201).
+- After minimising, the returning shopper's addresses are empty, but their orders and wishlist are kept.
+- The clock only moves forward. Sessions expire after a day, so staff and any account meant to stay active must sign in again after each jump.
+- The shoppers who sign in again (`minimisedThenBack`, `warnedThenBack`) are not soft-deleted.

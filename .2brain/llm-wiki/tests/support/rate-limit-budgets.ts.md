@@ -1,26 +1,23 @@
 ---
 source: tests/support/rate-limit-budgets.ts
-sha256: 6ee6451fca0321af2f0680b55345b1b9928cb9374a14ef79c8531cbbf91a96e3
-generated_at: 2026-11-08T09:57:56.001401+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ab589cbb8004635f2d0608e316538a267940d375038379c7e4961692b7f59a3a
+context_sha256: 53a8e08d2e8ed78813005bfbe0862fd6cc39a27751bb63f1c54f72520535cefe
+generated_at: 2026-12-14T16:03:55.152533+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/rate-limit-budgets.ts
 
 ## Purpose
-
-A small test-support utility for rate-limit unit suites. It provides a typed, fail-fast lookup so that tests can reference a specific budget by name and then assert the *relationship* between two budgets' numeric values, rather than indexing by position or re-declaring expected values inline.
+A small test helper for unit suites that check the relationship between a module's declared rate-limit budgets. It looks up a single `RateLimitBudget` by its `namespace` and fails loudly if it's missing, so tests never read from `undefined`.
 
 ## Key elements
-
-- **`budgetIn(budgets, namespace)`** — Searches a `readonly RateLimitBudget[]` for the entry whose `namespace` matches the given string and returns it. Throws a descriptive `Error` (rather than returning `undefined`) when no match exists, making test failures self-explanatory.
+- `budgetIn(budgets, namespace)`: searches a `readonly RateLimitBudget[]` for the entry whose `namespace` matches. It returns that budget, or throws `Error('No rate-limit budget named "<namespace>"')` if none matches.
 
 ## Relationships
-
-- **`src/types/rate-limit-budget.ts` / `src/types/index.ts`** — Imports the `RateLimitBudget` type via the `@types` barrel; the function's signature and the `namespace` field it matches on are defined there.
-- **`src/modules/account/tests/unit/rate-limits.test.ts`**, **`src/modules/payments/tests/unit/rate-limits.test.ts`**, **`src/modules/tasks/tests/unit/rate-limits.test.ts`** — The three consumer suites. Each calls `budgetIn` to grab two named budgets from its module's declared array and then asserts invariants between their numbers (e.g., one budget's limit is a multiple of the other's).
+- Imports the `RateLimitBudget` type from `@types`. The neighbors `src/types/index.ts` and `src/types/rate-limit-budget.ts` are where that type is exposed and defined.
+- Used by the per-module unit suites `src/modules/account/tests/unit/rate-limits.test.ts`, `src/modules/cart/tests/unit/rate-limits.test.ts`, `src/modules/payments/tests/unit/rate-limits.test.ts` and `src/modules/tasks/tests/unit/rate-limits.test.ts`. The file's header comment cites the account suite and its tasks/payments "twins" as examples.
 
 ## Notes
-
-- The file lives under `tests/support/`, not inside any module's `tests/` directory, so it is shared across modules and must remain module-agnostic.
-- The throw-on-miss design is intentional: a missing budget name is a test-authoring bug, not a runtime edge case, so it should surface immediately with the offending name in the message.
+- The import is type-only, so the helper has no runtime dependencies.
+- It returns the first budget whose namespace matches. The file does not check for duplicate namespaces.

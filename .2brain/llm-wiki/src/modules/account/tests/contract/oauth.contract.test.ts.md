@@ -1,50 +1,54 @@
 ---
 source: src/modules/account/tests/contract/oauth.contract.test.ts
-source_sha256: f52ca78b3e03838de97ff63bb27f3e02d09d1230ec2aad9e45dd0f2b5f867d8b
-context_sha256: 60b0c68b0fabb56ef013309c70b2170d1eef03fbb344a17259c861c0e8604f56
-generated_at: 2026-11-22T03:50:52.959164+00:00
+source_sha256: 60a08b2b30139e7fa56b7c2689f74f2b37c41fb62573551139635a5cc6ded622
+context_sha256: 674cd458c0604ee3d82af75541ef761371086c5f97dd748dc4cafcc072eacbce
+generated_at: 2026-12-14T11:45:01.882659+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/contract/oauth.contract.test.ts
 
 ## Purpose
-Contract tests for the OAuth HTTP surface. They run the full start → callback round trip through a `fake` provider against the real routes, the real CSRF/PKCE cookies, and a real database. This is the same path a Cypress spec walks in a browser. Provider listing in `GET /config` is covered elsewhere (`config.contract.test.ts`).
+Contract tests for the OAuth surface. They run the full start → callback round trip through a `fake` provider against the real routes, the real CSRF/PKCE cookies and a real database. This is the same path a Cypress spec walks in a browser. `GET /config` provider listing is covered separately in `tests/contract/config.contract.test.ts`.
 
 ## Key elements
-- **`setupTestDb()`**: sets up the real test database for the suite. `afterEach` restores real timers.
+- **`setupTestDb()`** and an `afterEach` that restores real timers.
 - **`unverifiedOAuthProvider`**: a copy of `fakeOAuthProvider` named `fake-unverified`. Its `exchangeCode` returns `emailVerified: false`.
-- **`beforeAll` registration**: registers `fake` and `fake-unverified` via `registerOAuthProvider`. Production seeds no `fake` entry, so the suite adds it itself.
-- **`attemptCookies(start)`**: builds a `Cookie` header from the start response's `__Host-oauth_state` and `__Host-oauth_verifier` cookies. A callback needs both.
-- **`describe('GET /account/oauth/:provider')`**: covers these behaviors.
-  - Unknown provider returns 404 `application/problem+json`.
-  - A 302 redirect to the callback URL sets the state and verifier cookies (300s Max-Age, HttpOnly, SameSite=Lax).
-  - A same-origin `continue` and a valid `locale` are each saved as their own cookie.
-  - An invalid `continue` or `locale` is dropped. Invalid `continue` values tested: protocol-relative, absolute URL, no leading slash.
-- **`describe('GET /account/oauth/:provider/callback')`**: covers these behaviors.
-  - Unknown provider returns 404.
-  - Missing state cookie, mismatched state, or missing verifier returns 400, and the state cookie is cleared.
-  - Planted unprefixed `oauth_state` / `oauth_verifier` cookies are ignored.
-  - A successful round trip returns a 302 to `http://localhost:8080/oauth/callback`. It sets `__Host-session`, `isAuth` and `__Host-device`, and creates a verified user with terms accepted (version `'1'`).
-  - Session cookies carry no `max-age` or `expires`.
-  - State and verifier cookies are cleared after success.
-  - An unverified provider email redirects with `error=email_unverified` and sets no session.
+- **`beforeAll`**: registers `fake` and `fake-unverified` through `registerOAuthProvider`. Production seeds no such entries, so the suite adds them itself.
+- **`attemptCookies(start)`**: builds one `Cookie` header from a start response's `__Host-oauth_state` and `__Host-oauth_verifier` cookies. Both are needed to redeem a callback.
+- **`describe('GET /account/oauth/:provider')`** covers:
+  - 404 problem+json for an unknown provider.
+  - A 302 to the callback URL, setting the state and verifier cookies (Max-Age=300, HttpOnly, SameSite=Lax).
+  - Saving a same-origin `continue` (query and hash kept) and a valid `locale` as their own cookies.
+  - Dropping a `locale` that is not a tag.
+  - Dropping an invalid `continue`: protocol-relative, absolute URL, no leading slash, or dot segments resolving to a protocol-relative address.
+- **`describe('GET /account/oauth/:provider/callback')`** covers:
+  - 404 for an unknown provider.
+  - 400 when the state cookie is missing, mismatched or the verifier is missing. The state cookie is cleared even on failure.
+  - Planted unprefixed `oauth_state` and `oauth_verifier` cookies are ignored.
+  - A successful round trip: 302 to `http://localhost:8080/oauth/callback`, `__Host-session`, `isAuth` and `__Host-device` cookies set, and a verified user created. The user carries `termsAcceptedAt` and `termsVersion` `'1'`.
+  - State and verifier cookies cleared after success.
+  - An unverified provider email redirects with `error=email_unverified` and no session.
   - Banned or soft-deleted linked accounts redirect with `error=provider_error` and no session.
-  - A saved `continue` or `locale` is carried into the frontend redirect and its cookie is cleared.
+  - A saved `continue` and a saved `locale` are carried into the frontend redirect, and their cookies are cleared.
+- `fakeLogin(...)` is called in several tests but defined beyond the visible portion of the file.
 
 ## Relationships
-- `scenarios/support/doubles/oauth-fake.ts`: supplies `fakeOAuthProvider`, which the suite wraps and registers.
-- `src/modules/account/oauth/providers/index.ts`: supplies `registerOAuthProvider`, used to inject the test providers.
-- `tests/support/http.ts`: supplies `api()`, plus `bearerForCookie` and `staleBearerFor`, which are imported.
-- `tests/support/cookies.ts`: supplies `setCookie` and `cookieHeader` for reading and replaying cookies.
-- `src/modules/users/tests/factories.ts`: supplies `createUser` and `userRepository`, used to seed accounts and assert on created users. The suite also calls `linkOAuthAccount` on that repository to link a provider identity to a seeded account.
-- `src/modules/users/repository.ts`: the users repository module behind that `userRepository`.
-- `tests/support/setup-test-db.ts`: supplies `setupTestDb`.
-- `tests/support/contract.ts`: pulled in by the side-effect import `@tests/contract`.
-- `tests/support/totp.ts` (`codeFor`), `src/modules/account/tests/factories.ts` (`mintSession`) and `src/modules/account/tests/contract/support.ts` (`claimedAmr`): imported, but not used in the visible portion of the file.
+- `scenarios/support/doubles/account/oauth-fake.ts`: supplies `fakeOAuthProvider`, which the suite registers and wraps.
+- `src/modules/account/oauth/providers/index.ts`: supplies `registerOAuthProvider`, used to add the fake providers.
+- `src/modules/account/tests/contract/support.ts`: supplies `claimedAmr`.
+- `src/modules/account/tests/factories.ts`: supplies `mintSession`.
+- `src/modules/users/tests/factories.ts`: supplies `createUser` and `userRepository`. The suite uses them to seed accounts, link OAuth accounts via `linkOAuthAccount`, and look up the created user.
+- `src/modules/users/repository.ts`: reached through `userRepository`.
+- `tests/support/contract.ts`: imported for its side effects (`@tests/contract`).
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
+- `tests/support/http.ts`: provides `api`, `bearerForCookie` and `staleBearerFor`.
+- `tests/support/cookies.ts`: provides `setCookie` and `cookieHeader`.
+- `tests/support/totp.ts`: provides `codeFor`.
+- `tests/support/api.ts`: a graph neighbor, but nothing in the visible portion of the file shows how it is used.
 
 ## Notes
-- `fakeLogin(...)` is called in the visible tests but defined in the part of the file not shown here. It appears to take an optional second argument, the provider name.
-- State cookies are cleared even on failed callbacks, so a retry cannot replay the same state.
-- A missing verifier must fail closed with a 400 instead of redeeming the code without PKCE.
-- Banned and deleted accounts are deliberately indistinguishable from other provider errors, so the caller learns nothing about account state.
+- All state and verifier cookies use the `__Host-` prefix. A test asserts that unprefixed lookalikes are ignored.
+- The verifier-missing test checks that the handler fails closed rather than redeeming the code without PKCE.
+- Banned and soft-deleted accounts get the same `provider_error` redirect, so the caller learns nothing about account state.
+- Some imports (`bearerForCookie`, `staleBearerFor`, `codeFor`, `mintSession`, `claimedAmr`) are not used in the visible portion. They are probably used by later tests in the file.

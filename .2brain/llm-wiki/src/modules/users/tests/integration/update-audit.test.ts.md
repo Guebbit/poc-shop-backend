@@ -1,31 +1,34 @@
 ---
 source: src/modules/users/tests/integration/update-audit.test.ts
-sha256: c02282e6d2b3b9393370c4ec4b369b6af2cb3773252018c3fb6fd5dede3dee1e
-generated_at: 2026-11-08T08:58:08.056691+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c02282e6d2b3b9393370c4ec4b369b6af2cb3773252018c3fb6fd5dede3dee1e
+context_sha256: 3626a462a0ec8b879144e69339dbebffcfba27a7981c8cf11d90df0cb29ee456
+generated_at: 2026-12-14T14:47:21.964254+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/update-audit.test.ts
 
 ## Purpose
-Integration test verifying what the `ADMIN_USER_UPDATED` audit event records when an admin edits a user: non-sensitive fields (e.g. `locale`) are captured by value, while personal identifiers (`username`, `phone`, `email`) appear only as field names in `changedFields`. This guards against leaking PII into the audit collection, which is never scrubbed on user erasure.
+Integration test for the audit row that `userService.updateById` writes as `ADMIN_USER_UPDATED` when an admin edits a user. It pins a privacy rule: preferences (e.g. `locale`) are recorded by value, while personal identifying fields (e.g. `username`, `phone`) are recorded by name only. The audit collection is never scrubbed on erasure, so phone numbers and emails must not be copied into it.
 
 ## Key elements
-- **`metadataOf(spy, action)`** — helper that extracts the `metadata` object from the single `emitAuditEvent` call matching a given `action` string.
-- **`describe('userService.updateById — the audit row of an admin edit')`** — the test suite.
-  - *records the locale by value and the personal fields by name* — asserts `metadata.changes` contains `{ locale: { from, to } }` and `changedFields` lists `['username', 'phone']` (no values).
-  - *writes nothing for a value sent unchanged, or a phone cleared that was never set* — asserts `metadata` is `{}` when no field actually changed.
+- `jest.mock('@infrastructure/observability/audit', ...)`: replaces the whole audit port with `auditPortMock()` from `@tests/ports`, rather than spying on it.
+- `setupTestDb()`: sets up the test database for the suite.
+- `afterEach(() => jest.restoreAllMocks())`: restores mocks between tests.
+- `metadataOf(spy, action)`: helper that returns the `metadata` of the first `emitAuditEvent` call matching the given `action`.
+- Test "records the locale by value and the personal fields by name": updates a user with `username`, `locale: 'it'` and `phone`. It expects `{ changes: { locale: { from: 'en', to: 'it' } }, changedFields: ['username', 'phone'] }`.
+- Test "writes nothing for a value sent unchanged, or a phone cleared that was never set": sends `username` unchanged and `phone: null`. It expects empty metadata (`{}`).
 
 ## Relationships
-- **`@modules/users/services`** — under test; `userService.updateById` is the function being audited.
-- **`@modules/users/audit`** — provides `usersAuditActions.ADMIN_USER_UPDATED`, the action constant matched in assertions.
-- **`@infrastructure/observability/audit`** — the real audit port module; fully replaced via `jest.mock` with `auditPortMock()` from `@tests/ports` so no events are emitted to real sinks.
-- **`@tests/ports`** — supplies `auditPortMock()` (the replacement factory) and `observePort()` (wraps a port function in a jest spy for the test).
-- **`@tests/callers`** — `callerContextAs('admin')` fabricates the authenticated-caller context passed to the service.
-- **`@modules/users/tests/factories`** — `createUser` seeds a known user row in the test database.
-- **`@tests/setup-test-db`** — `setupTestDb()` initialises the test database once at module load.
+- `src/infrastructure/observability/audit.ts`: its `emitAuditEvent` is mocked and observed to capture the emitted audit entries.
+- `src/modules/users/audit.ts`: supplies `usersAuditActions`, whose `ADMIN_USER_UPDATED` entry is the action the tests look for.
+- `src/modules/users/services/index.ts`: supplies `userService`, whose `updateById` is the code under test.
+- `src/modules/users/tests/factories.ts`: `createUser` creates the fixture users.
+- `tests/support/callers.ts`: `callerContextAs('admin')` builds the admin caller context.
+- `tests/support/ports.ts`: provides `auditPortMock` and `observePort`, which returns the spy.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
 
 ## Notes
-- The audit port is **replaced** (via `jest.mock`), not merely spied on, so the real `emitAuditEvent` never runs. Use `observePort` to obtain a spy on the mock.
-- `setupTestDb()` is called at module scope (outside `describe`); `afterEach` only restores mocks, never tears down the DB.
-- The assertion style is a single `toEqual` on the whole `metadata` object — if the service adds a new key to the audit payload, both tests will fail and must be updated intentionally.
+- The audit port is mocked wholesale. The inline comment refers to `tests/support/ports.ts` for why it is replaced rather than spied on.
+- Changes are expected to be omitted when nothing differs: an unchanged value, or clearing a phone that was never set, produces `{}` rather than an empty `changes` or `changedFields`.
+- The first test's expectations imply that `changedFields` lists the changed personal fields by name only, with no `from`/`to` values.

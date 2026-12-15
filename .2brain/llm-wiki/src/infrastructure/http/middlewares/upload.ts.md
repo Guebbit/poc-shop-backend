@@ -1,57 +1,54 @@
 ---
 source: src/infrastructure/http/middlewares/upload.ts
-source_sha256: 627323183d5f00fd8e18869f9726579a3bf24b61845f1b0fb07aa93f339fd2eb
-context_sha256: b307dbdc5d7ca791215a66144c4b874e70c8bed4895bf1d4c890daa6c6d8d7d1
-generated_at: 2026-11-22T02:52:47.041652+00:00
+source_sha256: 6379acc7a155f660486db1e2cfc69df407128c0958484052bdaaaa14366ea68a
+context_sha256: 7f8c50887881b60c2cf47688ffff1951cffef83fb404ac147053460422e59c6a
+generated_at: 2026-12-14T11:04:21.215318+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/middlewares/upload.ts
 
 ## Purpose
-Multer-based file upload middleware for Express. It defines where uploads are staged, how they are named, which MIME types are accepted, and what size and part limits apply. The resulting `upload` middleware is attached per route. Files are written to a staging directory, not the public one, until a later step commits them. Reading the uploaded image back is handled in `../uploads`, not here.
+Defines the multer-based file upload middleware: where uploads are staged, what they are renamed to, which MIME types are accepted, and how upload failures are answered. Uploads go to a private staging directory rather than `public/`, so nothing is reachable until a later step commits it. Reading back an uploaded image (`readUploadedImage`) is handled in `../uploads`, not here.
 
 ## Key elements
-- `uploadStagingPath()` returns `uploadConfig().NODE_UPLOAD_STAGING_PATH`, the directory where multer writes files while the request is still being decided.
-- `resolveUploadDestination` is the multer `destination` callback.
-  - It rejects any field other than `imageUpload` with a `MulterError('LIMIT_UNEXPECTED_FILE')`.
-  - It creates the staging directory on demand with `mkdir` (recursive).
-  - It is exported so tests can exercise the field whitelist.
-- `resolveUploadFilename` is the multer `filename` callback.
-  - The name is 16 random bytes in hex plus an extension.
-  - The extension comes from `extensionForImage(normaliseDeclaredImageMime(file.mimetype))`, falling back to `bin`.
-  - The client's `originalname` is never used, which avoids path traversal, collisions, enumeration, and stored XSS via a served extension.
-- `fileStorage` is `multer.diskStorage` built from the two callbacks above.
-- `UnsupportedUploadTypeError` is an internal error class raised by the filter.
-- `fileFilter` is the first gate. It checks the client-declared `mimetype` against `ACCEPTED_UPLOAD_MIMETYPES`.
-  - A wrong type produces an error, not `callback(null, false)`, so the sender is told.
-  - The bytes are verified after the write by `validateUploadedImages`, which is referenced in the comments.
-- `maxUploadBytes()` returns `uploadConfig().NODE_MAX_UPLOAD_BYTES`. It is read at call time.
-- `rawUpload()` lazily builds and memoises one shared multer instance, held in `configuredUpload`.
-  - It uses `fileStorage` and `fileFilter`.
-  - Its limits are `fileSize` from `maxUploadBytes()`, `files: 1`, `fields: 32`, `fieldSize` 100 KiB, and `parts: 64`.
-- `withLocaleRestored(middleware)` wraps a multer handler so the request's locale context is restored after multer returns.
-  - It calls `runWithLocaleContext(createLocaleContext(request.locale), …)` when `request.locale` is set.
-  - It then routes any error through `answerUploadError`, or calls `next()`.
-- `isMalformedMultipart(error)` identifies busboy parse failures. These are plain `Error`s that are not `MulterError` and have no `syscall`.
-- `answerUploadError` (its body is not shown in the visible portion of the file) is described in its doc comment.
-  - It answers `UnsupportedUploadTypeError` with a 415 that lists the accepted types in `details.accepted`.
-  - It answers a malformed multipart body with a 400 client error.
-  - It passes everything else to the central error handler.
-  - It runs inside the restored locale context, so messages are translated.
+- `uploadStagingPath()`: returns `uploadConfig().NODE_UPLOAD_STAGING_PATH`, the staging directory. Overridable via the `NODE_UPLOAD_STAGING_PATH` env var.
+- `resolveUploadDestination`: multer `destination` callback.
+  - Accepts only the field name `imageUpload` (`IMAGE_UPLOAD_FIELD`). Any other field gets a `MulterError('LIMIT_UNEXPECTED_FILE')`.
+  - Creates the staging directory on demand with `mkdir` (recursive).
+- `resolveUploadFilename`: multer `filename` callback.
+  - Never uses the client's `originalname`.
+  - Builds `<32 hex chars from randomBytes(16)>.<ext>`, with the extension taken from the declared MIME type via `extensionForImage(normaliseDeclaredImageMime(...))`, falling back to `bin`.
+- `fileFilter`: first gate, run before the file is written.
+  - Checks the client-declared `mimetype` against `ACCEPTED_UPLOAD_MIMETYPES`.
+  - A rejected type raises `UnsupportedUploadTypeError`, not `callback(null, false)`, so the client is told.
+- `UnsupportedUploadTypeError` (internal class): converted to a 415 by `answerUploadError`.
+- `maxUploadBytes()`: returns `NODE_MAX_UPLOAD_BYTES`, read at call time.
+- `rawUpload()` (internal): lazily builds and memoises the shared multer instance with `diskStorage` and `fileFilter`. Limits are `fileSize` from `maxUploadBytes()`, `files: 1`, `fields: 32`, `fieldSize: 100 KB` and `parts: 64`.
+- `withLocaleRestored` (internal): wraps a multer handler and re-enters the request's locale with `runWithLocale` once multer finishes. Errors are passed to `answerUploadError`.
+- `isMalformedMultipart` (internal): true for a plain `Error` that is not a `MulterError` and has no `syscall`. Such errors are busboy body-parse failures.
+- `answerUploadError` (internal): answers request-caused errors inside the restored locale.
+  - `UnsupportedUploadTypeError` becomes a 415 listing the accepted types in `details.accepted`.
+  - A malformed multipart body becomes a 400 client error.
+  - Anything else goes to the central error handler.
+
+The visible part of the file ends partway through `answerUploadError`. The module doc also mentions `validateUploadedImages` and `quarantineUploadedImages`, which sit in the rest of the file.
 
 ## Relationships
-- **`src/infrastructure/http/config.ts` (`uploadConfig`)** supplies the staging path and the max upload size.
-- **`src/infrastructure/adapters/image-signatures.ts`** supplies `ACCEPTED_UPLOAD_MIMETYPES`, `extensionForImage`, `normaliseDeclaredImageMime` and `identifyImageFile`.
-- **`src/infrastructure/i18n/index.ts` and `src/infrastructure/i18n/context.ts` (`createLocaleContext`, `runWithLocaleContext`, `t`)** restore the locale after multer and translate error messages.
-- **`src/infrastructure/http/response.ts` (`rejectResponse`)** is imported, presumably to build error responses.
-- **`src/infrastructure/adapters/filesystem.ts` (`deleteFile`), `src/infrastructure/adapters/image-store.ts`, `src/infrastructure/adapters/image.worker.ts` (`digestQuarantinedImage`), `src/infrastructure/adapters/queue.ts` (`queueState`), `src/infrastructure/http/uploads.ts` (`getFormFiles`, `readUploadedImage`) and `src/infrastructure/adapters/logger.ts`** are all imported. The visible portion of the file does not show them being used. Comments refer to `quarantineUploadedImages` and `validateUploadedImages`, which are presumably defined later in the file.
-- **`@api/error-codes` and `@api/upload-types`** are also imported (`ERROR_CODES`, `ACCEPTED_UPLOAD_TYPES`).
-- **`src/modules/account/routes.ts`, `src/modules/example/routes.ts` and `src/modules/products/routes.ts`** are the graph neighbours that mount this middleware per route.
+- `src/infrastructure/http/config.ts` (`uploadConfig`): supplies the staging path and the size cap.
+- `src/infrastructure/adapters/image-signatures.ts`: supplies `ACCEPTED_UPLOAD_MIMETYPES`, `extensionForImage`, `normaliseDeclaredImageMime` and `identifyImageFile`. The last is the byte-level check.
+- `src/infrastructure/http/uploads.ts`: supplies `getFormFiles` and `readUploadedImage`. It is the read side of this pipeline.
+- `src/infrastructure/i18n/index.ts` (and `src/infrastructure/i18n/context.ts`): `runWithLocale` and `t` keep translated messages working after multer consumes the stream.
+- `src/infrastructure/http/response.ts` (`rejectResponse`): used to build error responses.
+- `src/infrastructure/adapters/filesystem.ts` (`deleteFile`), `src/infrastructure/adapters/image-store.ts` (`imageStore`), `src/infrastructure/adapters/image.worker.ts` (`digestQuarantinedImage`), `src/infrastructure/adapters/queue.ts` (`queueState`) and `src/infrastructure/adapters/logger.ts`: imported by the validation and quarantine part of the file. Their exact use is not visible in the shown portion.
+- `@api/error-codes` and `@api/upload-types`: supply `ERROR_CODES` and `ACCEPTED_UPLOAD_TYPES`.
+- `docs/understand/defences/files-and-uploads.md`: documents the upload pipeline. The code links to its "the-upload-pipeline" section.
+- `src/modules/account/routes.ts`: a neighbor in the dependency graph. The visible part does not show how it uses this middleware.
 
 ## Notes
-- The staging directory is deliberately not `public/`. Nothing becomes reachable until the quarantine step commits it.
-- The multer instance is built lazily because its `limits` are frozen at construction and `.env` may not have loaded at module evaluation.
-- Multer consumes the request stream, so the `AsyncLocalStorage` locale context would otherwise be lost. `withLocaleRestored` fixes this centrally, so route mounts cannot forget it.
-- `file.mimetype` is client-supplied. `fileFilter` is only a cheap first check, and content verification happens after the write.
-- `files: 1` means only a single file part per request is accepted.
+- This is a layered defence. The declared MIME type is only a first gate. The file's actual bytes are checked after the write by `validateUploadedImages`.
+- The stored extension comes from the declared type, never the client filename. This is to avoid stored XSS when the directory is served statically.
+- Multer's default limits are unlimited, so every limit is set explicitly.
+- The multer instance is built lazily because `limits` are frozen at construction and `.env` may not have loaded at import time.
+- Multer consumes the request stream, which drops the `AsyncLocalStorage` locale context. The locale is restored by `withLocaleRestored`, not at each route mount.
+- OS-level errors, which carry a `syscall` (for example a full disk), are not treated as client errors and stay 500.

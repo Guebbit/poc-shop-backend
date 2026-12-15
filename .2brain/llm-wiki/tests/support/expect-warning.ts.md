@@ -1,33 +1,34 @@
 ---
 source: tests/support/expect-warning.ts
-sha256: c4776dfbdfe94736761e797a70971b1324ce77341ba32d0caff6aced7fbef687
-generated_at: 2026-11-08T09:54:30.255387+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c4776dfbdfe94736761e797a70971b1324ce77341ba32d0caff6aced7fbef687
+context_sha256: 21be3f3d2181a7b85124ec0114d93e9d0779142aa5193a3adbe0e4acdf46aba1
+generated_at: 2026-12-14T16:00:42.004605+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/expect-warning.ts
 
 ## Purpose
-
-Provides a per-test-case warning watcher that intercepts `console.warn`, `console.error`, and `process` `'warning'` events. Any warning not explicitly declared by the case causes a failure, and any declared warning that never fires also causes a failure. This makes deprecations and stray console output impossible to accidentally ship as "green."
+Test-support module that fails any test case that emits an unexpected warning: `console.warn`, `console.error`, or a `process` `'warning'` event (e.g. DeprecationWarning, MaxListenersExceededWarning). A case that expects a warning must declare it with `expectWarning`. A declared warning that never fires also fails the case. The file's header says it replaces `jest-fail-on-console`, which has no must-fire check and cannot see process warnings.
 
 ## Key elements
-
-- **`WarningMatcher`** (type) — `string | RegExp`; a substring or pattern a case declares it expects to see.
-- **`ConsoleTarget`** (type) — the two console methods the watcher wraps (`warn`, `error`).
-- **`WarningEmitter`** (interface) — the minimal `process` surface the watcher listens on (`on`/`off` for `'warning'`).
-- **`createWarningWatcher(target, emitter)`** — factory returning `{ start, expect, finish }`. `start` wraps the console and subscribes to process warnings; `expect` records a matcher; `finish` restores originals and throws if there are unexpected warnings *or* declarations that never fired.
-- **`warnings`** (export) — the singleton watcher bound to the real `console` and `process`; used by `setup-fail-on-warning.ts` around every case.
-- **`expectWarning(matcher)`** (export) — the only call a test case makes: declares that a warning matching the given substring/pattern is expected and *must* fire.
+- `WarningMatcher`: a `string` (substring match) or `RegExp`.
+- `ConsoleTarget` / `WarningEmitter`: narrow interfaces for the console (`warn`, `error`) and the process (`on`/`off` for `'warning'`). They let the watcher run against fakes.
+- `createWarningWatcher(target, emitter)`: factory returning `{ start, expect, finish }`.
+  - `start()`: clears recorded warnings and declarations, wraps `warn` and `error` on the target, and subscribes to `'warning'` events. The wrapped methods record each call and then call the original, so output still prints.
+  - `expect(matcher)`: adds a declared matcher.
+  - `finish()`: unsubscribes, restores the original console methods, then throws one `Error` if there are unexpected warnings (no declared matcher matches) or unfired declarations (no warning matches). Each is reported on its own line.
+- `warnings`: the shared watcher instance, built with the real `console` and `process`.
+- `expectWarning(matcher)`: the function test cases call to declare an expected warning on the shared watcher.
 
 ## Relationships
-
-- **`tests/support/setup-fail-on-warning.ts`** — calls `warnings.start()` before each case and `warnings.finish()` after, so the watcher is always active. Test cases interact with it exclusively through `expectWarning`.
-- **`tests/unit/support/expect-warning.test.ts`** — exercises `createWarningWatcher` against a fake `ConsoleTarget` and `WarningEmitter`, verifying match/unmatch, must-fire, and restoration behavior.
+- `tests/support/setup-fail-on-warning.ts`: starts and finishes the shared `warnings` watcher around every case (per the header comment).
+- `tests/unit/support/expect-warning.test.ts`: tests this module. The injectable `target` and `emitter` parameters exist so the watcher can be tested against fakes.
+- `tests/support/routes.ts` and `tests/unit/scripts/pairing/spec-identity.test.ts`: listed as graph neighbors, but this file shows no direct interaction with them.
 
 ## Notes
-
-- **Must-fire semantics:** declaring a warning is a two-way contract — the warning must appear *and* nothing else may appear. A stale declaration (warning removed from the code) fails the test, not just an unannounced warning.
-- **Console spies bypass the watcher:** if a test replaces `console.warn` itself, the call never reaches the wrapped function, so that test is responsible for its own expectations.
-- **Matching is text-only:** the `source` label (`console.warn`, `DeprecationWarning`, etc.) appears in the error report but is not part of the match. Matchers only see the joined argument text (or `Error.message` for `Error` args).
-- **Not `jest-fail-on-console`:** chosen deliberately because that library lacks the must-fire check and cannot observe `process` `'warning'` events.
+- Matching uses only the warning text. The source label (`console.warn`, `DeprecationWarning`, etc.) appears only in the failure report.
+- Console arguments are joined with spaces. An `Error` argument contributes its `message`. Other arguments go through `util.format`.
+- A case that spies on the console itself sits on top of this watcher, so its calls never reach it. That case keeps its own control of what it expects.
+- A single warning may satisfy several declarations, and a matcher may match several warnings. Counts are not checked.
+- Call `expectWarning` only from within a running case. `start()` resets declarations, so anything declared outside a case is lost.

@@ -1,38 +1,51 @@
 ---
 source: tests/unit/infrastructure/adapters/image-store.test.ts
-sha256: 82809248ded09eef152920e037b3c23457b8e7b212b386349cbe2aa93f837a91
-generated_at: 2026-11-08T10:07:08.493662+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a84d870a4d9f7514f42d39fe9f1e3f2556e50fbd42f78f1c6162b6aa21ddda08
+context_sha256: 14803e8454d5144003aef37c325f604d74b3c5a5f4a1ca82fdb2b9f07e191118
+generated_at: 2026-12-14T16:14:04.047767+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/image-store.test.ts
 
 ## Purpose
-
-Unit tests for the filesystem image store adapter, verifying that the `imageUrl` → filesystem-path translation produces the *correct* path for every operation (quarantine, promote, putDerivative, remove). Uses real files in a real `mkdtemp` directory rather than a mocked `fs`, because the property under test is *which* string reaches `unlink`/`readFile`/`writeFile`, not merely that they were called.
+Unit tests for `filesystemImageStore`, the only module allowed to translate an `imageUrl` into a filesystem path. The tests use real files in a real temp directory instead of mocking `fs`. What they check is *which* file gets written or deleted, not just that `unlink` was called.
 
 ## Key elements
-
-- **`makeImage(name)`** — helper; writes a placeholder file at `<root>/images/<name>` and returns both the real path and the stored URL (`/images/<name>`).
-- **`makeThumbnail(stem)`** — helper; creates the `images/thumbs/v1/<stem>.webp` derivative that `remove()` should clean up.
-- **`stageUpload(name, contents?)`** — helper; writes a file in `<root>/staging/` simulating an unvalidated upload outside the public root.
-- **`beforeEach` / `afterEach`** — creates a fresh temp dir, sets `NODE_PUBLIC_PATH` and `NODE_QUARANTINE_PATH` via `setEnvironment`; tears down with recursive `rm`.
-- **`describe('filesystemImageStore.quarantine')`** — verifies the staged file is moved (not copied) into the quarantine directory, the key is returned, and the quarantine dir is created on demand.
-- **`describe('filesystemImageStore.readQuarantined')`** — round-trips bytes through quarantine → read; rejects missing keys.
-- **`describe('filesystemImageStore.removeQuarantined')`** — deletes a quarantined file; returns `false` for absent keys.
-- **`describe('filesystemImageStore.promote')`** — writes digested bytes under the public images dir; checks MIME-to-extension mapping (png/jpg/webp); asserts the return value is a URL (no backslashes, leading `/`); creates `images/` on demand; confirms idempotent overwrite for the same stem; asserts no temp-file residue.
-- **`describe('filesystemImageStore.putDerivative')`** — writes a thumbnail at `images/thumbs/v1/<stem>.webp` regardless of source extension; creates the directory tree on demand.
-- **`describe('filesystemImageStore.remove')`** — the largest suite: deletes the named file, reports `false` for missing/`undefined`/empty URLs, co-deletes the matching thumbnail, rejects remote and protocol-relative URLs, refuses path-traversal escapes (`/../…`), and refuses to delete the public directory itself.
+- **Setup/teardown**: `beforeEach` creates a temp `root` with an `images/` subdirectory. It points `NODE_PUBLIC_PATH` at `root` and `NODE_QUARANTINE_PATH` at `root/quarantine`. `afterEach` removes `root`.
+- **Helpers**:
+  - `makeImage(name)` creates `<root>/images/<name>` and returns `{ file, imageUrl }`.
+  - `makeThumbnail(stem)` creates `images/thumbs/v1/<stem>.webp`.
+  - `stageUpload(name, contents)` creates a file in `root/staging`, outside the public root.
+- **`quarantine`**:
+  - Moves a staged file into the quarantine directory and returns its key (the file name).
+  - Consumes the staged file, so no copy is left behind.
+  - Creates the quarantine directory on demand.
+- **`readQuarantined`**: returns the bytes that `quarantine()` moved, and rejects for an unknown key.
+- **`removeQuarantined`**: deletes the file and resolves `true`, or `false` for an unknown key.
+- **`promote`**:
+  - Writes to `images/<stem>.<ext>` and returns the url `/images/<stem>.<ext>`. The extension comes from the mime type: png → `.png`, jpeg → `.jpg`, webp → `.webp`.
+  - Returns a url with no backslashes and a leading `/`.
+  - Creates the images directory on demand.
+  - Promoting the same stem twice overwrites the file instead of failing, so duplicate digest runs are harmless.
+  - Leaves no temporary file behind.
+- **`putDerivative`**: writes `images/thumbs/v1/<stem>.webp` (always `.webp`), creates the directory on demand, and returns the url.
+- **`remove`**:
+  - Deletes the file a stored url names and resolves `true`, or `false` if the file is already gone.
+  - Also deletes the thumbnail that shares the image's stem.
+  - Resolves `false` for `undefined` or an empty string.
+  - Refuses absolute (`https://`, `http://`) and protocol-relative (`//`) urls, leaving local files untouched.
+  - Refuses `..` traversal urls that would escape the public directory, leaving the outside file intact.
+  - Has a regression case for a protocol-relative url whose local-path reading would be a real flat file in the images directory. It pins the protocol-relative half of the `isRemoteUrl` check, which the other remote-url cases do not.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/image-store.ts`** — the module under test. The test imports `filesystemImageStore` (all `describe` blocks exercise its methods) and `applyImageWriteback` (referenced in the import; likely exercised in the truncated portion).
-- **`tests/support/environment.ts`** — provides `setEnvironment`, used in `beforeEach` to point `NODE_PUBLIC_PATH` and `NODE_QUARANTINE_PATH` at the per-test temp root so the adapter resolves paths against the test sandbox.
+- Tests `filesystemImageStore` and `applyImageWriteback` (imported, though `applyImageWriteback` is not exercised in the visible portion) from `src/infrastructure/adapters/image-store.ts`.
+- Uses `setEnvironment` from `tests/support/environment.ts` (imported as `@tests/environment`) to redirect the public and quarantine paths into the temp directory.
 
 ## Notes
-
-- **Why real fs, not a mock:** the file's own header comment explains that a mocked `fs` would only assert "unlink was called with a string"; the meaningful assertion is *which* string (i.e., that path traversal or a wrong base directory is impossible).
-- **Protocol-relative URL pin:** the `//images/flat.png` test is deliberately crafted so that it would pass even if `isRemoteUrl` were removed (the images-directory guard would still catch most remote URLs, but this one, read as a local path, lands exactly at `<public>/images/flat.png`). It is the only test that truly pins the protocol-relative half of the remote-URL guard.
-- **Thumbnail co-deletion is `remove()`'s sole responsibility:** no other call site knows a document's image is going away, so if `remove()` didn't also delete `thumbs/v1/<stem>.webp`, every hard-delete or image replacement would leak the derivative.
-- **Traversal test cleanup:** the "outside" file written by the path-traversal cases is removed in a `finally` block to avoid leaking into sibling test runs or the repo.
-- **`applyImageWriteback` is imported** but its usage is in the truncated portion of the file; do not assume it is untested.
+- The traversal test writes a file in the parent of `root` and removes it in a `finally` block.
+- Many comments explain the reasoning behind specific cases:
+  - `imageUrl` is client-supplied (`uri-reference`).
+  - The older code passed `publicPath + imageUrl` straight to unlink.
+  - A future S3-backed store will make absolute urls a normal stored value.
+- Because `remove()` is the only call site that knows an image is going away, it is also responsible for deleting the image's thumbnail.

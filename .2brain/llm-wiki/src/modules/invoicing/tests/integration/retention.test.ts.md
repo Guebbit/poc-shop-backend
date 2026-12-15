@@ -1,36 +1,38 @@
 ---
 source: src/modules/invoicing/tests/integration/retention.test.ts
-generated_at: 2026-11-22T05:39:29.182662+00:00
+generated_at: 2026-12-14T12:50:27.763101+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/tests/integration/retention.test.ts
 
 ## Purpose
-End-to-end integration test for the `reap:invoices` job. It checks that an invoice or credit note loses its buyer block (`billingAddress`) at the end of its tax retention period, keeps all other data, loses its cached PDF, and that a second run is a no-op. It exercises `invoicingService.eraseDueBuyers(now)` against a real test DB and a temp document store.
+End-to-end integration test for the `reap:invoices` retention job. It checks that invoices and credit notes lose their buyer block (`billingAddress`) at the end of their tax retention period. Everything else on the document stays, the cached PDF is deleted, and a second run is a no-op. The test drives this through `eraseDueBuyers(now)` on the invoicing service.
 
 ## Key elements
-- **`beforeEach` / `afterEach`**: register the users, products, inventory, orders and invoicing modules, create a temp dir, and point `NODE_DOCUMENT_STORE_PATH` at it. Teardown resets domain events and removes the dir.
-- **`invoiceIssuedAt(issuedAt, timezone = 'Europe/Rome')`**: helper that creates a user, product (price `10.00`) and order with a GB billing address. It marks the order paid, waits for the invoice, then overwrites `issuedAt` and `timezone` directly on the model. Returns `{ orderId, invoiceId }`.
-- **`invoiceBuyer` / `creditNoteBuyer`**: read the `billingAddress` still stored on an invoice or credit note.
-- **Test cases** (`describe('reap:invoices')`):
-  - Buyer is erased once local New Year of issue year + 11 arrives, and not a minute earlier. The report is `{ invoices: 1, creditNotes: 0 }` and `buyerErasedAt` is set to the run time.
-  - An invoice issued 31 Dec 23:30 UTC counts into the next year (Rome time), so it is not erased yet.
-  - All other fields and `sumInvoices` stats totals are unchanged after erasure. Only `billingAddress`, `buyerErasedAt` and `updatedAt` are ignored in the comparison.
-  - A credit note is judged on its own `issuedAt`, not its invoice's. In the test, the 2015 invoice is erased and the 2020 note is kept.
-  - The cached PDF `invoice-<id>.pdf` is deleted, and other files in the store are left alone.
+- **`beforeEach` / `afterEach`**: `beforeEach` registers the users, products, inventory, orders and invoicing modules. It creates a temp directory and points `NODE_DOCUMENT_STORE_PATH` at it. `afterEach` resets domain events and removes the directory.
+- **`invoiceIssuedAt(issuedAt, timezone = 'Europe/Rome')`**: builds a user, a product (price 10.00) and an order with a GB billing address, then marks the order paid. It waits for the invoice to be generated, then overwrites the invoice's `issuedAt` and `timezone`. It returns `{ orderId, invoiceId }`.
+- **`invoiceBuyer(id)` / `creditNoteBuyer(id)`**: read the stored `billingAddress` of an invoice or credit note.
+- **Test cases** (in `describe('reap:invoices')`):
+  - Buyer erased once local New Year of issue year + 11 arrives, and not before. The test uses the cutoffs 22:59Z and 23:30Z on 31 Dec 2025 for a 2015 invoice. It expects the report `{ invoices: 1, creditNotes: 0 }` and `buyerErasedAt` set to the run time.
+  - A 31 Dec 23:30 UTC issue time counts toward the next year in Rome, so the buyer is still present on 2026-06-01.
+  - Non-buyer fields and `sumInvoices` stats totals are unchanged. The comparison ignores `updatedAt`.
+  - A credit note is evaluated on its own `issuedAt`. A 2020 credit note on a 2015 invoice leaves the credit note intact and erases the invoice.
+  - Only the erased document's cached PDF (`invoice-<id>.pdf`) is deleted. Other files remain.
   - A second run reports `{ invoices: 0, creditNotes: 0 }`.
 
 ## Relationships
-- Calls `invoicingService` (`src/modules/invoicing/services/index.ts`) for `eraseDueBuyers`, and `invoicingRepository.sumInvoices` (`src/modules/invoicing/repository.ts`) for the totals check.
-- Uses `invoiceModel` / `creditNoteModel` (`src/modules/invoicing/model.ts`) to read stored buyers and to backdate `issuedAt`.
-- Uses `issueCreditNote` and `waitForInvoice` from `src/modules/invoicing/tests/factories.ts`. `issueCreditNote` fronts the credit-note service (`src/modules/invoicing/services/issue-credit-note.ts`).
-- Uses `createOrder`/`toOrderItem` from `src/modules/orders/tests/factories.ts`, plus `createProduct` and `createUser` from the products and users test factories.
-- Calls `markPaid` (`src/modules/orders/friends/payments.ts`) to trigger invoice creation. The `waitForInvoice` helper implies the invoice is created asynchronously, via domain events.
-- `registerModules` (`src/kernel/registry.ts`) wires up the orders, products, inventory, users and invoicing modules (`src/modules/orders/module.ts`, `src/modules/products/module.ts`, `src/modules/inventory/module.ts`, `src/modules/invoicing/module.ts`). `resetDomainEvents` (`src/kernel/events.ts`) cleans up between tests.
-- `writeDocument` (`src/infrastructure/adapters/document-store.ts`) seeds the PDF files that the erasure is expected to delete.
+- `src/kernel/registry.ts` (`registerModules`) and `src/kernel/events.ts` (`resetDomainEvents`) set up and tear down the module graph per test.
+- `src/modules/products/module.ts`, `src/modules/inventory/module.ts`, `src/modules/orders/module.ts` and `src/modules/invoicing/module.ts` are registered together (with the users module). Invoice creation is triggered by the paid order, via the orders and invoicing modules.
+- `src/modules/orders/friends/payments.ts` (`markPaid`) moves the order to paid, which produces the invoice.
+- `src/modules/orders/tests/factories.ts` supplies `createOrder` and `toOrderItem`.
+- `src/modules/invoicing/tests/factories.ts` supplies `waitForInvoice` and `issueCreditNote`.
+- `src/modules/invoicing/model.ts` (`invoiceModel`, `creditNoteModel`) is used for direct DB updates and reads.
+- `src/modules/invoicing/repository.ts` (`invoicingRepository.sumInvoices`) is used to confirm the stats totals are unchanged.
+- `src/modules/invoicing/services/index.ts` (`invoicingService.eraseDueBuyers`) is the code under test.
+- `src/modules/invoicing/providers/document-store.ts` (`writeDocument`) seeds cached PDFs in the temp store.
 
 ## Notes
-- The retention rule asserted here is "local New Year of (issue year + 11)", evaluated in the invoice's stored timezone. The first test pins the boundary: `2025-12-31T22:59Z` is not due and `23:30Z` is.
-- Tests backdate `issuedAt` via direct model updates, so invoice issuance still runs normally.
-- The credit-note test expects the invoice to be erased but the credit note to stay, because the note's own issue date (2020) is still within retention.
+- The retention boundary is local New Year in the document's own stored `timezone` (Rome by default), not UTC.
+- Test dates are hard-coded, so `eraseDueBuyers` takes the "now" instant as an argument and does not read the clock.
+- The credit-note test confirms that credit notes are evaluated independently of their parent invoice.

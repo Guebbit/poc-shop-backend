@@ -1,33 +1,30 @@
 ---
 source: tests/integration/webhook-read-rule.test.ts
-sha256: bc72bcae61b3a9fed115fc52671f3c908f688c3296153f6f78f29f78df51d4cf
-generated_at: 2026-11-15T00:23:50.194005+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 54e2693fd193e514c34c542a0b58c4f8334074689d98a2e7a1685cf4dbf5669f
+context_sha256: 273a0c448063ac4d5c7259c66c67a9c10360f40299939d7c66083bc3d1e43089
+generated_at: 2026-12-14T15:52:54.786402+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/webhook-read-rule.test.ts
 
 ## Purpose
-
-Integration test (over real HTTP) verifying that an API key holding only webhook-management permissions (`create:WebhookSubscription`, `read:WebhookSubscription`) is refused a subscription to an event it lacks a read rule for, and that the event catalogue (`GET /webhooks/events`) pre-discloses this restriction via `actions.subscribe: false`.
+HTTP-level integration test, run through the real app, checking that an API key holding only webhook permissions cannot subscribe to events whose read rule it lacks. It also checks that the event catalogue reports this in advance via `actions.subscribe`.
 
 ## Key elements
-
-- **`inAWeek()`** – Returns an ISO timestamp 7 days out, used as the API key expiry.
-- **`webhookOnlyKey()`** – Creates a user, authenticates as `admin`, mints an API key scoped to webhook permissions only, and returns the `Bearer …` header value.
-- **`describe('a key holding only the webhook rules')`** – Two test cases:
-  - *403 on subscribe:* POSTs `/webhooks/subscriptions` with event type `user.updated`; expects status 403 and error code `WEBHOOK_EVENT_READ_REQUIRED` naming the event.
-  - *Catalogue flag:* GETs `/webhooks/events` and asserts `actions.subscribe` is `false` for `user.updated` and `order.paid`.
+- `inAWeek()`: returns an ISO timestamp 7 days ahead, used as the key's `expiresAt`.
+- `webhookOnlyKey()`: creates a user (`minter@example.com`), authenticates as `admin`, and POSTs `/api-keys` with permissions `create:WebhookSubscription` and `read:WebhookSubscription`. It returns `Bearer <secret>`, with the response parsed against `CreateApiKey201Response`.
+- Test "is refused a user.updated subscription, naming the event": POSTs `/webhooks/subscriptions` with `eventTypes: ['user.updated']`. It expects 403, error code `WEBHOOK_EVENT_READ_REQUIRED`, and a message containing `user.updated`.
+- Test "sees in the catalogue which events it may not subscribe to": GETs `/webhooks/events` (parsed with `ListWebhookEvents200Response`) and maps each event name to `actions.subscribe`. It expects `user.updated` to be `false` and `note.published` to be `true`.
 
 ## Relationships
-
-- **`src/modules/users/tests/factories.ts`** – `createUser` is called to seed a user before the admin mints the key.
-- **`tests/support/http.ts`** – `api()` provides the HTTP client (Supertest-style); `authenticateAs('admin')` obtains an admin bearer token for the minting step.
-- **`tests/support/body-of.ts`** – `bodyOf` parses and schema-validates response bodies against Zod validators.
-- **`tests/support/contract.ts`** – Imported for side effects (contract-test globals/expectations); no named import.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` initialises a clean database before the test block runs.
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb()` is called at module level to prepare the test database.
+- `@tests/http` (`tests/support/http.ts`): supplies `api()` for requests and `authenticateAs('admin')` for the admin bearer token.
+- `@tests/body-of` (`tests/support/body-of.ts`): `bodyOf()` parses responses against the Zod response schemas.
+- `@tests/contract` (`tests/support/contract.ts`): imported for its side effects only.
+- `@modules/users/tests/factories` (`src/modules/users/tests/factories.ts`): `createUser()` seeds a user.
+- `tests/support/api.ts` is a graph neighbor, but this file doesn't import it directly.
 
 ## Notes
-
-- Two-level auth is exercised: admin token mints the key, then the *minted* key is used for the SUT requests. The test does not verify admin behaviour.
-- The catalogue assertion checks **two** events (`user.updated`, `order.paid`) to confirm the flag is general, not event-specific.
+- The read rule is per event, not blanket. `note.published` is public and has no read rule, so the same key can subscribe to it.
+- The key is created fresh in each test by `webhookOnlyKey()`, and `setupTestDb()` handles DB state between tests.

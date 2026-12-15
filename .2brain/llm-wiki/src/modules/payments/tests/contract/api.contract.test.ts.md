@@ -1,43 +1,44 @@
 ---
 source: src/modules/payments/tests/contract/api.contract.test.ts
-source_sha256: 7fde077911a6472777f427f311b124d30215871747dcf10cb1ba6b89346e808a
-context_sha256: 8e13a77dc30d0b1d034eea410950eeb4bcb5e8556d29a9ed712790dc8516ba38
-generated_at: 2026-11-22T06:54:56.235400+00:00
+source_sha256: dec37c4d2449fd5fe296ed903e4b3442dbdf69ea59445a67817d65f83816c901
+context_sha256: cdfbec9bf97bf0933521beadaa9a463c2932d05b85c821d617929853a540dd30
+generated_at: 2026-12-14T13:44:20.831226+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/contract/api.contract.test.ts
 
 ## Purpose
-HTTP-level contract tests for the `/payments` routes. Every route requires authentication, and all but the reference lookup answer a `PaymentEnvelope` (the reference lookup answers an `Order`, since it precedes any payment). The suite checks that each contract branch is actually reached over HTTP: the 201 intent, the 200 confirm, the three distinguishable 409s, and the 404s. The money rules themselves are covered in the unit suite, not here.
+HTTP-level contract tests for the `/payments` routes. Every route requires authentication, and all but the reference lookup answer a `PaymentEnvelope` (the reference lookup answers an `Order`). The tests check that each contract branch is reached over HTTP: the 201 intent, the 200 confirm, the three distinguishable 409s and the 404s. The money rules are tested in the unit suite, not here.
 
 ## Key elements
-- **`GOOD_METHOD` / `DECLINE_METHOD`**: the literals `pm_card_visa` and `pm_card_declined`. They are deliberately not imported from the fake PSP, so the inputs come from the provider's published documentation rather than the code under test.
-- **`authenticateWithOrder()`**: logs in a customer with one pending order (product priced `10.00`, quantity 2) and returns `{ bearer, order }`.
-- **`authenticateWithIntent()`**: extends the above by calling `POST /payments`. It throws a descriptive setup error if the response is not 201, and returns `{ bearer, order, paymentId }`.
-- **`transferOrderOf()`**: opens a pending `bank_transfer` order through the `transferOrder` factory (imported as `openTransferOrder`). Returns the order, its RF `reference`, and `customerBearer`.
-- **`paidOrder()`**: pays an intent in full over HTTP (confirm with `GOOD_METHOD`) and throws if the result is not 200 `succeeded`. This is the starting fixture for the refund tests.
-- **`disputeEvent(providerRef, over)`**: builds a chargeback dispute webhook delivery body, with optional field overrides.
+- **`GOOD_METHOD` / `DECLINE_METHOD`**: the literals `pm_card_visa` and `pm_card_declined`. They are deliberately not imported from the fake PSP, so a rename in the double can't silently make the tests meaningless.
+- **`authenticateWithOrder()`**: logs in a customer with one pending order (a product at 10.00, quantity 2) and returns `{ bearer, order }`.
+- **`authenticateWithIntent()`**: extends the above by calling `POST /payments`. It throws a descriptive setup error unless the response is 201, and returns `{ bearer, order, paymentId }`.
+- **`transferOrderOf()`**: opens a pending `bank_transfer` order through `openTransferOrder` from `../factories`. It returns the order, its RF reference and the customer's bearer.
+- **`paidOrder()`**: the fixture for refund tests. It creates an intent and confirms it over HTTP with `GOOD_METHOD`, and throws unless the confirm returns 200 with status `succeeded`.
+- **`disputeEvent(providerRef, over)`**: builds a chargeback dispute delivery payload from literals.
 - **Test groups visible in this excerpt**:
-  - `GET /payments/methods`: works unauthenticated and lists `card`.
-  - "with no card payment provider configured": sets `NODE_PAYMENT_PROVIDER` to undefined. `card` is not listed, `POST /payments` answers 409 `PAYMENT_CARD_NOT_AVAILABLE` and creates no payment, and `POST /payments/webhook/fake` still answers 204 for a signed body.
-  - `POST /payments`:
-    - A fresh intent returns 201 with `amount` `20.00`, status `requires_confirmation` and the `actions` map (`pay: true`, the rest false or empty).
-    - Repeating the request returns 200 with the same id and no `Location` header. The first response is 201 with `Location: /payments/{id}`.
-    - `providerRef` is never exposed. `clientSecret` appears only on the intent response, not on `GET /orders/{id}/payments`.
-    - 404 for a missing order and 422 for an invalid body.
-  - `POST /payments/{id}/confirm`: success (200 `succeeded`, all actions false or empty), declined card (409 `PAYMENT_DECLINED`), missing payment (404), plus a parameterised `it.each` over card-number-like inputs (the rest is not visible).
+  - `GET /payments/methods`: public, and lists `card`.
+  - "with no card payment provider configured": with `NODE_PAYMENT_PROVIDER` unset, `card` is not listed. `POST /payments` answers 409 `PAYMENT_CARD_NOT_AVAILABLE` and creates no payment. A signed webhook to `/payments/webhook/fake` still returns 204.
+  - `POST /payments`: covers the 201 intent and its `actions` flags. It also covers 200 with no `Location` on a repeat request, `providerRef` never being exposed, `clientSecret` appearing only on the intent response, 404 for a missing order and 422 for an invalid body.
+  - `POST /payments/{id}/confirm`: covers a successful charge, 409 `PAYMENT_DECLINED` and a missing payment. Further cases follow in the file.
 
 ## Relationships
-- **`tests/support/contract.ts`** (`@tests/contract`): imported for its side effects to set up the contract-test environment. Other `@tests/*` helpers supply `setupTestDb`, `api`, `authenticateAs`, `authenticateAsRole`, `staleBearerFor`, `MISSING_ID` and `setEnvironment`.
-- **Factories** (`users`, `products`, `orders`, `payments` tests/factories): create the users, products and orders. The payments `transferOrder` factory sets up the bank-transfer fixture.
-- **`src/modules/payments/providers/index.ts`**: provides `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER`, used to sign webhook requests.
-- **`src/modules/payments/providers/registry.ts`**: provides `registerPaymentProvider`.
-- **`scenarios/support/doubles/payments/fake.ts`**: provides the fake provider and its controls (`fakePaymentProvider`, `setFakeOutcome`, `setFakeRefundFailure`, `addFakeExternalRefund`). The webhook path `/payments/webhook/fake` targets this adapter.
-- **`src/modules/payments/repository.ts`**: provides `paymentRepository`, whose `findByOrderId` is used to assert that no payment was opened.
-- **`src/modules/inventory`**, **`src/kernel/events.ts`** (`onDomainEvent`), **`src/kernel/outbox.ts`** (`settleOutboxNudges`) and **`src/modules/orders`** (`ORDER_STATUS_CHANGED`) are imported, presumably for later tests. Their use is not visible in the shown portion.
+- **`tests/support/api.ts`** (imported as `@tests/http`): supplies `api`, `authenticateAs`, `authenticateAsRole` and `staleBearerFor`.
+- **`src/modules/users/tests/factories.ts`, `src/modules/products/tests/factories.ts` and `src/modules/orders/tests/factories.ts`**: create the users, products and orders that the tests need.
+- **`src/modules/payments/tests/factories.ts`**: the `../factories` import, which supplies `transferOrder`.
+- **`src/modules/payments/providers/index.ts` and `src/modules/payments/providers/webhook-signature.ts`**: `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER` sign webhook requests.
+- **`src/modules/payments/providers/registry.ts`**: imports `registerPaymentProvider`.
+- **`scenarios/support/doubles/payments/fake.ts`**: the fake provider and its controls (`fakePaymentProvider`, `setFakeOutcome`, `setFakeRefundFailure`, `addFakeExternalRefund`).
+- **`src/modules/payments/repository.ts`**: `paymentRepository`'s `findByOrderId` checks that no payment row was opened.
+- **`src/modules/inventory/index.ts` and `src/modules/inventory/services/index.ts`**: the file imports `inventoryService` from `@modules/inventory`.
+- **`src/modules/orders/index.ts`**: imports `ORDER_STATUS_CHANGED`.
+- **`src/kernel/events.ts` and `src/kernel/outbox.ts`**: import `onDomainEvent` and `settleOutboxNudges`.
 
 ## Notes
-- Test inputs are intentionally written as literals instead of being imported from the double. This means a rename on either side can't pass silently.
-- Setup helpers throw explicit "payments setup failed" errors, so fixture failures are distinguishable from assertion failures.
-- The webhook route is selected by the path (`/payments/webhook/{provider}`), not by the environment variable. An installed adapter stays reachable even when no card provider is configured.
+- `setupTestDb()` runs at module scope, and `@tests/contract` is imported for its side effects.
+- The environment is changed with `setEnvironment`. The "no card provider" group relies on this in `beforeEach`.
+- A webhook is routed by its path (`/payments/webhook/{provider}`), not by the environment setting.
+- Setup helpers throw on an unexpected status, so a broken fixture reads as a setup failure rather than a contract failure.
+- The `actions` object (`pay`, `sync`, `refund`, `settleRefundByHand`, `cancelRefund`, `syncRefunds`, `recordLateTransfer`) is asserted exactly with `toEqual`.

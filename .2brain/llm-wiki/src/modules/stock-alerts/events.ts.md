@@ -1,24 +1,23 @@
 ---
 source: src/modules/stock-alerts/events.ts
 source_sha256: 41310d34d7c39e827d1591e86b73f70ab6b8411087749eda6f0167f273eb54e0
-context_sha256: 0dc3dc200768300490f98993e379f60e137acde699c46895acddfcd5e3261ee4
-generated_at: 2026-11-22T07:54:08.648992+00:00
+context_sha256: a2830957cdb4b5703e6976500576f0357c248bd461155f4475014c6115f5349d
+generated_at: 2026-12-14T14:19:11.926258+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/stock-alerts/events.ts
 
 ## Purpose
-Declares the domain event names emitted by the stock alerts module. Per its header comment, the events are declared in `./asyncapi.domain-events.yaml`. The file exists so emitters and listeners share a single spelling of each event name.
+Declares the domain event names emitted by the stock-alerts module. The header comment says the events are declared in `./asyncapi.domain-events.yaml`. This file gives emitters and listeners one shared constant for each event name, so they don't each spell the string themselves.
 
 ## Key elements
-- `STOCK_ALERT_SENT`: constant equal to `'stock_alert.sent'`. It uses `satisfies DomainEventName`, so the compiler checks it against the kernel's event-name type while keeping the literal type.
+- `STOCK_ALERT_SENT`: the constant `'stock_alert.sent'`. It uses `satisfies DomainEventName`, so the compiler checks it against the kernel's event-name type.
 
 ## Relationships
-- `src/kernel/events.ts`: provides the `DomainEventName` type, which is imported as a type only.
-- `src/modules/stock-alerts/index.ts`, `src/modules/stock-alerts/service.ts`: neighbors in the dependency graph. The constant is documented as being shared between emitter and listeners. This file's content does not show which neighbor uses it.
-- `src/modules/stock-alerts/tests/integration/stock-alerts.test.ts`, `tests/integration/draft-language-never-leaks.test.ts`: integration tests that are neighbors in the graph. The file content does not show how they use it.
+- `src/kernel/events.ts`: provides the `DomainEventName` type, imported as a type only, which the constant is checked against.
+- The other neighbors are `index.ts`, `service.ts` and the integration tests (`sent-event-outbox.test.ts`, `stock-alerts.test.ts`, `draft-language-never-leaks.test.ts`). This file's content doesn't show how they use it. By the doc comment's intent, they are the likely emitters and listeners that import the constant.
 
 ## Notes
-- Adding an event name here that is not a valid `DomainEventName` fails type-checking. The kernel's `DomainEventName` is the source of that constraint.
-- The YAML file named in the header comment (`asyncapi.domain-events.yaml`) is the declared source of the event definitions. This file only holds the name constant.
+- `satisfies` keeps the literal type `'stock_alert.sent'` rather than widening it to `DomainEventName`, while still validating the value.
+- The event must be registered in the `DomainEventName` type and in the AsyncAPI YAML for the type check to pass and the declaration to stay in sync. This file doesn't show how either is defined.

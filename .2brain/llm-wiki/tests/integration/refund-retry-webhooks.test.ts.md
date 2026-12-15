@@ -1,43 +1,44 @@
 ---
 source: tests/integration/refund-retry-webhooks.test.ts
-sha256: 9e68bd268ac5be0dd15dc6f75ed1e1bba26dff5a36e7be2326a579efce6dd3ee
-generated_at: 2026-11-08T09:46:08.005426+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 05489e058070971fb791c6283f9e3b32a18789421138319e523a108daed07ac0
+context_sha256: 4be52f13159bb1a78c24ba72925f8729fc5a9a41f3a652b520ac1a1d9b6e4624
+generated_at: 2026-12-14T15:47:29.445889+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/refund-retry-webhooks.test.ts
 
 ## Purpose
-
-Integration test verifying the end-to-end refund path triggered by an order cancellation: the `order.canceled` outbox row is written atomically with the cancel, the payments module opens a refund when the relay delivers it, redelivery is idempotent (no double refund, no duplicate webhook), and a provider refusal leaves the refund open for the sweep while still acknowledging the event. It lives here rather than in any single module's `tests/` because it exercises the real `subscribe()` hooks of orders, payments, and webhooks together.
+Cross-module integration test for the cancel-to-refund flow. It checks that a cancel's refund is driven only by the `order.canceled` outbox row. That row is written with the cancel, `payments` opens its refund record when the relay delivers it, and a redelivery neither refunds twice nor re-sends a webhook. It also checks that a refused refund stays open for the refund sweep. It lives here rather than in a module's `tests/` because it exercises orders, payments and webhooks' real `subscribe()` hooks together.
 
 ## Key elements
-
-- **`paidOrder()`** — Fixture: creates a user, a product, an order, pays by card, and settles the outbox so settlement rows are published. Returns `{ user, order }`.
-- **`canceledRows(orderId)`** — Queries the outbox for `order.canceled` rows on a given order.
-- **`canceledDeliveries()`** — Queries `webhookDeliveryRepository` for all `order.canceled` deliveries on the test tenant.
-- **`subscribeToEverything()`** — Creates a webhook subscription with `eventTypes: ['*']` so any duplicate delivery is observable.
-- **Test 1** ("writes one outbox row…refund lands once the relay has delivered it") — Asserts exactly one outbox row on cancel, one succeeded refund after relay, and row status `published`.
-- **Test 2** ("refunds nothing twice and sends no second webhook…") — Spies on `fakePaymentProvider.refund`, manually resets the outbox row to `pending` to simulate a crash after consumers returned, re-relays, then asserts the refund was called once, the refund list has length 1, and deliveries total 1.
-- **Test 3** ("leaves a refund the provider refused open for the sweep…") — Mocks `fakePaymentProvider.refund` to reject once, asserts the refund record is `failed` (open for sweep), the outbox row is still `published` with `attempts: 0`, then calls `paymentService.retryOpenRefunds()` and confirms the refund transitions to `succeeded` with no extra webhook.
+- `paidOrder()`: fixture that creates a user and a `20.00` product, creates an order via `orderService.create`, pays it with `payByCard`, then calls `settleOutboxNudges()` so the settlement's outbox rows are published before the cancel.
+- `canceledRows(orderId)`: queries `outboxEventModel` for `order.canceled` rows for that aggregate.
+- `canceledDeliveries()`: lists webhook deliveries of type `order.canceled` for `TEST_TENANT_ID` via `webhookDeliveryRepository.findAll`.
+- `subscribeToEverything()`: creates a webhook subscription (`eventTypes: ['*']`) as admin, so any duplicate delivery would be visible.
+- `beforeEach`: registers `paymentsModule` and `webhooksModule` through `registerCheckoutModules`.
+- `afterEach`: calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
+- Test 1: a cancel writes exactly one outbox row. After the relay settles, the payment has one refund (`amount: '20.00'`, `status: 'succeeded'`) and the row is `published`.
+- Test 2: the row is reset to `pending` to simulate a crash before it was marked published, then `relayOutbox()` runs again. The provider's `refund` is called once, there is still one refund, and there is still one webhook delivery.
+- Test 3: with `NODE_PAYMENT_REFUND_RETRY_MINUTES: '0'`, the first provider refund is rejected once. The refund is `failed`, but the outbox row is `published` with `attempts: 0`. The refund sweep (`retryOpenRefunds()`) returns `1`, the refund becomes `succeeded`, and there is still one webhook delivery.
 
 ## Relationships
-
-- **`@kernel/outbox`** — `outboxEventModel` is queried directly; `relayOutbox()` and `settleOutboxNudges()` drive delivery; test 2 mutates the row to simulate a missed publish.
-- **`@kernel/events`** — `resetDomainEvents()` in `afterEach` clears the in-memory event registry between tests.
-- **`@modules/orders`** — `orderService.create` and `orderService.cancelOnRequestById` are the entry points that write the outbox row.
-- **`@modules/payments/module`** & **`@modules/webhooks/module`** — Registered via `registerCheckoutModules` in `beforeEach`; their `subscribe()` hooks wire the relay→consumer pipeline.
-- **`@modules/payments/repository`** — `paymentRepository.findByOrderId` is the primary assertion target for refund state.
-- **`@modules/payments/services`** — `paymentService.retryOpenRefunds()` is invoked in test 3 to confirm the sweep picks up the failed record.
-- **`@scenarios/support/doubles/payments/fake`** — `fakePaymentProvider.refund` is spied/mocked to control provider behaviour.
-- **`@modules/webhooks/repository`** — `webhookDeliveryRepository.findAll` verifies delivery counts (dedup assertion).
-- **`@modules/webhooks/services/subscriptions`** — `create` builds the wildcard subscription used in tests 2 and 3.
-- **`@modules/users/tests/factories`**, **`@modules/products/tests/factories`**, **`@modules/payments/tests/factories`** — Provide `createUser`, `createProduct`, `payByCard` for fixture setup.
-- **`@tests/callers`** — Supplies `callerAs`, `asCustomer`, `callerContextAs`, `TEST_TENANT_ID` for auth context and tenant scoping.
+- `tests/support/callers.ts`: supplies `callerAs`, `asCustomer`, `callerContextAs` and `TEST_TENANT_ID`.
+- `src/kernel/outbox.ts`: provides `outboxEventModel`, `relayOutbox` and `settleOutboxNudges`. The tests inspect and manipulate rows and drive delivery with them.
+- `src/kernel/events.ts`: `resetDomainEvents` clears subscriptions between tests.
+- `src/modules/orders/index.ts`: exports `orderService`, used to create the order and to cancel it (`create`, `cancelOnRequestById`).
+- `src/modules/orders/services/index.ts`: the orders services layer behind `orderService`.
+- `src/modules/payments/module.ts`: `paymentsModule` is registered for the test.
+- `src/modules/payments/repository.ts`: `paymentRepository` reads the payment and its refunds by order id.
+- `src/modules/payments/services/index.ts`: `paymentService` runs the refund sweep (`retryOpenRefunds`).
+- `src/modules/payments/tests/factories.ts`: supplies `payByCard`.
+- `scenarios/support/doubles/payments/fake.ts`: `fakePaymentProvider` is spied on for `refund`, or made to reject once.
+- `src/modules/webhooks/module.ts`: `webhooksModule` is registered for the test.
+- `src/modules/webhooks/services/subscriptions.ts`: its `create` makes the wildcard subscription.
+- `src/modules/webhooks/repository.ts`: `webhookDeliveryRepository` is used to count deliveries.
+- `src/modules/users/tests/factories.ts` and `src/modules/products/tests/factories.ts`: supply `createUser` and `createProduct`.
 
 ## Notes
-
-- The module doc comment explicitly states the design rationale: the row is written *with* the cancel, so no separate "refund request" exists; idempotency is guaranteed by event-id dedup in webhooks and the payments module's own guard.
-- Test 2's crash simulation (`$set: { status: 'pending', nextAttemptAt: new Date(0) }`) is the only place the test mutates outbox state directly; in production this state would arise from a process crash between consumer completion and the publish mark.
-- Test 3 sets `NODE_PAYMENT_REFUND_RETRY_MINUTES: '0'` via `withEnvironmentOverrides`, meaning the sweep is immediately eligible rather than waiting for a real backoff window.
-- `settleOutboxNudges()` must be awaited before asserting on payment/webhook state; the module comment notes this mirrors the real-world gap between the cancel response and the relay's delivery.
+- Delivery happens after the response, so tests call `settleOutboxNudges()` to let the relay run before asserting.
+- A refused provider refund does not retry the outbox event. The failed refund record is the pending work, and `retryOpenRefunds` picks it up.
+- Webhook de-duplication relies on the event id, as the module header states.

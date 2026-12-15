@@ -1,34 +1,36 @@
 ---
 source: src/modules/webhooks/transport/webhook-signing.ts
-sha256: 07bf2ec72cbd3ecad601db75a3db5c86a6c866afa1bf3d18eb62fcb477d03079
-generated_at: 2026-11-08T09:11:31.733172+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 510a8799af1036c9b790691b72a8ca62e0a20de0d3197b9ddb02a0b3aa2b854c
+context_sha256: 2e67a9b1031aeb3eb79b864937da04a714060ce52a19be8a83401c9a1a015d01
+generated_at: 2026-12-14T15:02:40.724042+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/transport/webhook-signing.ts
 
 ## Purpose
-
-Implements Standard Webhooks (spec: standardwebhooks.com) **signing only**, hand-rolled over `node:crypto` to avoid a dependency for what is ~12 lines of HMAC. Produces the three outgoing headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) that `webhook-delivery.ts` attaches to each delivery. There is no production verifier in this codebase — the sender never receives signed webhooks.
+Signs outgoing webhook deliveries per the Standard Webhooks spec, hand-rolled on `node:crypto` instead of the `standardwebhooks` npm package. It is signing-only: this codebase sends webhooks and never verifies them. A verifier exists only in `src/modules/webhooks/tests/verify-signature.fixture.ts`, to check that the two sides of the spec agree.
 
 ## Key elements
-
-- **`WebhookSignatureHeaders`** (interface) — the three headers and their shapes; the return type's `headers` field.
-- **`SignWebhookPayloadInput`** (interface) — what `signWebhookPayload` accepts: `id`, optional `timestamp` (`Date` or unix seconds), `body` (the already-serialized bytes, `string | Buffer`), and `secrets` (array of plaintext ring secrets).
-- **`signWebhookPayload`** (export) — signs the payload against every secret in the ring, joins the resulting `v1,…` values with spaces, and returns `{ headers: WebhookSignatureHeaders }`.
-- **`computeV1Signature`** (internal) — single-responsibility step: `v1,<base64(hmac-sha256)>` for one secret over `${id}.${timestamp}.${body}`. Shared by both signing and (hypothetical) verification paths.
-- **`decodeSecret`** (internal) — strips the optional `whsec_` prefix, then base64-decodes the remainder into raw HMAC key bytes.
-- **`toUnixSeconds`** (internal) — resolves `Date | number | undefined` to a unix-seconds integer (`undefined` → now).
+- `signWebhookPayload(input)` — the sole runtime export. Resolves the timestamp, signs once per secret, and returns `{ headers }` holding `webhook-id`, `webhook-timestamp` and `webhook-signature`. Multiple signatures are space-separated in the one header.
+- `SignWebhookPayloadInput` — input shape:
+  - `id`
+  - optional `timestamp` (`Date`, or a bare number meaning unix seconds; defaults to now)
+  - `body` (`string | Buffer`)
+  - `secrets: string[]`
+- `WebhookSignatureHeaders` — the three-header output type, with string values.
+- `computeV1Signature` (internal) — HMAC-SHA256 over `${id}.${timestamp}.${body}`, returned as `v1,<base64>`. It is the single place the signed content is built, and the doc comment says the test verifier shares it.
+- `decodeSecret` (internal) — strips an optional `whsec_` prefix, then base64-decodes the remainder into the HMAC key bytes.
+- `toUnixSeconds` (internal) — converts `Date`, number or `undefined` to unix seconds. A `Date` or "now" is floored; a bare number is used as-is.
 
 ## Relationships
-
-- **`webhook-delivery.ts`** — direct consumer: calls `signWebhookPayload` to obtain the three headers it sends with each delivery.
-- **`webhook-signing.test.ts`** — unit tests for this file; assert byte-for-byte against the spec's own published example (the `sign function works` fixture in the standard-webhooks JS library), not merely self-consistency.
-- **`fields.ts`** (config) — source of the secret ring values that callers pass as the `secrets` array into `signWebhookPayload`.
+- `webhook-delivery.ts` (same directory) is the neighbor that would sign payloads before sending. This page only shows the file's own exports, so the precise call is not visible here.
+- `src/modules/webhooks/tests/unit/webhook-signing.test.ts` is the unit test for this module.
+- `src/infrastructure/config/fields.ts` is a graph neighbor, but this file imports nothing from it. Its secret and config values reach this file only through the `secrets` input.
 
 ## Notes
-
-- **Body is never re-serialized here.** Callers must pass the exact bytes (string or `Buffer`) that were or will be sent on the wire. Re-serializing JSON upstream would produce a different signature.
-- **Secret encoding is base64, not plain text.** The decoded bytes are the HMAC key. This matches the ecosystem's on-wire shape, so a secret generated here verifies in any Standard Webhooks-compatible library and vice versa. The `whsec_` prefix is optional and stripped before decoding.
-- **Rotation = multiple signatures, one header.** Every secret in the array produces a `v1,…` entry; they are space-separated in a single `webhook-signature` header. Pass more than one secret only during a rotation overlap.
-- **Signing-only file.** A verifier exists solely in `tests/verify-signature.fixture.ts` for asserting both sides of the spec agree. Do not look for a `verify*` export here.
+- The body is signed as raw bytes and never re-serialized. Callers must pass exactly the bytes they send, or consumers' verification will fail.
+- A secret is base64-decoded, not used as its UTF-8 string bytes. This is what makes it interoperable with other Standard Webhooks libraries. The `whsec_` prefix is optional here.
+- Pass more than one secret only during rotation. Every secret in the ring signs, so old and new consumers both verify during the overlap.
+- With an empty `secrets` array, the `webhook-signature` header is an empty string. The file does not guard against this.
+- The `body` is passed to `hmac.update` as-is, to avoid re-encoding it by concatenating it with the id/timestamp prefix.

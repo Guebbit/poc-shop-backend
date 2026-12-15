@@ -1,36 +1,35 @@
 ---
 source: tests/unit/infrastructure/adapters/email.worker.test.ts
-sha256: 791b610b4f640d343f5867082e2379996047238fc601a9834d1ed40d26fd7854
-generated_at: 2026-11-08T10:06:13.743785+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 3f43b4b16e36b11d334947f8fcbe52e4de7fab3d35d2388887f53a883adff9e6
+context_sha256: a5880974b65113ad661b4b3e378ce1267e0cf705b2edafd7e3cd2f98ffce40c8
+generated_at: 2026-12-14T16:12:50.541244+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/email.worker.test.ts
 
 ## Purpose
-
-Unit tests for `handleEmailJob`, the email queue consumer. The file verifies the worker's three-outcome contract (ack, permanent reject, requeue) and its attachment-discarding side effects, while all external I/O (SMTP, spool, logging) is mocked. The decision logic under test is: which payloads are permanently invalid vs. which failures are transient and should be redelivered.
+Unit tests for `handleEmailJob`, the email queue consumer in `email.worker.ts`. The worker has three outcomes: resolve `true` (ack), resolve `false` (nack without requeue, so dead-lettered), or reject (nack with requeue). The tests guard the line between the last two. Malformed payloads that can never become valid are refused, while transient failures such as SMTP errors are allowed to reject so the broker redelivers. SMTP is mocked, so the tests cover the decision and not the delivery. PDF generation is tested elsewhere (`pdf.test.ts`).
 
 ## Key elements
-
-- **`handleEmailJob`** (imported from `email.worker.ts`) — the function under test; returns `true` (ack), `false` (dead-letter), or throws (requeue).
-- **Queue-identity test** (`'re-exports the email queue unchanged'`) — asserts `workerEmailQueue === EMAIL_QUEUE` by reference, catching producer/consumer name drift.
-- **Ack path** — confirms the mailer is called with the job's fields forwarded verbatim (`data` is not re-resolved) and `true` is returned.
-- **Default-data guard** — absent `templateName` data defaults to `{}`, not `undefined`.
-- **Invalid-payload table** (`it.each`) — six shapes (empty recipient, missing request, missing template, empty job, `null`, `undefined`) all resolve `false`, never call the mailer, and log a `warn` containing only the template name.
-- **Requeue path** — a rejected `sendTemplatedEmail` propagates the rejection (not a `false`), and the error is logged via `logger.error`.
-- **Attachment-discarding suite** (`describe('discarding the spooled attachment')`) — pins the three outcomes: discard on success, discard on permanent reject, *do not* discard on transient failure (retry needs the file).
+- **`mockedMailer`**: typed handle on the mocked `sendTemplatedEmail`, whose module is replaced with a Jest mock factory.
+- **`beforeEach` / `afterAll`**: clear all mocks and stub `logger.warn` and `logger.error`. Spies are restored after the whole file.
+- **Queue re-export test**: asserts `EMAIL_QUEUE` re-exported from the worker is identical (`toBe`) to the one from `queue.ts`.
+- **`handleEmailJob` tests**:
+  - A valid job resolves `true` and calls the mailer with `(job.request, 'welcome', { name: 'Ada' })`. `data` is forwarded untouched.
+  - Absent `data` defaults to `{}`, not `undefined`.
+  - A table-driven `it.each` of malformed jobs resolves `false`, never calls the mailer, and logs a warning. The cases are an empty recipient, no request, no template name, `{}`, `null` and `undefined`.
+  - A refused job logs only `{ message: 'Invalid email job payload, discarding.', templateName }`, with no other payload data.
+  - A mailer rejection propagates (`rejects.toThrow('SMTP refused')`) instead of resolving `false`, and `logger.error` is called with an object containing the `error`.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/email.worker.ts`** — the system under test; imports `handleEmailJob` and the re-exported `EMAIL_QUEUE`.
-- **`src/infrastructure/adapters/queue.ts`** — source of the canonical `EMAIL_QUEUE` constant used to verify the worker's re-export is referentially identical.
-- **`src/infrastructure/adapters/mailer.ts`** — mocked at module level (`sendTemplatedEmail`); the test never performs real SMTP.
-- **`src/infrastructure/adapters/logger.ts`** — spied on in `beforeEach` to assert `warn`/`error` call shapes without polluting output.
+- **`email.worker.ts`**: the subject under test (`handleEmailJob`, and its re-exported `EMAIL_QUEUE`).
+- **`mailer.ts`**: `sendTemplatedEmail` is fully mocked. Tests assert the arguments it receives.
+- **`queue.ts`**: supplies the canonical `EMAIL_QUEUE`, which the re-export test compares against.
+- **`logger.ts`**: `warn` and `error` are spied on to verify what is logged on refusal and on failure.
+- **`tests/support/stub.ts`**: `asStub` builds the typed job fixture.
 
 ## Notes
-
-- The test explicitly does **not** test PDF generation; that lives in `pdf.test.ts`.
-- `mail-spool` (`discardSpooled`) is mocked via a factory returning a shared `discardSpooledMock`, because it is not listed in the graph neighbors but is part of the worker's attachment lifecycle.
-- The requeue-vs-dead-letter distinction is the file's central concern: `false` means "this job can never work," a thrown error means "the world is temporarily wrong." Conflating the two (e.g., returning `false` on an SMTP timeout) would silently lose emails.
-- Log assertions check that refused jobs expose only `templateName` in the warning, not the full payload (which may contain user data).
+- Answering `false` on an SMTP failure would dead-letter the email permanently, for example a password reset. That is why the failure test requires a rejection.
+- The producer resolves the template data's copy before publishing, so the worker must not re-resolve it. Doing so would render in the worker's language and not the requester's.
+- Malformed payloads are cast to the job type to simulate what an older producer or a hand-published message could deliver.

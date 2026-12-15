@@ -1,33 +1,30 @@
 ---
 source: src/modules/shop/tests/contract/api.contract.test.ts
 source_sha256: f62a26998464cef20a471d86ae4d39c28bfcb26b284eeff461bf71429875ee1a
-context_sha256: 66f1e97b8be9199ca68b108e580e453ecbd192d41dea1eb22a5624bce09fd1d5
-generated_at: 2026-11-22T07:47:38.369799+00:00
+context_sha256: f37716f668f0d6aae2de945f8ec88f8cf94f0bfd324115bda67bbad01f4efc94
+generated_at: 2026-12-14T14:14:52.907092+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop/tests/contract/api.contract.test.ts
 
 ## Purpose
-Contract tests for the public `GET /shop` endpoint. They check that it returns the shop's currency, ship-to countries, return address, postage payer, backorder promise and time zone, and that it does not return the operator's identity or the Terms version, which belong to `GET /config`.
+Contract tests for the public `GET /shop` endpoint. They pin down the response shape: currency, ship-to countries, return address and time zone. They also check that the response leaves out the operator's identity and the Terms version, which belong to `GET /config`.
 
 ## Key elements
-- **Default response test**: calls `GET /shop` with no credential. Expects status 200 and an exact body:
-  - `currency` `EUR` and `minorUnits` 2
-  - `shipToCountries` `['IT']`
-  - `returnAddress`: Guebbit Demo Shop Srl, Via Roma 1, Milano, 20100, IT
-  - `returnPostagePayer` `consumer`
-  - `backorderPromiseDays` 30
-  - `timeZone` `Europe/Rome`
-- **Configured values test**: overrides `NODE_DEFAULT_CURRENCY=JPY`, `NODE_SHIP_TO_COUNTRIES='it,fr'` and `NODE_RETURN_POSTAGE_PAYER=shop`. Expects `currency` `JPY`, `minorUnits` 0 (whole yen), `shipToCountries` `['IT','FR']` (the lowercase input comes back uppercased) and `returnPostagePayer` `shop`.
-- **No identity test**: the body has no `legalName` and no `termsVersion` property.
-- **Time zone test**: overrides `NODE_SHOP_TIMEZONE=Asia/Tokyo` and expects `timeZone` `Asia/Tokyo`.
+- **`describe('GET /shop')`** holds four tests:
+  - **Default response (no credential):** expects status 200 and an exact body: `currency: 'EUR'`, `minorUnits: 2`, `shipToCountries: ['IT']`, a `returnAddress` (Guebbit Demo Shop Srl, Via Roma 1, Milano, 20100, IT), `returnPostagePayer: 'consumer'`, `backorderPromiseDays: 30` and `timeZone: 'Europe/Rome'`.
+  - **Configured values:** with `NODE_DEFAULT_CURRENCY=JPY`, `NODE_SHIP_TO_COUNTRIES='it,fr'` and `NODE_RETURN_POSTAGE_PAYER=shop`, the body matches `currency: 'JPY'`, `minorUnits: 0`, `shipToCountries: ['IT', 'FR']` and `returnPostagePayer: 'shop'`. The input is lowercase and the output is uppercase.
+  - **No identity or Terms version:** the body has neither `legalName` nor `termsVersion`.
+  - **Time zone:** with `NODE_SHOP_TIMEZONE=Asia/Tokyo`, the body reports `timeZone: 'Asia/Tokyo'`.
 
 ## Relationships
-- `@tests/contract` is imported only for its side effects. It is presumably the contract-suite setup in `tests/support/contract.ts`.
-- `@tests/http` provides `api()`, which issues the `GET /shop` requests (`tests/support/http.ts`).
-- `@tests/environment` provides `withEnvironmentOverrides(overrides, fn)`, which runs a callback with temporary `NODE_*` environment values (`tests/support/environment.ts`).
+- `@tests/contract` is imported only for its side effects, so it presumably sets up the contract-test environment. That is probably `tests/support/contract.ts`.
+- `api()` from `@tests/http` (`tests/support/http.ts`) issues the `GET /shop` requests.
+- `withEnvironmentOverrides` from `@tests/environment` (`tests/support/environment.ts`) temporarily sets env vars around a test body.
+- `tests/support/api.ts` is a graph neighbor, but this file does not import it directly.
 
 ## Notes
-- The default-case expectations depend on the operator set up by `tests/support/setup-environment.ts`. The operator's address is the fallback return address.
-- Override tests return the `withEnvironmentOverrides` promise, so the overrides stay in effect for the whole async callback.
+- The default-response test depends on `tests/support/setup-environment.ts`, which sets the operator. The operator's address is the return-address fallback.
+- JPY gives `minorUnits: 0` because it has no minor unit, so price inputs take whole yen.
+- The first test uses `toEqual`, so any new field in the `/shop` response will break it. The other tests use `toMatchObject`.

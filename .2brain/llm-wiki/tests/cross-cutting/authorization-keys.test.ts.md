@@ -1,34 +1,31 @@
 ---
 source: tests/cross-cutting/authorization-keys.test.ts
-sha256: 42709ea4beb6c8aefc6fc434d32a08ca3400c6ab0f25ccf376bace57895bcf02
-generated_at: 2026-11-14T23:01:49.713777+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5d286e1b81241d14aa1f1e27ae57af974cc1b83c07700a5f66ac30dacba08400
+context_sha256: 2289283f1a79b8ec52986deae1396bb8617ac6445ecf3f24171cfcb88db07981
+generated_at: 2026-12-14T15:23:02.330389+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/authorization-keys.test.ts
 
 ## Purpose
-
-Conformance test that validates the internal consistency of the permission system's data declarations (rules, sets, roles, audiences). It proves that the two shared artefacts read by both permission backends are not internally contradictory: every referenced rule exists, every role only names rules within its own scope, and naming conventions hold. It complements a separate conformance suite that verifies the two backends *agree*; this file ensures the data they both read is sane in the first place.
+A static-consistency test suite for the shared permission artefacts (rule declarations, permission sets, preset roles, audience roles). It checks that the data the backends read is well-formed, so a role can't reference an undeclared rule and end up looking populated while granting nothing. It complements the neighbouring conformance suite (which checks the backends agree) and the runtime `assertDeclared` guard (which refuses the mistake at grant time).
 
 ## Key elements
-
-- **`declared`** — `Set<string>` of every rule ID, used for uniqueness and coverage checks.
-- **`audiences`** — `RoleLookup[]` derived from `AUDIENCE_NAMES` / `AUDIENCE_ROLES`, treated as roles alongside `PRESET_ROLES`.
-- **`roles`** — combined list (`PRESET_ROLES` + `audiences`) iterated by `it.each` to apply per-role invariants.
-- **`describe("the declared rules")`** — asserts rule IDs are unique, follow `action:Subject` format, use PascalCase subjects / lowercase actions, avoid reserved words (`self`, `any`), and that `deniedCode` references a code in `ERROR_CODES`.
-- **`describe("the permission sets")`** — asserts set names are unique PascalCase, every rule in a set belongs to that set's module, and no declared rule is left outside all sets.
-- **`describe("the preset roles")`** — asserts each role holds only declared rules from its own scope; pins that exactly two tenant roles (`admin`, `system`) are unrestricted; pins that `operator` is unrestricted in platform scope (because platform currently declares exactly one rule).
-- **`describe("assertDeclared")`** — verifies the runtime guard throws on undeclared or near-miss rules and resolves correctly for valid ones.
+- `declared`: set of all rule ids from `PERMISSION_RULES`.
+- `audiences`: one `RoleLookup` per `AUDIENCE_NAMES` entry, with scope `tenant` and permissions from `AUDIENCE_ROLES`.
+- `roles`: `PRESET_ROLES` plus `audiences`; the set of roles whose keys must be declared.
+- `describe('the declared rules')`: checks ids are unique and equal `action:subject`. Subjects must be PascalCase and actions lower-case, because ids are stored in credentials. Ids must not contain `self` or `any`. Each `deniedCode` must exist in `ERROR_CODES`. `IMPLIED_ACTIONS` keys must be lower-case, each with at least one implied action.
+- `describe('the permission sets')`: names are unique and PascalCase. Each rule a set bundles must be declared by the set's own module (via `findRule`). No declared rule may sit outside every set.
+- `describe('the preset roles')`: for each role, parameterised with `it.each`, every permission passes `assertDeclared` and belongs to the role's own scope. Exactly two unrestricted tenant roles are expected, `admin` and `system`. `operator` is unrestricted in platform scope.
+- `describe('assertDeclared')`: throws `/not declared/` for an unknown rule (`publish:Product`) and for a near-miss (`read:Products`). Returns the rule for `read:Note`.
 
 ## Relationships
-
-- **`src/kernel/permissions.ts`** — sole module under test. Provides every constant (`PERMISSION_RULES`, `PERMISSION_SETS`, `PRESET_ROLES`, `AUDIENCE_NAMES`, `AUDIENCE_ROLES`, `IMPLIED_ACTIONS`), every helper (`assertDeclared`, `findRule`, `isUnrestrictedRole`, `ruleId`), and the `RoleLookup` type. The test asserts structural invariants *on* that module's exported data.
-- **`@api/error-codes`** — imported solely to cross-check that each rule's `deniedCode` is a key actually present in `ERROR_CODES`.
+- Imports from `src/kernel/permissions.ts` (via the `@kernel/permissions` alias): `PERMISSION_RULES`, `PERMISSION_SETS`, `PRESET_ROLES`, `AUDIENCE_NAMES`, `AUDIENCE_ROLES`, `IMPLIED_ACTIONS`, `findRule`, `ruleId`, `assertDeclared`, `isUnrestrictedRole` and the `RoleLookup` type. That module is the sole subject under test.
+- Imports `ERROR_CODES` from `@api/error-codes` to validate each rule's `deniedCode`.
+- A comment refers to `SYSTEM_ACTOR` in `src/kernel/permissions.ts` to explain why `system` is unrestricted.
 
 ## Notes
-
-- **`system` role is a YAML alias of `admin`.** It is unrestricted for the identical reason and "can never drift" — the test asserts both appear in the unrestricted list but the underlying grant is the same object.
-- **"Unrestricted" is a derived property, not a token.** It means "holds every rule declared in its scope." The `operator` / platform test explicitly pins that platform has exactly one declared rule *today*; adding a second platform rule would silently flip `isUnrestrictedRole('operator','platform')` to false and break this test intentionally.
-- **Case convention is load-bearing.** Rule IDs are stored in credentials, so `action` must be lowercase and `subject` PascalCase. The test enforces this to prevent a silent mismatch between what is stored and what is looked up.
-- **Near-miss rejection.** `assertDeclared('read','Products')` must throw rather than fuzzy-match `Product` — the test guards against a convenience that would mask a typo in a credential.
+- `system` is expected to be unrestricted because it aliases `admin`'s sets in the YAML that defines the preset roles, so the two can't drift apart.
+- The `operator` test pins a fact that holds today: platform scope declares exactly one rule (`read:ObservabilitySnapshot`). "Unrestricted" is derived (holds every rule in its scope), so `operator` qualifies trivially. It is not a super-admin and holds no tenant rules. If a second platform rule is added, the test fails on purpose, so the change is noticed.
+- The test that no declared rule sits outside every set exists because a rule no set bundles grants nothing.

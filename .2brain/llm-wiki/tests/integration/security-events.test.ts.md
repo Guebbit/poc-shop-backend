@@ -1,47 +1,38 @@
 ---
 source: tests/integration/security-events.test.ts
-sha256: 878a6f356dd28057061338481acabb99357088255517b093a83c3a5e2ef14981
-generated_at: 2026-11-08T09:48:28.885197+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b67b40153f87602082cfbf9ccf1519ad18c0c3aa2accf0e272b396d7728a6a22
+context_sha256: ae295e518898630384d544b725624ef653a8490da44ccf68986c03f6ce41ff46
+generated_at: 2026-12-14T15:49:56.422344+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/security-events.test.ts
 
 ## Purpose
-
-Integration tests that verify the application correctly classifies and records credential-refusal events when driven over real HTTP. It asserts the boundary between **security attacks** (forged, tampered, or revoked credentials → audited via `security.*` actions) and **operational noise** (expired sessions, missing tokens → counted as a Prometheus metric or ignored). One test case per distinct refusal event.
+Integration test that drives the real app over HTTP to verify how credential refusals are audited and counted. Forged credentials (malformed or bad-signature JWTs, revoked or unknown `sk_` keys, wrong metrics token) are treated as attacks: a `security.*` audit action and a stored row. Expired sessions, missing credentials, and keys whose minter is suspended are only a log line (and, for expired tokens, a counter). The file has one test per event and also covers the redacted-path behavior.
 
 ## Key elements
-
-- **`audited(spy)`** — Extracts the third argument (`{action, metadata}`) from every recorded call to the audit-logger spy.
-- **`deliver(body, signature)`** — Helper that POSTs a raw body to `/payments/webhook/fake` with a `Content-Type` and `WEBHOOK_SIGNATURE_HEADER`.
-- **`beforeEach` / `afterEach`** — Spies on `auditLogger.log`; restores the spy and real timers after each test.
-- **`describe('a refused bearer JWT')`** — Covers malformed tokens, tampered signatures, and expired tokens (asserts *no* audit entry, only `staleCredentialsTotal` increment).
-- **`describe('a refused sk_ credential')`** — Covers a revoked-but-real API key and a well-formed key nobody minted.
-- **`describe('a refused payment webhook')`** — Covers a mismatched signature, a non-signature header value, and a correctly signed but unparseable JSON body.
-- **`describe('a wrong metrics token')`** — Covers a guessed `NODE_METRICS_TOKEN` and a completely absent token.
+- `setupTestDb()`: called once at module level to set up the test database.
+- `auditSpy`: a `jest.spyOn(auditLogger, 'log')` spy, installed in `beforeEach` with a no-op implementation and restored in `afterEach`, which also resets to real timers.
+- `audited(spy)`: maps spy calls to the audit entry (the third argument of each `log` call).
+- `waitForStored(action)`: polls `auditLogRepository.search` (up to 50 times, 20 ms apart) until a row for `action` exists, because the audit write is fire-and-forget. It throws if no row ever appears.
+- `storedSecurityActionsAfterFlush()`: asserts absence safely. It sends a forged bearer token, waits for that `SECURITY_TOKEN_MALFORMED` row, then returns all stored `security.*` actions.
+- `describe` blocks:
+  - **a refused bearer JWT**: malformed token, tampered signature, no credential (logged, not stored), a forged token stored as a row with `outcome: 'failure'`, and an expired token (counted in `staleCredentialsTotal` and logged with `reason: 'expired'`, not stored, token not leaked into logs).
+  - **a refused `sk_` credential**: revoked key (`SECURITY_API_KEY_REVOKED`, with `actorCredentialId`), key whose minter is inactive (logged as `SECURITY_UNAUTHORIZED` with `reason: 'suspended'`, never stored, and it works again once the user is reactivated), well-formed but unminted key (invalid signature), and a path containing a key-like segment, which is stored and logged as `/sk_abcdefgh_[REDACTED]`.
+  - **a wrong metrics token**: a guessed token on `/observability/metrics` is audited as `SECURITY_METRICS_TOKEN_INVALID`; a scrape with no token is not.
 
 ## Relationships
-
-| Neighbor | Role in this file |
-|---|---|
-| `tests/support/http.ts` (`api`, `authenticateAs`) | Drives real HTTP requests and mints valid bearer tokens. |
-| `tests/support/setup-test-db.ts` (`setupTestDb`) | Initialises a fresh test database before the suite. |
-| `tests/support/credentials.ts` (`credentialHolding`) | Creates a real API key with a given scope for the revocation test. |
-| `tests/support/clock.ts` (`freezeDate`, `advanceDate`) | Freezes and advances the clock to simulate token expiry. |
-| `tests/support/environment.ts` (`withEnvironmentOverrides`) | Temporarily sets `NODE_METRICS_TOKEN` for the metrics-scrape tests. |
-| `src/infrastructure/adapters/logger.ts` (`auditLogger`) | **Spy target** — all assertions read from its `log` calls. |
-| `src/modules/api-keys/repository.ts` (`apiKeyRepository`) | Looks up and revokes API keys to set up the revocation scenario. |
-| `src/modules/payments/providers/index.ts` (`signWebhookPayload`, `WEBHOOK_SIGNATURE_HEADER`) | Produces valid/forged signatures for webhook tests. |
-| `src/infrastructure/observability/audit.ts` (`coreAuditActions`) | Source of expected `SECURITY_*` action constants for JWT and API-key events. |
-| `src/modules/payments/audit.ts` (`paymentsAuditActions`) | Expected action constants for webhook-signature failures. |
-| `src/modules/observability/audit.ts` (`observabilityAuditActions`) | Expected action constant for the metrics-token refusal. |
-| `src/infrastructure/observability/security-events.ts` (`staleCredentialsTotal`) | Prometheus counter asserted (and reset) for the expired-token case. |
+- `tests/support/http.ts` provides `api()` and `authenticateAs()`. `tests/support/credentials.ts` provides `credentialHolding()` for minting an `sk_` key.
+- `tests/support/setup-test-db.ts`, `tests/support/clock.ts` (`freezeDate`, `advanceDate`) and `tests/support/environment.ts` (`withEnvironmentOverrides`, used to set `NODE_METRICS_TOKEN`) provide test infrastructure.
+- `src/infrastructure/adapters/logger.ts`: exports `auditLogger`, whose `log` method is spied on to capture emitted audit entries.
+- `src/infrastructure/observability/audit.ts` (`coreAuditActions`) and `src/modules/observability/audit.ts` (`observabilityAuditActions`) supply the expected action names.
+- `src/infrastructure/observability/security-events.ts`: `staleCredentialsTotal` is reset and read to check the expired-session counter.
+- `src/modules/audit-logs/repository.ts` (`auditLogRepository`, `AUDIT_SORT`) is used to read stored rows. `UNSCOPED` comes from `src/infrastructure/persistence/create-repository.ts`.
+- `src/modules/api-keys/repository.ts` is used to look up and revoke keys. `src/modules/users/tests/factories.ts` provides `userRepository`, used to deactivate and reactivate users.
 
 ## Notes
-
-- **Attack vs. metric distinction:** A forged/tampered credential produces an audit log entry (`security.*` action); an *expired* credential only increments `staleCredentialsTotal`. The tests explicitly assert the *absence* of an audit entry in the expired case.
-- **Audit entry shape:** The spy inspects `call[2]` (the third argument to `auditLogger.log`), not the first or second — the action/metadata object is always the third parameter.
-- **Counter isolation:** `staleCredentialsTotal.reset()` is called before the expired-token test so the `.get()` assertion isn't polluted by prior tests.
-- **Timer cleanup:** `jest.useRealTimers()` in `afterEach` guards against leaked frozen clocks from `freezeDate`/`advanceDate`.
-- **Webhook endpoint:** Tests hit `/payments/webhook/fake` (a test-only provider), not a real provider URL.
+- Because audit writes are asynchronous, absence of a stored row cannot be polled for. The flush helper makes the earlier writes observable first.
+- Tests assert that neither the raw bearer token, the full `sk_` secret, nor the secret part of a key-bearing path appears in logged or stored data.
+- The guard sees `request.path` relative to its router, so the stored route is `/sk_abcdefgh_[REDACTED]`, not `/users/...`.
+- The `storedSecurityActionsAfterFlush` helper calls `auditLogRepository.search` with a different argument shape (`{}`, a regex filter, sort) from `waitForStored` (`{ action }`, `UNSCOPED`, sort), while the other tests pass `{}` as the second argument.

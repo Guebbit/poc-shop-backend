@@ -1,37 +1,37 @@
 ---
 source: src/kernel/staff-read.ts
-source_sha256: 98663a443c3010d34a95ad321a888d753bd078695efe54833458a6d137523db5
-context_sha256: ddfb8c195ac838b4b732799d4b02e51d4597e20dbb63cbf6eb5675bd15a20f36
-generated_at: 2026-11-22T03:14:35.711686+00:00
+source_sha256: 4ea076a146331cb9ccc3d63683527bc1ff80337ae380b33f6a74d1cb07e32220
+context_sha256: 6185eb865674695ecb69f6d17a990facc2012975183861cd856f82f178eecde9
+generated_at: 2026-12-14T11:21:43.131873+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/kernel/staff-read.ts
 
 ## Purpose
-Defines the audit entry for staff reading someone else's record (`admin.<resource>.viewed`). Customers reading their own data are not events; only callers holding the resource's wide-read staff rule are recorded, and not when the record is their own. It covers detail reads only, since a list would write one entry per page.
+Records the audit entry `admin.<resource>.viewed` when staff read someone else's record. A caller is treated as staff only if they hold the resource's wide-read rule (`display:<Subject>` or `read:<Subject>`). Customers reading their own data produce no event. It covers detail reads only, because a list read would write one entry per page.
 
 ## Key elements
-- **`StaffReadTarget`** (interface): describes one staff read.
-  - `key`: the wide-read permission (`display:<Subject>` or `read:<Subject>`) that marks the caller as staff.
+- **`StaffReadTarget`** is the interface describing one staff read:
+  - `key`: the `PermissionRuleId` that marks the holder as staff, e.g. `display:Note`.
   - `action`: the `AuditAction` to record.
-  - `targetType` and `targetId`: the resource kind and the record's id.
-  - `subjectId` (optional): the person whose data the record holds. It is stored on the audit row so "who looked at my data" is a single query. It is absent for guest orders and other records that are not a person's.
-- **`STAFF_READ_PURPOSES`** (const): maps each consultation action to a data-subject-readable purpose (e.g. `'admin.order.viewed'` → "handling your order"). The actions covered are order, user, return, task, invoice and credit_note. It also serves as the list of actions that count as a consultation, so a new `admin.<resource>.viewed` action must be added here or it never reaches the data-subject export. It is declared `as const satisfies Partial<Record<AuditAction, string>>`.
-- **`recordStaffRead(request, target)`**: records the read via `recordAudit`, with outcome `'success'`. It is a no-op when:
-  - there is no `request.caller`;
-  - the caller does not hold `target.key` (checked with `heldRules`);
-  - the caller is a session (no `credentialId`) reading their own record (`subjectId === caller.id`).
+  - `targetType`: the resource kind, e.g. `note`.
+  - `targetId`: the record's id.
+  - `subjectId?`: the person whose data the record holds. It is stored on the audit row so "who looked at my data" is a single query. Leave it unset for records that aren't a person's.
+- **`recordStaffRead(request, target)`** returns `void`. It does nothing when:
+  - there is no `request.caller`, or the caller doesn't hold `target.key` (checked via `heldRules(caller)`);
+  - the request is a session (`request.credentialId === undefined`) and `target.subjectId` equals `caller.id`, meaning the caller is reading their own record.
+
+  Otherwise it calls `recordAudit` with `outcome: 'success'` and the target fields.
 
 ## Relationships
-- `@kernel/ability` supplies `heldRules`, used to test whether the caller holds the staff key.
-- `@kernel/permissions` supplies the `PermissionRuleId` type for `key`.
-- `@infrastructure/http/request` supplies `callerContextOf`, which builds the audit context from the request.
-- `@infrastructure/observability/audit` supplies `recordAudit` and the `AuditAction` type.
-- The detail controllers call `recordStaffRead` after `getAuth`: get-order, get-return, get-task, get-user, get-order-invoice and get-order-credit-note.
-- `src/modules/audit-logs/service.ts` is a graph neighbor. The `STAFF_READ_PURPOSES` doc comment ties it to the "who looked" export, but the file's content doesn't show how the service uses it.
+- **`@kernel/ability`**: `heldRules` supplies the caller's rule set that the `key` is checked against.
+- **`@kernel/permissions`**: provides the `PermissionRuleId` type used for `key`.
+- **`@infrastructure/http/request`**: `callerContextOf(request)` builds the context passed to the audit call.
+- **`@infrastructure/observability/audit`**: provides `recordAudit` and the `AuditAction` type.
+- **Detail controllers** (`get-order`, `get-order-invoice`, `get-order-credit-note`, `get-return`, `get-task`, `get-user`) are the neighbors that sit on the detail-read side. They are the intended callers, after `getAuth`.
 
 ## Notes
-- An API key shares its minter's id, so it is not treated as "own". A key reading its minter's record is recorded; only sessions (`credentialId === undefined`) are exempt.
-- The own-record check applies only when `subjectId` is provided.
-- Don't call it from list endpoints.
+- The self-read exemption applies only to sessions. An API key shares its minter's id but is not the minter, so a key reading its minter's record is still recorded.
+- The function must be called after `getAuth`, because it relies on `request.caller` already being set.
+- The module doc links to `docs/understand/defences/authorization.md#a-rule-is-not-a-licence-over-everyone`.

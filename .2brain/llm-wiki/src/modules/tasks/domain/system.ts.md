@@ -1,36 +1,43 @@
 ---
 source: src/modules/tasks/domain/system.ts
-sha256: 4522d0de77a066de0561e07917a790a12a3c5baf7f3890fd25a17043d3a9a2e5
-generated_at: 2026-11-08T08:33:44.797178+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 6c55466d3046ce166160883bf47b5df79dd8739153cc95da13a865740b60a37f
+context_sha256: ae9af792192f56780ddc8fafed8a3e58b36e7f8fe9cc61cd729a421d2d794e9f
+generated_at: 2026-12-14T14:22:36.658185+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/domain/system.ts
 
 ## Purpose
-
-Pure-data factory module that turns a producer's event into the first facts of a system task — the `SystemOpening` interface and its two concrete factories. It deliberately contains no side effects: no dedup, no writes, no persistence. Those concerns belong to the service layer.
+Defines, as pure data, what each system-owned situation opens as a task: the kind, the record it concerns, the permission set that works it, the staff-facing text, and the due date. A producer's event goes in and a task's first facts come out. The dedup key and the database write belong to other files. Each opener names its own route set, so this file needs no jurisdiction table of kinds.
 
 ## Key elements
-
-- **`SystemOpening`** (interface) — the shape every system-task opener must produce: `kind`, `routeSet` (permission set that receives it), `link` (record type + id), optional `work` (staff-frontend path), optional `subjectId`, `subject`/`message` (inbox text), `dueAt`, and optional `noDueSoon` flag.
-- **`REVIEW_WINDOW_MS`** (constant, not exported) — 72 hours; the deadline window shared by both system openings.
-- **`accountReviewOpening(userId, now)`** — builds a `SystemOpening` for `TaskKind.account_review`, routed to the `UserBanning` set, due in 72 h.
-- **`exportFailedOpening(failure, now)`** — builds a `SystemOpening` for `TaskKind.export_failed`, routed to the `UserErasure` set, due in 72 h.
+- `SystemOpening` (interface): the first facts of a system task.
+  - `kind`: a `TaskKind`.
+  - `routeSet`: the `PermissionSetName` that works it. Its holders are who hear of it.
+  - `link`: `{ type: TaskLinkType; id }`, the record it is about.
+  - `work?`: the staff-screen path under the frontend's locale (e.g. `orders/<id>`). It is opaque here.
+  - `subjectId?`: the account concerned, which the export and erasure follow.
+  - `subject`: the inbox line.
+  - `message`: the task body.
+  - `dueAt`: the overdue date.
+  - `noDueSoon?: true`: suppresses the "due soon" reminder for tasks that wait weeks on someone else.
+- `exportFailedOpening(failure, now)`: builds the opening for a failed data export.
+  - It uses kind `TaskKind.export_failed`, route set `'UserErasure'`, and a link of type `TaskLinkType.export` with the `exportId`.
+  - It sets `subjectId` to `userId` and uses the subject "Data export failed".
+  - The message says the person is owed their file within a month.
+  - `dueAt` is `now` plus 72 hours.
+- `REVIEW_WINDOW_MS` (private): 72 × `HOUR_MS`, the time a person has to look at a failed export.
 
 ## Relationships
-
-- **`src/types/index.ts`** — imports `TaskKind` and `TaskLinkType` enums used in the interface and factories.
-- **`src/domain-primitives/time.ts`** — imports `HOUR_MS` to compute the 72-hour review window.
-- **`src/modules/tasks/domain/index.ts`** — barrel file that re-exports this module's public API.
-- **`src/modules/tasks/services/system.ts`** — the consumer: takes the produced `SystemOpening`, applies dedup, and performs the write. This file is upstream of it.
-- **`src/modules/tasks/tests/unit/system-openings.test.ts`** — unit tests for the two factory functions.
-- **`src/modules/tasks/tests/unit/routing.test.ts`** — exercises `routeSet` values produced here.
-- **`src/modules/shop-tasks/tests/unit/openings.test.ts`** — analogous tests in the shop-tasks module, which hands its own `SystemOpening` values to the same service (per the module doc: "a module that adds kinds hands its own `SystemOpening` to `taskService`").
+- `src/domain-primitives/time.ts`: provides `HOUR_MS`, used for the review window.
+- `src/types/index.ts`: provides `TaskKind` and `TaskLinkType`.
+- `src/modules/tasks/services/system.ts`: the service side. Per the module doc, `taskService` receives `SystemOpening` objects, including those from other modules.
+- `src/modules/shop-tasks/tests/unit/openings.test.ts`: a related test. Per the module doc, `shop-tasks` adds its own kinds and supplies its own `SystemOpening`.
+- `src/modules/tasks/domain/index.ts`: sits next to this file in the domain layer.
+- Tests: `src/modules/tasks/tests/unit/system-openings.test.ts`, `src/modules/tasks/tests/unit/routing.test.ts` and `src/modules/tasks/tests/integration/system-sources.test.ts` are related tests.
 
 ## Notes
-
-- `work` is an opaque staff-frontend path (e.g. `orders/<id>`); only the opener knows the correct screen. Do not parse or validate it here.
-- Text (`subject`, `message`) references ids, never names or addresses — the linked record carries the human-readable details.
-- `noDueSoon` is an optional boolean-literal (`true` only), not a `boolean`; its presence suppresses the "due soon" reminder for long-waiting tasks.
-- New task kinds are added by other modules (e.g. `shop-tasks`) that construct their own `SystemOpening` and pass it to the service; this file is not a closed registry.
+- The `PermissionSetName` import comes from `@api/permission-vocabulary` and is type-only.
+- Texts are English and carry ids only, never a name or an address. They land in the inbox of every staff member who holds the set, and the linked record has the rest.
+- `now` is passed in as a parameter (the clock), which keeps openers pure.

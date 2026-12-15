@@ -1,35 +1,47 @@
 ---
 source: tests/integration/method-not-allowed.test.ts
-sha256: fd5e7b2c8572686a1ae3b6176e6116c635a3c5d91e19843ae95d75c1e155986f
-generated_at: 2026-11-08T09:42:59.742615+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 78fdbb68ad4340421c07ca7468f6fac6ffee7d8be18d07d29623c35937407406
+context_sha256: ea1051d525ee7515684781cdaf57937a5e2e640c12df043a4ce2cbc6dd4b7007
+generated_at: 2026-12-14T15:43:37.413216+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/method-not-allowed.test.ts
 
 ## Purpose
-
-Integration tests that verify the application's 405 Method Not Allowed handling: a known path hit with an unlisted method returns `405` + `Allow` header + a `problem+json` body, while unknown paths, CORS preflight, and HEAD requests are unaffected. Cites RFC 9110 §15.5.6 as the normative reference.
+Integration test, run through the real app, for HTTP method handling. A known path called with an undeclared method must answer 405 with an `Allow` header and a `METHOD_NOT_ALLOWED` problem+json body. An unknown path must still answer 404, and CORS preflight, HEAD and OPTIONS must keep working (RFC 9110 §15.5.6).
 
 ## Key elements
-
-- **`ALLOWED_ORIGIN`** — Derived from `NODE_CORS_ORIGIN` (or `http://localhost:8080` fallback); taken as the first comma-separated value. Used only in the preflight test.
-- **`describe('a wrong method on a known path')`** — Three cases:
-  - `DELETE /shop` → 405, `Allow: GET, HEAD`, `application/problem+json`, error code `METHOD_NOT_ALLOWED`.
-  - `DELETE /products/facets` → 405, confirming the pre-router guard distinguishes this literal path from the templated `/products/{id}` route (which would otherwise swallow it as a 404).
-  - `POST /livez` → 405 on a system/liveness route.
-- **`describe('what stays as it was')`** — Regression guards:
-  - `GET /nope` and `DELETE /nope` → 404 (unknown path unchanged).
-  - `OPTIONS /shop` with a valid `Origin` + `Access-Control-Request-Method` → 204.
-  - `HEAD /livez` → 200 (routed through the GET handler).
+- `setupTestDb()`: sets up the test database for the file.
+- `ALLOWED_ORIGIN`: the first entry of `NODE_CORS_ORIGIN`, defaulting to `http://localhost:8080`. It matches how `cors.test.ts` reads the value.
+- `ALL_METHODS`: `get`, `post`, `put`, `patch` and `delete`, the verbs the spec can declare.
+- `PATHS`: one row per path in the spec, built from `listOperations()`. Each row holds the path, a representative operation and the methods that path declares. Because it is derived from the spec, new paths are swept without any list to update.
+- **Wrong method on a known path**: `DELETE /config` gives 405, `Allow: GET, HEAD, OPTIONS`, code `METHOD_NOT_ALLOWED`, type `application/problem+json`, and `title`/`status` fields.
+- **Spec sweep** (`it.each(PATHS)`, 60s timeout):
+  - It authenticates as admin, seeds a world and builds the URL.
+  - It calls every undeclared method and expects 405.
+  - It expects `Allow` to be the declared methods, plus `HEAD` if `get` is declared, plus `OPTIONS`, sorted and joined with `, `.
+- **Sweep sanity checks**: more than 40 paths are walked. `seedWorld` returns exactly the keys for the installed modules, with `userId` always present.
+- **"What stays as it was"**: `/nope` gives 404 for GET and DELETE. A preflight on `/config` gives 204. `HEAD /livez` gives 200.
+- **OPTIONS behaviour**:
+  - `Allow` and `Accept-Patch` (`application/merge-patch+json`) appear where a path has PATCH, such as `/notes/:id` and `/users/:id`.
+  - A literal path wins over its templated sibling, for example `/notes/search` and `/locales/apps`.
+  - The 204 has no `Content-Length`.
+  - `Allow` is the same for a refused, an allowed and an absent `Origin`.
+  - A real preflight keeps its `access-control-*` headers.
+  - A plain OPTIONS on an unknown path gives 404, while a preflight there gives 204.
+  - `Allow` lists `OPTIONS` on both the OPTIONS 204 and the 405, with the same set.
 
 ## Relationships
-
-- **`tests/support/http.ts`** — Provides the `api()` helper used to issue raw HTTP requests against the running app (chaining `.get()`, `.delete()`, `.options()`, `.head()`, `.set()`).
-- **`tests/support/setup-test-db.ts`** — Provides `setupTestDb()`, called at module scope to ensure a clean test database exists before any test runs.
+- `tests/support/http.ts`: provides `api()` (the request client) and `authenticateAs('admin')` (user plus bearer token).
+- `tests/support/setup-test-db.ts`: `setupTestDb()` prepares the database.
+- `tests/support/spec-walk.ts`: `listOperations`, `HttpMethod` and `Operation` enumerate the spec's operations.
+- `tests/support/spec-world.ts`: `seedWorld` seeds rows for the installed modules, and `buildUrl` fills in path parameters with those ids.
+- `tests/support/paths.ts`: `isDeployed(module)` decides which world keys are expected.
+- `src/modules/users/tests/factories.ts`: `createUser` supplies the user used to seed the world.
+- `tests/support/api.ts`: listed as a neighbor, but not imported directly here. The `@tests/http` alias reaches the HTTP helpers.
 
 ## Notes
-
-- The `/products/facets` case is specifically a guard against a routing bug where the `{id}` parameter of `/products/{id}` would intercept the literal word `facets`, turning a 405 into a 404. The comment in the file makes this intent explicit.
-- The 405 body assertions check both the `errors[0].code` (`METHOD_NOT_ALLOWED`) and the RFC-7807-style fields (`title`, `status`, `application/problem+json` content type), so a regression in the error serializer is caught here.
-- `setupTestDb()` is called once at the top level (not per-test), meaning these tests assume a single shared database reset for the whole file.
+- The 405 guard lives in `src/app/routes.ts` and runs before module auth on literal paths and shadowed templates. That is why the sweep authenticates as admin. A templated path with no more specific sibling reaches the router's auth first, so an anonymous caller would get a 401.
+- The expected world keys depend on which modules are deployed (`account`, `addresses`, `delivery`, `returns`, `stock-alerts`, `wishlist`, `cart`, `notes`, `notifications`, `orders`, `payments`, `products`). The test is meant to catch a seeder that goes unfound, since that would make the sweep test less.
+- The `PATHS.length > 40` assertion guards against a sweep that finds nothing and passes by testing nothing.

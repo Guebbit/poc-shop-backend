@@ -1,31 +1,27 @@
 ---
 source: src/modules/webhooks/rules.schema.ts
-sha256: 5608f366110c31e8be119ffbc206cbaf4753d1427a35ddd246381bfb59cb83f6
-generated_at: 2026-11-08T09:04:51.595895+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T14:55:12.137802+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/rules.schema.ts
 
 ## Purpose
-
-Defines the Zod schema for the `rules.yaml` webhook configuration file (retry delays and auto-disable thresholds) and declares the `GenerateSpec` that drives `npm run regenerate` to produce `rules.generated.ts`. It is the single source of truth for both validation and codegen of the shared rules data that the PHP twin consumes.
+Defines the Zod schema for `rules.yaml` (the retry ladder and auto-disable thresholds for webhooks) and declares what `npm run regenerate` writes from it. The module doc describes these as numbers and lists that the PHP twin copies, kept here as data.
 
 ## Key elements
-
-- **`rulesSchema`** – `z.strictObject` describing the full shape of `rules.yaml`:
-  - `retry.delaysMs` – non-empty array of positive integers (the retry ladder, in ms).
-  - `autoDisable.maxConsecutiveFailures` – positive integer; chain-exhaustion count before a subscription auto-disables.
-  - `autoDisable.minFailingMs` – positive integer; minimum streak duration (ms) required to trigger auto-disable.
-- **`rulesGenerate`** – A `GenerateSpec` object (typed via the imported interface) that tells the generator to emit `src/modules/webhooks/domain/rules.generated.ts` with two verbatim exports: `retryRules` (from the `retry` field) and `autoDisableRules` (from the `autoDisable` field).
-- **`count`** – Module-private helper: `z.int().positive()`, reused for every numeric field.
+- `count` (internal): a positive integer, `z.int().positive()`. Used for every numeric field.
+- `rulesSchema`: strict Zod object (unknown keys rejected) describing `rules.yaml`:
+  - `retry.delaysMs`: array of `count`, at least one entry. It is the wait in milliseconds after each failed attempt, and the last entry ends the ladder.
+  - `autoDisable.maxConsecutiveFailures`: number of exhausted retry chains in a row before a subscription auto-disables.
+  - `autoDisable.minFailingMs`: how long, in milliseconds, the failure streak must have run.
+- `rulesGenerate` (`GenerateSpec`): the generation spec. It names a generated output file, `rules.generated.ts` under the webhooks `domain/` folder, with two `verbatim` exports:
+  - `retryRules`, taken from the `retry` field.
+  - `autoDisableRules`, taken from the `autoDisable` field.
 
 ## Relationships
-
-- **Imports `GenerateSpec` (type-only) from `src/infrastructure/config/shared-rules/generate-spec.ts`.** This type defines the contract (`out`, `exports[]`) that the shared codegen tooling expects, ensuring `rulesGenerate` is structurally compatible with the generator in that directory.
+- Imports only the type `GenerateSpec` from `src/infrastructure/config/shared-rules/generate-spec.ts`, which gives `rulesGenerate` its shape.
 
 ## Notes
-
-- The file is annotated `@module` and is not meant to be imported directly for runtime logic—its exports are consumed by the schema validator and the `regenerate` script, not by application code at runtime.
-- `z.strictObject` is used at every level, so any unexpected key in `rules.yaml` will fail validation; adding a new field requires a schema change here *and* an entry in `rulesGenerate.exports` if it should appear in the generated file.
-- The generated output path is hard-coded to `src/modules/webhooks/domain/rules.generated.ts`; moving the domain directory requires updating this string.
+- Both objects are `strictObject`, so any extra key in `rules.yaml` fails validation.
+- Generated exports use the `verbatim` shape, so they mirror the YAML sections without transformation.

@@ -1,30 +1,31 @@
 ---
 source: tests/unit/kernel/authentication.test.ts
-sha256: 8be3412ba900efd2ed245c18ff14ca8b3c896e76a2b6fcb8c3e663dcaa86135d
-generated_at: 2026-11-08T10:26:20.722841+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 1e9d7f7b3cb81bea9ef59793c854a7aac87387bdaf5c77644946c0b4980ba790
+context_sha256: 46bc89c983fd07a0c64134a467531fd064cffcf759d7113e19dbeffb1cc3d259
+generated_at: 2026-12-14T16:32:23.794259+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/authentication.test.ts
 
 ## Purpose
-
-Exercises the "no auth resolver registered" code path in `src/kernel/authentication.ts`. It exists as a separate test file (rather than living in `authorizations.test.ts`) so that the module is imported **without** ever calling `registerAuthResolver`, letting Jest's per-file module registry keep the internal `resolver` unset and reach the "no `account` module in this build" branch.
+Unit tests for `src/kernel/authentication.ts` covering the branch where no auth resolver is registered (no `account` module in the build). The file exists separately so the module-level `resolver` stays unset, since Jest gives each test file its own module registry. It also tests the rules for registering resolvers.
 
 ## Key elements
-
-- **`describe` block** — two `it` cases asserting the unregistered-resolver behavior:
-  - `resolveBearer` / `resolveCookie` with an arbitrary token resolve to `{ miss: 'malformed' }` (a guest result, not a thrown error).
-  - `cookieAuthenticatesRequests()` returns `false` (a plain answer, not an exception).
-- **Imports** — `resolveBearer`, `resolveCookie`, `cookieAuthenticatesRequests` from `@kernel/authentication`.
+- **`describe('... with no resolver registered')`**: imports `resolveBearer`, `resolveCookie`, `watchCookie` and `cookieAuthenticatesRequests` directly and never registers a resolver.
+  - The three resolvers each resolve to `{ miss: 'malformed' }`, so the caller sees a guest rather than an error or outage.
+  - `cookieAuthenticatesRequests()` returns `false` instead of throwing. `getAuth` calls it on every cookie-carrying request.
+- **`freshKernel()`**: loads a new copy of `@kernel/authentication` through `jest.isolateModulesAsync`, so each case starts with no resolver installed. It throws if the isolated module fails to load.
+- **`makeResolver()`**: builds a stub `AuthResolver` that answers `{ miss: 'malformed' }` for every lookup. `cookieAuthenticates` returns `false` and `clearDeadCookie` does nothing. Only its object identity matters to the tests.
+- **`describe('a second sign-in module')`**:
+  - A second, different `registerAuthResolver` call throws `'two sign-in modules installed'`.
+  - Registering the same resolver instance again does not throw.
+  - `registerCredentialResolver` also throws `'two sign-in modules installed'` when a second, different resolver is registered. The stubs implement `fromBearerToken`.
 
 ## Relationships
-
-- **`src/kernel/authentication.ts`** — the module under test. This file deliberately imports it *before* any call to `registerAuthResolver`, which is the entire reason for its existence.
-- **`tests/unit/kernel/authorizations.test.ts`** — the sibling test file that *does* register a resolver at module load. The two files are mutually exclusive by design; merging them would break the "resolver unset" precondition.
+- Tests `src/kernel/authentication.ts` through the `@kernel/authentication` alias. It uses the `AuthResolver` type and the `resolveBearer`, `resolveCookie`, `watchCookie`, `cookieAuthenticatesRequests`, `registerAuthResolver` and `registerCredentialResolver` exports.
 
 ## Notes
-
-- **Do not add a `registerAuthResolver` call or import side-effect here.** The whole point is that `resolver` stays `undefined` for the duration of this file's module registry.
-- The test uses an intentionally malformed token string (`'any.token.here'`) to confirm the *malformed* miss path specifically, not a well-formed-but-unknown token path.
-- `cookieAuthenticatesRequests` is asserted synchronously (no `await`), matching its synchronous return in the source.
+- The no-resolver tests use the top-level import and rely on its state being untouched. The registration tests use `freshKernel()` so their registrations never leak into other cases.
+- Adding a `registerAuthResolver` call to the top-level import would break the no-resolver tests.
+- The header comment says a sibling test file, `tests/unit/kernel/authorizations.test.ts`, registers a resolver at module load and covers the registered path.

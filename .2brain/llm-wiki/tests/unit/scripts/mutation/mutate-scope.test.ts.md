@@ -1,28 +1,29 @@
 ---
 source: tests/unit/scripts/mutation/mutate-scope.test.ts
-sha256: d831a198a7660c5a0453c86253a9a0f3c890acf188768225cf3dd7646fd8a600
-generated_at: 2026-11-08T10:39:11.436032+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 90a3424ef84682f37b1ebb6517f988639631205efd347d58005ade4328300529
+context_sha256: a63ccaa96fad492a67dd37a0f6912ac9e2f8b35ddf9fa469a194b78d2a0647fa
+generated_at: 2026-12-14T16:47:36.318240+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/mutation/mutate-scope.test.ts
 
 ## Purpose
-
-Unit tests for the `isMutable` and `changedMutable` helpers in `scripts/mutation/mutate-scope.ts`. They verify that file-path filtering against Stryker's `mutate` glob patterns and the diff/scope intersection behave correctly, keeping the CLI wrapper (`run-diff.ts`) a thin, untested passthrough.
+Unit tests for `scripts/mutation/mutate-scope.ts`, which decides whether a path is inside Stryker's `mutate` scope and computes the intersection of a git diff with that scope (the files `run-diff.ts`'s CLI wrapper passes to `--mutate`). The functions are tested as pure input/output, so the CLI wrapper itself stays thin and untested. This mirrors the neighboring `local-policy.test.ts`.
 
 ## Key elements
-
-- **`PATTERNS`** – A module-level fixture array of five glob strings (includes for `infrastructure`, `kernel`, and `modules/*`, plus two negation patterns for barrels and test dirs). Shared by every `isMutable` test so behavior is easy to reason about by hand.
-- **`describe('isMutable', …)`** – Five cases: positive matches (module, infrastructure, kernel), negative matches via negation globs (`index.ts`, `tests/**`), and negative matches where no include glob covers the path at all.
-- **`describe('changedMutable', …)`** – Two cases: filtering a mixed changed-list to only the file present in both the diff and the mutable set, and the empty-intersection case.
+- `PATTERNS`: a small stand-in for `stryker.json`'s `mutate` array. It includes `src/infrastructure/**/*.ts`, `src/kernel/**/*.ts` and `src/modules/*/**/*.ts`. It excludes `!src/modules/*/index.ts` and `!src/modules/*/tests/**`.
+- `describe('isMutable')`:
+  - Accepts module, infrastructure and kernel files covered by the include globs.
+  - Rejects module barrels (`index.ts`) and module `tests/` files, even though the include globs would match them.
+  - Rejects files no include glob covers, such as `src/types/...` and `src/app.ts`.
+- `describe('changedMutable')`:
+  - Keeps only files that appear in both the changed list and the mutable list.
+  - Returns `[]` when the two lists share no file.
 
 ## Relationships
-
-- **`scripts/mutation/mutate-scope.ts`** – The sole import source. The test exercises `isMutable(path, patterns)` and `changedMutable(changed, mutable)` directly; no other production code is touched.
+- Imports `isMutable` and `changedMutable` from `scripts/mutation/mutate-scope.ts`, the only module under test.
 
 ## Notes
-
-- The file header explicitly frames this as a "pure input/output" test in the same style as the neighboring `local-policy.test.ts`; the CLI layer is intentionally left untested.
-- The `changedMutable` "keeps only what both name" test includes a comment distinguishing two *different* reasons a changed file may be non-mutable (deleted since mutation walk vs. excluded by Stryker's globs). This distinction matters for future refactors of `mutableFiles()`.
-- Negation globs (`!…`) are the mechanism by which barrels and test directories are excluded; tests confirm they override the broader include globs.
+- The `changedMutable` test deliberately includes a changed file that is not in the mutable list (`src/modules/orders/index.ts`). It stands for two distinct cases: the file was deleted since the diff, so `mutableFiles()` never walked it, or Stryker's own globs exclude it. The test only confirms such a file is dropped.
+- `changedMutable` takes the already-resolved mutable file list as its second argument. It does not evaluate patterns itself.

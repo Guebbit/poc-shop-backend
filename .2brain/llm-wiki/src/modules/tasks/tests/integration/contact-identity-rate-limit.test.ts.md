@@ -1,33 +1,33 @@
 ---
 source: src/modules/tasks/tests/integration/contact-identity-rate-limit.test.ts
-sha256: f3d7c8daad27e7055ff9f9df7ca5ceba22e4bd62f220816d14aa09dcdc42a01b
-generated_at: 2026-11-14T22:13:36.933574+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e34fdfb8de9a40e4f18e1057b04086bfaf7ce398fcf02229356eb129c2e72c49
+context_sha256: add90bc70b1bfa2b5adf6c62374f21af126004841796a871f35ce03a87aae523
+generated_at: 2026-12-14T14:27:47.699371+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/contact-identity-rate-limit.test.ts
 
 ## Purpose
-
-Integration test verifying that `contactLimiters` (from the tasks rate-limits module) enforces an identity-based (submitted-email) budget on top of the per-address submission budget. It also confirms the limiter array is actually mounted on the real `POST /tasks` route. It tests the limiter itself, not the contact controller logic.
+Integration tests for `contactLimiters` in `src/modules/tasks/rate-limits.ts`. They check that the contact limiters enforce a per-identity (submitted email) budget in addition to the per-address budget from `submissionLimiter`. The address-only case is covered in `submission-rate-limit.test.ts`. The file also checks that the limiters are mounted on the real `POST /tasks` route.
 
 ## Key elements
-
-- **`withTasksRateLimits`** — Convenience wrapper around `withReloadedRateLimits` that hard-codes the `@modules/tasks/rate-limits` module import, so call sites only pass env-var overrides and a picker function.
-- **`describe('contactLimiters')`** — Spins up a throwaway Express app via `appAnswering` with the extracted limiters; asserts that a given email is allowed twice then rejected with 429, while a different email from the same address still succeeds.
-- **`describe('mounted on the real routes')`** — Uses the real test app (`api()` + `setupTestDb()`), POSTs to `/tasks`, and asserts the response carries a `ratelimit` header (proof the limiter array reached the route handler).
+- `withTasksRateLimits(overrides, pick)`: a helper that binds `withReloadedRateLimits` to `@modules/tasks/rate-limits`. It re-imports the module with env overrides applied and returns whatever `pick` selects.
+- `describe('contactLimiters')`: the unit-level test. It sets `NODE_SUBMISSION_RATE_LIMIT_MAX=50`, `..._EMAIL_MAX=2` and `..._BLOCK_MAX=50`, and builds a trivial app with `appAnswering(201, false, ...contactLimiters)`. It then posts to `/route`:
+  - The same email gets 201, 201, then 429.
+  - A different email from the same address still gets 201.
+- `describe('mounted on the real routes')`: calls `setupTestDb()`, then posts a valid contact body to the real `POST /tasks` through `api()`. It asserts that the response has a `ratelimit` header (draft-7), which shows the limiter array is wired to the route.
 
 ## Relationships
-
-- **`src/modules/tasks/rate-limits.ts`** — The module under test. `contactLimiters` is imported (after a dynamic re-import) and passed to the harness.
-- **`tests/support/rate-limit-harness.ts`** — Supplies `appAnswering` (builds a trivial Express app wired with the given limiters), `statusOf` (runs a supertest call and returns the status), and `withReloadedRateLimits` (clears the module registry, re-imports, and invokes the picker with fresh env-var overrides).
-- **`tests/support/http.ts`** — Provides `api()`, the supertest-wrapped real application instance used by the "mounted on the real routes" block.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` initialises the test database so the real-route test can exercise the full middleware chain.
+- `src/modules/tasks/rate-limits.ts`: the module under test. `contactLimiters` is loaded dynamically with the env overrides.
+- `tests/support/rate-limit-harness.ts` (`@tests/rate-limit-harness`): provides `withReloadedRateLimits`, `appAnswering` and `statusOf`.
+- `tests/support/http.ts` (`@tests/http`): provides `api()`, used for the real-route request.
+- `tests/support/setup-test-db.ts` (`@tests/setup-test-db`): `setupTestDb()` prepares the DB for the mounted-route suite.
+- `tests/support/api.ts`: a graph neighbor, but it is not imported directly here.
+- `supertest` drives the trivial app.
 
 ## Notes
-
-- `afterEach(() => jest.resetModules())` is required in the first `describe` block because `withReloadedRateLimits` performs a dynamic `import()` and depends on a fresh module registry per test.
-- The first block deliberately uses a **trivial handler** rather than the real contact controller — the property under test (the limiter's identity dimension) is independent of controller logic.
-- The `ratelimit` header assertion in the second block is a "fingerprint" check: its presence proves the limiter array was passed to the route, not merely that the module compiles.
-- The address-only budget case is covered separately in `submission-rate-limit.test.ts`; this file only exercises the additional identity (email) dimension.
-- The same pattern (identity budgets on top of address budgets) is replicated for account in `src/modules/account/tests/integration/identity-rate-limit.test.ts`.
+- The first test uses a trivial handler on purpose. The behavior under test belongs to the limiter, not the contact controller.
+- The address and block maxes are set high (50) so that only the email budget (2) can trip.
+- The `ratelimit` header is used as the fingerprint of the limiter, the same approach as the login case in `auth-hardening.test.ts`.
+- The comparable account-side identity limiters (`signupLimiters`, `resetRequestLimiters`) are tested in `src/modules/account/tests/integration/identity-rate-limit.test.ts`.

@@ -1,33 +1,36 @@
 ---
 source: src/modules/orders/tests/integration/reencrypt.test.ts
-source_sha256: 3f443d3a3b7d28c1fd49bd659d3c7265f576b8cd44e4959e2c30622aa7fe5312
+source_sha256: 5d9e5440b50fa170cfa3b7bb86efc7b2674146f064363299d01cf9ac2e0bcd8a
 context_sha256: 30c927a0c816f872a82fc237f365fd51b67071c53810b6bec4d9dd72f5166c46
-generated_at: 2026-11-22T06:31:38.769176+00:00
+generated_at: 2026-12-14T13:32:49.664337+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/reencrypt.test.ts
 
 ## Purpose
-Integration tests for the orders module's `reencrypt` walk. After a PII key rotation (a new `v2` key placed ahead of the old `v1` key), encrypted order fields should be rewritten under `v2` and the order should still serialize and read back correctly. Raw collection reads bypass the repository's decrypt so the stamped key version can be checked directly.
+Integration tests for the orders module's `reencrypt` walk. After a PII key rotation, an order's frozen addresses and notes should move from the old key's label to the new key's, and the order should still serialize. The tests read raw documents below the repository's own decrypt to check the stamped key version.
 
 ## Key elements
-- `ROTATED_PII_KEY` — `'v2:new-pii-key-material,v1:test-pii-encryption-key'`, simulating a deployment mid-rotation, with the worker's bare `v1` test key behind the new `v2` key.
-- Test 1: creates an order with a shipping address and notes. After the module's `reencrypt(false)`, it expects `report.rewritten` to be 6. The raw `notes` must be stamped `v2`, and the reloaded order's `toJSON().shippingAddress.city` must still be `London`.
-- Test 2: creates an order with a billing address including `vatNumber`. After reencrypt it expects `rewritten` to be 6. The raw `billingAddress.vatNumber` must be `v2`, and the reloaded JSON must return the original VAT number.
-- Test 3: adds a staff note as an admin through the orders service. After reencrypt it expects `rewritten` to be 1. The raw `note_added` event must have its `text` stamped `v2`, and `timelineAs(id, asAdmin())` must still return the plaintext note.
+- `ROTATED_PII_KEY`: a ring string simulating a mid-rotation deployment. It has a new key in front and the worker's own test key (`test-pii-encryption-key`) behind it.
+- `NEW_KEY`: the first entry from `parseVersionedKeyRing(ROTATED_PII_KEY)`. Its `.version` is the label the tests expect on rewritten values.
+- Test 1, addresses and notes: creates an order with a shipping address and notes, runs `ordersModule.reencrypt(false)`, and expects `report.rewritten` to be 6. It then checks that the raw `notes` carries the new key version and that the reloaded order's `toJSON().shippingAddress.city` is still `London`.
+- Test 2, billing VAT number: creates an order with a billing address that includes `vatNumber`, runs `reencrypt(false)`, and expects `rewritten` to be 6. It then checks that the raw `billingAddress.vatNumber` has the new key version and still reads back as `IT01234567890`.
+- Test 3, staff note on the timeline: adds a note as an admin through the order service. After `reencrypt(false)`, it expects `rewritten` to be 1. It then checks that the raw `note_added` event's `text` is on the new key and that `timelineAs(id, asAdmin())` still returns the plaintext.
 
 ## Relationships
-- `ordersModule` (`../../module`) is the default export whose `reencrypt` method is under test.
-- `orderModel` and `orderEventModel` (`../../model`) are used for raw collection reads (bypassing decrypt) and for `findById` reloads.
-- `orderService` (`../../services`) provides `addNote`, which creates the timeline note in test 3.
-- `keyVersionOf` (`@infrastructure/security/versioned-secret`) reads the key version stamped on a stored ciphertext.
-- `createOrder`, `toOrderItem` and `timelineAs` (`../factories`), `createUser` (users factories) and `createProduct` (products factories) build the fixtures.
-- `callerContextAs` and `asAdmin` (`@tests/callers`) supply admin caller contexts.
-- `withEnvironmentOverrides` (`@tests/environment`) sets `NODE_PII_ENCRYPTION_KEY` for the duration of each reencrypt call.
-- `setupTestDb` (`@tests/setup-test-db`) is called once at module level to prepare the test database.
+- `versioned-secret`: supplies `parseVersionedKeyRing` and `keyVersionOf`, used to derive the new key's version and read the version stamp from raw ciphertext.
+- `../../module` (`ordersModule`): provides the `reencrypt(false)` entry point under test.
+- `../../model`: exports `orderModel` and `orderEventModel`. The tests use them to read stored values raw, bypassing decrypt, and to reload an order through the model.
+- `../../services`: exports `orderService`, which the third test uses to create the timeline note.
+- `../factories` (orders): `createOrder`, `toOrderItem` and `timelineAs`.
+- Users and products `tests/factories`: `createUser` and `createProduct` provide fixtures.
+- `tests/support/*`:
+  - `setupTestDb` sets up the test database.
+  - `withEnvironmentOverrides` sets `NODE_PII_ENCRYPTION_KEY` for the duration of each run.
+  - `callerContextAs` and `asAdmin` supply admin caller contexts.
 
 ## Notes
-- Each order is created before the key override is applied, so its data is first encrypted under the default `v1` key. Reencrypt then runs inside the override.
-- The `rewritten` counts (6 for an order, 1 for a timeline note) are asserted exactly. The tests don't show which fields make up those counts. Test 2 gets the same count as test 1 even though its fixture differs.
-- `reencrypt(false)` is called with `false`. The file doesn't say what this argument means, though the module doc calls it the manifest's `reencrypt` walk.
+- Fixtures are created under the default environment key. The rotated key ring is applied only inside `withEnvironmentOverrides`, so `reencrypt` runs with the new key first and the old key still available to decrypt.
+- The tests pass `false` to `reencrypt`. The file does not say what that argument means.
+- The expected `rewritten` count is 6 in the first two tests and 1 in the third. The file does not say which fields make up those counts.

@@ -1,36 +1,42 @@
 ---
 source: tsconfig.json
-sha256: bd0eef688b9da9834196ac4194e7ab62e118627377f5bb9710cb412abdd73de6
-generated_at: 2026-11-08T10:45:32.988630+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 11def9a558baa0a341421ee10741089f84c38d4eb100ff06dabbb6e52c21183d
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T16:53:49.038661+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tsconfig.json
 
 ## Purpose
-
-Root TypeScript compiler configuration for the project. It defines compilation targets, module resolution strategy, strictness rules, and path aliases that let imports use short `@-prefixed` names instead of relative paths. It also scopes which files the compiler considers part of the project.
+TypeScript compiler configuration for the project. It sets strict type checking and defines path aliases and the set of files included in the project. Because `noEmit` is true, it is used for type checking and editor tooling only, not for producing build output.
 
 ## Key elements
-
-- **`target` / `lib` / `module`** — Output targets ES6 syntax, uses the ES2023 standard library, and treats files as ES2020 modules.
-- **`paths`** — Maps `@types`, `@api/*`, `@tests/*`, `@app/*`, `@infrastructure/*`, `@kernel/*`, `@modules/*`, `@scenarios/*`, and `@domain-primitives/*` to their respective directories under `./src`, `./api`, `./tests`, or `./scenarios`.
-- **`strict: true`** — Enables all strict-family checks (null-checks, no-implicit-any, etc.).
-- **`composite: true` + `noEmit: true`** — Marks this as a project-references participant while telling the compiler not to emit files (type-check / tooling only).
-- **`verbatimModuleSyntax: true`** — `import` vs `import type` must be written explicitly; the compiler does not rewrite them.
-- **`moduleResolution: "bundler"`** — Resolves modules the same way bundlers (Vite, esbuild, etc.) do, rather than Node's CJS/ESM resolution.
-- **`esModuleInterop` / `resolveJsonModule`** — Allows default-importing CJS packages and importing `.json` files as typed modules.
-- **`types` / `typeRoots`** — Only `node` and `jest` ambient types are auto-included; lookups start in `./src/types` before falling back to `node_modules/@types`.
-- **`include` / `exclude`** — Pulls in `api`, `src`, `tests`, `scenarios`, `scripts`, `shared/contracts`, `shared/locales`, and `package.json`; excludes `node_modules`.
+- **Language/module settings**: `target` is `ES6`, `lib` is `ES2023`, `module` is `es2020`, and `moduleResolution` is `bundler`.
+- **Strictness**: `strict: true`, `forceConsistentCasingInFileNames`, and `verbatimModuleSyntax`. `noPropertyAccessFromIndexSignature` is explicitly `false`.
+- **Interop**: `esModuleInterop`, `resolveJsonModule`, and `skipLibCheck` are enabled.
+- **Output flags**: `noEmit: true`, `composite: true`, `sourceMap: true`, and `outDir: ./dist`.
+- **`paths` aliases**:
+  - `@types` → `./src/types`
+  - `@api/*` → `./api.generated/*`
+  - `@tests/*` → `./tests/support/*`
+  - `@app/*` → `./src/app/*`
+  - `@infrastructure/*` → `./src/infrastructure/*`
+  - `@kernel/*` → `./src/kernel/*`
+  - `@modules/*` → `./src/modules/*`
+  - `@scenarios/*` → `./scenarios/*`
+  - `@domain-primitives/*` → `./src/domain-primitives/*`
+- **Types**: `types` is `["node", "jest"]`. `typeRoots` is `./src/types` and `./node_modules/@types`.
+- **`include`**: generated API code, `src` (`.ts` and `.json`), `tests`, `scenarios` (`.ts` and `.json`), `scripts`, `k8s`, `shared/contracts/*.ts`, `shared/locales/*.json`, and `package.json`.
+- **`exclude`**: `node_modules`.
 
 ## Relationships
-
-No graph neighbors are listed; this file is a leaf configuration consumed by the TypeScript compiler, editors, and build tooling rather than imported by other source files.
+The dependency graph lists no neighbors, so no interactions with other files are recorded. The file is read by the TypeScript compiler and editors.
 
 ## Notes
-
-- `noEmit: true` means running `tsc` here will never produce `./dist` output despite `outDir` being set. The `outDir` value is effectively inert unless another tool (e.g., a bundler) reads it.
-- `composite: true` normally *requires* `noEmit: false`; the combination here is only valid because the project is used purely for type-checking / project-references metadata, not for emitting.
-- `noPropertyAccessFromIndexSignature` is explicitly set to `false`, overriding the "strict" default — index-signature properties are accessible via dot notation.
-- `skipLibCheck: true` suppresses errors inside `.d.ts` files; real type errors in your own code are still reported.
-- Path aliases starting with `@` are **not** auto-resolved by Node at runtime; a bundler or the TS compiler must translate them.
+- `paths` only affects type resolution. With `noEmit`, runtime resolution of these aliases (bundler, Jest, etc.) must be configured separately. This file does not do that.
+- `module: es2020` combined with `moduleResolution: bundler` implies the code is bundled rather than run directly by Node.
+- `verbatimModuleSyntax` requires type-only imports to use `import type`.
+- `@types` has no `/*` wildcard, so it maps only to the `./src/types` entry point.
+- `src/types` is also a `typeRoot`, so it serves both as an alias target and as a source of global type packages.
+- `package.json` is in `include` so it can be imported as JSON (`resolveJsonModule`).

@@ -1,36 +1,41 @@
 ---
 source: tests/integration/image-acl.test.ts
-sha256: 92c8bb8ac37e4732cb181eff21fd9de0bd56a80a890ff229d019087ae8792a96
-generated_at: 2026-11-14T23:14:27.137173+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2af8fa762628c9f79ef2e7134355824bbe15045855a476fe0fdb2405d30da7a0
+context_sha256: fb0797c582937659f50ba3d2bfbf80de6fa40e6e16a6e626d99d520d9f75cc1e
+generated_at: 2026-12-14T15:38:42.093938+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/image-acl.test.ts
 
 ## Purpose
-
-Integration test enforcing the cross-module rule that a client may never name a path in the image store via `imageUrl`. For every write endpoint that accepts an image, it verifies the server rejects a body pointing at another record's file (422) and that the victim's file survives on disk. It also confirms the allowed behaviors: `imageUrl: null` deletes only the record's own image, omitting `imageUrl` preserves it, and multipart uploads still work.
+Integration test guarding the rule that a client may never name a path in the image store. If a write could set `imageUrl` to another record's file, a later replace or clear would delete that victim's file. The test drives every write endpoint that accepts an image, over the real routes and in both JSON and multipart encodings. Its key assertion is on the filesystem: the victim's file survives.
 
 ## Key elements
-
-- **`Door` interface + `doors` array** — Table-driven definition of five account/user endpoints (PATCH/PUT `/account`, POST/PATCH/PUT `/users`) with method, route, auth role, and minimal valid body. Each is exercised via `describe.each`.
-- **`fileExists(url)`** — Resolves a stored `/images/<name>` URL against `PUBLIC_DIRECTORY` and checks `existsSync`. This is the primary assertion target.
-- **`send(door, encoding, imageUrl)`** — Builds a supertest request in either JSON or multipart encoding, attaching `imageUrl` as the malicious field. Multipart encodes objects as `JSON.stringify` and booleans via `String()`.
-- **Products block** (`POST/PUT/PATCH /products`) — Separate `it.each` that creates a target product first, then attempts to inject `imageUrl` pointing at the victim's file through both encodings.
-- **"What stays allowed" suite** — Four tests confirming null-clears-own, omit-preserves, PUT-lossless-with-null-removal, and multipart-upload-sets behaviors on `/account`.
-- **`beforeEach` setup** — Creates a victim product with an attached PNG upload; records the resulting `imageUrl` as the target for all attack tests.
+- `PUBLIC_DIRECTORY` / `fileExists(url)`: map a stored `/images/<name>` URL to the on-disk public directory and check whether the file still exists.
+- `PNG_BYTES`: a decodable PNG built once in `beforeAll`. Uploads are digested inline by sharp when no broker is present, so the bytes must be valid.
+- `Door` interface and `doors` table: each row is a write endpoint with its method, route resolver, caller role (`user` or `admin`) and a minimal valid body. The rows are `PATCH /account`, `PUT /account`, `POST /users`, `PATCH /users/{id}` and `PUT /users/{id}`. The minimal body means a 422 can only come from the image.
+- `beforeEach`: seeds the `en` locale and authenticates as admin and user. It then creates a "victim" user through multipart upload and records `victimUrl` and the create status.
+- `send(door, encoding, imageUrl)`: builds the request as JSON or multipart. In multipart, objects are JSON-stringified and other values are `String()`-ed.
+- `describe.each(doors)` with `it.each(['json','multipart'])`: expects 422, `imageUrl` named in the error body, and the victim file still present.
+- Conditional products block: runs only if `isDeployed('products')`. It checks that `POST /products`, `PUT /products/{id}` and `PATCH /products/{id}` return 422 for a client-named `imageUrl` in both encodings, and that the victim file survives.
+- `what stays allowed`: confirms the permitted behaviours.
+  - `imageUrl: null` clears the record's own image and deletes that file, but not the victim's.
+  - Omitting `imageUrl` leaves the image alone.
+  - A PUT without `imageUrl` keeps the image, while an explicit `null` clears it.
+  - A multipart upload sets the image.
 
 ## Relationships
-
-- **`tests/support/http.ts`** — Supplies `api()` (supertest wrapper) and `authenticateAs` for admin/user bearer tokens used in every request.
-- **`tests/support/file-sandbox.ts`** — Supplies `emptyFileSandbox`, called in `afterEach` to reset the on-disk image store between tests.
-- **`tests/support/images.ts`** — Supplies `decodablePng()` (a valid PNG buffer for `sharp` to digest) and `publicDirectory()` (the writable directory the sandbox populates).
-- **`tests/support/setup-test-db.ts`** — Supplies `setupTestDb()`, called once at module level to prepare a clean database.
-- **`src/modules/locales/tests/factories.ts`** — Supplies `givenLocale('en')`, called in `beforeEach` so locale-dependent validation is satisfied before the victim product is created.
+- `@tests/http` (`tests/support/http.ts`): provides `api()` (the request client) and `authenticateAs(role)` (returns a bearer token and user).
+- `@tests/file-sandbox` (`tests/support/file-sandbox.ts`): `emptyFileSandbox` runs in `afterEach` to clear stored files between tests.
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb()` prepares the test database.
+- `@modules/locales/tests/factories` (`src/modules/locales/tests/factories.ts`): `givenLocale('en')` seeds the locale.
+- `@tests/images` (`tests/support/images.ts`): `decodablePng()` and `publicDirectory()`.
+- `@tests/paths` (`tests/support/paths.ts`): `isDeployed('products')` gates the products tests.
+- `tests/support/api.ts` is listed as a neighbor, but this file does not import it directly. Its only visible link is through `@tests/http`, which this file uses.
 
 ## Notes
-
-- `publicDirectory()` is called with a non-null assertion at module top level because the file-sandbox setup (imported transitively) assigns it before any test file's own top-level code executes; the `!` is purely a compiler narrowing.
-- The multipart path is tested explicitly because the JSON schema is shared: a `imageUrl` text part in a multipart body is the same injection vector as a JSON field. The test encodes booleans as `"true"`/`"false"` and objects as `JSON.stringify` to mirror what a browser form would send.
-- The critical assertion is always `fileExists(victimUrl)` **after** the rejected write — the HTTP 422 alone doesn't prove the "delete old image" side-effect never fired.
-- The products tests are outside the `doors` table because they require a pre-existing product ID and a fuller body (categories, tags, flags), making them structurally different from the account/user doors.
+- The file's comments say `tests/support/setup-file-sandbox.ts` sets the public directory before any test file's top-level code runs, so `publicDirectory()` is never actually unset here.
+- The victim-exists check is a separate `it`, not an `expect` in the hook. This is deliberate, so a failure is attributed to a test.
+- Because the products tests are conditional on `isDeployed('products')`, they don't appear at all when that module isn't deployed.
+- In the products test, the multipart body omits several fields that the JSON body includes (for example `purchasable` and `categories`).

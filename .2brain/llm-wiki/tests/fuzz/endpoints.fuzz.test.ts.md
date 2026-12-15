@@ -1,41 +1,50 @@
 ---
 source: tests/fuzz/endpoints.fuzz.test.ts
-sha256: 602a2e5ac80ddf9777d9423a445d140da22554387a3f40f50821a2f6d98f9115
-generated_at: 2026-11-14T23:09:39.338949+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 06fed27c5e345581d704d5af8b36b8c320bf3a2ad24e194fbd3e2d33c9df4590
+context_sha256: 683e84296658e2000bb0eef5f006545bfda0869910e213eafed3677a322b8b4c
+generated_at: 2026-12-14T15:32:42.485605+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/fuzz/endpoints.fuzz.test.ts
 
 ## Purpose
-Spec-driven fuzzing (L5): for every operation declared in `openapi.yaml`, generates hostile but spec-valid requests with `fast-check` and asserts the real app never returns 5xx and always matches the documented response contract. Auto-discovers operations via the spec walk, so new routes are covered without updating any test list.
+
+Spec-driven fuzz suite (L5) that walks every operation declared in `openapi.yaml` and sends spec-valid but hostile requests to the real app. For each operation it asserts that the response is never a 5xx and that it matches the contract, status included. Because discovery goes through `listOperations()`, a new route is fuzzed on the next run with no test changes. It is built on `fast-check`, supertest and the repo's own contract judge rather than an external tool such as `schemathesis`.
 
 ## Key elements
-- **`SEED`** – Reproducibility seed (from `RANDOM_DATA_SEED` env or random); logged to stdout so a failing nightly can be re-run.
-- **`OPERATIONS` / `FUZZABLE`** – All operations from `listOperations()`; `FUZZABLE` excludes multipart.
-- **`fuzzAs(operation, bearer, world, runs, check, variant)`** – Core helper: draws body + query via arbitraries, fires the request with the given credentials, and passes each response to the assertion callback.
-- **`neverCrashesOffContract(response)`** – The invariant: status < 500 AND `assertResponseMatchesContract` passes.
-- **`jsonBody` / `mergePatchBody`** – `BodyVariant` constructors selecting which declared content-type to fuzz.
-- **`describe('the spec walk itself')`** – Meta-tests guarding the walk: operation count > 40, no unsupported JSON-Schema keywords, no ungeneratable regex patterns, multipart skip ratio is sane.
-- **`describe.each(FUZZABLE.map(...))`** – One jest case per endpoint; each runs the fuzz for admin, customer, and no-credential callers.
-- **`jest.mock('@infrastructure/adapters/pdf')`** – Stubs `renderHtmlToPdf` so the invoice route doesn't 500 on a missing browser.
-- **`afterEach(settleInlineExports → emptyFileSandbox)`** – Waits for `POST /account/export` inline builds, then fails the run if any file remains.
+
+- `SEED`: read from `RANDOM_DATA_SEED` or rolled randomly, and always logged with `console.log` so a failure can be reproduced.
+- `OPERATIONS` / `FUZZABLE`: all operations from `listOperations()`, and the subset that is not multipart.
+- `describe('the spec walk itself')`: sanity checks that more than 40 operations are found, that `unsupportedKeywords()` and `ungeneratablePatterns()` are empty, and that only a minority (but at least one) of operations are multipart.
+- `fuzzAs(operation, bearer, world, runs, check, variant)`: builds the URL from the seeded world, draws a body and query string with `fast-check`, sends the request with `Accept-Language: en` and the operation's required headers, and passes each response to `check`. It runs under `fc.assert` with `SEED`, `numRuns: runs` and `endOnFailure: true`.
+- `BodyVariant`, `jsonBody`, `mergePatchBody`: pick which declared request body to send (JSON, or `application/merge-patch+json` for PATCH).
+- `neverCrashesOffContract`: asserts status < 500, then calls `assertResponseMatchesContract` directly inside the property so `fast-check` can shrink failures.
+- `REFUSED_CALLER_RUNS`: a quarter of `FUZZ_RUNS_PER_OPERATION`, at least 1, used for the unauthenticated runs.
+- `describe.each` over `FUZZABLE`: one block per operation with three cases: as admin, as a plain customer, and with no credentials. The no-credentials case also requires 401 where `operation.requiresAuth` is true.
+- `MERGE_PATCH_FUZZABLE`: the start of a merge-patch variant section for PATCH operations. The rest of the file is not shown.
+- Header comments also describe a second `describe.each` that sends multipart operations' bodies as `application/x-www-form-urlencoded`, which the 415 guard must refuse.
 
 ## Relationships
-- **`tests/support/spec-walk.ts`** – Supplies `listOperations`, `unsupportedKeywords`, `ungeneratablePatterns`, and the `Operation` / `SchemaNode` types that drive the entire sweep.
-- **`tests/support/spec-arbitraries.ts`** – Provides `bodyArbitraryFor` and `queryArbitraryFor`, the `fast-check` generators that produce spec-valid (but hostile) payloads.
-- **`tests/support/spec-world.ts`** – `seedWorld`, `buildUrl`, `requiredHeadersOf`, and the `World` type give path-parameter values (real seeded rows) so handlers run past their 404 checks.
-- **`tests/support/http.ts`** – `api()` (supertest wrapper) and `authenticateAs` for issuing requests and attaching bearer tokens.
-- **`tests/support/response-contract.ts`** – `assertResponseMatchesContract` validates status + body against orval-generated Zod schemas; imported directly (not via the `@tests/contract` re-export) so `fast-check` can shrink a mismatch to the minimal failing input.
-- **`tests/support/knobs.ts`** – `FUZZ_RUNS_PER_OPERATION` controls how many requests are drawn per caller.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` provisions the test database before the suite runs.
-- **`tests/support/file-sandbox.ts`** – `emptyFileSandbox` is called in `afterEach` to fail the run if any test caused an uncleaned file.
-- **`src/infrastructure/runtime/readiness.ts`** – `markServerListening()` is called once so `GET /readyz` returns 200 instead of 503 during the sweep.
-- **`src/modules/account/services/export.ts`** – `settleInlineExports()` awaits in-flight inline export builds started by a fuzzed `POST /account/export` before the sandbox is checked.
+
+- `tests/support/spec-walk.ts`: supplies `listOperations`, `unsupportedKeywords`, `ungeneratablePatterns` and the `Operation` and `SchemaNode` types.
+- `tests/support/spec-arbitraries.ts`: `bodyArbitraryFor` and `queryArbitraryFor` generate the hostile inputs.
+- `tests/support/spec-world.ts`: `seedWorld`, `buildUrl` and `requiredHeadersOf` create real rows so path and id parameters resolve past a 404.
+- `tests/support/response-contract.ts`: `assertResponseMatchesContract` is the response judge.
+- `tests/support/http.ts`: `api` and `authenticateAs` provide the supertest client and the admin and user callers.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` sets up the database.
+- `tests/support/knobs.ts`: `FUZZ_RUNS_PER_OPERATION`, the `TEST_FUZZ_RUNS` knob.
+- `tests/support/file-sandbox.ts`: `emptyFileSandbox` runs after each test.
+- `src/modules/account/services/export.ts`: `settleInlineExports` is awaited in `afterEach`, so the file written after a fuzzed `POST /account/export` returns `202` is finished before the sandbox is emptied.
+- `src/infrastructure/runtime/readiness.ts`: `markServerListening()` is called once at load.
+- `tests/support/api.ts`: listed as a neighbor, but this part of the file does not import it directly.
 
 ## Notes
-- The multipart *file* half is deliberately skipped (no meaningful `fast-check` arbitrary for binary uploads); the count is asserted so "skipped" can't silently become "skipped everything."
-- Multipart operations are additionally sent as `application/x-www-form-urlencoded` to verify the 415 content-type guard fires before any controller logic.
-- The `@tests/contract` wrapper is intentionally *not* imported: its automatic `afterEach` would judge responses a second time and prevent `fast-check` from shrinking failures to the minimal input.
-- Runs at a small default in `npm run test` (merge gate) and a much larger count in the nightly workflow (`.github/workflows/fuzz.yml`).
-- `REFUSED_CALLER_RUNS` is `FUZZ_RUNS_PER_OPERATION / 4` (min 1): the refusal path rarely depends on body content, so fewer draws suffice.
+
+- `@modules/browser` is mocked with a stub `renderHtmlToPdf` that resolves a small buffer. This lets the invoice route render a real order instead of returning 500 for a missing Chromium.
+- `markServerListening()` is needed because `GET /readyz` returns 503 until the real boot marks the process listening, and that boot never runs under `NODE_ENV=test`. Without it the "no 5xx" invariant would fail on every run.
+- The seed is rolled per run on purpose, since a pinned seed would test the same requests forever. The logged seed is what makes a failure reproducible.
+- The suite deliberately imports `assertResponseMatchesContract` directly rather than `@tests/contract`, whose automatic `afterEach` would judge the same responses a second time.
+- The FILE half of multipart operations is not fuzzed here (see `tests/integration/upload-security.test.ts`), and a test asserts that the skipped count stays small.
+- Each case has a 120 s timeout. Runs per operation default low in `npm run test` and are larger in the nightly `github/workflows/fuzz.yml`.
+- If `unsupportedKeywords()` or `ungeneratablePatterns()` is non-empty, the generators would stop constraining fields and the suite would pass while testing nothing. Teach the builder, or register a sample in `tests/support/pattern-samples.ts`.

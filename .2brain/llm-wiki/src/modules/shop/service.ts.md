@@ -1,42 +1,42 @@
 ---
 source: src/modules/shop/service.ts
-source_sha256: 35247e6b7d7217b95252379b8792a655c6169b58c4caae04ab22e8e9aff4cfc7
-context_sha256: 7f17cc9295c9615579e2f95d53e820976e49020dcd360e3ba8cbcc5119edfa86
-generated_at: 2026-11-22T07:47:32.736426+00:00
+source_sha256: 31d2cf22d356dd5bafaefc783f193dee94876362b7ffad3f6c26896bdfd3ac1f
+context_sha256: e165116a0e4ed9501727a0b7578e02f924d44f2c3ad0cfa5fb1d619890ae1f4d
+generated_at: 2026-12-14T14:14:47.150063+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop/service.ts
 
 ## Purpose
-Central read-side accessor for the shop's settings. Values are read live from `shopConfig()` (and from the account module's operator identity), so sibling modules ask this file questions such as "which country do we charge VAT in?" or "where do returns go?". It also builds the body of the public `GET /shop` endpoint.
+Central read-side accessor for the shop's settings. It reads live from `shopConfig()` (and the operator identity from `@modules/site`) and exposes small readers that sibling modules call: VAT country, time zone, currency, return address, postage payer, shippable countries. It also builds the body of the public `GET /shop` endpoint.
 
 ## Key elements
-- `shopCountry()`: the operator's country (`operatorIdentity().country`). It is the only jurisdiction where VAT is charged.
-- `shopTimezone()`: the IANA zone name from `NODE_SHOP_TIMEZONE`. Year-numbered series and report "days" follow this calendar.
-- `shopDayOf(instant)`: converts a stored promise date to a shop-calendar `YYYY-MM-DD` string.
-- `startOfShopDay(day)`: converts a `YYYY-MM-DD` day to the shop's midnight `Date`.
-- `traderPhone()`: the operator's phone number, taken from `operatorIdentity().phone` (`NODE_LEGAL_PHONE`). It is printed on the withdrawal form.
-- `returnAddress()`: the configured return address if street, city, zip and country are all set. Otherwise it falls back to the operator's legal address. `name` is included only when set.
-- `addressLine(address)`: formats a `ShopAddress` on one line, skipping absent parts.
-- `returnPostagePayer()`: `consumer` (default) or `shop`, from `NODE_RETURN_POSTAGE_PAYER`.
-- `shipToCountries()`: the configured list, or just `[shopCountry()]` when none is set.
-- `shopCurrency()`: the single ISO-4217 currency, from `NODE_DEFAULT_CURRENCY`.
-- `BACKORDER_PROMISE_DAYS = 30`: a constant, not a setting. It is the promise for backorders with no restock date.
-- `getShop()`: builds the public `Shop` record. It contains currency, `minorUnits` (via `minorUnitExponent`), `shipToCountries`, `returnAddress`, `returnPostagePayer`, `backorderPromiseDays` and `timeZone`.
-- `requiredValue` (private): throws `ConfigError` for an unset required variable.
+- `shopCountry()`: the operator's country (`operatorIdentity().country`). It is the only jurisdiction VAT is charged in.
+- `shopTimezone()`: the required IANA zone name (`NODE_SHOP_TIMEZONE`). Year-numbered series and report "days" follow this calendar.
+- `shopDayOf(instant)`: converts a stored instant to a shop-calendar `YYYY-MM-DD` string.
+- `startOfShopDay(day)`: converts a `YYYY-MM-DD` string to the shop's midnight `Date`.
+- `traderPhone()`: the operator's phone (`NODE_LEGAL_PHONE`), which is required with the shop. The withdrawal form prints it.
+- `returnAddress()`: returns the configured return address only when street, city, zip and country are all set. Otherwise it falls back to the operator's legal address. The optional name is included when set.
+- `addressLine(address)`: formats a `ShopAddress` on one line and skips absent parts.
+- `returnPostagePayer()`: `consumer` (default) or `shop`.
+- `shipToCountries()`: the configured list, or `[shopCountry()]` when empty.
+- `shopCurrency()`: the single ISO-4217 currency (`NODE_DEFAULT_CURRENCY`).
+- `BACKORDER_PROMISE_DAYS`: the constant `30`, used when a backorder names no restock date.
+- `getShop()`: assembles the public `Shop` record with currency, `minorUnits`, `shipToCountries`, `returnAddress`, `returnPostagePayer`, `backorderPromiseDays` and `timeZone`.
+- `requiredValue` (private): throws `ConfigError` when a required variable is `undefined`.
 
 ## Relationships
-- `@infrastructure/config/define`: provides `ConfigError`, thrown by `requiredValue`.
-- `@domain-primitives/money`: `minorUnitExponent` is used in `getShop`.
+- `@infrastructure/config/define`: supplies `ConfigError`, which `requiredValue` throws.
+- `@domain-primitives/money`: `minorUnitExponent` gives `getShop()` its `minorUnits`.
 - `@domain-primitives/time`: `dayInZone` and `startOfDayInZone` back `shopDayOf` and `startOfShopDay`.
-- `@modules/account` (`operatorIdentity`): supplies country, phone, legal name and the postal address fields. Boot-time validation of the operator identity lives there.
-- `./config` (`shopConfig`): the source of every other value.
-- The neighbor files in cart (checkout, view, backorder and preorder tests), delivery (controllers, emails, presenter, announce/ensure/process services) and account's operator-identity are listed in the graph as related. The file's own docs say that checkout uses the shipping-country list, that the payer drives the placed-order email and withdrawal acknowledgement wording, and that backorder promises are frozen into orders as `promisedAt`. Delivery's date handling is where the shop-day helpers are presumably used.
+- `./config` (`shopConfig`) and `@modules/site` (`operatorIdentity`): the underlying data sources.
+- The cart services (`checkout`, `view`), the delivery modules (`emails`, `presenter`, and the `announce`, `ensure`, `process`, `release-date-impact` and `slip` services, plus `get-date-impact`) and the cart backorder/preorder integration tests are graph neighbors. The file's own comments name the checkout, order and email consumers. The code shown does not say which of these call which function.
 
 ## Notes
-- Under `NODE_ENV=test` the boot check is skipped. `shopTimezone` and `traderPhone` therefore throw `ConfigError` instead of returning `undefined`. `shopCountry` can throw for the same reason.
-- `returnAddress()` deliberately treats a partly configured return address as unset and falls back to the legal address. It never returns a half-filled address.
-- `shipToCountries` defaults to the operator's country only, so the single-country VAT assumption holds until a deployment widens the list.
-- The shop is single-currency by design. The docs say a second currency needs a real design.
-- `GET /shop` does not publish the legal identity, the Terms version (both belong to `GET /config`) or bank details (those travel per order).
+- Under `NODE_ENV=test` the boot check is skipped. In that case `shopTimezone()` and `traderPhone()` throw `ConfigError` instead of returning `undefined`. `shopCountry()` is documented the same way but does not call `requiredValue`.
+- Partial return-address config is deliberately ignored in favour of the legal address.
+- `shipToCountries()` defaults to the operator's country alone, so the VAT assumption in `shopCountry` holds until a deployment widens it.
+- `BACKORDER_PROMISE_DAYS` is a legal value (CRD Art. 18(1), FTC 435.2), not a setting.
+- `getShop()` does not publish bank details, the legal identity or the Terms version. The last two belong to `GET /config`.
+- Only one currency is supported by design.

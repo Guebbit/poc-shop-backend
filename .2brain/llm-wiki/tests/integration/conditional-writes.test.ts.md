@@ -1,38 +1,45 @@
 ---
 source: tests/integration/conditional-writes.test.ts
-sha256: b3b2955f29c3a647bc2a10bf0e0a14b98eb97735f1e9099e11cda9261ae17ce2
-generated_at: 2026-11-14T23:11:58.926505+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 50cf404f2930fe37a80c305b545b4fa0a43bcdb3f87f046f2576cc77ab12f077
+context_sha256: 4bb7b8bb5d81373019f0059d09aeebfadc65907a0d3da817510ab59297e41c0a
+generated_at: 2026-12-14T15:35:22.953377+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/conditional-writes.test.ts
 
 ## Purpose
-
-Integration test that verifies the full conditional-writes flow (RFC 9110 §13.1.1) across all versioned resources. It asserts that reads emit an `ETag` rooted in the row's `editRevision` counter, that `If-Match` on PATCH/PUT/DELETE gates the write, and that a stale tag yields a `412 PRECONDITION_FAILED` without mutating the row. Because the property spans controller → repository → error-interpreter, it is driven through the real HTTP API rather than unit tests of any single layer.
+End-to-end integration test for conditional writes (RFC 9110 §13.1.1) on versioned rows. It checks that item reads carry an `ETag`, that PUT/PATCH/DELETE honour an optional `If-Match`, and that a stale tag yields 412 `PRECONDITION_FAILED` without the write landing. It runs through the real app because the behaviour spans the item controller, the update/delete controllers, the repository (check and fence), and the error interpreter. Products and orders are covered here. A sibling file, `conditional-writes-core.test.ts`, covers users, the caller's own account, webhook subscriptions and languages.
 
 ## Key elements
-
-- **`Resource` interface** – A uniform shape (`seed`, `edit`, `expected`, `stored`, `readyToDelete`, `deleteQuery`) that lets `describe.each` run the same seven test cases against every versioned resource.
-- **`RESOURCES` array** – Six entries: a product, a user, an order, the caller's own account (`/account`), a webhook subscription, and a language (locale). Each seeds a row, defines a one-field edit, and reads it back from the Mongoose model.
-- **`storedRevision(collection, id)`** – Reads `editRevision` straight from the Mongoose collection to verify the counter without trusting the API response.
-- **`etagOf(response)`** – Extracts and asserts the presence of the `ETag` response header.
-- **`editPartOf(response)`** – Splits the two-part tag (`"<editRevision>.<digest>"`) and returns the revision number used for comparison.
-- **`describe.each(RESOURCES)` block** – Seven `it` cases per resource: ETag presence & correctness, counter increments by 1 per edit, matching tag succeeds and returns a new tag, stale tag → 412 + row unchanged, no header → last-writer-wins, `If-Match: *` accepted, malformed tags (`garbage`, `"unclosed`, `W/"1"`) rejected with 412, and a concurrent-edit race where exactly one of two same-tag writes lands.
+- `Resource` interface: describes one versioned resource so the same tests can drive it. It has `name`, `collection`, `seed()`, optional `readyToDelete()`, `edit(n)`, `expected(n)`, `stored(id)` and optional `deleteQuery`.
+- `RESOURCES`: the two configured resources.
+  - Product: edits `tags`.
+  - Order: edits `email`, and must be forced to `canceled` before a hard delete.
+- `storedRevision(collection, id)`: reads the raw `editRevision` counter straight from the Mongo collection.
+- `etagOf(response)`: returns the `ETag` header and throws if it is missing.
+- `editPartOf(response)`: extracts the edit-counter part of the two-part ETag (`"<editRevision>.<digest>"`).
+- `describe.each(RESOURCES)('conditional writes on $name')` cases:
+  - The ETag on GET is the stored counter plus a digest, and `editRevision` is not in the body.
+  - The counter increases by one per edit.
+  - A matching `If-Match` writes and returns a new ETag.
+  - A stale tag gives 412 `PRECONDITION_FAILED` and the row is unchanged.
+  - No header means last writer wins.
+  - `*` is accepted.
+  - `garbage`, `"unclosed` and `W/"1"` give 412.
+  - Of two concurrent edits carrying the same tag, exactly one succeeds (200 and 412).
+- `describe.each(RESOURCES)('conditional DELETE on $name')`: a stale tag gives 412 and keeps the row. The current tag gives 204 and the row is gone.
+- `describe('PUT')`: checks the same precondition on an order's PUT, which carries only `email`.
 
 ## Relationships
-
-- **`src/infrastructure/persistence/versioning.ts`** – Source of the core logic under test: `PreconditionFailedError`, `runWithPrecondition`, `versionOf`, and `etagOf`. The test imports them to understand the tag format and to verify the 412 error type.
-- **`src/modules/products/tests/factories.ts`** – `createProduct` seeds the product resource; `productModel`/`productRepository` read it back for assertions.
-- **`src/modules/users/tests/factories.ts`** – `createUser` seeds the user and account resources; `userModel`/`userRepository` verify edits; `setPassword` (from `src/modules/users/services/credentials.ts`) is available for auth setup.
-- **`src/modules/orders/tests/factories.ts`** – `createOrder`, `forceOrderStatus`, `toOrderItem`, `readOrder` seed and manage the order resource; `orderRepository` provides direct DB access.
-- **`src/modules/delivery/services/index.ts`** / **`src/modules/delivery/tests/factories.ts`** – `deliveryService` and `fulfillmentOrdersOf` are imported (likely used in order-state transitions or teardown).
-- **`src/modules/locales/tests/factories.ts`** – `givenLocale` seeds the language resource; `localeModel`/`localeRepository` read it back.
+- `src/infrastructure/persistence/versioning.ts`: the version/ETag logic under test. The file imports `PreconditionFailedError`, `runWithPrecondition`, `versionOf` and `etagOf` (aliased `etagFor`) from it. The visible portion of the file does not call these imports.
+- `tests/support/http.ts` supplies `api()` and `authenticateAs`, which are used to send requests as an admin. `tests/support/callers.ts` supplies `asAdmin` and `callerContextAs`, and `setupTestDb` from `@tests/setup-test-db` provides the test database.
+- `src/modules/products/tests/factories.ts` supplies `createProduct`. `src/modules/orders/tests/factories.ts` supplies `createOrder`, `forceOrderStatus`, `toOrderItem`, `readOrder` and `orderRepository`. These seed and read back rows.
+- `src/modules/products/model.ts` (`productModel`) reads the stored product tags.
+- Also imported are `src/modules/products/repository.ts`, `src/modules/inventory/index.ts`, `src/modules/delivery/services/index.ts`, `src/modules/delivery/tests/factories.ts`, `src/modules/locales/tests/factories.ts` and `src/types/index.ts` (`OrderStatus`, `OrderPaymentStatus`). The visible portion of the file does not use them.
 
 ## Notes
-
-- The test is deliberately **HTTP-level**: it exercises the controller → repository → error-interpreter chain together, which is why the docstring calls out that a unit test of any one layer is insufficient.
-- **Locale is the odd one out**: its URL path uses a tag (`pt-BR`) rather than the Mongoose `_id`, so `seed` maps the path back to the internal id via the factory's return value.
-- **Order requires `readyToDelete`** (`forceOrderStatus(id, 'canceled')`) before a DELETE can succeed; the `if-match` and stale-tag tests call it defensively even on PATCH to mirror the delete path's state requirements.
-- The `W/"1"` (weak-validator) rejection test guards against a regression where the server might silently treat an unparseable `If-Match` as "no precondition" (i.e., last-writer-wins) instead of answering 412.
-- `setupTestDb()` runs at module scope; the test file assumes a fresh Mongoose connection per suite (standard in this repo's test setup).
+- The unconditional path (no `If-Match`) is tested deliberately, to keep the old last-writer-wins behaviour.
+- A malformed `If-Match` is treated as a precondition failure (412), never as an absent header.
+- The version is the `editRevision` counter, not a timestamp. Its comment says it advances "whatever the clock says".
+- The file's header comment says "four versioned resources", but `RESOURCES` lists only two (products and orders). The other two are not defined in this file.

@@ -1,35 +1,34 @@
 ---
 source: src/infrastructure/persistence/command-metrics.ts
-source_sha256: 1e7c7eee0e92a31f167bb8c02250a25bb100fc300794f0c89b73011824f02c83
+source_sha256: 38708186f7ef3cfa5da6eb272357ce5eb99e73595c9cedd77b5c56946d2f5b65
 context_sha256: 44998f4fadbb0819cd3864fc3cb4f299108207d196932ad1887b367bd0d87e1c
-generated_at: 2026-11-22T03:01:29.490093+00:00
+generated_at: 2026-12-14T11:11:12.459355+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/command-metrics.ts
 
 ## Purpose
-Records MongoDB command latency as a Prometheus histogram, fed by the MongoDB driver's own command-monitoring events. Because the driver sees every command regardless of origin (repository method, direct `Model.updateOne`, aggregate), nothing is double-counted or missed. `GET /observability/metrics/overview` reads the histogram's `_count` by name.
+Exposes a Prometheus histogram of database command latency, fed by the MongoDB driver's own command-monitoring events. Because the driver sees every command regardless of caller (repository method, direct `Model.updateOne`, aggregate), nothing is double-counted or missed. The `GET /observability/metrics/overview` endpoint reads this histogram's `_count` by name.
 
 ## Key elements
-- `databaseOperationDuration`: a `prom-client` `Histogram` registered on `metricsRegistry`. Its config comes from `histogramConfig(infrastructureMetricData.databaseOperationDuration)`. It is labelled by `collection`, `operation` and `outcome` (`success` or `error`), and named after the OpenTelemetry database semantic conventions.
-- `observeDatabaseCommands(connection)`: attaches `commandStarted`, `commandSucceeded` and `commandFailed` listeners to the connection's client. It is idempotent.
-- `PendingCommand` (internal): the `{ collection, operation }` captured at start and held until the command finishes.
-- `collectionOf(event)` (internal): returns the string under the command's own name (e.g. `{ find: 'users' }`). For `getMore` it falls back to `command.collection`, and otherwise returns `'none'`.
-- `NO_COLLECTION` (internal): the `'none'` label, used for commands such as `hello`, `endSessions` and `commitTransaction`.
-- `observed` (internal): a `WeakSet` of clients that already have listeners.
+- **`databaseOperationDuration`**: a `prom-client` `Histogram` registered on `metricsRegistry`. Its config comes from `histogramConfig(infrastructureMetricData.databaseOperationDuration)`. Labels are `collection`, `operation` and `outcome` (`success` or `error`). The name follows OpenTelemetry database semantic conventions.
+- **`observeDatabaseCommands(connection)`**: attaches `commandStarted`, `commandSucceeded` and `commandFailed` listeners to the connection's MongoDB client. It is idempotent.
+- **`collectionOf(event)`**: private helper. It returns the string value under the command's own name (e.g. `{ find: 'notes' }`). For `getMore` it falls back to `command.collection`. If neither is a string it returns `'none'`.
+- **`PendingCommand`**: private interface holding the `collection` and `operation` captured at start.
+- **`observed`**: a module-level `WeakSet` of clients already being listened to.
 
 ## Relationships
-- `src/infrastructure/observability/metrics-registry.ts`: supplies `metricsRegistry`, where the histogram is registered.
-- `src/infrastructure/observability/metric-config.ts`: supplies `histogramConfig`, which builds the histogram's configuration from the metric data passed to it.
-- `src/infrastructure/runtime/database.ts`: opens the connection. It must enable `COMMAND_MONITORING`, or no events fire.
-- Tests:
-  - `tests/integration/persistence/command-metrics.test.ts` covers this file directly.
-  - `src/modules/observability/tests/unit/metrics-overview.test.ts` covers the overview endpoint that reads the histogram's `_count`.
-  - `tests/support/database.ts` and `tests/unit/infrastructure/runtime/database.test.ts` cover the database setup this relies on.
+- **`src/infrastructure/observability/metrics-registry.ts`**: supplies `metricsRegistry`, where the histogram is registered.
+- **`src/infrastructure/observability/metric-config.ts`**: supplies `histogramConfig`, which builds the histogram options.
+- **`src/infrastructure/runtime/database.ts`**: opens the connection. It must enable `COMMAND_MONITORING`, or no events fire.
+- **`src/modules/observability/tests/unit/metrics-overview.test.ts`**: covers the overview metrics that read this histogram's `_count`.
+- **`tests/integration/persistence/command-metrics.test.ts`**: integration test for this module.
+- **`tests/support/database.ts`** and **`tests/unit/infrastructure/runtime/database.test.ts`**: related test support and database runtime tests.
 
 ## Notes
-- Each command's `requestId` is stored in a `pending` map at start and removed on both success and failure, so the map holds only in-flight commands. If `finish` finds no matching start, it records nothing.
-- The driver's `event.duration` is in milliseconds. The code divides it by 1000 before observing, so the metric is in seconds.
-- `pending` is created per connection inside `observeDatabaseCommands`, and the `WeakSet` is keyed on the client. Calling `start()` again therefore does not add a second listener.
-- Label cardinality is bounded by the schema (collections) and the driver's command set (operations).
+- Pending commands are keyed by the driver's `requestId`. Entries are removed on both success and failure, so the map holds only in-flight commands.
+- The driver's `event.duration` is in milliseconds. The code divides it by 1000 before observing, so the histogram records seconds.
+- A finish event with no matching start entry is silently ignored.
+- Commands that target no collection (`hello`, `endSessions`, `commitTransaction`) are labelled `collection="none"`.
+- The `observed` guard is keyed on the client, so calling `start()` again does not add a second listener.

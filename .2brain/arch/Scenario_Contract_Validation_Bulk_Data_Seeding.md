@@ -1,0 +1,562 @@
+---
+tags:
+  - 2brain
+  - 2brain/arch
+  - project/target-repo
+type: architecture
+component: Scenario_Contract_Validation_Bulk_Data_Seeding
+---
+
+```mermaid
+graph LR
+    Scenario_Execution_Bulk_Data_Seeding["Scenario Execution & Bulk Data Seeding"]
+    Kernel_Registry_Infrastructure_Persistence_Backbone["Kernel Registry & Infrastructure Persistence Backbone"]
+    Contract_Guarantee_Validation_Test_Environment["Contract Guarantee Validation & Test Environment"]
+    Scenario_Execution_Bulk_Data_Seeding -- "Boots the real application via infrastructure adapters and provider registry" --> Kernel_Registry_Infrastructure_Persistence_Backbone
+    Kernel_Registry_Infrastructure_Persistence_Backbone -- "calls" --> Scenario_Execution_Bulk_Data_Seeding
+    Contract_Guarantee_Validation_Test_Environment -- "Inspects seeded data and captured outbound traffic for assertion" --> Scenario_Execution_Bulk_Data_Seeding
+    Contract_Guarantee_Validation_Test_Environment -- "Resolves module scenario guarantees from the kernel registry contract" --> Kernel_Registry_Infrastructure_Persistence_Backbone
+```
+
+## Details
+
+The contract-and-data layer that the drill harness invokes before and after exercising the API. scenarios/check.ts is the compile-time twin of the module registry: findUnmetGuarantees iterates enabledModules (from src/modules.generated.ts), collects every scenario[scenarioName] guarantee each module declares, and cross-checks them against the subjects map the test actually produced — flagging both declared but missing and present but undeclared mismatches. assertScenarioGuarantees throws on any mismatch, making it a hard gate. scenarios/products-filler.ts is the bulk-data generator: it defines GRID_PRODUCTS, DIGITAL_GUIDES, AnimalLine, FillerProduct, ProductType, and the 20-slot FILLER_IMAGE_ROLE_KEYS array to seed the API with a realistic product catalogue (images, copy, pricing) so the drill can exercise read/write paths under load. scenarios/apply.ts parses the CLI argument (scenarioArgument) and drives the apply flow. Together these ensure the drill tests against a populated, contractually-consistent API.
+
+### Scenario Execution & Bulk Data Seeding
+The runtime entry-point and data-generation layer of the drill harness. apply.ts parses the CLI scenarioArgument, resolves the target scenario, and drives the apply flow (describe → then → catch) against a locally booted server. products-filler.ts is the bulk-data generator: it defines the GRID_PRODUCTS catalogue (20-slot FILLER_IMAGE_ROLE_KEYS array), DIGITAL_GUIDES, AnimalLine, FillerProduct, ProductType, and Tier types to seed the API with a realistic product catalogue (images, copy, pricing). development.ts and fake.ts provide in-memory fakes for external services, webhook-sink.ts captures outbound webhook traffic, and ephemeral-mongod.ts provisions a throwaway MongoDB instance. users.ts supplies SEED_CUSTOMER_EMAILS for account-path seeding. Together this group is the 'do the work' flow: parse → boot → seed → exercise.
+
+**Related Classes/Methods**:
+
+- `scenarios.apply.scenarioArgument`
+- `scenarios.products-filler.FILLER_IMAGE_ROLE_KEYS`:23-26
+- `scenarios.users.SEED_CUSTOMER_EMAILS`:179-185
+
+**Source Files:**
+
+- `scenarios/apply.ts`
+  - `scenarios.apply.scenarioArgument` (L59-L59) - Class
+  - `scenarios.apply.scenarioArgument.find() callback` (L59-L59) - Function
+  - `scenarios.apply.describeTo` (L69-L71) - Class
+  - `scenarios.apply.describeTo.process.argv.find() callback` (L70-L70) - Function
+  - `scenarios.apply.then() callback` (L201-L202) - Function
+- `scenarios/products-filler.ts`
+  - `scenarios.products-filler.FILLER_IMAGE_ROLE_KEYS` (L23-L26) - Class
+  - `scenarios.products-filler.FILLER_IMAGE_ROLE_KEYS.Array.from() callback` (L25-L25) - Function
+  - `scenarios.products-filler.AnimalLine` (L29-L39) - Interface
+  - `scenarios.products-filler.ProductType` (L52-L70) - Interface
+  - `scenarios.products-filler.Tier` (L157-L171) - Interface
+  - `scenarios.products-filler.FillerCopy` (L213-L218) - Interface
+  - `scenarios.products-filler.FillerProduct` (L221-L252) - Interface
+  - `scenarios.products-filler.DIGITAL_GUIDES` (L297-L321) - Class
+  - `scenarios.products-filler.DIGITAL_GUIDES.map() callback` (L300-L321) - Function
+- `scenarios/run-server.ts`
+  - `scenarios.run-server.waitUntilListening.poll` (L173-L181) - Class
+  - `scenarios.run-server.poll.then() callback` (L175-L175) - Function
+  - `scenarios.run-server.waitUntilListening.poll.then() callback` (L176-L180) - Function
+  - `scenarios.run-server.then() callback.process.once() callback.catch() callback` (L199-L205) - Function
+  - `scenarios.run-server.then() callback.process.once() callback.then() callback` (L206-L206) - Function
+  - `scenarios.run-server.then() callback.then() callback` (L285-L287) - Function
+  - `scenarios.run-server.catch() callback` (L289-L292) - Function
+- `scenarios/support/doubles/account/development.ts`
+  - `scenarios.support.doubles.account.development.registerDevelopmentDouble` (L18-L20) - Class
+  - `scenarios.support.doubles.account.development.registerDevelopmentDouble.registerOAuthProvider('fake') callback` (L19-L19) - Function
+- `scenarios/support/doubles/payments/fake.ts`
+  - `scenarios.support.doubles.payments.fake.FakeRefund` (L232-L241) - Interface
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider` (L383-L609) - Class
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.prepare` (L390-L409) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.confirm` (L415-L430) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.retrieve` (L432-L441) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.refund` (L448-L519) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.retrieveRefund` (L521-L530) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.listRefunds.filter() callback` (L535-L535) - Function
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.listRefunds.map() callback` (L536-L542) - Function
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.cancel` (L545-L567) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.parseWebhook.catch() callback` (L600-L603) - Function
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.parseWebhook.then() callback` (L608-L608) - Function
+- `scenarios/support/doubles/payments/register.ts`
+  - `scenarios.support.doubles.payments.register.loadFakePaymentProvider` (L17-L18) - Class
+  - `scenarios.support.doubles.payments.register.loadFakePaymentProvider.then() callback` (L18-L18) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider` (L26-L50) - Class
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.prepare` (L28-L31) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.prepare.then() callback` (L29-L30) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.confirm` (L32-L35) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.confirm.then() callback` (L33-L34) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.retrieve` (L36-L37) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.retrieve.then() callback` (L37-L37) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.refund` (L38-L41) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.refund.then() callback` (L39-L40) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.retrieveRefund` (L42-L43) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.retrieveRefund.then() callback` (L43-L43) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.listRefunds.then() callback` (L45-L45) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.cancel` (L46-L47) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.cancel.then() callback` (L47-L47) - Function
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.parseWebhook.then() callback` (L49-L49) - Function
+- `scenarios/support/doubles/webhook-sink.ts`
+  - `scenarios.support.doubles.webhook-sink.trustSinkCertificateAuthority` (L28-L41) - Class
+  - `scenarios.support.doubles.webhook-sink.trustSinkCertificateAuthority.defaults.some() callback` (L35-L35) - Function
+- `scenarios/support/ephemeral-mongod.ts`
+  - `scenarios.support.ephemeral-mongod.startInProcessMongod.timeout` (L53-L65) - Class
+  - `scenarios.support.ephemeral-mongod.startInProcessMongod.timeout.<function>` (L53-L65) - Function
+  - `scenarios.support.ephemeral-mongod.startInProcessMongod.timeout.<function>.setTimeout() callback` (L55-L62) - Function
+  - `scenarios.support.ephemeral-mongod.catch() callback` (L93-L96) - Function
+- `scenarios/support/live-broker.ts`
+  - `scenarios.support.live-broker.ManagementTarget` (L155-L162) - Interface
+  - `scenarios.support.live-broker.QUEUE_LIST` (L187-L192) - Class
+  - `scenarios.support.live-broker.QUEUE_LIST.transform() callback` (L191-L191) - Function
+- `scenarios/users.ts`
+  - `scenarios.users.SEED_CUSTOMER_EMAILS` (L179-L185) - Class
+  - `scenarios.users.SEED_CUSTOMER_EMAILS.CUSTOMER_NAMES.map() callback` (L180-L180) - Function
+- `src/modules/orders/services/purchase-hold-records.ts`
+  - `src.modules.orders.services.purchase-hold-records.listPurchaseHolds` (L146-L162) - Class
+  - `src.modules.orders.services.purchase-hold-records.listPurchaseHolds.then() callback` (L151-L160) - Function
+  - `src.modules.orders.services.purchase-hold-records.listPurchaseHolds.then() callback.rows.map() callback` (L153-L153) - Function
+  - `src.modules.orders.services.purchase-hold-records.listPurchaseHolds.then() callback.then() callback` (L153-L160) - Function
+  - `src.modules.orders.services.purchase-hold-records.listPurchaseHolds.then() callback.then() callback.items.rows.flatMap() callback` (L154-L158) - Function
+- `src/modules/payments/providers/errors.ts`
+  - `src.modules.payments.providers.errors.PaymentInFlightError` (L15-L21) - Class
+  - `src.modules.payments.providers.errors.PaymentInFlightError.constructor` (L17-L20) - Constructor
+  - `src.modules.payments.providers.errors.PaymentProviderError` (L28-L40) - Class
+  - `src.modules.payments.providers.errors.PaymentProviderError.constructor` (L33-L39) - Constructor
+- `src/modules/payments/providers/index.ts`
+  - `src.modules.payments.providers.index.ProviderRefundState` (L95-L102) - Interface
+  - `src.modules.payments.providers.index.ProviderRefund` (L108-L117) - Interface
+  - `src.modules.payments.providers.index.PaymentProvider` (L173-L322) - Interface
+  - `src.modules.payments.providers.index.PaymentProvider.prepare` (L191-L195) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.confirm` (L213-L213) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.retrieve` (L221-L221) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.refund` (L257-L261) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.retrieveRefund` (L269-L269) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.listRefunds` (L279-L279) - Method
+  - `src.modules.payments.providers.index.PaymentProvider.cancel` (L295-L295) - Method
+- `src/modules/payments/providers/webhook-signature.ts`
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.pairs` (L101-L104) - Class
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.pairs.map() callback` (L101-L104) - Function
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.timestamp` (L106-L106) - Class
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.timestamp.pairs.find() callback` (L106-L106) - Function
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.provided` (L111-L114) - Class
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.provided.pairs.filter() callback` (L112-L112) - Function
+  - `src.modules.payments.providers.webhook-signature.verifyWebhookSignature.provided.map() callback` (L113-L113) - Function
+- `src/modules/payments/services/effects.ts`
+  - `src.modules.payments.services.effects.reconcileOne` (L102-L106) - Class
+  - `src.modules.payments.services.effects.reconcileOne.then() callback` (L104-L105) - Function
+- `src/modules/payments/services/intent.ts`
+  - `src.modules.payments.services.intent.rejectStrayIntent` (L44-L71) - Class
+  - `src.modules.payments.services.intent.rejectStrayIntent.catch() callback` (L51-L58) - Function
+  - `src.modules.payments.services.intent.rejectStrayIntent.then() callback` (L59-L71) - Function
+  - `src.modules.payments.services.intent.cancelOpenIntent` (L175-L182) - Class
+  - `src.modules.payments.services.intent.cancelOpenIntent.then() callback` (L179-L180) - Function
+  - `src.modules.payments.services.intent.cancelOpenIntentForOrder` (L207-L236) - Class
+  - `src.modules.payments.services.intent.cancelOpenIntentForOrder.then() callback` (L208-L236) - Function
+  - `src.modules.payments.services.intent.cancelOpenIntentForOrder.then() callback.then() callback` (L215-L216) - Function
+  - `src.modules.payments.services.intent.cancelOpenIntentForOrder.then() callback.catch() callback.then() callback` (L226-L226) - Function
+  - `src.modules.payments.services.intent.cancelOpenIntentForOrder.then() callback.catch() callback` (L228-L235) - Function
+- `src/modules/payments/services/settlement.ts`
+  - `src.modules.payments.services.settlement.confirmableOrder` (L602-L607) - Class
+  - `src.modules.payments.services.settlement.confirmableOrder.then() callback` (L607-L607) - Function
+  - `src.modules.payments.services.settlement.settleFound` (L626-L652) - Class
+  - `src.modules.payments.services.settlement.settleFound.then() callback` (L639-L651) - Function
+  - `src.modules.payments.services.settlement.settleFound.then() callback.then() callback` (L643-L649) - Function
+  - `src.modules.payments.services.settlement.confirmPayment` (L669-L705) - Class
+  - `src.modules.payments.services.settlement.confirmPayment.then() callback` (L675-L705) - Function
+  - `src.modules.payments.services.settlement.confirmPayment.then() callback.settleFound() callback` (L688-L698) - Function
+  - `src.modules.payments.services.settlement.confirmPayment.then() callback.settleFound() callback.then() callback` (L693-L697) - Function
+  - `src.modules.payments.services.settlement.confirmPayment.then() callback.precheck` (L701-L701) - Method
+  - `src.modules.payments.services.settlement.syncPayment` (L717-L745) - Class
+  - `src.modules.payments.services.settlement.syncPayment.then() callback` (L722-L745) - Function
+  - `src.modules.payments.services.settlement.syncPayment.then() callback.settleFound() callback` (L739-L742) - Function
+  - `src.modules.payments.services.settlement.syncPayment.then() callback.settleFound() callback.then() callback` (L740-L741) - Function
+  - `src.modules.payments.services.settlement.settleFromProvider` (L927-L939) - Class
+  - `src.modules.payments.services.settlement.settleFromProvider.then() callback` (L938-L938) - Function
+- `src/modules/returns/services/proof.ts`
+  - `src.modules.returns.services.proof.stampProof.withTransaction() callback.others` (L116-L116) - Class
+  - `src.modules.returns.services.proof.stampProof.withTransaction() callback.others.everyReturn.filter() callback` (L116-L116) - Function
+- `src/modules/stats/services/breakdowns.ts`
+  - `src.modules.stats.services.breakdowns.getCategoryStats` (L60-L69) - Class
+  - `src.modules.stats.services.breakdowns.getCategoryStats.then() callback` (L61-L69) - Function
+  - `src.modules.stats.services.breakdowns.getCategoryStats.then() callback.categories.rows.map() callback` (L63-L68) - Function
+  - `src.modules.stats.services.breakdowns.getProductSeries` (L76-L96) - Class
+  - `src.modules.stats.services.breakdowns.getProductSeries.then() callback` (L83-L96) - Function
+  - `src.modules.stats.services.breakdowns.getProductSeries.then() callback.buckets.period.bucketStarts.map() callback` (L90-L94) - Function
+  - `src.modules.stats.services.breakdowns.getCustomerStats` (L150-L157) - Class
+  - `src.modules.stats.services.breakdowns.getCustomerStats.then() callback` (L151-L157) - Function
+
+### Kernel Registry & Infrastructure Persistence Backbone
+The foundational infrastructure layer that the scenario layer depends on for module discovery, configuration validation, and data persistence. src/kernel/registry exposes resolvePersonalDataErasers, resolvePersonalDataMinimisers, and resolvePersonalDataSections — the cross-module contract-resolution functions that check.ts calls to enumerate every module's declared guarantees. src/infrastructure/config/define.ts provides describeShape and presenceBroken for runtime config validation; store.ts holds StoreState for config persistence. src/infrastructure/persistence/ contributes SetAndUnset (change-tracking), MoneyWalkableSchema (money-field serialization), and SerializableSchema (generic schema walking). src/infrastructure/runtime/provider-registry.ts wires the provider-resolution chain, and database.ts configures the MongoDB connection. This group is the foundation tier: it does not execute scenarios but provides the registry, schemas, and provider wiring that both the seeding and validation tiers consume.
+
+**Related Classes/Methods**:
+
+- `src.kernel.registry.resolvePersonalDataErasers`:846-851
+- `src.infrastructure.config.define.describeShape`:160-165
+- `src.infrastructure.persistence.money-field.MoneyWalkableSchema`:160-162
+- `src.infrastructure.runtime.provider-registry.ProviderRegistry`:17-34
+
+**Source Files:**
+
+- `scenarios/support/doubles/payments/fake.ts`
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.listRefunds` (L532-L543) - Method
+  - `scenarios.support.doubles.payments.fake.fakePaymentProvider.parseWebhook` (L580-L608) - Method
+- `scenarios/support/doubles/payments/register.ts`
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.listRefunds` (L44-L45) - Method
+  - `scenarios.support.doubles.payments.register.lazyFakePaymentProvider.parseWebhook` (L48-L49) - Method
+- `src/infrastructure/config/define.ts`
+  - `src.infrastructure.config.define.presenceBroken` (L145-L157) - Class
+  - `src.infrastructure.config.define.presenceBroken.members` (L147-L147) - Class
+  - `src.infrastructure.config.define.presenceBroken.members.filter() callback` (L147-L147) - Function
+  - `src.infrastructure.config.define.presenceBroken.members.some() callback` (L151-L154) - Function
+  - `src.infrastructure.config.define.describeShape` (L160-L165) - Class
+  - `src.infrastructure.config.define.describeShape.map() callback` (L161-L165) - Function
+  - `src.infrastructure.config.define.presenceProblems.presence.info.filter() callback` (L219-L223) - Function
+  - `src.infrastructure.config.define.configProblems.merged` (L300-L302) - Class
+  - `src.infrastructure.config.define.configProblems.merged.all.flatMap() callback` (L301-L301) - Function
+  - `src.infrastructure.config.define.assertConfigIn.clauses` (L319-L325) - Class
+  - `src.infrastructure.config.define.assertConfigIn.clauses.filter() callback` (L325-L325) - Function
+- `src/infrastructure/config/fields.ts`
+  - `src.infrastructure.config.fields.build.rule` (L144-L144) - Class
+  - `src.infrastructure.config.fields.build.rule.transform() callback` (L144-L144) - Function
+- `src/infrastructure/config/store.ts`
+  - `src.infrastructure.config.store.StoreState` (L24-L37) - Interface
+  - `src.infrastructure.config.store.overrideEnvironment.before` (L118-L120) - Class
+  - `src.infrastructure.config.store.overrideEnvironment.before.map() callback` (L119-L119) - Function
+- `src/infrastructure/persistence/changes.ts`
+  - `src.infrastructure.persistence.changes.SetAndUnset` (L19-L24) - Interface
+  - `src.infrastructure.persistence.changes.setAndUnset.$set` (L36-L36) - Class
+  - `src.infrastructure.persistence.changes.setAndUnset.$set.entries.filter() callback` (L36-L36) - Function
+  - `src.infrastructure.persistence.changes.setAndUnset.$unset` (L37-L39) - Class
+  - `src.infrastructure.persistence.changes.setAndUnset.$unset.entries.filter() callback` (L38-L38) - Function
+  - `src.infrastructure.persistence.changes.setAndUnset.$unset.map() callback` (L38-L38) - Function
+- `src/infrastructure/persistence/create-repository.ts`
+  - `src.infrastructure.persistence.create-repository.createRepository.normalize.transformed.items.map() callback` (L421-L422) - Function
+  - `src.infrastructure.persistence.create-repository.createRepository.normalize.transformed` (L421-L423) - Class
+- `src/infrastructure/persistence/money-field.ts`
+  - `src.infrastructure.persistence.money-field.MoneyWalkableSchema` (L160-L162) - Interface
+- `src/infrastructure/persistence/revision-plugin.ts`
+  - `src.infrastructure.persistence.revision-plugin.stampsUpdatedAt.setters.map() callback` (L66-L67) - Function
+  - `src.infrastructure.persistence.revision-plugin.stampsUpdatedAt.setters` (L66-L68) - Class
+  - `src.infrastructure.persistence.revision-plugin.stampsUpdatedAt.setters.some() callback` (L69-L69) - Function
+- `src/infrastructure/persistence/serialize.ts`
+  - `src.infrastructure.persistence.serialize.SerializableSchema` (L54-L56) - Interface
+- `src/infrastructure/persistence/translatable-columns.ts`
+  - `src.infrastructure.persistence.translatable-columns.translatableColumnsOf.sourceOf.row` (L65-L73) - Class
+  - `src.infrastructure.persistence.translatable-columns.translatableColumnsOf.sourceOf.row.fields.map() callback` (L69-L69) - Function
+- `src/infrastructure/runtime/database.ts`
+  - `src.infrastructure.runtime.database.uriSetsServerSelectionTimeout` (L99-L105) - Class
+  - `src.infrastructure.runtime.database.uriSetsServerSelectionTimeout.some() callback` (L103-L103) - Function
+- `src/infrastructure/runtime/provider-registry.ts`
+  - `src.infrastructure.runtime.provider-registry.ProviderRegistry` (L17-L34) - Interface
+  - `src.infrastructure.runtime.provider-registry.ProviderRegistry.register` (L23-L23) - Method
+  - `src.infrastructure.runtime.provider-registry.ProviderRegistry.names` (L26-L26) - Method
+  - `src.infrastructure.runtime.provider-registry.ProviderRegistry.resolve` (L33-L33) - Method
+  - `src.infrastructure.runtime.provider-registry.registryOver` (L41-L47) - Class
+  - `src.infrastructure.runtime.provider-registry.registryOver.register` (L42-L44) - Method
+  - `src.infrastructure.runtime.provider-registry.registryOver.names` (L45-L45) - Method
+  - `src.infrastructure.runtime.provider-registry.registryOver.resolve` (L46-L46) - Method
+- `src/infrastructure/runtime/span-scrub.ts`
+  - `src.infrastructure.runtime.span-scrub.scrubSpan.events` (L30-L36) - Class
+  - `src.infrastructure.runtime.span-scrub.scrubSpan.events.span.events.map() callback` (L30-L36) - Function
+  - `src.infrastructure.runtime.span-scrub.scrubSpan.type` (L37-L39) - Class
+  - `src.infrastructure.runtime.span-scrub.scrubSpan.type.events.find() callback` (L39-L39) - Function
+- `src/infrastructure/security/versioned-secret.ts`
+  - `src.infrastructure.security.versioned-secret.decryptVersionedSecret.configured` (L129-L129) - Class
+  - `src.infrastructure.security.versioned-secret.decryptVersionedSecret.configured.ring.find() callback` (L129-L129) - Function
+- `src/kernel/registry.ts`
+  - `src.kernel.registry.resolvePersonalDataSections` (L807-L812) - Class
+  - `src.kernel.registry.resolvePersonalDataSections.appModules.flatMap() callback` (L810-L811) - Function
+  - `src.kernel.registry.resolvePersonalDataErasers` (L846-L851) - Class
+  - `src.kernel.registry.resolvePersonalDataErasers.flatMap() callback` (L849-L850) - Function
+  - `src.kernel.registry.resolvePersonalDataMinimisers` (L860-L865) - Class
+  - `src.kernel.registry.resolvePersonalDataMinimisers.flatMap() callback` (L863-L864) - Function
+- `src/modules/account/module.ts`
+  - `src.modules.account.module.onRegistered` (L69-L73) - Class
+  - `src.modules.account.module.onRegistered.modules.flatMap() callback` (L72-L72) - Function
+- `src/modules/account/oauth/providers/github.ts`
+  - `src.modules.account.oauth.providers.github.identityOf.primary` (L83-L83) - Class
+  - `src.modules.account.oauth.providers.github.identityOf.primary.emails.find() callback` (L83-L83) - Function
+- `src/modules/account/oauth/providers/index.ts`
+  - `src.modules.account.oauth.providers.index.registry` (L25-L28) - Class
+  - `src.modules.account.oauth.providers.index.registry.google` (L26-L26) - Method
+  - `src.modules.account.oauth.providers.index.registry.github` (L27-L27) - Method
+  - `src.modules.account.oauth.providers.index.enabledProviders` (L35-L36) - Class
+  - `src.modules.account.oauth.providers.index.enabledProviders.filter() callback` (L36-L36) - Function
+- `src/modules/account/repository.ts`
+  - `src.modules.account.repository.insert` (L54-L56) - Class
+  - `src.modules.account.repository.insert.then() callback` (L56-L56) - Function
+  - `src.modules.account.repository.insertSession` (L159-L160) - Class
+  - `src.modules.account.repository.insertSession.then() callback` (L160-L160) - Function
+  - `src.modules.account.repository.supersedeSession` (L184-L201) - Class
+  - `src.modules.account.repository.supersedeSession.then() callback` (L201-L201) - Function
+  - `src.modules.account.repository.touchSession` (L212-L227) - Class
+  - `src.modules.account.repository.touchSession.then() callback` (L227-L227) - Function
+  - `src.modules.account.repository.removeSessionByHash` (L260-L264) - Class
+  - `src.modules.account.repository.removeSessionByHash.then() callback` (L264-L264) - Function
+  - `src.modules.account.repository.sessionFamilyActivity.then() callback.stamps.rows.flatMap() callback` (L371-L372) - Function
+  - `src.modules.account.repository.sessionFamilyActivity.then() callback.stamps` (L371-L373) - Class
+  - `src.modules.account.repository.spendVerificationToken` (L565-L573) - Class
+  - `src.modules.account.repository.spendVerificationToken.then() callback` (L573-L573) - Function
+  - `src.modules.account.repository.userIdsWithLiveVerificationToken` (L615-L622) - Class
+  - `src.modules.account.repository.userIdsWithLiveVerificationToken.then() callback` (L622-L622) - Function
+- `src/modules/account/services/oauth.ts`
+  - `src.modules.account.services.oauth.listOAuthLinks` (L451-L460) - Class
+  - `src.modules.account.services.oauth.listOAuthLinks.then() callback` (L455-L459) - Function
+  - `src.modules.account.services.oauth.listOAuthLinks.then() callback.map() callback` (L456-L459) - Function
+- `src/modules/account/services/two-factor-enrollment.ts`
+  - `src.modules.account.services.two-factor-enrollment.writeRemoval.lostAuthenticator` (L107-L108) - Class
+  - `src.modules.account.services.two-factor-enrollment.writeRemoval.lostAuthenticator.user.twoFactorMethods.every() callback` (L108-L108) - Function
+  - `src.modules.account.services.two-factor-enrollment.twoFactorStatus.withOwnAccount() callback.enrolledNames` (L147-L147) - Class
+  - `src.modules.account.services.two-factor-enrollment.twoFactorStatus.withOwnAccount() callback.enrolledNames.enrolled.map() callback` (L147-L147) - Function
+  - `src.modules.account.services.two-factor-enrollment.confirmTwoFactorMethod.outcome.withOwnAccount() callback.entry` (L342-L342) - Class
+  - `src.modules.account.services.two-factor-enrollment.confirmTwoFactorMethod.outcome.withOwnAccount() callback.entry.user.twoFactorMethods.find() callback` (L342-L342) - Function
+  - `src.modules.account.services.two-factor-enrollment.removeTwoFactorMethod.outcome.withVerifiedCode() callback.hadAuthenticator.user.twoFactorMethods.some() callback` (L504-L505) - Function
+  - `src.modules.account.services.two-factor-enrollment.removeTwoFactorMethod.outcome.withVerifiedCode() callback.hadAuthenticator` (L504-L506) - Class
+  - `src.modules.account.services.two-factor-enrollment.disableTwoFactor.outcome.withVerifiedCode() callback.hadAuthenticator.user.twoFactorMethods.some() callback` (L563-L564) - Function
+  - `src.modules.account.services.two-factor-enrollment.disableTwoFactor.outcome.withVerifiedCode() callback.hadAuthenticator` (L563-L565) - Class
+- `src/modules/orders/domain/fulfillment.ts`
+  - `src.modules.orders.domain.fulfillment.fulfillmentStatusFilter.withValue` (L158-L165) - Class
+  - `src.modules.orders.domain.fulfillment.fulfillmentStatusFilter.withValue.statusesWhere() callback` (L161-L163) - Function
+  - `src.modules.orders.domain.fulfillment.fulfillmentStatusFilter.inFlight` (L167-L167) - Class
+  - `src.modules.orders.domain.fulfillment.fulfillmentStatusFilter.inFlight.statusesWhere() callback` (L167-L167) - Function
+- `src/modules/orders/domain/status-traits.ts`
+  - `src.modules.orders.domain.status-traits.OrderStatusTraits` (L26-L34) - Interface
+  - `src.modules.orders.domain.status-traits.statusesWhere` (L83-L86) - Class
+  - `src.modules.orders.domain.status-traits.statusesWhere.filter() callback` (L86-L86) - Function
+- `src/modules/payments/domain/disputes.ts`
+  - `src.modules.payments.domain.disputes.DisputablePayment` (L25-L27) - Interface
+  - `src.modules.payments.domain.disputes.hasOpenChargeback` (L65-L68) - Class
+  - `src.modules.payments.domain.disputes.hasOpenChargeback.some() callback` (L67-L67) - Function
+- `src/modules/payments/domain/lifecycle.ts`
+  - `src.modules.payments.domain.lifecycle.RefundEligibleFacts` (L122-L127) - Interface
+  - `src.modules.payments.domain.lifecycle.RefundablePayment` (L265-L270) - Interface
+- `src/modules/payments/providers/index.ts`
+  - `src.modules.payments.providers.index.PaymentProvider.parseWebhook` (L321-L321) - Method
+- `src/modules/payments/providers/webhook-signature.ts`
+  - `src.modules.payments.providers.webhook-signature.WebhookRejected` (L42-L55) - Class
+  - `src.modules.payments.providers.webhook-signature.WebhookRejected.constructor` (L48-L54) - Constructor
+- `src/modules/payments/services/errors.ts`
+  - `src.modules.payments.services.errors.RefundLeftOpenError` (L36-L48) - Class
+  - `src.modules.payments.services.errors.RefundLeftOpenError.constructor` (L41-L47) - Constructor
+  - `src.modules.payments.services.errors.WebhookProviderUnknownError` (L54-L60) - Class
+  - `src.modules.payments.services.errors.WebhookProviderUnknownError.constructor` (L56-L59) - Constructor
+- `src/modules/payments/services/external-refunds.ts`
+  - `src.modules.payments.services.external-refunds.ourRecord` (L45-L54) - Class
+  - `src.modules.payments.services.external-refunds.ourRecord.payment.refunds.find() callback` (L50-L53) - Function
+  - `src.modules.payments.services.external-refunds.writeImport` (L80-L118) - Class
+  - `src.modules.payments.services.external-refunds.writeImport.then() callback` (L99-L117) - Function
+  - `src.modules.payments.services.external-refunds.writeImport.then() callback.then() callback` (L116-L116) - Function
+  - `src.modules.payments.services.external-refunds.announceUnrecorded` (L129-L149) - Class
+  - `src.modules.payments.services.external-refunds.announceInTransaction() callback` (L136-L136) - Function
+  - `src.modules.payments.services.external-refunds.announceUnrecorded.announceInTransaction() callback` (L137-L148) - Function
+  - `src.modules.payments.services.external-refunds.announceUnrecorded.then() callback` (L149-L149) - Function
+  - `src.modules.payments.services.external-refunds.importRefund` (L158-L194) - Class
+  - `src.modules.payments.services.external-refunds.importRefund.announceInTransaction() callback` (L166-L170) - Function
+  - `src.modules.payments.services.external-refunds.importRefund.then() callback` (L171-L193) - Function
+  - `src.modules.payments.services.external-refunds.importRefund.then() callback.then() callback` (L182-L192) - Function
+  - `src.modules.payments.services.external-refunds.importRefund.then() callback.then() callback.then() callback` (L190-L190) - Function
+  - `src.modules.payments.services.external-refunds.syncProviderRefunds` (L204-L215) - Class
+  - `src.modules.payments.services.external-refunds.syncProviderRefunds.then() callback` (L209-L214) - Function
+  - `src.modules.payments.services.external-refunds.syncOne` (L223-L237) - Class
+  - `src.modules.payments.services.external-refunds.syncOne.then() callback` (L235-L235) - Function
+- `src/modules/payments/services/refund-settlement.ts`
+  - `src.modules.payments.services.refund-settlement.recordRefundFailure` (L288-L334) - Class
+  - `src.modules.payments.services.refund-settlement.recordRefundFailure.announceInTransaction() callback.then() callback` (L313-L326) - Function
+  - `src.modules.payments.services.refund-settlement.recordRefundFailure.announceInTransaction() callback.then() callback.then() callback` (L325-L325) - Function
+  - `src.modules.payments.services.refund-settlement.recordRefundFailure.announceInTransaction() callback` (L328-L332) - Function
+  - `src.modules.payments.services.refund-settlement.recordRefundFailure.then() callback` (L333-L333) - Function
+- `src/modules/payments/services/refund-sync.ts`
+  - `src.modules.payments.services.refund-sync.rereadRefund` (L68-L89) - Class
+  - `src.modules.payments.services.refund-sync.then() callback` (L78-L78) - Function
+  - `src.modules.payments.services.refund-sync.rereadRefund.then() callback` (L79-L79) - Function
+  - `src.modules.payments.services.refund-sync.rereadRefund.catch() callback` (L80-L88) - Function
+- `src/modules/payments/services/refunds.ts`
+  - `src.modules.payments.services.refunds.sendToProvider` (L481-L561) - Class
+  - `src.modules.payments.services.refunds.sendToProvider.refuse` (L487-L490) - Class
+  - `src.modules.payments.services.refunds.sendToProvider.refuse.then() callback` (L488-L490) - Function
+  - `src.modules.payments.services.refunds.sendToProvider.then() callback` (L559-L559) - Function
+- `src/modules/payments/services/settlement.ts`
+  - `src.modules.payments.services.settlement.receiveWebhook` (L758-L770) - Class
+  - `src.modules.payments.services.settlement.receiveWebhook.then() callback` (L765-L770) - Function
+  - `src.modules.payments.services.settlement.receiveWebhook.then() callback.then() callback` (L769-L769) - Function
+
+### Contract Guarantee Validation & Test Environment
+The hard-gate validation layer and its supporting test environment. check.ts is the compile-time twin of the module registry: findUnmetGuarantees iterates enabledModules, collects every scenario[scenarioName] guarantee each module declares, and cross-checks them against the subjects map the test actually produced — flagging both declared-but-missing and present-but-undeclared mismatches. assertScenarioGuarantees throws on any mismatch, making it a hard gate that blocks the drill from passing. Supporting infrastructure includes rate-limits.ts for rate-limit configuration during the drill, ephemeral-mongo.ts / ephemeral-mongod.ts for throwaway database provisioning, mail-log.ts / mail-outbox.ts for capturing outbound mail, and generate-seed-images.ts for producing the image assets the product filler references. This group is the verify tier: it runs after the seeding flow and either passes the drill or fails it with a precise list of unmet guarantees.
+
+**Related Classes/Methods**:
+
+- `scenarios.check.assertScenarioGuarantees`:94-104
+- `scenarios.check.findUnmetGuarantees`:65-84
+- `scenarios.rate-limits.LIVE_RATE_LIMITS`:101-106
+- `scenarios.support.ephemeral-mongo.EphemeralMongo`:28-33
+
+**Source Files:**
+
+- `scenarios/check.ts`
+  - `scenarios.check.'@kernel/registry'.AppModule` (L22-L34) - Interface
+  - `scenarios.check.findUnmetGuarantees` (L65-L84) - Class
+  - `scenarios.check.findUnmetGuarantees.problems` (L74-L76) - Class
+  - `scenarios.check.findUnmetGuarantees.problems.filter() callback` (L75-L75) - Function
+  - `scenarios.check.findUnmetGuarantees.problems.map() callback` (L76-L76) - Function
+  - `scenarios.check.findUnmetGuarantees.filter() callback` (L81-L81) - Function
+  - `scenarios.check.findUnmetGuarantees.map() callback` (L82-L82) - Function
+  - `scenarios.check.assertScenarioGuarantees` (L94-L104) - Class
+  - `scenarios.check.assertScenarioGuarantees.problems.map() callback` (L102-L102) - Function
+- `scenarios/products-filler.ts`
+  - `scenarios.products-filler.GRID_PRODUCTS.ANIMALS.flatMap() callback` (L262-L289) - Function
+  - `scenarios.products-filler.GRID_PRODUCTS` (L262-L290) - Class
+  - `scenarios.products-filler.GRID_PRODUCTS.ANIMALS.flatMap() callback.PRODUCT_TYPES.flatMap() callback` (L263-L288) - Function
+  - `scenarios.products-filler.GRID_PRODUCTS.ANIMALS.flatMap() callback.PRODUCT_TYPES.flatMap() callback.TIERS.map() callback` (L264-L288) - Function
+- `scenarios/rate-limits.ts`
+  - `scenarios.rate-limits.LIVE_RATE_LIMITS` (L101-L106) - Class
+  - `scenarios.rate-limits.LIVE_RATE_LIMITS.RAISED_RATE_LIMIT_ENV_VARS.filter() callback` (L102-L102) - Function
+  - `scenarios.rate-limits.LIVE_RATE_LIMITS.map() callback` (L102-L105) - Function
+- `scenarios/run-server.ts`
+  - `scenarios.run-server.then() callback.process.once() callback` (L195-L207) - Function
+- `scenarios/support/doubles/mail-log.ts`
+  - `scenarios.support.doubles.mail-log.logMailTransport` (L20-L37) - Class
+  - `scenarios.support.doubles.mail-log.logMailTransport.delivers` (L21-L21) - Method
+  - `scenarios.support.doubles.mail-log.logMailTransport.send` (L22-L36) - Method
+  - `scenarios.support.doubles.mail-log.logMailTransport.send.then() callback` (L23-L35) - Function
+- `scenarios/support/doubles/mail-outbox.ts`
+  - `scenarios.support.doubles.mail-outbox.DemoOutboxEmail` (L17-L36) - Interface
+  - `scenarios.support.doubles.mail-outbox.recordDemoEmail.lines.filter() callback` (L67-L67) - Function
+  - `scenarios.support.doubles.mail-outbox.recordDemoEmail.lines.map() callback` (L68-L68) - Function
+  - `scenarios.support.doubles.mail-outbox.outboxMailTransport` (L81-L87) - Class
+  - `scenarios.support.doubles.mail-outbox.outboxMailTransport.delivers` (L82-L82) - Method
+  - `scenarios.support.doubles.mail-outbox.outboxMailTransport.send` (L83-L86) - Method
+- `scenarios/support/ephemeral-mongo.ts`
+  - `scenarios.support.ephemeral-mongo.EphemeralMongo` (L28-L33) - Interface
+- `scenarios/support/ephemeral-mongod.ts`
+  - `scenarios.support.ephemeral-mongod.toEphemeralMongo` (L34-L37) - Class
+  - `scenarios.support.ephemeral-mongod.toEphemeralMongo.stop` (L36-L36) - Method
+  - `scenarios.support.ephemeral-mongod.toEphemeralMongo.stop.then() callback` (L36-L36) - Function
+- `scenarios/tools/generate-seed-images.ts`
+  - `scenarios.tools.generate-seed-images.ImageEntry` (L33-L38) - Interface
+  - `scenarios.tools.generate-seed-images.main` (L154-L179) - Class
+  - `scenarios.tools.generate-seed-images.written.map() callback` (L165-L165) - Function
+  - `scenarios.tools.generate-seed-images.main.written.map() callback` (L169-L169) - Function
+  - `scenarios.tools.generate-seed-images.catch() callback` (L182-L185) - Function
+- `scenarios/waves.ts`
+  - `scenarios.waves.waveOrder.ready.filter() callback` (L36-L37) - Function
+  - `scenarios.waves.waveOrder.ready` (L36-L38) - Class
+  - `scenarios.waves.waveOrder.ready.filter() callback.every() callback` (L37-L37) - Function
+- `src/infrastructure/adapters/email.worker.ts`
+  - `src.infrastructure.adapters.email.worker.handleEmailJob` (L27-L60) - Class
+  - `src.infrastructure.adapters.email.worker.handleEmailJob.then() callback` (L50-L50) - Function
+  - `src.infrastructure.adapters.email.worker.handleEmailJob.catch() callback` (L51-L59) - Function
+- `src/infrastructure/adapters/filesystem.ts`
+  - `src.infrastructure.adapters.filesystem.ReapResult` (L138-L141) - Interface
+  - `src.infrastructure.adapters.filesystem.pruneUnreferenced.then() callback.orphaned` (L217-L217) - Class
+  - `src.infrastructure.adapters.filesystem.pruneUnreferenced.then() callback.orphaned.entries.filter() callback` (L217-L217) - Function
+  - `src.infrastructure.adapters.filesystem.pruneUnreferenced.then() callback.orphaned.map() callback` (L220-L245) - Function
+  - `src.infrastructure.adapters.filesystem.then() callback.orphaned.map() callback.then() callback` (L223-L232) - Function
+  - `src.infrastructure.adapters.filesystem.pruneUnreferenced.then() callback.orphaned.map() callback.then() callback` (L233-L243) - Function
+- `src/infrastructure/adapters/image-signatures.ts`
+  - `src.infrastructure.adapters.image-signatures.ImageFormat` (L21-L34) - Interface
+  - `src.infrastructure.adapters.image-signatures.ACCEPTED_UPLOAD_MIMETYPES` (L57-L60) - Class
+  - `src.infrastructure.adapters.image-signatures.ACCEPTED_UPLOAD_MIMETYPES.SUPPORTED_IMAGE_FORMATS.flatMap() callback` (L59-L59) - Function
+  - `src.infrastructure.adapters.image-signatures.CANONICAL_MIME_BY_ALIAS` (L63-L67) - Class
+  - `src.infrastructure.adapters.image-signatures.CANONICAL_MIME_BY_ALIAS.SUPPORTED_IMAGE_FORMATS.flatMap() callback` (L64-L65) - Function
+  - `src.infrastructure.adapters.image-signatures.CANONICAL_MIME_BY_ALIAS.SUPPORTED_IMAGE_FORMATS.flatMap() callback.map() callback` (L65-L65) - Function
+  - `src.infrastructure.adapters.image-signatures.HEADER_LENGTH` (L70-L76) - Class
+  - `src.infrastructure.adapters.image-signatures.HEADER_LENGTH.SUPPORTED_IMAGE_FORMATS.flatMap() callback` (L71-L74) - Function
+  - `src.infrastructure.adapters.image-signatures.HEADER_LENGTH.SUPPORTED_IMAGE_FORMATS.flatMap() callback.map() callback` (L73-L73) - Function
+- `src/infrastructure/adapters/image-store.ts`
+  - `src.infrastructure.adapters.image-store.ReapedImages` (L39-L44) - Interface
+  - `src.infrastructure.adapters.image-store.EXTENSION_OF` (L178-L180) - Class
+  - `src.infrastructure.adapters.image-store.EXTENSION_OF.imageRuleData.formats.map() callback` (L179-L179) - Function
+  - `src.infrastructure.adapters.image-store.S3MediaSettings` (L308-L314) - Interface
+  - `src.infrastructure.adapters.image-store.deleteIfPresent.then() callback` (L380-L380) - Function
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.objects` (L412-L414) - Class
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.objects.filter() callback` (L413-L413) - Function
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.doomed` (L417-L423) - Class
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.doomed.objects.filter() callback` (L418-L422) - Function
+  - `src.infrastructure.adapters.image-store.sweep.then() callback.failed.then() callback` (L441-L449) - Function
+- `src/infrastructure/adapters/image.worker.ts`
+  - `src.infrastructure.adapters.image.worker.REENCODABLE_MIMES` (L29-L34) - Class
+  - `src.infrastructure.adapters.image.worker.REENCODABLE_MIMES.filter() callback` (L32-L32) - Function
+  - `src.infrastructure.adapters.image.worker.REENCODABLE_MIMES.map() callback` (L33-L33) - Function
+  - `src.infrastructure.adapters.image.worker.DigestedImageUrls` (L89-L94) - Interface
+  - `src.infrastructure.adapters.image.worker.then() callback.then() callback` (L172-L173) - Function
+  - `src.infrastructure.adapters.image.worker.then() callback.clearQuarantine.then() callback` (L243-L243) - Function
+- `src/infrastructure/adapters/job-drain.ts`
+  - `src.infrastructure.adapters.job-drain.then() callback.then() callback` (L151-L151) - Function
+  - `src.infrastructure.adapters.job-drain.turn.running.then() callback` (L184-L184) - Function
+  - `src.infrastructure.adapters.job-drain.loop.turn.running.then() callback.timer` (L192-L198) - Class
+  - `src.infrastructure.adapters.job-drain.loop.turn.running.then() callback.timer.setTimeout() callback` (L193-L196) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.byChannel` (L221-L221) - Class
+  - `src.infrastructure.adapters.job-drain.startJobDrain.byChannel.served.map() callback` (L221-L221) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.urgent` (L222-L222) - Class
+  - `src.infrastructure.adapters.job-drain.startJobDrain.urgent.served.filter() callback` (L222-L222) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.rest` (L223-L223) - Class
+  - `src.infrastructure.adapters.job-drain.startJobDrain.rest.served.filter() callback` (L223-L223) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.urgent.map() callback` (L227-L227) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.rest.map() callback` (L233-L233) - Function
+  - `src.infrastructure.adapters.job-drain.startJobDrain.rest.flatMap() callback` (L235-L235) - Function
+- `src/infrastructure/adapters/log-scrub.ts`
+  - `src.infrastructure.adapters.log-scrub.SENSITIVE_FIELDS` (L41-L47) - Class
+  - `src.infrastructure.adapters.log-scrub.SENSITIVE_FIELDS.filter() callback` (L45-L45) - Function
+  - `src.infrastructure.adapters.log-scrub.SENSITIVE_FIELDS.map() callback` (L46-L46) - Function
+  - `src.infrastructure.adapters.log-scrub.scrubError.frames` (L127-L130) - Class
+  - `src.infrastructure.adapters.log-scrub.scrubError.frames.filter() callback` (L129-L129) - Function
+  - `src.infrastructure.adapters.log-scrub.ADDRESS` (L155-L164) - Class
+  - `src.infrastructure.adapters.log-scrub.ADDRESS.<function>` (L155-L164) - Function
+- `src/infrastructure/adapters/mail-transports.ts`
+  - `src.infrastructure.adapters.mail-transports.OutgoingMail` (L28-L40) - Interface
+  - `src.infrastructure.adapters.mail-transports.MailTransportAdapter` (L43-L62) - Interface
+  - `src.infrastructure.adapters.mail-transports.smtpTransport` (L67-L70) - Class
+  - `src.infrastructure.adapters.mail-transports.smtpTransport.delivers` (L68-L68) - Method
+  - `src.infrastructure.adapters.mail-transports.smtpTransport.send` (L69-L69) - Method
+  - `src.infrastructure.adapters.mail-transports.smtpTransport.send.then() callback` (L69-L69) - Function
+- `src/infrastructure/adapters/mailer.ts`
+  - `src.infrastructure.adapters.mailer.renderMessage` (L60-L108) - Class
+  - `src.infrastructure.adapters.mailer.renderMessage.then() callback` (L85-L108) - Function
+  - `src.infrastructure.adapters.mailer.sendTemplatedEmail` (L124-L176) - Class
+  - `src.infrastructure.adapters.mailer.sendTemplatedEmail.withSpan('email.send') callback` (L130-L175) - Function
+  - `src.infrastructure.adapters.mailer.withSpan('email.send') callback.then() callback` (L153-L159) - Function
+  - `src.infrastructure.adapters.mailer.sendTemplatedEmail.withSpan('email.send') callback.then() callback.render` (L158-L158) - Method
+  - `src.infrastructure.adapters.mailer.sendTemplatedEmail.withSpan('email.send') callback.then() callback` (L161-L169) - Function
+  - `src.infrastructure.adapters.mailer.EmailContent` (L184-L196) - Interface
+- `src/infrastructure/adapters/orphaned-images.ts`
+  - `src.infrastructure.adapters.orphaned-images.referencedFilenames.rows` (L39-L46) - Class
+  - `src.infrastructure.adapters.orphaned-images.referencedFilenames.rows.collections.map() callback` (L40-L44) - Function
+  - `src.infrastructure.adapters.orphaned-images.OrphanSweep` (L57-L62) - Interface
+- `src/infrastructure/adapters/queue.ts`
+  - `src.infrastructure.adapters.queue.then() callback` (L630-L630) - Function
+  - `src.infrastructure.adapters.queue.PublishOptions` (L667-L672) - Interface
+  - `src.infrastructure.adapters.queue.publishToQueue.then() callback.<function>.timer` (L719-L723) - Class
+  - `src.infrastructure.adapters.queue.publishToQueue.then() callback.<function>.timer.setTimeout() callback` (L719-L723) - Function
+  - `src.infrastructure.adapters.queue.handleDelivery.issues.verdict.error.issues.map() callback` (L958-L958) - Function
+  - `src.infrastructure.adapters.queue.settled.then() callback` (L975-L975) - Function
+- `src/infrastructure/adapters/smtp-transport.ts`
+  - `src.infrastructure.adapters.smtp-transport.sendBySmtp` (L112-L113) - Class
+  - `src.infrastructure.adapters.smtp-transport.sendBySmtp.then() callback` (L113-L113) - Function
+- `src/infrastructure/adapters/ssrf-guard.ts`
+  - `src.infrastructure.adapters.ssrf-guard.SafeOutboundTarget` (L49-L62) - Interface
+  - `src.infrastructure.adapters.ssrf-guard.resolveAllAddresses.lookup.then() callback.addresses.results.flatMap() callback` (L173-L174) - Function
+  - `src.infrastructure.adapters.ssrf-guard.resolveAllAddresses.lookup.then() callback.addresses` (L173-L175) - Class
+  - `src.infrastructure.adapters.ssrf-guard.resolveSafeOutboundTarget.then() callback.then() callback.unsafe` (L298-L300) - Class
+  - `src.infrastructure.adapters.ssrf-guard.resolveSafeOutboundTarget.then() callback.then() callback.unsafe.addresses.find() callback` (L300-L300) - Function
+- `src/infrastructure/config/fields.ts`
+  - `src.infrastructure.config.fields.CommonOptions` (L95-L100) - Interface
+  - `src.infrastructure.config.fields.BuildOptions` (L121-L126) - Interface
+  - `src.infrastructure.config.fields.RangeOptions` (L154-L161) - Interface
+  - `src.infrastructure.config.fields.TextOptions` (L315-L320) - Interface
+  - `src.infrastructure.config.fields.CsvOptions` (L504-L509) - Interface
+- `src/infrastructure/observability/audit-changes.ts`
+  - `src.infrastructure.observability.audit-changes.auditChanges.changedFields` (L85-L85) - Class
+  - `src.infrastructure.observability.audit-changes.auditChanges.changedFields.fields.named.filter() callback` (L85-L85) - Function
+- `src/infrastructure/observability/audit.ts`
+  - `src.infrastructure.observability.audit.AuditEvent` (L74-L128) - Interface
+  - `src.infrastructure.observability.audit.AuditEntry` (L134-L139) - Interface
+- `src/infrastructure/observability/tracer.ts`
+  - `src.infrastructure.observability.tracer.withSpan` (L42-L83) - Class
+  - `src.infrastructure.observability.tracer.withSpan.tracer.startActiveSpan() callback` (L49-L82) - Function
+  - `src.infrastructure.observability.tracer.tracer.startActiveSpan() callback.then() callback` (L60-L60) - Function
+  - `src.infrastructure.observability.tracer.withSpan.tracer.startActiveSpan() callback.then() callback` (L71-L80) - Function
+- `src/infrastructure/persistence/job-store.ts`
+  - `src.infrastructure.persistence.job-store.JobDocument` (L39-L57) - Interface
+  - `src.infrastructure.persistence.job-store.heldJobsSummary` (L300-L318) - Class
+  - `src.infrastructure.persistence.job-store.heldJobsSummary.then() callback` (L312-L317) - Function
+  - `src.infrastructure.persistence.job-store.heldJobsSummary.then() callback.groups.map() callback` (L313-L317) - Function
+- `src/infrastructure/persistence/revision-plugin.ts`
+  - `src.infrastructure.persistence.revision-plugin.stampsUpdatedAt` (L65-L70) - Class
+  - `src.infrastructure.persistence.revision-plugin.incrementOnUpdate` (L81-L99) - Function
+  - `src.infrastructure.persistence.revision-plugin.revisionPlugin` (L109-L126) - Class
+  - `src.infrastructure.persistence.revision-plugin.revisionPlugin.flagEdit` (L116-L122) - Function

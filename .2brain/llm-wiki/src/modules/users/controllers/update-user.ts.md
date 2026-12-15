@@ -1,39 +1,37 @@
 ---
 source: src/modules/users/controllers/update-user.ts
-sha256: 64aacbc5608c53315423c8db5be1a1ea009edcc4b749e91bdfac4acc145c50d0
-generated_at: 2026-11-14T22:21:52.526203+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5667381b96b4329cb0fb5d8f281d272f88697182700ee5f58aac44a8c8ba9129
+context_sha256: 794c903c96f56593f8668e67df1ef5e15139df328a2d8f3532f0b552942cd702
+generated_at: 2026-12-14T14:34:45.642784+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/controllers/update-user.ts
 
 ## Purpose
 
-Defines the HTTP handler pair for `PUT /users/:id` (full replace) and `PATCH /users/:id` (partial merge). Both delegate to `userService.updateById`, which performs the field merge and audit internally. The file exists as the thin presentation-layer binding between the route table and the user service, adding locale validation, image-upload handling, and response shaping.
+Defines the HTTP controllers for `PUT /users/:id` (replace) and `PATCH /users/:id` (merge). Both are produced by the shared `createUpdateController` factory and delegate to `userService.updateById`, which merges the fields and audits the change itself.
 
 ## Key elements
 
-- **`replaceUser`** — handler for `PUT /users/:id`. Validates the body against `ReplaceUserByIdBody` (with extended locale check), then calls the update service.
-- **`updateUser`** — handler for `PATCH /users/:id`. Validates against `UpdateUserByIdBody` (with extended locale check), then calls the same service.
-- Both are produced by a single `createUpdateController({ … })` call with:
-  - `versioned: true` — opts into versioned response envelopes.
-  - `notFoundKey: 'users.not-found'` — i18n key for 404 responses.
-  - `keptWhenOmitted: ['imageUrl']` — a PUT that omits `imageUrl` preserves the existing avatar rather than clearing it.
-  - `update` callback — wraps the service call in `writeWithUploadedImage` so an optional avatar upload is persisted before the field is applied.
-  - `present` callback — maps the domain user to its API contract via `userService.toUserContract`, passing the caller identity for permission-aware serialization.
+- `replaceUser` and `updateUser`: exported handlers destructured from the `replace` and `update` results of `createUpdateController`.
+- Factory config:
+  - `versioned: true`, `entity: 'user'`, `notFoundKey: 'users.not-found'`.
+  - `replaceSchema` / `patchSchema`: the generated `ReplaceUserByIdBody` and `UpdateUserByIdBody` schemas, each with `locale` overridden by `wellFormedLocale(...)` applied to the original locale field.
+  - `keptWhenOmitted: ['imageUrl']`: a PUT that omits `imageUrl` keeps the current avatar, because a client cannot send it back.
+  - `update(id, changes, request)`: wraps `userService.updateById` in `writeWithUploadedImage`. The call receives `{ ...changes, ...image }` and `callerContextOf(request)`.
+  - `present(user, request)`: formats the response with `userService.toUserContract(user, callerContextOf(request).caller)`.
 
 ## Relationships
 
-- **`src/infrastructure/surfaces/create-update-controller.ts`** — provides the `createUpdateController` factory that produces the `replace`/`update` handler pair from the options object.
-- **`src/modules/users/services/index.ts`** — exports `userService`; this controller calls `updateById` and `toUserContract` on it.
-- **`src/infrastructure/http/request.ts`** — `callerContextOf(request)` extracts the authenticated caller context passed into service calls.
-- **`src/infrastructure/http/uploads.ts`** — `writeWithUploadedImage` persists an optional multipart image before the update is committed.
-- **`src/infrastructure/http/schemas.ts`** — `wellFormedLocale` supplies the locale validation rule extended onto both request schemas.
-- **`src/modules/users/routes.ts`** — registers `replaceUser` and `updateUser` on the `PUT`/`PATCH /users/:id` routes.
+- `src/infrastructure/surfaces/create-update-controller.ts`: supplies the factory that builds both handlers.
+- `src/infrastructure/http/request.ts`: provides `callerContextOf`, used to pass the caller to the service and the presenter.
+- `src/infrastructure/http/uploads.ts`: provides `writeWithUploadedImage`, which handles the uploaded image around the service write.
+- `src/infrastructure/http/schemas.ts`: provides `wellFormedLocale`, applied to the `locale` field.
+- `src/modules/users/services/index.ts`: provides `userService` (`updateById`, `toUserContract`).
+- `src/modules/users/routes.ts`: a neighbor in the graph. The file itself does not import it, so the relationship is inferred as the route wiring for these controllers.
 
 ## Notes
 
-- `active` is intentionally **not** part of the replace/patch body; activation and deactivation are separate `POST /users/:id/activate` / `/deactivate` endpoints. Do not add `active` to the schemas here.
-- `imageUrl` is listed in `keptWhenOmitted`, meaning a full-replace PUT that simply omits the field will **not** clear the stored avatar. To remove an avatar, a client must explicitly send a falsy/empty value (subject to the service's handling).
-- The locale field on both schemas is re-validated with `wellFormedLocale`, overriding whatever base constraint `ReplaceUserByIdBody` / `UpdateUserByIdBody` define.
-- The update is versioned; responses carry a version envelope in addition to the user contract.
+- `active` is deliberately not updatable here. `POST /users/:id/activate` and `/deactivate` own that change.
+- Further background is in `docs/modules/users.md#the-pipeline`.

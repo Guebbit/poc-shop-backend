@@ -1,32 +1,34 @@
 ---
 source: src/modules/returns/services/projection.ts
-generated_at: 2026-11-22T07:31:16.022936+00:00
+source_sha256: b4b4b757480ee795a4cd97155846b0c2711b4230e47c5da739b1bff2fda2ad07
+context_sha256: 676704195c673e7887427f1e5606467a1a226f11e042c1db3fe0c6a98269092d
+generated_at: 2026-12-14T14:04:35.606322+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/services/projection.ts
 
 ## Purpose
-Keeps the `returnStatus` shown on an order in step with the returns attached to it. The `orders` module cannot read the returns module, so after any change to a return the returns module works out the status itself and reports it to `orders` through `orders`' public API. The report is a projection of a fact that has already been decided. A failed report is logged and never thrown.
+Keeps the `returnStatus` shown on an order in step with that order's returns. The `orders` module cannot read `returns`, so after any change to a return the owner (this module) reads its own returns, computes the status word, and reports it through `orders`' public API. The sync is idempotent, and failures are logged rather than thrown, because the next change re-stamps the status.
 
 ## Key elements
-- `syncReturnStatus(orderId: string): Promise<void>` is the only export.
-  - It loads the order's returns and the order in parallel.
-  - If the order is not found, it does nothing.
-  - It collects the lines of `cancellation`-kind returns as "canceled" quantities.
-  - It computes returnable quantities from the order items, excluding goods for which `isExcludedFromWithdrawal` is true, minus the canceled quantities.
-  - It passes the returns (status, kind, remedy, wire-format lines) and the returnable quantities to `projectReturnStatus`.
-  - It reports the result to `orders` through `orderService.markReturnStatus`.
-  - The returned promise never rejects.
+- `syncReturnStatus(orderId): Promise<void>` is the only export. It does the following:
+  - Loads the order's returns and the order itself in parallel.
+  - Does nothing if the order isn't found.
+  - Collects the lines of `cancellation`-kind returns as `canceled`.
+  - Computes the returnable quantities from the order's items, skipping lines excluded from withdrawal, minus `canceled`.
+  - Calls `projectReturnStatus` with each return's `status`, `kind`, `remedy` and wire-format `lines`, plus those returnable quantities.
+  - Reports the resulting status back to the order.
+  - Catches every error and logs it with `logger.error`. The promise never rejects.
 
 ## Relationships
-- **`src/modules/returns/repository.ts`**: `returnRepository.findByOrderId` supplies the returns.
-- **`src/modules/returns/domain/index.ts`** (with `quantities.ts` and `status-projection.ts` behind it): provides the pure logic. `projectReturnStatus` computes the status word. `returnableLinesOf` and `returnableQuantities` compute what can still be returned. `wireLines` converts lines to the wire format.
-- **`src/modules/orders/index.ts`** (with `src/modules/orders/services/index.ts` and `src/modules/orders/domain/withdrawal.ts` behind it): the order module's public entry point. This file imports `orderService` (used for `getById` and `markReturnStatus`) and `isExcludedFromWithdrawal` from it. `isExcludedFromWithdrawal` comes from the withdrawal domain.
-- **`src/infrastructure/adapters/logger.ts`**: its `logger` records failed reports via `error`.
-- **`cancel-remainder.ts`, `cancel.ts`, `close.ts`, `create.ts`, `decide.ts`, `receive.ts`** are sibling services. They are the moves that change what a return holds (opened, decided, received, closed, canceled). The header comment says the sync runs after such moves.
+- **`src/modules/orders/index.ts`**: the public entry point of `orders`. This file imports `orderService` and `isExcludedFromWithdrawal` from it, and it is the only channel back to the order: it reads the order and writes the computed status through `orderService`. `isExcludedFromWithdrawal` is used to filter out excluded lines.
+- **`src/modules/returns/repository.ts`**: `returnRepository` is used to load the returns for the order.
+- **`src/modules/returns/domain/index.ts`**: supplies `projectReturnStatus`, `returnableLinesOf`, `returnableQuantities` and `wireLines`. The status projection and quantity helpers live in `src/modules/returns/domain/status-projection.ts` and `src/modules/returns/domain/quantities.ts`.
+- **`src/infrastructure/adapters/logger.ts`**: used to log a failed report.
+- **Sibling services** (`create.ts`, `decide.ts`, `receive.ts`, `close.ts`, `cancel.ts`, `cancel-remainder.ts`): these are the moves that change what a return holds, and the module doc says the status is re-synced after each one. The import graph shows them as neighbors of this file.
 
 ## Notes
-- It is idempotent: the same returns always produce the same status. A failed report is therefore recovered by the next move, which re-stamps the status.
-- Excluded goods, and units canceled before they shipped, are left out of the returnable quantities. Neither can stop an order from reading `returned`.
-- Errors from any step, including loading the returns, are swallowed and logged. The logging block is wrapped in `Stryker disable all` / `Stryker restore all`, so mutation testing skips it.
+- Excluded goods never come back, and units canceled before shipping never will. Neither is allowed to keep an order from reading `returned`. This is why excluded lines are dropped and `cancellation` lines are subtracted from the returnable quantities.
+- The logging block is wrapped in `Stryker disable/restore` comments, so mutation testing skips it.
+- Further background is in `docs/modules/returns-statuses-and-cancellation.md#the-statuses-beside-the-order-s-own`.

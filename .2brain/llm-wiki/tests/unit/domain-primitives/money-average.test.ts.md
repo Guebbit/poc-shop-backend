@@ -1,31 +1,27 @@
 ---
 source: tests/unit/domain-primitives/money-average.test.ts
-sha256: 0a51f592dd17d5758d82bbf523154b459ecb2403f3f143d3270c88acaee108a7
-generated_at: 2026-11-08T10:04:03.083607+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0a51f592dd17d5758d82bbf523154b459ecb2403f3f143d3270c88acaee108a7
+context_sha256: e9576d90be1b25d5be9c6079d20170cb5eaf3ba5b7d5e60e3a595751a8a0e009
+generated_at: 2026-12-14T16:10:41.505097+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/domain-primitives/money-average.test.ts
 
 ## Purpose
-
-Unit tests for the `averageMoney` function, verifying its two contractual behaviors: correct division with half-up rounding to the minor unit, and safe handling of the zero-orders case (returning `NO_MONEY` rather than dividing by zero).
+Unit tests for `averageMoney` from the money domain primitive. They cover two behaviors: rounding the per-order average to a whole minor unit (half-up), and returning "no money" when there are no orders instead of dividing by zero.
 
 ## Key elements
-
-- **`averageMoney`** — imported from `@domain-primitives/money`; divides a total amount by a count of orders.
-- **`toMinorUnits(amount, currency)`** — helper that constructs a `Money` value from a decimal amount and ISO currency code.
-- **`NO_MONEY`** — sentinel constant representing "no money" / absence of a monetary value.
-- **`describe('averageMoney')`** — single test suite containing two test cases:
-  - *Even division & half-up rounding* — asserts `10/4 → 2.50`, `10/3 → 3.33`, `0.05/2 → 0.03` (all in EUR).
-  - *Zero orders* — asserts `averageMoney(10 EUR, 0)` equals `NO_MONEY`.
+- `describe('averageMoney')` — the single test suite, with two cases:
+  - **Even share and half-up rounding** — checks `averageMoney(10 EUR, 4)` equals 2.50 EUR, `averageMoney(10 EUR, 3)` equals 3.33 EUR, and `averageMoney(0.05 EUR, 2)` equals 0.03 EUR. The last one rounds a 2.5-cent result up to 3 cents.
+  - **Empty case** — `averageMoney(10 EUR, 0)` equals `NO_MONEY`.
+- Imports `NO_MONEY`, `averageMoney` and `toMinorUnits` from `@domain-primitives/money`.
 
 ## Relationships
-
-- **`src/domain-primitives/money.ts`** — the sole production dependency. All three imported symbols (`averageMoney`, `toMinorUnits`, `NO_MONEY`) originate there. This test file exercises that module's public API in isolation.
+- Tests `src/domain-primitives/money.ts`, imported through the `@domain-primitives/money` path alias.
+- Uses `toMinorUnits(amount, 'EUR')` to build both the inputs and the expected values.
+- Uses the `NO_MONEY` constant as the expected result for a zero count.
 
 ## Notes
-
-- The test file is self-contained: it uses `toBe` (structural equality) rather than `toEqual`, implying `Money` values compare by reference/identity via their equality representation.
-- Rounding is specified as **half-up** in the test name and demonstrated by the `0.05 / 2 → 0.03` case (the true quotient 0.025 rounds up to 0.03). Any implementation change to banker's rounding or truncation would break this test.
-- The zero-orders guard is a domain invariant, not just an edge case: the comment in the source docblock frames it as "no orders is no average, not a division by nothing."
+- Assertions use `toBe`, so amounts are compared as primitive values (minor-unit values), not as objects.
+- Every case uses EUR. No other currencies are tested.

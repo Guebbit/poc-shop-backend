@@ -1,43 +1,35 @@
 ---
 source: tests/integration/erased-staff-attribution.test.ts
-sha256: 7a57f53caf09ec5d488ade284962cd3f91b5e4cf6821e81c84ee0b49203c2107
-generated_at: 2026-11-08T09:38:26.758576+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 19dc64436c0b7dd110921dd4a5956b0017596d5f043e39cc47e1a1a00c0dfa2a
+context_sha256: 537b4a370537d83201978f8df74f4b795a79d3ae4b3bf5740b58d96aef47c172
+generated_at: 2026-12-14T15:37:31.870651+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/erased-staff-attribution.test.ts
 
 ## Purpose
-
-Integration test verifying that erasing a staff user leaves the domain records they created (webhook subscriptions, translations, buyer purchase holds) intact but with all back-references to the user nulled out. It exercises the real purge cascade rather than mocking it, ensuring the "dangling reference" invariant holds across multiple modules.
+Integration test verifying that erasing a staff account (via the real cascade, triggered through the purge path) leaves the data that person created intact while clearing their id from it. It covers three artifacts: a webhook subscription, a translation, and a purchase hold on a buyer. The header notes this is the same rule as the order timeline's actor.
 
 ## Key elements
-
-- **`setupTestDb()`** – provisions an isolated test database before the suite runs.
-- **`registerCheckoutModules([webhooksModule, localesModule])`** (in `beforeEach`) – wires the two modules under test into the runtime container.
-- **`resetDomainEvents()`** (in `afterEach`) – clears the in-memory domain-event bus so tests don't leak events.
-- **`describe('erasing a staff account')`** – three `it` blocks, each following the pattern: create staff → create an owned artifact → call `eraseAsScheduled(staff)` → assert the artifact still exists and the user reference is `undefined`.
-  - Webhook subscription: `ownerUserId` is cleared; the subscription row and its ring secret survive.
-  - Translation: `translatedBy` is cleared; the field content and `TranslationOrigin.human` origin survive.
-  - Purchase hold: `setBy` is cleared; `reason` and `until` on the buyer's `purchaseHold` survive.
+- `setupTestDb()`: sets up the test database for the suite.
+- `beforeEach`: registers the modules `account`, `users`, `orders`, `webhooks` and `locales` through `registerModules`, so the erasure cascade has its handlers wired.
+- `afterEach`: calls `resetDomainEvents()` to clear domain event state between tests.
+- `describe('erasing a staff account')` with three cases:
+  - **Webhook subscription**: created via `webhookSubscriptionRepository.create` with `ownerUserId` set to the staff id and a secret from `mintRingSecret().entry`. After erasure it still exists (`findById` is non-null) and `ownerUserId` is `undefined`.
+  - **Translation**: created via `translationRepository.upsertEntityLocale(...)` with `TranslationOrigin.human` and the staff id as translator. After erasure `fields` is still `{ title: 'Hello' }` and `translatedBy` is `undefined`.
+  - **Purchase hold**: a hold on a separate buyer user, created with `createPurchaseHold` and `setBy: staff.id`. After erasure `purchaseHoldRepository.findByUserId` returns it with `reason` still `'staff'` and `setBy` `undefined`.
 
 ## Relationships
-
-- **`tests/support/setup-test-db.ts`** – provides `setupTestDb` for DB lifecycle.
-- **`tests/support/checkout-modules.ts`** – provides `registerCheckoutModules` to install module graphs per test.
-- **`tests/support/callers.ts`** – exports `TEST_TENANT_ID` used as the tenant scope for created records.
-- **`src/modules/users/tests/factories.ts`** – exports `createUser`, `eraseAsScheduled`, and `userRepository`; the erase call here is the "purge door" the doc comment refers to.
-- **`src/modules/webhooks/repository.ts`** – `webhookSubscriptionRepository` creates and re-fetches the subscription record.
-- **`src/modules/webhooks/secrets.ts`** – `mintRingSecret` generates a valid secret entry for the subscription fixture.
-- **`src/modules/locales/repository.ts`** – `translationRepository` upserts and re-fetches the translation row.
-- **`src/modules/locales/module.ts`** / **`src/modules/webhooks/module.ts`** – registered so their event handlers and repository bindings are active during the cascade.
-- **`src/kernel/events.ts`** – `resetDomainEvents` prevents cross-test event leakage.
-- **`src/types/index.ts`** – `TranslationOrigin` enum used when writing the translation fixture.
-- **`src/modules/users/repository.ts`** – `userRepository.findById` confirms the buyer's hold persists post-erase.
+- `@kernel/registry` (`registerModules`) and `@kernel/events` (`resetDomainEvents`) provide module wiring and event cleanup.
+- The `account`, `users`, `orders`, `webhooks` and `locales` modules are registered so their erasure handling runs.
+- `@modules/webhooks/repository` and `@modules/webhooks/secrets`: used to create the subscription and mint its signing secret, then to read it back.
+- `@modules/locales/repository`: creates and reads the translation.
+- `@modules/orders/repository` and `@modules/orders/tests/factories`: `purchaseHoldRepository` reads the hold back, and `createPurchaseHold` creates it.
+- `@modules/users/tests/factories`: `createUser` (with an optional role such as `'manager'`) and `eraseAsScheduled`, which runs the erasure.
+- `@types`: supplies `TranslationOrigin`.
+- `@tests/callers`: supplies `TEST_TENANT_ID` for the webhook subscription. The import is `@tests/callers`, and the neighbor listed is `tests/support/callers.ts`.
 
 ## Notes
-
-- The file tests *attribution removal*, not record deletion. The invariant is: the artifact lives on, the user pointer goes to `undefined`.
-- `eraseAsScheduled` (from the users test factories) is the single entry point that triggers the cross-module cascade; there is no separate "purge" call in this file.
-- Each test asserts `toBeUndefined()` rather than `toBeNull()`—the convention in this codebase is that cleared references become `undefined`, not `null`.
-- The webhook test checks that `secrets` are not asserted on after erase (only the owner field matters); the secret's integrity is out of scope here.
+- Staff users are created with the `'manager'` role. The buyer in the hold test is a default user.
+- Every assertion checks both halves of the rule: the record is retained, and the person reference is cleared. The cleared field is `undefined`, not null.

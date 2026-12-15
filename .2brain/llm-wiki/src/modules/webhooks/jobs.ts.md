@@ -1,26 +1,27 @@
 ---
 source: src/modules/webhooks/jobs.ts
-sha256: 32885eff863a1899d8ed5ee03ea0aed5c8693176e3b42ad085f8655fd571c58e
-generated_at: 2026-11-14T22:42:51.867219+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f6a322b41779f052072de786e733ddabe8cea0a3c8c5b2c0546d0924108a4d70
+context_sha256: d72911a3b754a56d3646532084c31eb14690298f6472876d2934b287baa2b820
+generated_at: 2026-12-14T14:53:05.799251+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/jobs.ts
 
 ## Purpose
-Declares the scheduled jobs owned by the `webhooks` module. Currently owns a single job — the webhook delivery retry sweep — by pairing a generated job descriptor with its handler function and exporting the result as a `JobDeclaration[]` for the kernel to schedule.
+Declares the scheduled jobs owned by the `webhooks` module. Currently this is a single job, the delivery retry sweep, which runs `sweepDueWebhookDeliveries()`. The file only wires job metadata to a run function so the kernel can register it. Further reference is in `docs/reference/ops.md#scheduled-jobs`.
 
 ## Key elements
-- **`webhooksJobs`** (export, `readonly JobDeclaration[]`) — The array of jobs this module registers. Contains one entry: `sweepWebhookRetries`, whose `run` delegates to `sweepDueWebhookDeliveries()`.
-- **`webhooksJobData`** (import from `./jobs.generated`) — Pre-generated static job metadata (id, name, schedule, etc.) spread into each declaration so scheduling config stays out of hand-written code.
+- `webhooksJobs` — exported `readonly JobDeclaration[]` with one entry:
+  - Spreads `webhooksJobData.sweepWebhookRetries`, imported from `./jobs.generated`. This supplies the job's declarative data.
+  - Adds `run: () => sweepDueWebhookDeliveries()`.
 
 ## Relationships
-- **`src/kernel/registry.ts`** — Source of the `JobDeclaration` type used to type `webhooksJobs`; the kernel consumes this array to know what to schedule.
-- **`src/modules/webhooks/services/sweep.ts`** — Provides `sweepDueWebhookDeliveries`, the actual work executed when the job fires.
-- **`src/modules/webhooks/module.ts`** — The module entry point that is expected to reference `webhooksJobs` so the kernel discovers the job.
-- **`tests/integration/ops-webhook-retry-job.test.ts`** — Integration test that exercises the retry-sweep job end-to-end.
+- `src/kernel/registry.ts` — provides the `JobDeclaration` type (type-only import) that `webhooksJobs` conforms to.
+- `src/modules/webhooks/services/sweep.ts` — provides `sweepDueWebhookDeliveries`, which the job's `run` calls.
+- `src/modules/webhooks/module.ts` — a graph neighbor of this file. `webhooksJobs` is the module's job export, so the module definition presumably consumes it, but that wiring isn't visible in this file.
+- `tests/integration/ops-webhook-retry-job.test.ts` and `tests/integration/ops-webhook-retry-job-shop.test.ts` — integration tests for the retry job. Their contents aren't visible here.
 
 ## Notes
-- Job metadata lives in `jobs.generated.ts`, not here. Adding a new job means adding a new key in the generated file *and* a new spread entry in this array.
-- The `run` field is a zero-arg closure; the sweep service handles its own argument passing internally.
-- The array is typed `readonly` — consumers must not mutate it.
+- The job's metadata comes from `./jobs.generated` (`webhooksJobData`), not from this file. Check that generated file for the job's schedule and other declarative settings.
+- `run` is a thin wrapper. The retry logic lives in `src/modules/webhooks/services/sweep.ts`.

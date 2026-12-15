@@ -1,39 +1,48 @@
 ---
 source: tests/unit/infrastructure/http/middlewares/rate-limit.test.ts
-sha256: 34e2f7edc360577e38888f301afc33faefb7f10dee882da7628c5e96167f1052
-generated_at: 2026-11-08T10:16:31.347542+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c3e5bf8ef95011ca89d711f640a4a877f24dce13c73dacdc4a89c0ff027bb846
+context_sha256: 5af8bb3612c6c13ae032511012be642f7bd25e745d5f4049658e06ba86b98d4b
+generated_at: 2026-12-14T16:23:35.693439+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/middlewares/rate-limit.test.ts
 
 ## Purpose
-
-Unit tests for the infrastructure-level rate-limiting middleware (`rate-limit.ts`). Covers the three shared budgets (global browsing, API-key, upload), their default ratios, key-generation helpers (`addressBlockOf`, `identityOf`), the skip/exemption logic for health-check probes, and the refusal path (`refuseRateLimited`) including its 429 envelope, metrics increment, audit recording, and logging.
+Unit tests for `src/infrastructure/http/middlewares/rate-limit.ts`, covering the budgets that no single module owns (global brake, api-key budget, upload budget). Per-module budgets are tested in each module's own rate-limits test, cross-budget relationships live in `tests/cross-cutting/rate-limit-budgets.test.ts`, and end-to-end behavior through `express-rate-limit` is left to integration tests (e.g. the tasks module's `submission-rate-limit.test.ts`).
 
 ## Key elements
-
-- **Budget ratio assertions** — pins `DEFAULT_UPLOAD_RATE_LIMIT_MAX < DEFAULT_RATE_LIMIT_MAX / 2` and `DEFAULT_API_KEY_RATE_LIMIT_MAX` between upload and 2× browsing.
-- **Global budget `skip` tests** — verifies GET `/readyz` and GET `/livez` are exempt; all other method/path combinations are not.
-- **`addressBlockOf` tests** — IPv4 → /24, IPv6 → /48, IPv4-mapped (`::ffff:x`) resolves to the same /24, hex-spelled mapped addresses handled, `undefined` IP → stable `"unknown"` key.
-- **`identityOf` tests** — email/username is normalised (case-folded, trimmed) and hashed *not* as bare SHA-256; non-string/blank email falls back to `anon:<block>`; username used when email is absent.
-- **`refuseRateLimited` tests** — increments `rateLimitRefusalsTotal` per namespace, records one `SECURITY_RATE_LIMIT_HIT` audit when `audited: true`, skips audit when false, still returns 429 with `RATE_LIMITED` problem-details envelope, and calls `logger.warn`.
-- **`budgetNamed` helper** — looks up a budget by name from `INFRASTRUCTURE_RATE_LIMITS`, throws if absent.
+- **Audit mock**: `jest.mock` of `@infrastructure/observability/audit` replaces only `recordAudit` and `recordAuditLine`. The rest, including `coreAuditActions`, stays real, so a renamed action fails the tests.
+- **`rate limit defaults`**: pins the budget sizes.
+  - Upload max is below half of the browsing max.
+  - API-key max is above the upload max and below twice the browsing max.
+- **`the global budget's skip`**: looks up `INFRASTRUCTURE_RATE_LIMITS` for `'Browsing (global)'`.
+  - `GET /readyz` and `GET /livez` are skipped.
+  - Other methods on those paths, and other paths, are not.
+- **`addressBlockOf`**: tests the bucket derivation.
+  - IPv4 goes to a `/24`, and IPv4-mapped IPv6 (dotted and hex forms) goes to the same block as the plain address.
+  - IPv6 goes to a `/48`, which is coarser than `ipKeyGenerator`'s `/56`.
+  - A missing IP gives `'unknown'`.
+- **`identityOf`**: tests the key for credential attempts.
+  - It is a 64-hex hash, not a bare sha256 of the email.
+  - It is case- and whitespace-insensitive.
+  - It uses `username` when `email` is absent.
+  - It falls back to `anon:<address block>` for missing, non-string or blank values.
+- **`refuseRateLimited`**: tests the refusal handler.
+  - It increments `rateLimitRefusalsTotal` per budget namespace, audited or not.
+  - With `audited: true`, it calls `recordAudit` once with `SECURITY_RATE_LIMIT_HIT`, outcome `failure`, and `{ route, method }` metadata.
+  - With `audited: 'first'`, it reads `request['rateLimit:<namespace>']` (`used`, `limit`). The refusal that takes the key one past the limit is stored via `recordAudit`, and later ones only go through `recordAuditLine`. Later refusals are still counted and still answered with 429.
+- **Helpers**: `requestWith`, `requestFor`, `blockOf`, `uploaderKey`, `refusalsOf` (reads the Prometheus metric by `budget` label), `capturingResponse` (response stub capturing `status`/`json`) and `routeRequest`.
 
 ## Relationships
-
-- **`src/infrastructure/http/middlewares/rate-limit.ts`** — system under test; all exported helpers and the `INFRASTRUCTURE_RATE_LIMITS` array are exercised here.
-- **`src/infrastructure/observability/audit.ts`** — `recordAudit` is mocked (partial mock keeps real `coreAuditActions` so a rename fails the assertion); tests assert call count and shape.
-- **`src/infrastructure/adapters/logger.ts`** — `logger.warn` is spied on to confirm a refusal is always logged regardless of the `audited` flag.
-- **`src/infrastructure/observability/metrics-rate-limit.ts`** — `rateLimitRefusalsTotal` Prometheus counter is read to verify per-namespace increment and cross-namespace isolation.
-- **`src/infrastructure/i18n/index.ts` / `context.ts`** — `t` is imported (used by the SUT for the problem-details `title` string); tests assert the literal `"Too Many Requests"` output.
-- **`tests/support/stub.ts`** — `asStub` is used to build minimal `Request`/`Response` objects without pulling in a full Express instance.
+- Tests `src/infrastructure/http/middlewares/rate-limit.ts` exports: `addressBlockOf`, `identityOf`, the default max constants, `INFRASTRUCTURE_RATE_LIMITS`, the `KEYED_BY_*` constants, `accountIdOf`, `readBodyField` and `refuseRateLimited`.
+- Mocks `src/infrastructure/observability/audit.ts` (`recordAudit`, `recordAuditLine`) and reads `coreAuditActions` from it.
+- Reads `rateLimitRefusalsTotal` from `src/infrastructure/observability/metrics-rate-limit.ts` to assert refusal counts.
+- Imports `t` from `src/infrastructure/i18n/index.ts` and `logger` from `src/infrastructure/adapters/logger.ts`. Their use falls in the part of the file not shown here.
+- Uses `asStub` from `tests/support/stub.ts` to build partial `Request`/`Response` objects.
+- `src/infrastructure/i18n/context.ts` is a neighbor, but no interaction is visible in the shown portion.
 
 ## Notes
-
-- **No bare SHA-256 in keys.** `identityOf` deliberately produces a keyed/hmac'd digest so a Redis dump cannot be dictionary-attacked. The test explicitly asserts the output differs from `sha256(email)`.
-- **IPv4-mapped IPv6 gotcha.** Node's dual-stack listener surfaces IPv4 callers as `::ffff:a.b.c.d`; the /24 mask must catch both the dotted-quad and the hex (`::ffff:cb00:7105`) spellings.
-- **Block vs. library default.** `addressBlockOf` must stay *coarser* than `express-rate-limit`'s default `ipKeyGenerator` (which masks IPv6 to /56). A test pins this relationship so tightening the default doesn't silently change bucketing.
-- **Audit mock is partial.** `jest.requireActual` is spread so `coreAuditActions` stays the real enum — renaming an action string will fail these tests.
-- **Integration concern excluded.** The file header notes that a full `express-rate-limit` middleware pass-through is an integration test (`no-restricted-imports` enforces the boundary); this file only exercises the pure helpers and the refusal handler in isolation.
-- **Cross-cutting budget tests live elsewhere.** The "stays a small fraction of the browsing budget" relationship across modules is in `tests/cross-cutting/rate-limit-budgets.test.ts`, not here.
+- `uploaderKey` calls `budgetNamed('Image uploads')`, which is neither imported nor defined in the shown portion.
+- Metric tests use unique namespaces (`metric-test-global`, `first-test`) and compare against a "before" count, so they don't depend on a clean registry.
+- `afterEach` calls `jest.restoreAllMocks()` in the audit/response describe block.

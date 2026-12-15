@@ -1,31 +1,30 @@
 ---
 source: tests/unit/scripts/git-base.test.ts
-sha256: e77fb3155658e1625b47028551adabb1b819751bfa9c29c07dbe9a340b965728
-generated_at: 2026-11-08T10:37:31.637974+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c50bf11e46888eea067db6168e9c7fb4c038cc655344524e0ea7a05d26b086de
+context_sha256: 5ea9110e36fff0b67b9b17289035370786d22ee6cc918ca30f943ab158b23412
+generated_at: 2026-12-14T16:45:36.029371+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/git-base.test.ts
 
 ## Purpose
-
-Unit tests for the `mergeBase` ref resolver (defined in `scripts/git-base.ts`). This resolver is the shared base-ref lookup that both `check-asyncapi-breaking.ts` and `mutation/run-diff.ts` call before diffing. The tests verify the resolution order, fallback logic, and failure paths without touching a real git repository.
+Unit tests for `mergeBase` and `gitEnvironment` from `scripts/git-base.ts`. `mergeBase` is the shared ref resolver that `check-asyncapi-breaking.ts` and `scripts/mutation/run-diff.ts` both diff against. Its resolver function is injected, so no test touches real git.
 
 ## Key elements
-
-- **`describe('mergeBase')`** — single test suite covering four scenarios:
-  - *Direct hit:* the requested ref (e.g. `origin/main`) resolves on the first call; resolver invoked exactly once.
-  - *Fallback:* `origin/main` fails, resolver is then called with `origin/HEAD` and succeeds.
-  - *No match:* neither ref resolves → returns `undefined` and logs a message containing the script name.
-  - *Explicit `--base` failure:* a non-default ref (e.g. `HEAD~3`) that fails → calls `process.exit(2)` immediately **without** attempting the `origin/HEAD` fallback.
+- **`describe('mergeBase')`**: four cases using a `jest.fn` resolver:
+  - A requested base that resolves directly is returned, and the resolver is called once.
+  - When the default `origin/main` fails, it falls back to `origin/HEAD`. The resolver is called with `origin/main` first, then `origin/HEAD`.
+  - When neither resolves, it returns `undefined` and logs a message containing the script name (`console.log` is spied on).
+  - An explicit base such as `HEAD~3` that fails to resolve calls `process.exit(2)` and does not try `origin/HEAD`. `process.exit` is mocked to throw, so execution stops there as it would in reality. `console.error` is silenced.
+- **`describe('gitEnvironment')`**:
+  - The `SANDBOX` list holds git variables that must never reach a nested call: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_PREFIX`, author and committer identity variables, and the `GIT_CONFIG_*` injection variables. The test sets each one, then asserts none appear in the result.
+  - Any other `GIT_*` variable (e.g. `GIT_EXEC_PATH`) is also dropped, while unrelated variables (`KEEP_ME`) are kept.
 
 ## Relationships
-
-- **`scripts/git-base.ts`** (sole import): exports `mergeBase(defaultBase, scriptName, resolve)`. All assertions target this function's behavior.
-- The doc-comment notes two downstream consumers (`check-asyncapi-breaking.ts`, `mutation/run-diff.ts`) that rely on the same resolution contract this file pins down.
+- Imports `mergeBase` and `gitEnvironment` from `scripts/git-base.ts`, the code under test.
+- Imports `setProcessEnvironment` from `@tests/environment` (the `tests/support/environment.ts` helper) to seed the process environment for the `gitEnvironment` tests.
 
 ## Notes
-
-- **`process.exit` mocking pattern:** `jest.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit') })` — the throw is what actually halts execution so the assertion can verify the fallback branch was *not* reached. A plain no-op mock would let the function continue past the exit call.
-- **Resolver injection:** the third argument to `mergeBase` is a `(ref: string) => string | undefined` callback, fully controlled by the test. No `child_process` or real git is ever invoked.
-- **Console spies:** the "skip" and "explicit failure" cases spy on `console.log` / `console.error` respectively and restore them in the same test (no `afterEach`). Forgetting the restore would leak the mock into subsequent tests.
+- The spies on `process.exit`, `console.log` and `console.error` are restored manually with `mockRestore()` at the end of each test. If an assertion fails first, the restore is skipped.
+- `SANDBOX` is described as the "documented minimum". The second `gitEnvironment` test shows the filter covers all `GIT_*` names, not only that list.

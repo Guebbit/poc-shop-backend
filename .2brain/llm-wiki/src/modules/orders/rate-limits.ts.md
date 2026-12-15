@@ -1,29 +1,30 @@
 ---
 source: src/modules/orders/rate-limits.ts
-source_sha256: d964440fd7d35ee9b524c3de9a68af5539626c3d271392ee0eb1227263057f1e
-context_sha256: 7ff07b1588d4f5063b247c914c4ceb3359c97f25553eb3055dcd2e7a55040721
-generated_at: 2026-11-22T06:17:22.141144+00:00
+source_sha256: 190cc61586dc87f21f0bc794d58a90cdc17dda6a828930760ec2093894d4e625
+context_sha256: 43c575908520aee73c432ddc911c5539ac684a2f39775ce121ce03b37328ab25
+generated_at: 2026-12-14T13:23:33.585318+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/rate-limits.ts
 
 ## Purpose
-Defines the orders module's own rate-limit budgets and the middleware built from them: one for the order export route (`GET /orders/export`) and one for adding timeline notes (`POST /orders/:id/timeline/notes`). Budgets are plain data (`RateLimitBudget`) turned into Express middleware by the shared `buildRateLimiter` factory, the same one other modules use.
+Defines the orders module's own rate-limit budgets and turns them into Express middleware. It covers the order export route (`GET /orders/export`) and the timeline note route (`POST /orders/:id/timeline/notes`). It uses the shared `buildRateLimiter` factory, which every other module's budgets also use.
 
 ## Key elements
-- `ordersExportLimiter` — `RequestHandler` built from the export budget. Intended to throttle long cursor scans (up to `NODE_ORDER_EXPORT_MAX_ROWS` orders per export).
-- `ordersNoteLimiter` — `RequestHandler` built from the note budget. Intended to stop scripts from filling the timeline with staff notes.
-- `ordersRateLimits` — `readonly RateLimitBudget[]` of both budgets (export, then note), for declaration on `./module.ts`'s `rateLimits`.
-- `ORDERS_EXPORT_BUDGET` / `ORDERS_NOTE_BUDGET` (not exported) — spread the numeric data from `ordersRateLimitData.ordersExport` / `.ordersNote` (imported from `./rate-limits.generated`) and add `keyedBy: KEYED_BY_AUTHENTICATED_ACCOUNT` and `keyGenerator: accountIdOf`.
+- `ordersExportLimiter` (`RequestHandler`): middleware for the export route. It is built from `ORDERS_EXPORT_BUDGET`.
+- `ordersNoteLimiter` (`RequestHandler`): middleware for the staff-note route. It is built from `ORDERS_NOTE_BUDGET`.
+- `ordersRateLimits` (`readonly RateLimitBudget[]`): the module's declared budgets, `[ORDERS_EXPORT_BUDGET, ORDERS_NOTE_BUDGET]`. This is the list `./module.ts` exposes as `rateLimits`.
+- `ORDERS_EXPORT_BUDGET` and `ORDERS_NOTE_BUDGET` (not exported): each spreads its data entry from `ordersRateLimitData` (`ordersExport` or `ordersNote`, imported from `./rate-limits.generated`) and then `ACCOUNT_KEYING`.
 
 ## Relationships
-- `src/infrastructure/http/middlewares/rate-limit.ts` — provides `buildRateLimiter`, `accountIdOf` and `KEYED_BY_AUTHENTICATED_ACCOUNT`, all used here.
-- `src/types/rate-limit-budget.ts` (re-exported via `src/types/index.ts` as `@types`) — defines the `RateLimitBudget` type.
-- `src/modules/orders/module.ts` — lists `ordersRateLimits` as the module's `rateLimits`.
-- `src/modules/orders/routes.ts` — the export and note routes use the limiters (inferred from the route names in the doc comments).
-- `src/modules/orders/tests/integration/note-rate-limit.test.ts` — integration test for the note limit.
+- `src/infrastructure/http/middlewares/rate-limit.ts` supplies `buildRateLimiter`, which builds the middleware, and `ACCOUNT_KEYING`, which applies per-account keying.
+- `src/types/rate-limit-budget.ts` defines the `RateLimitBudget` type. It is imported here as `@types`, which is presumably re-exported through `src/types/index.ts`.
+- `src/modules/orders/module.ts` declares `ordersRateLimits` as the module's `rateLimits`.
+- `src/modules/orders/routes.ts` is where the two limiters would be attached to the export and note routes.
 
 ## Notes
-- Both budgets are keyed per authenticated account, not per IP.
-- The numeric limits are not in this file; they come from the generated data module `./rate-limits.generated`.
+- The numeric limits are not in this file. They come from the generated `./rate-limits.generated` data, so edit the source of that file rather than this one.
+- Limits are keyed per account, not per IP.
+- The doc comments give the rationale. An export scans up to `NODE_ORDER_EXPORT_MAX_ROWS` orders through a cursor, so it is a long read rather than a burst. A staff note is a long-lived row that can be handed to the buyer on request.
+- More background is in `docs/understand/security.md#the-rate-limit-budgets`.

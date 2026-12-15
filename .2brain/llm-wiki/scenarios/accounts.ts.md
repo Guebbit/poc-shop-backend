@@ -1,37 +1,38 @@
 ---
 source: scenarios/accounts.ts
-source_sha256: 30ccd26810a31b82429a1ac9e9035aedba8a09c2fec13547fe85993e28058221
-context_sha256: 288e90dde1a856dfd2acfd8a7a47a427d49b5e7e34f20efb6c2775868062bae1
-generated_at: 2026-11-22T01:41:18.987325+00:00
+source_sha256: 0c8e15154fc140571e244be3e08697dde3bc76c772b0d98a295dac221414a5e7
+context_sha256: 135f7541ee573934535e17c68c50eac3ae7cdc1cac391f6439d6d9528d7e3369
+generated_at: 2026-12-14T10:03:01.087041+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/accounts.ts
 
 ## Purpose
-Defines who the seed accounts are for the demo/e2e scenarios: their fixed ids, their published logins, and how they are placed into the access model. Logins, states and roles come from `shared/scenarios/personas.yaml` (via `personas-schema`); only the ids live here, because other scenario files seed rows belonging to these people and import the ids from this file.
+Defines who the seed (demo/e2e) accounts are: their fixed ids, their login credentials, and the data published about them. Logins, states and roles come from `shared/scenarios/personas.generated.yaml` (via `personas-schema`), while the ids live here because other scenario files seed rows owned by these people and import the id from this file. Passwords stay plaintext because the schema's pre-save hook hashes them. The paired frontend's e2e reads logins from the scenario description (`seedCredentials`), so it keeps no copy.
 
 ## Key elements
-- **`SEED_*_ID` constants** – fixed 24-char hex ObjectId strings for the 13 accounts: admin, user, editor, moderator; the five personas (unverified, two-factor, pending-email, banned, second shopper); and four staff (manager, warehouse, support, operator).
-- **`SEED_IDS`** – `Record<PersonaName, string>` mapping each persona name to its id.
-- **`SeedLogin`** – interface: `email`, plaintext `password`, optional `totpSecret` (authenticator armed), optional `backupCodes` (email-2FA persona).
-- **`seedCredentials`** – `Record<PersonaName, SeedLogin>` built at module load from `PERSONA_NAMES`, `personas.accounts`, and `seedPasswords()`. `totpSecret` is added when the persona's state has `authenticator`; `backupCodes` when it has `twoFactor`.
-- **`SEED_ADMIN_PASSWORD` / `SEED_USER_PASSWORD`** – shortcuts into `seedCredentials`.
-- **`SEED_STAFF_TOTP_SECRET`** – base32 authenticator secret, read from `seedPasswordsConfig().NODE_SEED_STAFF_TOTP_SECRET`.
-- **`SEED_PENDING_EMAIL_TARGET`** – the unconfirmed new address, taken from the pending-email persona's state in `personas.yaml`.
-- **`SEED_TWO_FACTOR_BACKUP_CODES`** – five fixed plaintext single-use codes (10 hex chars each).
-- **`seedAccessModel()`** – bootstraps the access model for a shop named "The Demo Shop", then creates every membership listed per persona in `personas.yaml` via `seedMembership`. Tenant-scoped memberships get the tenant's id; others get `null`.
+- **`SEED_*_ID` constants** — fixed 24-char hex ObjectId strings for each account:
+  - Admin (`SEED_ADMIN_ID`), user, editor and moderator.
+  - Five customer personas: unverified, two-factor, pending-email, banned, second-user.
+  - Staff: manager, support and operator (platform-only).
+- **`SEED_IDS`** — `Record<PersonaName, string>` mapping every persona name to its id, spreading in `modulePersonaIds` (from the generated `./persona-ids.generated`) for module-owned accounts.
+- **`SEED_STAFF_TOTP_SECRET`** — plaintext base32 authenticator secret, read from `seedPasswordsConfig().NODE_SEED_STAFF_TOTP_SECRET`.
+- **`SEED_PENDING_EMAIL_TARGET`** — the unconfirmed new email, taken from `personas.accounts.pendingEmail.state.pendingEmail`.
+- **`SEED_TWO_FACTOR_BACKUP_CODES`** — five fixed, single-use plaintext backup codes (10 hex chars each). The row stores only digests, and the reset restores them.
+- **`SeedLogin`** — interface with `email`, `password`, optional `totpSecret` and optional `backupCodes`.
+- **`seedCredentials`** — `Record<PersonaName, SeedLogin>` built once at module load. For each name in `PERSONA_NAMES`, the internal `loginOf` takes the email and state from the personas YAML and the password from `seedPasswords()`. It adds `totpSecret` if `state.authenticator` is set and `backupCodes` if `state.twoFactor` is set.
+- **`SEED_ADMIN_PASSWORD` / `SEED_USER_PASSWORD`** — plaintext passwords of the admin and user, taken from `seedCredentials`.
+- **`describeSeed(scenario, subjects)`** — builds the JSON body `{ scenario, accounts: seedCredentials, subjects }` that `GET /__test/scenario` and `--describe-to` publish.
 
 ## Relationships
-- **`./config`** – supplies `seedPasswords` (per-persona passwords) and `seedPasswordsConfig` (TOTP secret).
-- **`./personas-schema`** – supplies the parsed `personas` data, `PERSONA_NAMES`, and the `PersonaName` type.
-- **`src/modules/access/index.ts`** – exports `accessService`, which `seedAccessModel` uses to create the shop and presets.
-- **`src/modules/access/tests/factories.ts`** – `seedMembership` inserts each membership row.
-- Per the file's own comments, `scenarios/users.ts` builds the user rows from these ids, and both `seedShop` and `seedBlank` call `seedAccessModel` so the scenarios agree on the accounts. Other scenario files that seed rows owned by these people import the ids from here.
+- Imports `seedPasswords` and `seedPasswordsConfig` from `./config` for passwords (env override or committed default) and the TOTP secret.
+- Imports `personas` and `PERSONA_NAMES` (and the `PersonaName` type) from `./personas-schema`, which are the source of emails and states.
+- A doc comment says `scenarios/users.ts` builds the persona rows. Other scenario files seed rows belonging to these accounts and import ids from here. Neighbors such as `addresses.ts`, `notes.ts`, `wishlist.ts` and `subjects.ts` are likely among these consumers, but the file itself does not show it.
+- `describeSeed` takes a `subjects` map (guarantee name to id), so its caller supplies those. The apply flow and tests (`apply.test.ts`, `demo-restore.test.ts`, `access.test.ts`, `shop.test.ts`) sit in the dependency graph, but the file does not show how they use it.
 
 ## Notes
-- Passwords, the TOTP secret and backup codes are intentionally PLAINTEXT. The schema's pre-save hook hashes passwords; the row stores the TOTP secret encrypted and only digests of the backup codes.
-- The paired frontend's e2e reads each login from the scenario description (`seedCredentials`), so it keeps no copy.
-- `admin` gets two memberships (shop owner and installation operator); other accounts hold at most one. Customers hold none, since that role is computed from `verifiedAt`.
-- Backup codes are single-use, so the scenario reset restores them.
-- `seedCredentials` is computed at import time, so the password config is read once when the module loads.
+- Passwords, the TOTP secret and the backup codes are plaintext on purpose, as demo data published to visitors and e2e journeys. Do not treat them as real secrets.
+- Adding a persona means updating the YAML and `SEED_IDS`, which is typed over every `PersonaName`. The `as Record<PersonaName, SeedLogin>` cast in `seedCredentials` relies on `PERSONA_NAMES` listing every key once.
+- `seedCredentials` is evaluated at import time, so config and password lookups run when the module is first loaded.
+- Module-specific accounts, such as the shop's warehouse, are declared in `scenarios/<module>.ts` and reach this file only through `modulePersonaIds`.

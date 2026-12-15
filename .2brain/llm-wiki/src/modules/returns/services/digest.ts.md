@@ -1,30 +1,34 @@
 ---
 source: src/modules/returns/services/digest.ts
-generated_at: 2026-11-22T07:29:48.089612+00:00
+source_sha256: 6f21ca166f2adc93a6b148d6ce18873da78aa9580ac5612b7b5c7aeebd8b3a55
+context_sha256: fc0f77b671b0e858c312794e3198ce65b7537038efbf19ea7af244ba7e5c5447
+generated_at: 2026-12-14T14:03:57.659734+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/services/digest.ts
 
 ## Purpose
-Computes the two return-related counts used by the daily staff digest: requests still undecided after an allowance, and approved returns whose goods are overdue. It returns counts only. The module doc points to the staff-digest section of the shop-tasks module documentation; the referenced `docs/modules/shop-tasks.md` is not in this repository (the shop-tasks module is `src/modules/shop-tasks/module.ts`).
+Computes the returns-side figures for the daily staff digest: how many return requests are undecided, how many approved returns are overdue with no goods and no proof of sending, and how many approved returns have a proof of sending on file but whose goods are late. It returns counts only. The module doc points to `docs/modules/shop-tasks-todos.md#the-staff-digest`.
 
 ## Key elements
-- `ReturnsDigest` (interface): result shape with `undecided` and `returnsAwaitingGoods`.
-- `ReturnsDigestAllowances` (interface): inputs `decisionDays` and `sendBackOverdueDays`.
-- `returnsDigest(now, allowances)`: runs two `returnRepository.count` queries in parallel with `Promise.all` and resolves to a `ReturnsDigest`.
-  - **undecided**: status is `requested` and `createdAt` is at or before `now - decisionDays`.
-  - **returnsAwaitingGoods**: status is `approved`, kind is `return`, and `proofOfSendingAt` does not exist. It also needs one of these:
-    - reason `withdrawal` with `requestedAt` at or before the overdue cutoff.
-    - reason `defective` or `wrong_item` with `decidedAt` at or before the overdue cutoff.
+- `ReturnsDigest` – result shape: `undecided`, `returnsAwaitingGoods`, `returnsProofGoodsLate` (all numbers).
+- `ReturnsDigestAllowances` – input thresholds in days: `decisionDays`, `sendBackOverdueDays`, `transitDays`.
+- `returnsDigest(now, allowances)` – runs three `returnRepository.count` queries in parallel with `Promise.all` and resolves to a `ReturnsDigest`.
+  - **undecided**: `status = requested` and `createdAt` at least `decisionDays` before `now`.
+  - **returnsAwaitingGoods**: `status = approved`, `kind = return`, no `proofOfSendingAt`, and either:
+    - reason `withdrawal` with `requestedAt` at least `sendBackOverdueDays` before `now`, or
+    - reason `defective` or `wrong_item` with `decidedAt` at least `sendBackOverdueDays` before `now`.
+  - **returnsProofGoodsLate**: `status = approved`, `kind = return`, `proofOfSendingAt` at least `transitDays` before `now`, and reason `withdrawal`, `defective` or `wrong_item`.
 
 ## Relationships
-- `@domain-primitives/time` (`src/domain-primitives/time.ts`): supplies `DAY_MS` for converting day allowances to milliseconds.
-- `../repository` (`src/modules/returns/repository.ts`): supplies `returnRepository`, whose `count` method runs both queries.
+- `@domain-primitives/time` (`src/domain-primitives/time.ts`): supplies `DAY_MS`, used to turn day allowances into cutoff dates.
+- `../repository` (`src/modules/returns/repository.ts`): supplies `returnRepository`, whose `count` method runs all three queries (Mongo-style filters such as `$lte`, `$exists`, `$or`, `$in`).
 - `@types` (`src/types/index.ts`): supplies the `ReturnKind`, `ReturnReason` and `ReturnStatus` enums used in the filters.
-- `src/modules/returns/services/index.ts` is a neighbor in the graph. This file does not import it, so the link is likely a re-export or aggregation there, but that isn't visible here.
+- `src/modules/returns/services/index.ts`: a sibling in the services graph. This file does not import it, and its use of this module is not visible here.
 
 ## Notes
-- The overdue clock differs by reason. For withdrawals it starts at `requestedAt`, when the buyer stated the withdrawal. For faulty or wrong items it starts at `decidedAt`, when staff approved. In both cases this is when the buyer's days to send the goods began.
-- The "no goods" condition is checked only through the absence of `proofOfSendingAt`. The query has no separate received-goods check.
-- `now` is passed in rather than read from the clock, so results are deterministic for a given instant.
+- The overdue clock starts at different points by reason. For `withdrawal` it starts at `requestedAt`, the day the buyer stated the withdrawal. For `defective` and `wrong_item` it starts at `decidedAt`, the day staff approved. The proof-of-sending clock starts at `proofOfSendingAt`.
+- Goodwill returns (reason `other`) have no deadline and are never counted in either approved-return figure.
+- Cutoffs are inclusive (`$lte`).
+- `now` is passed in rather than read from the clock, so results depend only on the arguments and the stored data.

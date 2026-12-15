@@ -1,0 +1,817 @@
+---
+tags:
+  - 2brain
+  - 2brain/arch
+  - project/target-repo
+type: architecture
+component: Request_Middleware_Kernel_Event_Stack
+---
+
+```mermaid
+graph LR
+    HTTP_Response_Contract_Request_Pipeline["HTTP Response Contract & Request Pipeline"]
+    Transactional_Outbox_Order_Lifecycle_Domain["Transactional Outbox & Order Lifecycle Domain"]
+    Cart_Bounded_Context_Checkout_Services["Cart Bounded Context & Checkout Services"]
+    HTTP_Response_Contract_Request_Pipeline -- "calls" --> Transactional_Outbox_Order_Lifecycle_Domain
+    Transactional_Outbox_Order_Lifecycle_Domain -- "Order lifecycle response serialisation" --> HTTP_Response_Contract_Request_Pipeline
+    Cart_Bounded_Context_Checkout_Services -- "Checkout verdict serialisation into RFC 7807 contract" --> HTTP_Response_Contract_Request_Pipeline
+    Cart_Bounded_Context_Checkout_Services -- "Atomic checkout commit via transactional outbox" --> Transactional_Outbox_Order_Lifecycle_Domain
+```
+
+## Details
+
+The server-side infrastructure that every flow-driver HTTP request traverses. This is the real middleware stack the flow driver depends on for correctness: the kernel's transactional outbox (announceInTransaction, announceWithin) that publishes domain events atomically with the write, the HTTP response normalizer (ProblemDetails, normalizeErrors) that shapes every refusal into the RFC 7807 problem-details contract the client reads, the carried-ID schema walker (CarriedId, SchemaNode) that propagates identifiers through nested response bodies, the rate-limit middleware, the i18n locale context, and the audit-changes observability layer (AuditChanges, AuditedFields) that records which fields changed on every write. Together these guarantee that a flow-driver call to POST /cart/checkout produces the same audit row, domain event, and response shape as a browser call — the invariant the entire subsystem exists to preserve.
+
+### HTTP Response Contract & Request Pipeline
+The infrastructure layer that shapes every HTTP response and guards every incoming request. It normalizes all error paths into the RFC 7807 Problem Details contract (normalizeErrors), walks nested response bodies to propagate carried identifiers (CarriedId / SchemaNode), enforces per-route rate limits, injects the i18n locale context into the request scope, and records which fields changed on every write via the audit-changes layer (AuditChanges / AuditedFields). This is the last mile of every flow-driver call: whatever the domain service returns or throws, this layer guarantees a deterministic, contract-stable response shape. It also handles upload size/content-type enforcement and translation write-plan resolution.
+
+**Related Classes/Methods**:
+
+- `src.infrastructure.http.response.normalizeErrors`:237-269
+
+**Source Files:**
+
+- `src/infrastructure/http/ids.ts`
+  - `src.infrastructure.http.ids.SchemaNode` (L110-L125) - Interface
+  - `src.infrastructure.http.ids.flatMap() callback` (L172-L173) - Function
+  - `src.infrastructure.http.ids.CarriedId` (L204-L207) - Interface
+- `src/infrastructure/http/middlewares/rate-limit.ts`
+  - `src.infrastructure.http.middlewares.rate-limit.BudgetCharge` (L312-L317) - Interface
+- `src/infrastructure/http/middlewares/upload.ts`
+  - `src.infrastructure.http.middlewares.upload.then() callback.digested.map() callback` (L413-L413) - Function
+- `src/infrastructure/http/response.ts`
+  - `src.infrastructure.http.response.ResponseErrorItem` (L43-L55) - Interface
+  - `src.infrastructure.http.response.normalizeErrors` (L237-L269) - Class
+  - `src.infrastructure.http.response.normalizeErrors.inputErrors.map() callback` (L248-L268) - Function
+  - `src.infrastructure.http.response.ProblemDetails` (L359-L372) - Interface
+- `src/infrastructure/i18n/context.ts`
+  - `src.infrastructure.i18n.context.LocaleContext` (L22-L32) - Interface
+- `src/infrastructure/observability/audit-changes.ts`
+  - `src.infrastructure.observability.audit-changes.FieldChange` (L16-L19) - Interface
+  - `src.infrastructure.observability.audit-changes.AuditChanges` (L36-L41) - Interface
+  - `src.infrastructure.observability.audit-changes.AuditedFields` (L44-L49) - Interface
+- `src/infrastructure/observability/audit.ts`
+  - `src.infrastructure.observability.audit.AuditActionMap` (L38-L40) - Interface
+- `src/infrastructure/persistence/create-repository.ts`
+  - `src.infrastructure.persistence.create-repository.FindAllOptions` (L56-L67) - Interface
+  - `src.infrastructure.persistence.create-repository.SearchSpec` (L77-L117) - Interface
+  - `src.infrastructure.persistence.create-repository.PaginatedResult` (L256-L259) - Interface
+  - `src.infrastructure.persistence.create-repository.RepositoryOptions` (L262-L271) - Interface
+  - `src.infrastructure.persistence.create-repository.Repository` (L280-L352) - Interface
+  - `src.infrastructure.persistence.create-repository.findByIds` (L470-L473) - Class
+  - `src.infrastructure.persistence.create-repository.createRepository.findByIds.then() callback` (L471-L472) - Function
+  - `src.infrastructure.persistence.create-repository.createRepository.findByIds.then() callback._id.$in.ids.map() callback` (L472-L472) - Function
+  - `src.infrastructure.persistence.create-repository.save` (L492-L497) - Class
+  - `src.infrastructure.persistence.create-repository.createRepository.save.fencedSave() callback` (L497-L497) - Function
+  - `src.infrastructure.persistence.create-repository.deleteOne` (L510-L515) - Class
+  - `src.infrastructure.persistence.create-repository.createRepository.deleteOne.checkedDelete() callback` (L514-L514) - Function
+  - `src.infrastructure.persistence.create-repository.search` (L526-L569) - Class
+  - `src.infrastructure.persistence.create-repository.createRepository.search.total.then() callback` (L558-L567) - Function
+  - `src.infrastructure.persistence.create-repository.createRepository.search.total.then() callback.then() callback` (L564-L567) - Function
+- `src/infrastructure/persistence/search.ts`
+  - `src.infrastructure.persistence.search.readAll.collectFrom` (L104-L108) - Class
+  - `src.infrastructure.persistence.search.readAll.collectFrom.then() callback` (L105-L108) - Function
+- `src/infrastructure/persistence/versioning.ts`
+  - `src.infrastructure.persistence.versioning.Precondition` (L33-L38) - Interface
+  - `src.infrastructure.persistence.versioning.DeleteOutcome` (L244-L247) - Interface
+  - `src.infrastructure.persistence.versioning.then() callback` (L263-L263) - Function
+- `src/infrastructure/runtime/database.ts`
+  - `src.infrastructure.runtime.database.attemptConnect.then() callback` (L171-L171) - Function
+- `src/kernel/translation.ts`
+  - `src.kernel.translation.TranslationWritePlan` (L188-L190) - Interface
+- `src/modules/account/domain/email-change.ts`
+  - `src.modules.account.domain.email-change.EmailChangeFields` (L46-L52) - Interface
+- `src/modules/account/domain/revocation.ts`
+  - `src.modules.account.domain.revocation.RevocationRow` (L22-L28) - Interface
+- `src/modules/addresses/presenter.ts`
+  - `src.modules.addresses.presenter.AddressesView` (L12-L14) - Interface
+  - `src.modules.addresses.presenter.presentAddresses.addresses.map() callback` (L46-L46) - Function
+- `src/modules/addresses/repository.ts`
+  - `src.modules.addresses.repository.loadEntry.entry.book.items.find() callback` (L103-L103) - Function
+  - `src.modules.addresses.repository.addressBookRepository.create` (L150-L158) - Method
+- `src/modules/addresses/service.ts`
+  - `src.modules.addresses.service.get` (L41-L48) - Class
+  - `src.modules.addresses.service.get.then() callback` (L45-L48) - Function
+  - `src.modules.addresses.service.create` (L54-L66) - Class
+  - `src.modules.addresses.service.create.then() callback` (L58-L66) - Function
+  - `src.modules.addresses.service.update` (L72-L81) - Class
+  - `src.modules.addresses.service.update.then() callback` (L77-L81) - Function
+  - `src.modules.addresses.service.setDefault` (L87-L95) - Class
+  - `src.modules.addresses.service.setDefault.then() callback` (L91-L95) - Function
+  - `src.modules.addresses.service.remove` (L101-L108) - Class
+  - `src.modules.addresses.service.remove.then() callback` (L105-L108) - Function
+  - `src.modules.addresses.service.then() callback.book.items.find() callback` (L119-L119) - Function
+- `src/modules/api-keys/services/api-keys.ts`
+  - `src.modules.api-keys.services.api-keys.mint` (L227-L291) - Class
+  - `src.modules.api-keys.services.api-keys.mint.then() callback` (L274-L290) - Function
+- `src/modules/cart/domain/availability.ts`
+  - `src.modules.cart.domain.availability.AvailabilityProduct` (L24-L35) - Interface
+  - `src.modules.cart.domain.availability.AvailabilityFacts` (L38-L50) - Interface
+- `src/modules/cart/domain/merge.ts`
+  - `src.modules.cart.domain.merge.MergeLineFacts` (L13-L31) - Interface
+  - `src.modules.cart.domain.merge.MergePlan` (L34-L41) - Interface
+- `src/modules/cart/domain/stock.ts`
+  - `src.modules.cart.domain.stock.StockClamp` (L17-L22) - Interface
+  - `src.modules.cart.domain.stock.ShipsLaterFacts` (L66-L75) - Interface
+- `src/modules/cart/presenter.ts`
+  - `src.modules.cart.presenter.JudgedCartLine` (L14-L25) - Interface
+  - `src.modules.cart.presenter.CartFacts` (L28-L43) - Interface
+  - `src.modules.cart.presenter.presentCart.items.lines.map() callback` (L64-L82) - Function
+  - `src.modules.cart.presenter.presentCart.checkoutable.lines.every() callback` (L93-L93) - Function
+- `src/modules/cart/services/clamp.ts`
+  - `src.modules.cart.services.clamp.ClampedLine` (L14-L17) - Interface
+- `src/modules/delivery/presenter.ts`
+  - `src.modules.delivery.presenter.presentExportShipment.lines.shipment.lines.map() callback` (L77-L81) - Function
+- `src/modules/delivery/services/actions.ts`
+  - `src.modules.delivery.services.actions.Standing` (L35-L40) - Interface
+- `src/modules/locales/model.ts`
+  - `src.modules.locales.model.LocaleDocument` (L58-L64) - Interface
+  - `src.modules.locales.model.LocaleEntryDocument` (L67-L71) - Interface
+  - `src.modules.locales.model.TranslationDocument` (L74-L78) - Interface
+  - `src.modules.locales.model.translationSchema.fields.default` (L283-L283) - Method
+- `src/modules/locales/repository.ts`
+  - `src.modules.locales.repository.EntryInput` (L43-L46) - Interface
+  - `src.modules.locales.repository.EntryChange` (L49-L52) - Interface
+  - `src.modules.locales.repository.ImportCounts` (L55-L59) - Interface
+  - `src.modules.locales.repository.bumpRevision` (L181-L193) - Class
+  - `src.modules.locales.repository.bumpRevision.then() callback` (L193-L193) - Function
+  - `src.modules.locales.repository.valuesByKey` (L222-L233) - Class
+  - `src.modules.locales.repository.valuesByKey.then() callback` (L233-L233) - Function
+  - `src.modules.locales.repository.valuesByKey.then() callback.rows.map() callback` (L233-L233) - Function
+  - `src.modules.locales.repository.currentRevision` (L239-L246) - Class
+  - `src.modules.locales.repository.currentRevision.then() callback` (L246-L246) - Function
+  - `src.modules.locales.repository.createEntry` (L249-L260) - Class
+  - `src.modules.locales.repository.createEntry.withTransaction() callback` (L254-L259) - Function
+  - `src.modules.locales.repository.createEntry.withTransaction() callback.then() callback` (L257-L258) - Function
+  - `src.modules.locales.repository.createEntry.withTransaction() callback.then() callback.then() callback` (L258-L258) - Function
+  - `src.modules.locales.repository.saveEntryValue` (L268-L295) - Class
+  - `src.modules.locales.repository.saveEntryValue.then() callback` (L273-L273) - Function
+  - `src.modules.locales.repository.saveEntryValue.withTransaction() callback` (L275-L293) - Function
+  - `src.modules.locales.repository.saveEntryValue.withTransaction() callback.then() callback` (L287-L293) - Function
+  - `src.modules.locales.repository.saveEntryValue.withTransaction() callback.then() callback.then() callback` (L289-L292) - Function
+  - `src.modules.locales.repository.removeEntry` (L298-L301) - Class
+  - `src.modules.locales.repository.removeEntry.withTransaction() callback` (L299-L300) - Function
+  - `src.modules.locales.repository.removeEntry.withTransaction() callback.then() callback` (L300-L300) - Function
+  - `src.modules.locales.repository.importEntries` (L319-L385) - Class
+  - `src.modules.locales.repository.importEntries.withTransaction() callback` (L325-L385) - Function
+  - `src.modules.locales.repository.LocaleCascadeCounts` (L388-L393) - Interface
+  - `src.modules.locales.repository.localeRepository` (L697-L719) - Class
+  - `src.modules.locales.repository.localeRepository.save` (L707-L712) - Method
+  - `src.modules.locales.repository.localeRepository.save.fencedSave() callback` (L710-L710) - Function
+- `src/modules/locales/services/capabilities.ts`
+  - `src.modules.locales.services.capabilities.readLanguage` (L263-L272) - Class
+  - `src.modules.locales.services.capabilities.readLanguage.then() callback` (L268-L272) - Function
+- `src/modules/locales/services/entries.ts`
+  - `src.modules.locales.services.entries.findEntryInLanguage` (L46-L53) - Class
+  - `src.modules.locales.services.entries.findEntryInLanguage.then() callback` (L53-L53) - Function
+  - `src.modules.locales.services.entries.searchEntries` (L61-L93) - Class
+  - `src.modules.locales.services.entries.searchEntries.then() callback` (L70-L93) - Function
+  - `src.modules.locales.services.entries.searchEntries.then() callback.then() callback` (L89-L90) - Function
+  - `src.modules.locales.services.entries.getEntry` (L158-L169) - Class
+  - `src.modules.locales.services.entries.getEntry.then() callback` (L166-L167) - Function
+  - `src.modules.locales.services.entries.updateEntry` (L175-L212) - Class
+  - `src.modules.locales.services.entries.updateEntry.then() callback` (L185-L211) - Function
+  - `src.modules.locales.services.entries.updateEntry.then() callback.then() callback` (L193-L210) - Function
+  - `src.modules.locales.services.entries.removeEntry` (L220-L247) - Class
+  - `src.modules.locales.services.entries.removeEntry.then() callback` (L229-L246) - Function
+  - `src.modules.locales.services.entries.removeEntry.then() callback.then() callback` (L233-L245) - Function
+- `src/modules/locales/services/languages.ts`
+  - `src.modules.locales.services.languages.createLanguage` (L77-L116) - Class
+  - `src.modules.locales.services.languages.createLanguage.then() callback` (L87-L115) - Function
+  - `src.modules.locales.services.languages.createLanguage.then() callback.then() callback` (L104-L114) - Function
+  - `src.modules.locales.services.languages.createLanguage.then() callback.then() callback.then() callback` (L113-L113) - Function
+  - `src.modules.locales.services.languages.updateLanguage` (L126-L164) - Class
+  - `src.modules.locales.services.languages.updateLanguage.then() callback` (L131-L164) - Function
+  - `src.modules.locales.services.languages.updateLanguage.then() callback.then() callback` (L149-L163) - Function
+  - `src.modules.locales.services.languages.updateLanguage.then() callback.then() callback.then() callback` (L162-L162) - Function
+  - `src.modules.locales.services.languages.setActive` (L176-L225) - Class
+  - `src.modules.locales.services.languages.setActive.then() callback` (L181-L225) - Function
+  - `src.modules.locales.services.languages.setActive.then() callback.then() callback` (L207-L224) - Function
+  - `src.modules.locales.services.languages.setActive.then() callback.then() callback.then() callback` (L223-L223) - Function
+  - `src.modules.locales.services.languages.removeLanguage` (L246-L277) - Class
+  - `src.modules.locales.services.languages.removeLanguage.then() callback` (L252-L277) - Function
+  - `src.modules.locales.services.languages.removeLanguage.then() callback.then() callback` (L264-L276) - Function
+  - `src.modules.locales.services.languages.removeLanguage.then() callback.then() callback.then() callback` (L273-L274) - Function
+- `src/modules/locales/services/translations.ts`
+  - `src.modules.locales.services.translations.EntityTranslationsResult` (L46-L54) - Interface
+  - `src.modules.locales.services.translations.planSlot` (L120-L183) - Class
+  - `src.modules.locales.services.translations.planSlot.then() callback` (L173-L182) - Function
+  - `src.modules.locales.services.translations.writeForPort` (L330-L347) - Class
+  - `src.modules.locales.services.translations.writeForPort.writePlan.planned.map() callback` (L340-L343) - Function
+  - `src.modules.locales.services.translations.applyTranslationBatch.saved` (L385-L398) - Class
+  - `src.modules.locales.services.translations.applyTranslationBatch.saved.withTransaction() callback` (L385-L398) - Function
+  - `src.modules.locales.services.translations.applyTranslationBatch.metadata.upserted.map() callback` (L409-L409) - Function
+  - `src.modules.locales.services.translations.applyTranslationBatch.metadata.upserted.planned.filter() callback` (L409-L409) - Function
+  - `src.modules.locales.services.translations.applyTranslationBatch.metadata.deleted.map() callback` (L410-L410) - Function
+  - `src.modules.locales.services.translations.applyTranslationBatch.metadata.deleted.planned.filter() callback` (L410-L410) - Function
+- `src/modules/notes/repository.ts`
+  - `src.modules.notes.repository.noteRepository.findScoped` (L69-L69) - Method
+- `src/modules/notes/services/cover.ts`
+  - `src.modules.notes.services.cover.then() callback` (L58-L70) - Function
+  - `src.modules.notes.services.cover.setCover` (L93-L104) - Class
+  - `src.modules.notes.services.cover.setCover.then() callback` (L100-L104) - Function
+- `src/modules/notes/services/crud.ts`
+  - `src.modules.notes.services.crud.create` (L83-L107) - Class
+  - `src.modules.notes.services.crud.create.then() callback` (L97-L106) - Function
+  - `src.modules.notes.services.crud.publishedById` (L116-L119) - Class
+  - `src.modules.notes.services.crud.publishedById.then() callback` (L119-L119) - Function
+  - `src.modules.notes.services.crud.getById` (L142-L146) - Class
+  - `src.modules.notes.services.crud.getById.then() callback` (L145-L145) - Function
+  - `src.modules.notes.services.crud.found.then() callback` (L179-L192) - Function
+  - `src.modules.notes.services.crud.applyUpdate` (L213-L238) - Class
+  - `src.modules.notes.services.crud.applyUpdate.then() callback` (L228-L237) - Function
+  - `src.modules.notes.services.crud.updateById` (L251-L264) - Class
+  - `src.modules.notes.services.crud.updateById.then() callback` (L259-L263) - Function
+  - `src.modules.notes.services.crud.removeById` (L302-L310) - Class
+  - `src.modules.notes.services.crud.removeById.then() callback` (L306-L310) - Function
+- `src/modules/notes/services/personal-data.ts`
+  - `src.modules.notes.services.personal-data.titlesInOtherLanguages` (L33-L56) - Class
+  - `src.modules.notes.services.personal-data.titlesInOtherLanguages.then() callback` (L40-L54) - Function
+  - `src.modules.notes.services.personal-data.collectPersonalData` (L64-L85) - Class
+  - `src.modules.notes.services.personal-data.collectPersonalData.readAll() callback` (L68-L83) - Function
+  - `src.modules.notes.services.personal-data.collectPersonalData.readAll() callback.then() callback` (L78-L83) - Function
+  - `src.modules.notes.services.personal-data.collectPersonalData.readAll() callback.then() callback.notes.map() callback` (L80-L80) - Function
+  - `src.modules.notes.services.personal-data.collectPersonalData.readAll() callback.then() callback.then() callback` (L80-L81) - Function
+  - `src.modules.notes.services.personal-data.collectPersonalData.readAll() callback.then() callback.then() callback.notes.map() callback` (L81-L81) - Function
+- `src/modules/notes/services/transition.ts`
+  - `src.modules.notes.services.transition.writeMove` (L93-L120) - Class
+  - `src.modules.notes.services.transition.announceInTransaction() callback` (L106-L106) - Function
+  - `src.modules.notes.services.transition.writeMove.announceInTransaction() callback` (L107-L115) - Function
+  - `src.modules.notes.services.transition.writeMove.then() callback` (L116-L119) - Function
+  - `src.modules.notes.services.transition.applyEvent` (L135-L159) - Class
+  - `src.modules.notes.services.transition.applyEvent.then() callback` (L142-L159) - Function
+  - `src.modules.notes.services.transition.applyEvent.then() callback.then() callback` (L148-L158) - Function
+- `src/modules/orders/domain/deletion.ts`
+  - `src.modules.orders.domain.deletion.DeletionCandidate` (L12-L19) - Interface
+- `src/modules/orders/domain/purchase-hold.ts`
+  - `src.modules.orders.domain.purchase-hold.PurchaseHoldFacts` (L59-L69) - Interface
+  - `src.modules.orders.domain.purchase-hold.ActivePurchaseHold` (L72-L77) - Interface
+- `src/modules/orders/services/crud.ts`
+  - `src.modules.orders.services.crud.create.details.productIds.removed.map() callback` (L166-L166) - Function
+  - `src.modules.orders.services.crud.update` (L214-L221) - Class
+  - `src.modules.orders.services.crud.update.then() callback` (L220-L220) - Function
+  - `src.modules.orders.services.crud.updateById` (L226-L252) - Class
+  - `src.modules.orders.services.crud.updateById.then() callback` (L231-L252) - Function
+  - `src.modules.orders.services.crud.updateById.then() callback.then() callback` (L241-L251) - Function
+- `src/modules/orders/services/purchase-hold-records.ts`
+  - `src.modules.orders.services.purchase-hold-records.PurchaseHoldBasis` (L78-L81) - Interface
+  - `src.modules.orders.services.purchase-hold-records.HeldUser` (L84-L89) - Interface
+  - `src.modules.orders.services.purchase-hold-records.PlacedHold` (L92-L97) - Interface
+  - `src.modules.orders.services.purchase-hold-records.setPurchaseHold` (L175-L249) - Class
+  - `src.modules.orders.services.purchase-hold-records.setPurchaseHold.withClearedAccount() callback` (L180-L249) - Function
+  - `src.modules.orders.services.purchase-hold-records.setPurchaseHold.withClearedAccount() callback.then() callback` (L191-L247) - Function
+  - `src.modules.orders.services.purchase-hold-records.withClearedAccount() callback.then() callback.announceInTransaction() callback` (L219-L227) - Function
+  - `src.modules.orders.services.purchase-hold-records.setPurchaseHold.withClearedAccount() callback.then() callback.announceInTransaction() callback` (L228-L235) - Function
+  - `src.modules.orders.services.purchase-hold-records.setPurchaseHold.withClearedAccount() callback.then() callback.then() callback` (L236-L246) - Function
+  - `src.modules.orders.services.purchase-hold-records.liftPurchaseHold` (L262-L297) - Class
+  - `src.modules.orders.services.purchase-hold-records.liftPurchaseHold.withClearedAccount() callback` (L266-L297) - Function
+  - `src.modules.orders.services.purchase-hold-records.withClearedAccount() callback.announceInTransaction() callback` (L269-L269) - Function
+  - `src.modules.orders.services.purchase-hold-records.liftPurchaseHold.withClearedAccount() callback.announceInTransaction() callback` (L270-L277) - Function
+  - `src.modules.orders.services.purchase-hold-records.liftPurchaseHold.withClearedAccount() callback.then() callback` (L278-L296) - Function
+  - `src.modules.orders.services.purchase-hold-records.announceInTransaction() callback` (L365-L368) - Function
+- `src/modules/orders/services/remove.ts`
+  - `src.modules.orders.services.remove.hardDeleteCanceled` (L61-L71) - Class
+  - `src.modules.orders.services.remove.hardDeleteCanceled.then() callback` (L62-L71) - Function
+  - `src.modules.orders.services.remove.then() callback.then() callback` (L64-L64) - Function
+  - `src.modules.orders.services.remove.hardDeleteCanceled.then() callback.then() callback` (L68-L69) - Function
+  - `src.modules.orders.services.remove.remove` (L92-L138) - Class
+  - `src.modules.orders.services.remove.remove.then() callback` (L128-L137) - Function
+  - `src.modules.orders.services.remove.restoreById` (L147-L168) - Class
+  - `src.modules.orders.services.remove.restoreById.then() callback` (L151-L168) - Function
+  - `src.modules.orders.services.remove.restoreById.then() callback.then() callback` (L159-L167) - Function
+  - `src.modules.orders.services.remove.removeById` (L176-L185) - Class
+  - `src.modules.orders.services.remove.removeById.then() callback` (L181-L185) - Function
+- `src/modules/orders/services/timeline.ts`
+  - `src.modules.orders.services.timeline.deleteTimelineOf` (L273-L274) - Class
+  - `src.modules.orders.services.timeline.deleteTimelineOf.then() callback` (L274-L274) - Function
+- `src/modules/payments/services/intent.ts`
+  - `src.modules.payments.services.intent.then() callback.then() callback` (L212-L213) - Function
+  - `src.modules.payments.services.intent.then() callback.catch() callback` (L218-L227) - Function
+- `src/modules/payments/services/refunds.ts`
+  - `src.modules.payments.services.refunds.RefundRequest` (L94-L127) - Interface
+  - `src.modules.payments.services.refunds.OpenedRefund` (L139-L142) - Interface
+  - `src.modules.payments.services.refunds.RefundOutcome` (L145-L155) - Interface
+  - `src.modules.payments.services.refunds.write.then() callback.then() callback` (L382-L385) - Function
+  - `src.modules.payments.services.refunds.then() callback.then() callback.then() callback` (L756-L756) - Function
+  - `src.modules.payments.services.refunds.RefundRequested` (L917-L922) - Interface
+  - `src.modules.payments.services.refunds.then() callback.announceInTransaction() callback` (L1238-L1238) - Function
+- `src/modules/products/model.ts`
+  - `src.modules.products.model.RefinableProduct` (L150-L154) - Interface
+- `src/modules/returns/domain/reasons.ts`
+  - `src.modules.returns.domain.reasons.FrozenDeadlines` (L32-L37) - Interface
+- `src/modules/returns/domain/refund-amount.ts`
+  - `src.modules.returns.domain.refund-amount.RefundInputs` (L31-L44) - Interface
+  - `src.modules.returns.domain.refund-amount.RefundBreakdown` (L47-L52) - Interface
+  - `src.modules.returns.domain.refund-amount.CancellationInputs` (L115-L123) - Interface
+- `src/modules/returns/domain/statement.ts`
+  - `src.modules.returns.domain.statement.StatementInput` (L17-L28) - Interface
+- `src/modules/returns/services/outcome.ts`
+  - `src.modules.returns.services.outcome.CreateReturnInput` (L31-L47) - Interface
+  - `src.modules.returns.services.outcome.Opener` (L50-L55) - Interface
+- `src/modules/tasks/domain/actions.ts`
+  - `src.modules.tasks.domain.actions.ActionFacts` (L11-L18) - Interface
+  - `src.modules.tasks.domain.actions.TaskActionFlags` (L21-L29) - Interface
+- `src/modules/tasks/domain/ownership.ts`
+  - `src.modules.tasks.domain.ownership.OwnerRef` (L8-L12) - Interface
+  - `src.modules.tasks.domain.ownership.OwnTasksFilter` (L18-L21) - Interface
+- `src/modules/users/services/activation.ts`
+  - `src.modules.users.services.activation.activate` (L40-L65) - Class
+  - `src.modules.users.services.activation.activate.withClearedAccount() callback` (L44-L65) - Function
+  - `src.modules.users.services.activation.activate.withClearedAccount() callback.then() callback` (L56-L64) - Function
+  - `src.modules.users.services.activation.deactivate` (L76-L123) - Class
+  - `src.modules.users.services.activation.deactivate.withClearedAccount() callback` (L80-L123) - Function
+  - `src.modules.users.services.activation.deactivate.withClearedAccount() callback.withTransaction() callback` (L93-L102) - Function
+  - `src.modules.users.services.activation.withClearedAccount() callback.withTransaction() callback.announceWithin() callback` (L96-L96) - Function
+  - `src.modules.users.services.activation.deactivate.withClearedAccount() callback.withTransaction() callback.announceWithin() callback` (L97-L101) - Function
+  - `src.modules.users.services.activation.deactivate.withClearedAccount() callback.then() callback` (L103-L122) - Function
+- `src/modules/users/services/cleared-account.ts`
+  - `src.modules.users.services.cleared-account.withClearedAccount` (L30-L42) - Class
+  - `src.modules.users.services.cleared-account.withClearedAccount.then() callback` (L35-L42) - Function
+  - `src.modules.users.services.cleared-account.withClearedAccount.then() callback.then() callback` (L41-L41) - Function
+- `src/modules/users/services/create.ts`
+  - `src.modules.users.services.create.create` (L44-L147) - Class
+  - `src.modules.users.services.create.then() callback` (L72-L113) - Function
+  - `src.modules.users.services.create.then() callback.announceInTransaction() callback` (L80-L107) - Function
+  - `src.modules.users.services.create.create.then() callback.announceInTransaction() callback.then() callback` (L93-L106) - Function
+  - `src.modules.users.services.create.create.then() callback.announceInTransaction() callback.then() callback.then() callback` (L106-L106) - Function
+  - `src.modules.users.services.create.create.then() callback.announceInTransaction() callback` (L108-L112) - Function
+  - `src.modules.users.services.create.create.then() callback` (L146-L146) - Function
+- `src/modules/users/services/own-account.ts`
+  - `src.modules.users.services.own-account.softDeleteInactive` (L62-L74) - Class
+  - `src.modules.users.services.own-account.softDeleteInactive.then() callback.then() callback` (L73-L73) - Function
+  - `src.modules.users.services.own-account.scheduleOwnDeletion` (L106-L125) - Class
+  - `src.modules.users.services.own-account.scheduleOwnDeletion.withTransaction() callback` (L116-L123) - Function
+  - `src.modules.users.services.own-account.scheduleOwnDeletion.withTransaction() callback.then() callback` (L119-L122) - Function
+  - `src.modules.users.services.own-account.scheduleOwnDeletion.withTransaction() callback.then() callback.then() callback` (L121-L121) - Function
+- `src/modules/users/services/remove.ts`
+  - `src.modules.users.services.remove.then() callback.then() callback` (L112-L112) - Function
+  - `src.modules.users.services.remove.remove` (L145-L173) - Class
+  - `src.modules.users.services.remove.remove.then() callback` (L161-L172) - Function
+  - `src.modules.users.services.remove.restoreScheduled` (L185-L219) - Class
+  - `src.modules.users.services.remove.announceInTransaction() callback` (L196-L199) - Function
+  - `src.modules.users.services.remove.restoreScheduled.announceInTransaction() callback.then() callback` (L199-L199) - Function
+  - `src.modules.users.services.remove.restoreScheduled.announceInTransaction() callback` (L200-L204) - Function
+  - `src.modules.users.services.remove.restoreScheduled.then() callback` (L205-L218) - Function
+  - `src.modules.users.services.remove.restoreScheduled.then() callback.then() callback` (L217-L217) - Function
+  - `src.modules.users.services.remove.restoreById` (L230-L252) - Class
+  - `src.modules.users.services.remove.restoreById.withClearedAccount() callback` (L234-L252) - Function
+  - `src.modules.users.services.remove.restoreById.withClearedAccount() callback.then() callback` (L243-L251) - Function
+  - `src.modules.users.services.remove.removeById` (L259-L264) - Class
+  - `src.modules.users.services.remove.removeById.withClearedAccount() callback` (L264-L264) - Function
+- `src/modules/users/services/update.ts`
+  - `src.modules.users.services.update.saveInTransaction` (L167-L178) - Class
+  - `src.modules.users.services.update.saveInTransaction.withTransaction() callback` (L168-L178) - Function
+  - `src.modules.users.services.update.saveInTransaction.withTransaction() callback.then() callback.then() callback` (L177-L177) - Function
+  - `src.modules.users.services.update.saveThenClean.then() callback.imageCleanup` (L194-L196) - Class
+  - `src.modules.users.services.update.then() callback.imageCleanup.then() callback` (L195-L195) - Function
+  - `src.modules.users.services.update.saveThenClean.then() callback.imageCleanup.then() callback` (L198-L198) - Function
+  - `src.modules.users.services.update.applyUpdate` (L212-L231) - Class
+  - `src.modules.users.services.update.applyUpdate.then() callback` (L220-L230) - Function
+  - `src.modules.users.services.update.updateById` (L241-L250) - Class
+  - `src.modules.users.services.update.updateById.withClearedAccount() callback` (L250-L250) - Function
+- `src/modules/webhooks/secrets.ts`
+  - `src.modules.webhooks.secrets.removeRingSecret` (L136-L139) - Class
+  - `src.modules.webhooks.secrets.removeRingSecret.ring.filter() callback` (L139-L139) - Function
+- `src/modules/webhooks/services/subscriptions.ts`
+  - `src.modules.webhooks.services.subscriptions.SubscriptionWithMintedSecrets` (L41-L47) - Interface
+  - `src.modules.webhooks.services.subscriptions.refuseUnsafeUrl` (L60-L79) - Class
+  - `src.modules.webhooks.services.subscriptions.refuseUnsafeUrl.then() callback` (L62-L62) - Function
+  - `src.modules.webhooks.services.subscriptions.refuseUnsafeUrl.catch() callback` (L63-L79) - Function
+  - `src.modules.webhooks.services.subscriptions.SubscriptionListFilters` (L116-L122) - Interface
+  - `src.modules.webhooks.services.subscriptions.create` (L246-L279) - Class
+  - `src.modules.webhooks.services.subscriptions.create.then() callback` (L256-L278) - Function
+  - `src.modules.webhooks.services.subscriptions.create.then() callback.then() callback` (L277-L277) - Function
+  - `src.modules.webhooks.services.subscriptions.update` (L299-L353) - Class
+  - `src.modules.webhooks.services.subscriptions.update.then() callback` (L306-L353) - Function
+  - `src.modules.webhooks.services.subscriptions.update.then() callback.then() callback` (L343-L352) - Function
+  - `src.modules.webhooks.services.subscriptions.enable` (L370-L402) - Class
+  - `src.modules.webhooks.services.subscriptions.enable.then() callback` (L376-L402) - Function
+  - `src.modules.webhooks.services.subscriptions.enable.then() callback.then() callback` (L393-L401) - Function
+  - `src.modules.webhooks.services.subscriptions.disable` (L411-L436) - Class
+  - `src.modules.webhooks.services.subscriptions.disable.then() callback` (L417-L436) - Function
+  - `src.modules.webhooks.services.subscriptions.disable.then() callback.then() callback` (L427-L435) - Function
+  - `src.modules.webhooks.services.subscriptions.createSecret` (L446-L478) - Class
+  - `src.modules.webhooks.services.subscriptions.createSecret.then() callback` (L452-L478) - Function
+  - `src.modules.webhooks.services.subscriptions.createSecret.then() callback.then() callback` (L469-L477) - Function
+  - `src.modules.webhooks.services.subscriptions.removeSecret` (L487-L522) - Class
+  - `src.modules.webhooks.services.subscriptions.removeSecret.then() callback` (L494-L522) - Function
+  - `src.modules.webhooks.services.subscriptions.removeSecret.then() callback.then() callback` (L513-L521) - Function
+
+### Transactional Outbox & Order Lifecycle Domain
+The kernel's transactional outbox (announceInTransaction, announceWithin) guarantees that domain events are published atomically with the database write — the event is either committed with the row or rolled back with it. This sub-component also contains the orders bounded context's lifecycle machinery: purchase-hold management (PurchaseHoldFilters, StaffHoldFields), PII claim-window scrubbing (PiiClaimWindow, scrubBatch), order lifecycle state transitions, and the tasks module's view projections (Viewable, assigneeNamesOf). The outbox is the async backbone: every cart checkout, order creation, or inventory reservation that the flow driver triggers flows through announceInTransaction to emit the domain event that downstream consumers (delivery, invoicing, notifications) react to.
+
+**Related Classes/Methods**:
+
+- `src.kernel.outbox.announceInTransaction`:517-524
+- `src.kernel.outbox.announceWithin`:496-504
+
+**Source Files:**
+
+- `src/kernel/outbox.ts`
+  - `src.kernel.outbox.announceWithin` (L496-L504) - Class
+  - `src.kernel.outbox.announceWithin.then() callback` (L501-L504) - Function
+  - `src.kernel.outbox.announceWithin.then() callback.then() callback` (L503-L503) - Function
+  - `src.kernel.outbox.announceInTransaction` (L517-L524) - Class
+  - `src.kernel.outbox.announceInTransaction.withTransaction() callback` (L521-L521) - Function
+  - `src.kernel.outbox.announceInTransaction.then() callback` (L521-L524) - Function
+- `src/modules/inventory/services/admin.ts`
+  - `src.modules.inventory.services.admin.adjust.onFailure` (L201-L211) - Method
+  - `src.modules.inventory.services.admin.setBackorderLimit` (L225-L271) - Class
+  - `src.modules.inventory.services.admin.setBackorderLimit.then() callback` (L230-L271) - Function
+  - `src.modules.inventory.services.admin.then() callback.then() callback.then() callback` (L240-L245) - Function
+  - `src.modules.inventory.services.admin.setBackorderLimit.then() callback.then() callback.then() callback` (L255-L255) - Function
+  - `src.modules.inventory.services.admin.setBackorderLimit.then() callback.then() callback` (L257-L269) - Function
+- `src/modules/inventory/services/holds.ts`
+  - `src.modules.inventory.services.holds.claimAndApply` (L69-L91) - Class
+  - `src.modules.inventory.services.holds.claimAndMove.then() callback.then() callback` (L80-L80) - Function
+  - `src.modules.inventory.services.holds.claimAndApply.then() callback` (L86-L90) - Function
+  - `src.modules.inventory.services.holds.claimAndApply.then() callback.then() callback` (L89-L89) - Function
+  - `src.modules.inventory.services.holds.retakeReleasedForOrder.productIds.lines.map() callback` (L200-L200) - Function
+  - `src.modules.inventory.services.holds.commitForOrder` (L282-L292) - Class
+  - `src.modules.inventory.services.holds.commitForOrder.withTransaction() callback` (L285-L285) - Function
+  - `src.modules.inventory.services.holds.commitForOrder.then() callback` (L286-L290) - Function
+  - `src.modules.inventory.services.holds.commitForOrder.then() callback.then() callback` (L289-L289) - Function
+  - `src.modules.inventory.services.holds.then() callback.then() callback.then() callback` (L357-L357) - Function
+  - `src.modules.inventory.services.holds.forgetAvailabilityForOrder` (L477-L490) - Class
+  - `src.modules.inventory.services.holds.forgetAvailabilityForOrder.then() callback` (L480-L481) - Function
+  - `src.modules.inventory.services.holds.forgetAvailabilityForOrder.then() callback.map() callback` (L481-L481) - Function
+  - `src.modules.inventory.services.holds.forgetAvailabilityForOrder.catch() callback` (L483-L490) - Function
+- `src/modules/inventory/services/levels.ts`
+  - `src.modules.inventory.services.levels.getLevel` (L164-L177) - Class
+  - `src.modules.inventory.services.levels.getLevel.then() callback` (L167-L177) - Function
+  - `src.modules.inventory.services.levels.getLevel.then() callback.then() callback` (L172-L175) - Function
+- `src/modules/inventory/services/sweep.ts`
+  - `src.modules.inventory.services.sweep.expireOne` (L38-L52) - Class
+  - `src.modules.inventory.services.sweep.announceInTransaction() callback` (L40-L43) - Function
+  - `src.modules.inventory.services.sweep.expireOne.announceInTransaction() callback.then() callback` (L41-L42) - Function
+  - `src.modules.inventory.services.sweep.expireOne.announceInTransaction() callback` (L44-L48) - Function
+  - `src.modules.inventory.services.sweep.expireOne.then() callback` (L49-L51) - Function
+  - `src.modules.inventory.services.sweep.expireOne.then() callback.then() callback` (L51-L51) - Function
+- `src/modules/orders/domain/lifecycle.ts`
+  - `src.modules.orders.domain.lifecycle.statusesLeadingTo` (L270-L271) - Class
+  - `src.modules.orders.domain.lifecycle.statusesLeadingTo.filter() callback` (L271-L271) - Function
+- `src/modules/orders/domain/rules.ts`
+  - `src.modules.orders.domain.rules.isDigitalOnlyOrder` (L75-L76) - Class
+  - `src.modules.orders.domain.rules.isDigitalOnlyOrder.lines.every() callback` (L76-L76) - Function
+- `src/modules/orders/repository.ts`
+  - `src.modules.orders.repository.PiiClaimWindow` (L640-L645) - Interface
+  - `src.modules.orders.repository.scrubBatch` (L771-L813) - Class
+  - `src.modules.orders.repository.announceInTransaction() callback` (L773-L806) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.then() callback` (L779-L805) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.then() callback._id.$in.due.map() callback` (L782-L782) - Function
+  - `src.modules.orders.repository.announceInTransaction() callback.then() callback.then() callback` (L796-L803) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.then() callback.then() callback.orderId.$in.due.map() callback` (L799-L799) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.then() callback.then() callback` (L805-L805) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.then() callback.then() callback.due.map() callback` (L805-L805) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback` (L807-L812) - Function
+  - `src.modules.orders.repository.scrubBatch.announceInTransaction() callback.scrubbedIds.map() callback` (L808-L812) - Function
+  - `src.modules.orders.repository.scrubBatch.then() callback` (L813-L813) - Function
+  - `src.modules.orders.repository.scrubDueForAnonymization.scrubbed` (L847-L851) - Class
+  - `src.modules.orders.repository.scrubDueForAnonymization.scrubbed.due.map() callback` (L848-L848) - Function
+  - `src.modules.orders.repository.StaffHoldFields` (L1182-L1187) - Interface
+  - `src.modules.orders.repository.PurchaseHoldFilters` (L1190-L1195) - Interface
+  - `src.modules.orders.repository.claimHold.then() callback` (L1296-L1308) - Function
+  - `src.modules.orders.repository.claimReview.then() callback` (L1324-L1331) - Function
+- `src/modules/orders/services/address.ts`
+  - `src.modules.orders.services.address.correctShippingAddress` (L49-L84) - Class
+  - `src.modules.orders.services.address.correctShippingAddress.then() callback` (L54-L84) - Function
+  - `src.modules.orders.services.address.then() callback.withTimeline() callback` (L68-L69) - Function
+  - `src.modules.orders.services.address.correctShippingAddress.then() callback.withTimeline() callback` (L70-L70) - Function
+  - `src.modules.orders.services.address.correctShippingAddress.then() callback.then() callback` (L72-L83) - Function
+- `src/modules/orders/services/billing.ts`
+  - `src.modules.orders.services.billing.correctBillingAddress` (L51-L80) - Class
+  - `src.modules.orders.services.billing.correctBillingAddress.then() callback` (L56-L80) - Function
+  - `src.modules.orders.services.billing.then() callback.withTimeline() callback` (L64-L64) - Function
+  - `src.modules.orders.services.billing.correctBillingAddress.then() callback.withTimeline() callback` (L65-L65) - Function
+  - `src.modules.orders.services.billing.correctBillingAddress.then() callback.announceInTransaction() callback` (L67-L67) - Function
+  - `src.modules.orders.services.billing.correctBillingAddress.then() callback.then() callback` (L68-L79) - Function
+- `src/modules/orders/services/cancel.ts`
+  - `src.modules.orders.services.cancel.moveToCanceled` (L73-L115) - Class
+  - `src.modules.orders.services.cancel.moveToCanceled.write.order` (L84-L97) - Class
+  - `src.modules.orders.services.cancel.write.order.withTimeline() callback` (L85-L89) - Function
+  - `src.modules.orders.services.cancel.moveToCanceled.write.order.withTimeline() callback` (L90-L96) - Function
+  - `src.modules.orders.services.cancel.moveToCanceled.then() callback` (L112-L113) - Function
+  - `src.modules.orders.services.cancel.moveToCanceled.then() callback.then() callback` (L113-L113) - Function
+  - `src.modules.orders.services.cancel.CauseRules` (L127-L147) - Interface
+  - `src.modules.orders.services.cancel.CancelAttempt` (L249-L253) - Interface
+  - `src.modules.orders.services.cancel.attemptCancel` (L268-L308) - Class
+  - `src.modules.orders.services.cancel.attemptCancel.then() callback` (L307-L307) - Function
+  - `src.modules.orders.services.cancel.refusalOf` (L316-L329) - Class
+  - `src.modules.orders.services.cancel.refusalOf.then() callback` (L320-L328) - Function
+  - `src.modules.orders.services.cancel.cancel` (L345-L356) - Class
+  - `src.modules.orders.services.cancel.cancel.then() callback` (L354-L355) - Function
+  - `src.modules.orders.services.cancel.withdrawWithin` (L426-L452) - Class
+  - `src.modules.orders.services.cancel.withdrawWithin.then() callback` (L442-L451) - Function
+  - `src.modules.orders.services.cancel.withdrawWithin.then() callback.settle` (L446-L449) - Method
+  - `src.modules.orders.services.cancel.withdrawWithin.then() callback.settle.then() callback` (L449-L449) - Function
+- `src/modules/orders/services/override.ts`
+  - `src.modules.orders.services.override.applyOverride` (L46-L123) - Class
+  - `src.modules.orders.services.override.applyOverride.write` (L82-L94) - Class
+  - `src.modules.orders.services.override.write.withTimeline() callback` (L83-L84) - Function
+  - `src.modules.orders.services.override.applyOverride.write.withTimeline() callback` (L85-L93) - Function
+  - `src.modules.orders.services.override.applyOverride.move.then() callback` (L110-L122) - Function
+  - `src.modules.orders.services.override.overrideStatus` (L148-L174) - Class
+  - `src.modules.orders.services.override.overrideStatus.then() callback` (L154-L174) - Function
+  - `src.modules.orders.services.override.overrideStatus.then() callback.then() callback` (L167-L172) - Function
+- `src/modules/orders/services/purchase-hold-records.ts`
+  - `src.modules.orders.services.purchase-hold-records.flagPurchaseHoldReview` (L363-L384) - Class
+  - `src.modules.orders.services.purchase-hold-records.flagPurchaseHoldReview.announceInTransaction() callback.then() callback` (L368-L368) - Function
+  - `src.modules.orders.services.purchase-hold-records.flagPurchaseHoldReview.announceInTransaction() callback` (L369-L373) - Function
+  - `src.modules.orders.services.purchase-hold-records.flagPurchaseHoldReview.then() callback` (L374-L384) - Function
+- `src/modules/orders/services/ship-stock.ts`
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock` (L30-L43) - Class
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock.announceInTransaction() callback` (L36-L39) - Function
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock.announceInTransaction() callback.then() callback` (L37-L38) - Function
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock.announceInTransaction() callback.then() callback.then() callback` (L38-L38) - Function
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock.then() callback` (L41-L42) - Function
+  - `src.modules.orders.services.ship-stock.announceMoveShippingStock.then() callback.then() callback` (L42-L42) - Function
+- `src/modules/orders/services/status.ts`
+  - `src.modules.orders.services.status.markSystemMove` (L80-L99) - Class
+  - `src.modules.orders.services.status.markSystemMove.withTimeline() callback` (L92-L95) - Function
+  - `src.modules.orders.services.status.markSystemMove.announceMove() callback` (L97-L97) - Function
+  - `src.modules.orders.services.status.settleRetaken` (L117-L127) - Class
+  - `src.modules.orders.services.status.settleRetaken.then() callback` (L123-L127) - Function
+  - `src.modules.orders.services.status.settleRetaken.then() callback.then() callback` (L126-L126) - Function
+  - `src.modules.orders.services.status.markPaid` (L161-L203) - Class
+  - `src.modules.orders.services.status.markPaid.movePaid` (L168-L175) - Class
+  - `src.modules.orders.services.status.markPaid.movePaid.withTimeline() callback` (L170-L174) - Function
+  - `src.modules.orders.services.status.markPaid.announceMove() callback.then() callback` (L184-L200) - Function
+  - `src.modules.orders.services.status.markPaid.announceMove() callback.then() callback.then() callback` (L195-L198) - Function
+  - `src.modules.orders.services.status.markPaid.announceMove() callback.then() callback.then() callback.settleRetaken() callback` (L198-L198) - Function
+  - `src.modules.orders.services.status.markPaid.announceMove() callback` (L201-L201) - Function
+  - `src.modules.orders.services.status.markDelivered` (L300-L320) - Class
+  - `src.modules.orders.services.status.markDelivered.withTimeline() callback` (L316-L316) - Function
+  - `src.modules.orders.services.status.markDelivered.announceMove() callback` (L318-L318) - Function
+  - `src.modules.orders.services.status.markFulfillmentComplete` (L337-L366) - Class
+  - `src.modules.orders.services.status.markFulfillmentComplete.then() callback` (L343-L366) - Function
+  - `src.modules.orders.services.status.markFulfillmentComplete.then() callback.withTimeline() callback` (L356-L359) - Function
+  - `src.modules.orders.services.status.markFulfillmentComplete.then() callback.announceWithin() callback` (L361-L364) - Function
+  - `src.modules.orders.services.status.markFulfillmentComplete.then() callback.announceWithin() callback.events.map() callback` (L362-L363) - Function
+  - `src.modules.orders.services.status.markUndeliverable` (L382-L417) - Class
+  - `src.modules.orders.services.status.markUndeliverable.withTimeline() callback` (L396-L401) - Function
+  - `src.modules.orders.services.status.markUndeliverable.announceWithin() callback` (L403-L407) - Function
+  - `src.modules.orders.services.status.markUndeliverable.then() callback` (L408-L416) - Function
+  - `src.modules.orders.services.status.markUndeliverable.then() callback.reportCanceled` (L412-L414) - Method
+  - `src.modules.orders.services.status.settleFulfillment` (L439-L461) - Class
+  - `src.modules.orders.services.status.settleFulfillment.then() callback` (L445-L461) - Function
+  - `src.modules.orders.services.status.settleFulfillment.then() callback.then() callback` (L451-L452) - Function
+  - `src.modules.orders.services.status.settleFulfillment.then() callback.moved.then() callback` (L460-L460) - Function
+- `src/modules/orders/services/timeline.ts`
+  - `src.modules.orders.services.timeline.withTimeline` (L115-L125) - Class
+  - `src.modules.orders.services.timeline.withTimeline.<function>` (L120-L125) - Function
+  - `src.modules.orders.services.timeline.withTimeline.<function>.then() callback` (L121-L124) - Function
+  - `src.modules.orders.services.timeline.withTimeline.<function>.then() callback.then() callback` (L123-L123) - Function
+- `src/modules/products/services/crud.ts`
+  - `src.modules.products.services.crud.updateByIdInTransaction` (L472-L492) - Class
+  - `src.modules.products.services.crud.updateByIdInTransaction.then() callback` (L483-L491) - Function
+- `src/modules/products/services/remove.ts`
+  - `src.modules.products.services.remove.announceDeleted() callback` (L87-L91) - Function
+  - `src.modules.products.services.remove.announceDeleted() callback.then() callback` (L90-L90) - Function
+  - `src.modules.products.services.remove.removeById` (L116-L127) - Class
+  - `src.modules.products.services.remove.removeById.then() callback` (L123-L126) - Function
+  - `src.modules.products.services.remove.restoreById` (L139-L166) - Class
+  - `src.modules.products.services.remove.restoreById.then() callback` (L143-L166) - Function
+  - `src.modules.products.services.remove.restoreById.then() callback.announceInTransaction() callback` (L152-L156) - Function
+  - `src.modules.products.services.remove.restoreById.then() callback.then() callback` (L157-L165) - Function
+- `src/modules/products/services/translated-write.ts`
+  - `src.modules.products.services.translated-write.toUpsertTranslationsRequest` (L35-L52) - Class
+  - `src.modules.products.services.translated-write.toUpsertTranslationsRequest.map() callback` (L39-L51) - Function
+  - `src.modules.products.services.translated-write.prefixTranslationErrors.errors.rejection.errors.map() callback` (L61-L67) - Function
+  - `src.modules.products.services.translated-write.then() callback.translations` (L183-L188) - Class
+- `src/modules/tasks/services/personal-data.ts`
+  - `src.modules.tasks.services.personal-data.findOwnTasks` (L48-L56) - Class
+  - `src.modules.tasks.services.personal-data.findOwnTasks.readAll() callback` (L50-L54) - Function
+  - `src.modules.tasks.services.personal-data.findOwnTasksForExport` (L92-L93) - Class
+  - `src.modules.tasks.services.personal-data.findOwnTasksForExport.then() callback` (L93-L93) - Function
+  - `src.modules.tasks.services.personal-data.findOwnTasksForExport.then() callback.tasks.map() callback` (L93-L93) - Function
+  - `src.modules.tasks.services.personal-data.findSystemTasksForExport` (L124-L137) - Class
+  - `src.modules.tasks.services.personal-data.findSystemTasksForExport.readAll() callback` (L128-L135) - Function
+  - `src.modules.tasks.services.personal-data.findSystemTasksForExport.then() callback` (L137-L137) - Function
+  - `src.modules.tasks.services.personal-data.findSystemTasksForExport.then() callback.tasks.map() callback` (L137-L137) - Function
+- `src/modules/tasks/services/read.ts`
+  - `src.modules.tasks.services.read.search` (L77-L92) - Class
+  - `src.modules.tasks.services.read.search.then() callback` (L83-L90) - Function
+  - `src.modules.tasks.services.read.search.then() callback.items.map() callback` (L84-L84) - Function
+  - `src.modules.tasks.services.read.search.then() callback.then() callback` (L84-L90) - Function
+  - `src.modules.tasks.services.read.search.then() callback.then() callback.items.items.map() callback` (L87-L87) - Function
+  - `src.modules.tasks.services.read.getById` (L103-L122) - Class
+  - `src.modules.tasks.services.read.getById.then() callback` (L107-L122) - Function
+  - `src.modules.tasks.services.read.getById.then() callback.then() callback` (L114-L120) - Function
+  - `src.modules.tasks.services.read.earlierThan` (L131-L150) - Class
+  - `src.modules.tasks.services.read.earlierThan.then() callback` (L143-L149) - Function
+  - `src.modules.tasks.services.read.earlierThan.then() callback.rows.map() callback` (L144-L149) - Function
+- `src/modules/tasks/services/remove.ts`
+  - `src.modules.tasks.services.remove.removeById` (L32-L51) - Class
+  - `src.modules.tasks.services.remove.removeById.then() callback` (L36-L51) - Function
+  - `src.modules.tasks.services.remove.removeById.then() callback.then() callback` (L42-L50) - Function
+- `src/modules/tasks/services/workflow.ts`
+  - `src.modules.tasks.services.workflow.present` (L107-L110) - Class
+  - `src.modules.tasks.services.workflow.present.then() callback` (L108-L109) - Function
+  - `src.modules.tasks.services.workflow.loadWorkable` (L119-L128) - Class
+  - `src.modules.tasks.services.workflow.loadWorkable.then() callback` (L123-L128) - Function
+  - `src.modules.tasks.services.workflow.assignAndAnnounce` (L231-L253) - Class
+  - `src.modules.tasks.services.workflow.assignAndAnnounce.announceInTransaction() callback` (L238-L252) - Function
+  - `src.modules.tasks.services.workflow.assign` (L263-L298) - Class
+  - `src.modules.tasks.services.workflow.assign.then() callback` (L268-L298) - Function
+  - `src.modules.tasks.services.workflow.assign.then() callback.then() callback` (L277-L297) - Function
+  - `src.modules.tasks.services.workflow.assign.then() callback.then() callback.then() callback` (L286-L296) - Function
+  - `src.modules.tasks.services.workflow.assign.then() callback.then() callback.then() callback.then() callback` (L295-L295) - Function
+  - `src.modules.tasks.services.workflow.unassign` (L307-L326) - Class
+  - `src.modules.tasks.services.workflow.unassign.then() callback` (L311-L326) - Function
+  - `src.modules.tasks.services.workflow.unassign.then() callback.then() callback` (L315-L325) - Function
+  - `src.modules.tasks.services.workflow.unassign.then() callback.then() callback.then() callback` (L324-L324) - Function
+  - `src.modules.tasks.services.workflow.addNote` (L335-L362) - Class
+  - `src.modules.tasks.services.workflow.addNote.then() callback` (L340-L362) - Function
+  - `src.modules.tasks.services.workflow.addNote.then() callback.then() callback` (L352-L361) - Function
+  - `src.modules.tasks.services.workflow.addNote.then() callback.then() callback.then() callback` (L360-L360) - Function
+  - `src.modules.tasks.services.workflow.summary` (L370-L391) - Class
+  - `src.modules.tasks.services.workflow.summary.then() callback` (L385-L390) - Function
+- `src/modules/tasks/views.ts`
+  - `src.modules.tasks.views.Viewable` (L16-L21) - Interface
+  - `src.modules.tasks.views.assigneeNamesOf` (L29-L43) - Class
+  - `src.modules.tasks.views.assigneeNamesOf.toString` (L30-L30) - Method
+  - `src.modules.tasks.views.assigneeNamesOf.then() callback` (L38-L41) - Function
+  - `src.modules.tasks.views.assigneeNamesOf.then() callback.items.map() callback` (L40-L40) - Function
+  - `src.modules.tasks.views.viewerOf` (L51-L69) - Class
+  - `src.modules.tasks.views.viewerOf.of` (L55-L68) - Method
+- `src/modules/users/services/credentials.ts`
+  - `src.modules.users.services.credentials.saveAnnouncingEmail` (L102-L111) - Class
+  - `src.modules.users.services.credentials.announceWithin() callback` (L105-L105) - Function
+  - `src.modules.users.services.credentials.saveAnnouncingEmail.announceWithin() callback` (L106-L110) - Function
+
+### Cart Bounded Context & Checkout Services
+The cart bounded context: domain rules that validate and weigh cart lines for checkout (CartLineCandidate, WeighedCartLine, CheckoutShortfall, needsShipping), the repository that persists cart state (cartRepository with findByUserId, clearLines, removeLine, clearLinesIfUnchanged), and the service layer that orchestrates the checkout, merge, reorder, shelf, and cleanup flows. This is the primary flow-driver entry point: POST /cart/checkout enters here, the domain rules compute shortfalls and shipping requirements, the repository persists the transition, and the outbox (Sub-Component 2) publishes the resulting domain event. The cart context is the concrete use-case that exercises the full pipeline (Sub-Component 1 → Sub-Component 3 → Sub-Component 2).
+
+**Related Classes/Methods**:
+
+- `src.modules.cart.repository.cartRepository`:289-498
+- `src.modules.cart.domain.rules.needsShipping`:102-103
+
+**Source Files:**
+
+- `src/modules/cart/domain/rules.ts`
+  - `src.modules.cart.domain.rules.CartLineCandidate` (L17-L40) - Interface
+  - `src.modules.cart.domain.rules.UnavailableCartLine` (L43-L47) - Interface
+  - `src.modules.cart.domain.rules.CheckoutShortfall` (L53-L59) - Interface
+  - `src.modules.cart.domain.rules.WeighedCartLine` (L62-L65) - Interface
+  - `src.modules.cart.domain.rules.needsShipping` (L102-L103) - Class
+  - `src.modules.cart.domain.rules.needsShipping.lines.some() callback` (L103-L103) - Function
+  - `src.modules.cart.domain.rules.evaluateCheckout.shortfalls.judged.flatMap() callback` (L183-L195) - Function
+  - `src.modules.cart.domain.rules.shortfalls` (L183-L196) - Class
+- `src/modules/cart/repository.ts`
+  - `src.modules.cart.repository.cartRepository` (L289-L498) - Class
+  - `src.modules.cart.repository.cartRepository.findByUserId` (L324-L324) - Method
+  - `src.modules.cart.repository.cartRepository.removeLine` (L337-L344) - Method
+  - `src.modules.cart.repository.cartRepository.clearLines` (L352-L359) - Method
+  - `src.modules.cart.repository.cartRepository.clearLinesIfUnchanged` (L378-L399) - Method
+  - `src.modules.cart.repository.cartRepository.replaceLinesIfUnchanged` (L418-L442) - Method
+  - `src.modules.cart.repository.cartRepository.replaceLinesIfUnchanged.items.lines.map() callback` (L423-L426) - Function
+  - `src.modules.cart.repository.cartRepository.replaceLinesIfUnchanged.catch() callback` (L430-L433) - Function
+  - `src.modules.cart.repository.cartRepository.setShippingMethod` (L451-L460) - Method
+  - `src.modules.cart.repository.cartRepository.deleteByUserId` (L469-L475) - Method
+  - `src.modules.cart.repository.cartRepository.deleteByUserId.then() callback` (L473-L475) - Function
+  - `src.modules.cart.repository.cartRepository.removeProductFromAll` (L487-L497) - Method
+- `src/modules/cart/services/checkout.ts`
+  - `src.modules.cart.services.checkout.resolvePaymentMethod.methodInfo.find() callback` (L120-L120) - Function
+  - `src.modules.cart.services.checkout.refuseOverLimit.details.productIds.overLimit.map() callback` (L428-L428) - Function
+  - `src.modules.cart.services.checkout.CheckoutPlacement` (L481-L494) - Interface
+  - `src.modules.cart.services.checkout.placeOrderInputOf.commitWith` (L548-L551) - Method
+- `src/modules/cart/services/cleanup.ts`
+  - `src.modules.cart.services.cleanup.productRemoveFromCartsById` (L39-L48) - Class
+  - `src.modules.cart.services.cleanup.productRemoveFromCartsById.then() callback` (L43-L48) - Function
+  - `src.modules.cart.services.cleanup.productRemoveFromCartsById.then() callback.then() callback` (L46-L46) - Function
+- `src/modules/cart/services/items.ts`
+  - `src.modules.cart.services.items.cartGet` (L38-L39) - Class
+  - `src.modules.cart.services.items.cartGet.then() callback` (L39-L39) - Function
+  - `src.modules.cart.services.items.cartViewOf` (L47-L48) - Class
+  - `src.modules.cart.services.items.cartViewOf.then() callback` (L48-L48) - Function
+  - `src.modules.cart.services.items.cartGetForView` (L54-L61) - Class
+  - `src.modules.cart.services.items.cartGetForView.then() callback` (L55-L61) - Function
+  - `src.modules.cart.services.items.upsertCartItem` (L111-L166) - Class
+  - `src.modules.cart.services.items.upsertCartItem.then() callback` (L117-L166) - Function
+  - `src.modules.cart.services.items.upsertCartItem.then() callback.then() callback` (L124-L165) - Function
+  - `src.modules.cart.services.items.upsertCartItem.then() callback.then() callback.then() callback` (L151-L164) - Function
+  - `src.modules.cart.services.items.upsertCartItem.then() callback.then() callback.then() callback.then() callback` (L157-L163) - Function
+  - `src.modules.cart.services.items.cartItemSetById` (L174-L179) - Class
+  - `src.modules.cart.services.items.cartItemSetById.then() callback` (L179-L179) - Function
+  - `src.modules.cart.services.items.cartItemAdd` (L231-L239) - Class
+  - `src.modules.cart.services.items.cartItemAdd.then() callback` (L237-L238) - Function
+  - `src.modules.cart.services.items.cartItemUpdateQuantity` (L246-L254) - Class
+  - `src.modules.cart.services.items.cartItemUpdateQuantity.then() callback` (L252-L253) - Function
+  - `src.modules.cart.services.items.cartItemAddById` (L259-L264) - Class
+  - `src.modules.cart.services.items.cartItemAddById.then() callback` (L264-L264) - Function
+  - `src.modules.cart.services.items.cartItemRemoveById` (L273-L293) - Class
+  - `src.modules.cart.services.items.cartItemRemoveById.then() callback` (L278-L293) - Function
+  - `src.modules.cart.services.items.cartItemRemoveById.then() callback.then() callback` (L292-L292) - Function
+  - `src.modules.cart.services.items.cartRemove` (L301-L311) - Class
+  - `src.modules.cart.services.items.cartRemove.then() callback` (L302-L310) - Function
+  - `src.modules.cart.services.items.cartRemove.then() callback.then() callback` (L303-L310) - Function
+  - `src.modules.cart.services.items.cartShippingMethodSet` (L326-L366) - Class
+  - `src.modules.cart.services.items.cartShippingMethodSet.then() callback` (L342-L365) - Function
+  - `src.modules.cart.services.items.cartShippingMethodSet.then() callback.then() callback` (L364-L364) - Function
+- `src/modules/cart/services/merge.ts`
+  - `src.modules.cart.services.merge.mergeLines` (L141-L170) - Class
+  - `src.modules.cart.services.merge.mergeLines.attempt` (L146-L164) - Class
+  - `src.modules.cart.services.merge.mergeLines.attempt.then() callback` (L147-L164) - Function
+  - `src.modules.cart.services.merge.mergeLines.attempt.then() callback.then() callback` (L153-L163) - Function
+  - `src.modules.cart.services.merge.mergeLines.lines.map() callback` (L167-L167) - Function
+  - `src.modules.cart.services.merge.mergeLines.then() callback` (L167-L168) - Function
+  - `src.modules.cart.services.merge.announceRemoved` (L183-L207) - Class
+  - `src.modules.cart.services.merge.announceRemoved.then() callback` (L206-L206) - Function
+  - `src.modules.cart.services.merge.cartMerge` (L221-L235) - Class
+  - `src.modules.cart.services.merge.cartMerge.then() callback` (L226-L234) - Function
+  - `src.modules.cart.services.merge.cartMerge.then() callback.then() callback` (L230-L234) - Function
+- `src/modules/cart/services/reorder.ts`
+  - `src.modules.cart.services.reorder.reorderIntoCart` (L47-L108) - Class
+  - `src.modules.cart.services.reorder.then() callback` (L56-L91) - Function
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback.then() callback` (L65-L89) - Function
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback.then() callback.lines.some() callback` (L73-L73) - Function
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback.then() callback.then() callback` (L83-L87) - Function
+  - `src.modules.cart.services.reorder.reorderIntoCart.catch() callback` (L92-L92) - Function
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback` (L93-L107) - Function
+- `src/modules/cart/services/shelf.ts`
+  - `src.modules.cart.services.shelf.readShelf` (L30-L48) - Class
+  - `src.modules.cart.services.shelf.readShelf.then() callback` (L35-L47) - Function
+  - `src.modules.cart.services.shelf.readShelf.then() callback.ids.map() callback` (L38-L45) - Function
+- `src/modules/cart/services/view.ts`
+  - `src.modules.cart.services.view.readCartLines` (L60-L75) - Class
+  - `src.modules.cart.services.view.readCartLines.then() callback` (L66-L74) - Function
+  - `src.modules.cart.services.view.readCartLines.then() callback.cart.items.map() callback` (L69-L73) - Function
+  - `src.modules.cart.services.view.toCartView` (L226-L234) - Class
+  - `src.modules.cart.services.view.toCartView.then() callback` (L230-L233) - Function
+  - `src.modules.cart.services.view.toCartView.then() callback.lines.map() callback` (L232-L232) - Function
+  - `src.modules.cart.services.view.toCartView.then() callback.then() callback` (L233-L233) - Function
+- `src/modules/orders/services/actions.ts`
+  - `src.modules.orders.services.actions.startAndOverrideActions.overrideStatus.filter() callback` (L73-L73) - Function
+  - `src.modules.orders.services.actions.withActions` (L222-L232) - Class
+  - `src.modules.orders.services.actions.withActions.then() callback` (L223-L231) - Function
+  - `src.modules.orders.services.actions.withListActions` (L242-L263) - Class
+  - `src.modules.orders.services.actions.withListActions.page.items.map() callback` (L248-L248) - Function
+  - `src.modules.orders.services.actions.withListActions.then() callback` (L248-L263) - Function
+  - `src.modules.orders.services.actions.withListActions.then() callback.items.page.items.flatMap() callback` (L255-L260) - Function
+- `src/modules/orders/services/current.ts`
+  - `src.modules.orders.services.current.OrderLineCurrent` (L14-L17) - Interface
+  - `src.modules.orders.services.current.OrderLineShape` (L20-L23) - Interface
+  - `src.modules.orders.services.current.OrderShape` (L26-L28) - Interface
+  - `src.modules.orders.services.current.resolveCurrentImages` (L50-L75) - Class
+  - `src.modules.orders.services.current.resolveCurrentImages.then() callback` (L58-L74) - Function
+- `src/modules/orders/services/export.ts`
+  - `src.modules.orders.services.export.OrderExport` (L53-L58) - Interface
+  - `src.modules.orders.services.export.csvRows` (L66-L72) - Function
+  - `src.modules.orders.services.export.openOrderExport` (L86-L117) - Class
+  - `src.modules.orders.services.export.openOrderExport.then() callback` (L94-L116) - Function
+- `src/modules/orders/services/fulfillment.ts`
+  - `src.modules.orders.services.fulfillment.isPayableNow` (L128-L135) - Class
+  - `src.modules.orders.services.fulfillment.isPayableNow.then() callback` (L131-L134) - Function
+  - `src.modules.orders.services.fulfillment.isPayableNow.then() callback.then() callback` (L133-L133) - Function
+- `src/modules/orders/services/place.ts`
+  - `src.modules.orders.services.place.PlaceOrderInput` (L71-L93) - Interface
+  - `src.modules.orders.services.place.OrderSuperseded` (L104-L104) - Class
+- `src/modules/orders/services/read.ts`
+  - `src.modules.orders.services.read.search` (L60-L78) - Class
+  - `src.modules.orders.services.read.search.then() callback` (L68-L77) - Function
+  - `src.modules.orders.services.read.search.then() callback.then() callback` (L70-L77) - Function
+  - `src.modules.orders.services.read.orderIdsWhere` (L87-L97) - Class
+  - `src.modules.orders.services.read.orderIdsWhere.readAll() callback` (L92-L95) - Function
+  - `src.modules.orders.services.read.orderIdsWhere.readAll() callback.then() callback` (L95-L95) - Function
+  - `src.modules.orders.services.read.orderIdsWhere.then() callback` (L97-L97) - Function
+  - `src.modules.orders.services.read.orderIdsWhere.then() callback.orders.map() callback` (L97-L97) - Function
+  - `src.modules.orders.services.read.OrderBrief` (L117-L125) - Interface
+  - `src.modules.orders.services.read.findOwnOrders` (L162-L170) - Class
+  - `src.modules.orders.services.read.findOwnOrders.readAll() callback` (L164-L168) - Function
+  - `src.modules.orders.services.read.findOwnOrders.readAll() callback.then() callback` (L168-L168) - Function
+- `src/modules/orders/services/retention.ts`
+  - `src.modules.orders.services.retention.detachUserId` (L26-L31) - Class
+  - `src.modules.orders.services.retention.detachUserId.then() callback` (L27-L31) - Function
+  - `src.modules.orders.services.retention.cancelUnpaidOrders` (L81-L104) - Class
+  - `src.modules.orders.services.retention.cancelUnpaidOrders.orderIds.map() callback` (L83-L102) - Function
+  - `src.modules.orders.services.retention.cancelUnpaidOrders.orderIds.map() callback.then() callback` (L85-L93) - Function
+  - `src.modules.orders.services.retention.cancelUnpaidOrders.orderIds.map() callback.catch() callback` (L94-L102) - Function
+  - `src.modules.orders.services.retention.cancelUnpaidOrders.then() callback` (L104-L104) - Function
+  - `src.modules.orders.services.retention.eraseUserOrders` (L120-L132) - Class
+  - `src.modules.orders.services.retention.eraseUserOrders.then() callback` (L124-L131) - Function
+  - `src.modules.orders.services.retention.then() callback.then() callback` (L130-L130) - Function
+  - `src.modules.orders.services.retention.eraseUserOrders.then() callback.then() callback` (L131-L131) - Function
+- `src/modules/orders/services/status.ts`
+  - `src.modules.orders.services.status.movePaid.withTimeline() callback` (L169-L169) - Function
+  - `src.modules.orders.services.status.withTimeline() callback` (L314-L314) - Function
+  - `src.modules.orders.services.status.then() callback.withTimeline() callback` (L355-L355) - Function
+  - `src.modules.orders.services.status.FulfillmentSettlement` (L420-L423) - Interface
+  - `src.modules.orders.services.status.reopenForFulfillment` (L471-L485) - Class
+  - `src.modules.orders.services.status.reopenForFulfillment.then() callback` (L476-L485) - Function
+  - `src.modules.orders.services.status.reopenForFulfillment.then() callback.move.then() callback` (L484-L484) - Function
+- `src/modules/orders/services/timeline.ts`
+  - `src.modules.orders.services.timeline.appendTimeline` (L86-L90) - Class
+  - `src.modules.orders.services.timeline.appendTimeline.then() callback` (L90-L90) - Function
+  - `src.modules.orders.services.timeline.addNote` (L135-L155) - Class
+  - `src.modules.orders.services.timeline.addNote.then() callback` (L140-L155) - Function
+  - `src.modules.orders.services.timeline.addNote.then() callback.withTransaction() callback` (L143-L144) - Function
+  - `src.modules.orders.services.timeline.addNote.then() callback.then() callback` (L145-L154) - Function
+  - `src.modules.orders.services.timeline.deleteNote` (L166-L183) - Class
+  - `src.modules.orders.services.timeline.deleteNote.then() callback` (L171-L183) - Function
+  - `src.modules.orders.services.timeline.collectTimelineOf` (L228-L240) - Class
+  - `src.modules.orders.services.timeline.collectTimelineOf.then() callback` (L231-L239) - Function
+  - `src.modules.orders.services.timeline.collectTimelineOf.then() callback.then() callback` (L232-L238) - Function
+  - `src.modules.orders.services.timeline.collectTimelineOf.then() callback.then() callback.events.map() callback` (L233-L238) - Function
+  - `src.modules.orders.services.timeline.clearTimelineActor` (L248-L249) - Class
+  - `src.modules.orders.services.timeline.clearTimelineActor.then() callback` (L249-L249) - Function

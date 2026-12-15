@@ -1,30 +1,41 @@
 ---
 source: src/infrastructure/adapters/redis.ts
-generated_at: 2026-11-22T02:41:53.143584+00:00
+source_sha256: 15e629727814eb1aabbe23578be95f216c6207dbfa125e3203b4468a2af375ff
+context_sha256: 95daf5144e555fcab8447397308ab0d6057e079f67a37e4247a7fc682e95c33a
+generated_at: 2026-12-14T10:52:09.501806+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/redis.ts
 
 ## Purpose
-Shared building blocks for every Redis-backed adapter: how the Redis URL is assembled from environment config, the node-redis client options, how a client is closed on shutdown, and how to recognise "server unreachable" errors. Behaviour that genuinely differs per adapter (the `error` listener, retry around `connect()`) is deliberately left out.
+Holds what every Redis-backed adapter shares: building the Redis URL from environment config, the node-redis client options, closing a client on shutdown, and classifying "server unreachable" errors. Behaviour that differs per adapter is deliberately left out: the `error` listener, and retry logic around `connect()`.
 
 ## Key elements
-- `configuredRedisUrl()` — returns `NODE_REDIS_URL` if set; otherwise builds `redis://[:password@]host:port` from the configured host, port and password (password URL-encoded). Returns `undefined` when neither URL nor port is configured, meaning "Redis not supplied" rather than an error.
-- `createRedisClient(url)` — wraps `createClient` with the shared (private) `redisClientOptions`.
-- `RedisClient` — type derived via `ReturnType<typeof createRedisClient>`, so it reflects RESP2 instead of node-redis 6's RESP3 default.
-- `closeRedisClient(client)` — no-op for `undefined`; otherwise `close()` (graceful), falling back to `destroy()` if that fails.
-- `isRedisConnectionError(error)` — `instanceof` check against `ClientClosedError`, `ClientOfflineError`, `ConnectionTimeoutError`, `SocketClosedUnexpectedlyError`, `SocketTimeoutError`.
+- `configuredRedisUrl()`: returns `NODE_REDIS_URL` if set. Otherwise it builds `redis://[:password@]host:port` from `NODE_REDIS_HOST`, `NODE_REDIS_PORT` and `NODE_REDIS_PASSWORD`, URL-encoding the password. It returns `undefined` when neither a URL nor a port is configured, meaning Redis is unconfigured rather than an error.
+- `createRedisClient(url)`: wraps node-redis `createClient` with the shared options.
+- `RedisClient`: type derived as `ReturnType<typeof createRedisClient>`. This is used because node-redis 6's own `RedisClientType` defaults to RESP3.
+- `closeRedisClient(client | undefined)`: no-op for `undefined`. Otherwise it calls `close()` (graceful) and falls back to `destroy()` if that fails.
+- `isRedisConnectionError(error)`: `instanceof` check against `ClientClosedError`, `ClientOfflineError`, `ConnectionTimeoutError`, `SocketClosedUnexpectedlyError` and `SocketTimeoutError`.
+- `redisClientOptions` (private): the options object, described below.
+
+### Client options
+- `connectTimeout` is 1000 ms.
+- `reconnectStrategy: false` turns off background reconnecting; each adapter drives its own recovery.
+- `commandOptions.timeout` is 1000 ms. It only covers commands still waiting to be written.
+- `socketTimeout` is 1000 ms. It is an idle timer that closes the socket, which guards against half-open connections.
+- `pingInterval` is 500 ms. It keeps healthy idle connections from tripping `socketTimeout`.
+- `RESP: 2` and `maintNotifications: 'disabled'` are set explicitly rather than inherited from node-redis 6 defaults.
 
 ## Relationships
-- Reads `redisConfig()` from `config.ts` to build the URL.
-- Documented as the shared base for the Redis adapters; `cache.ts` and `limits-redis.ts` are the adapters (the cache builds a fresh client per connect attempt, the rate limiter keeps one client). The docblocks also name `cacheState()` and `rate-limit-redis`, which `rate-limit-store.ts` presumably wires up.
-- `tests/replicas/redis-idle.test.ts` relates to the idle/keepalive behaviour (`socketTimeout` plus `pingInterval`).
-- `pubsub.ts` is not referenced in this file.
+- Imports `redisConfig` from `config.ts` to read the `NODE_REDIS_*` settings.
+- Its docs name the cache and the rate limiter as the adapters that build clients through it. Those are likely `cache.ts`, `limits-redis.ts` and `rate-limit-store.ts`, but the file itself does not name them.
+- Its comments reference `cacheState()` and `rate-limit-redis`'s raw commands as depending on the RESP2 wire format.
+- Tests: `tests/unit/infrastructure/adapters/redis.test.ts` and `tests/replicas/redis-idle.test.ts`. The latter presumably covers the idle/keepalive behaviour.
 
 ## Notes
-- Client options: 1s `connectTimeout`, 1s command timeout (`COMMAND_TIMEOUT_MS`) and `socketTimeout`, `pingInterval` 500ms, `reconnectStrategy: false`, `RESP: 2`, `maintNotifications: 'disabled'`.
-- `commandOptions.timeout` only covers commands waiting to be sent, not a missing reply. `socketTimeout` guards half-open connections, but as an idle timer it would close healthy idle connections, so `pingInterval` (500ms, under the 1s ceiling) keeps them alive. Without it, the next call hit a closed client and `cacheState()` read `unavailable`.
-- `reconnectStrategy: false` means no background reconnect loop; each adapter drives its own recovery.
-- node-redis error classes don't set `.name`, so matching must use `instanceof` (unlike `mongo-errors.ts`, which matches by name).
-- `isRedisConnectionError` is meant to give an unreachable Redis the same status as a Mongo outage, as referenced from `databaseErrorInterpreter` in `infrastructure/http/errors.ts`.
+- The 1 s `socketTimeout` is an idle timer, so it closes healthy connections too unless `pingInterval` keeps them talking. Without the ping, the socket closed every quiet second and `cacheState()` read `unavailable` between requests.
+- `commandOptions.timeout` does not cover a reply that never arrives once the command is on the wire. `socketTimeout` is the guard for that case.
+- node-redis error classes don't set `.name`, so matching must use `instanceof`. This differs from `mongo-errors.ts`, which matches by name.
+- `isRedisConnectionError` is meant to deserve the same status as a Mongo outage, per the `databaseErrorInterpreter` reference in its docs.
+- `reconnectStrategy` must be the literal `false`, not `boolean`, to satisfy node-redis' types.

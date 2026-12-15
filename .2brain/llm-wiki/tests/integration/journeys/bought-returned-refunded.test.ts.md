@@ -1,45 +1,49 @@
 ---
 source: tests/integration/journeys/bought-returned-refunded.test.ts
-sha256: d05b22452345dcdb1efb3c5f6bf4ce4867e009be7bee7905d542d5a9091d959f
-generated_at: 2026-11-14T23:15:51.964115+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d05b22452345dcdb1efb3c5f6bf4ce4867e009be7bee7905d542d5a9091d959f
+context_sha256: e6b70ba59c5c8d8675ef245a0d12b2b38f46ccf5858dd767a102696d17eafeb4
+generated_at: 2026-12-14T15:40:35.507877+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/bought-returned-refunded.test.ts
 
 ## Purpose
-
-End-to-end journey test that verifies cross-module consistency after a full purchase → partial return → full return → refund cycle. It asserts that money, inventory, invoicing documents, sales stats, audit logs, and outbound mail all agree with one another to the cent and the unit. A second scenario confirms that a staff member buying from their own shop and receiving a refund produces a correct audit trail attributing the order to themselves.
+An end-to-end integration "journey" test that drives the HTTP API through a full purchase, partial return, final return and refund. It then checks that `orders`, `payments`, `returns`, `invoicing`, `inventory`, `stats`, `audit-logs` and mail all agree. It asserts cross-module consistency only. Each module's own rules are tested elsewhere. A second journey covers a staff member buying from the shop and refunding their own order.
 
 ## Key elements
-
-- **`SHOPPER`** – constant holding the shopper's signup credentials (email, username, password) used throughout the first test.
-- **`salesTotals(bearer)`** – helper that fetches `/stats/sales` for the 2026 calendar year and returns the first currency's totals object.
-- **`it('adds up across money, stock, documents, stats, audit and mail', …)`** – main journey: signup → verify → cart → checkout → pay → ship → deliver → partial return → full return. Asserts stock levels after each phase, payment/refund amounts, invoice + sequential credit-note numbers, audit-action counts, and per-template mail counts.
-- **`sendBack(lines)`** (local helper inside the first test) – creates a return, approves it if needed, receives it, drains async work, and returns the final return object.
-- **`it('records a staff buyer's refund of their own order as theirs', …)`** – a moderator (who holds `create:Refund`) buys one product, pays, and receives a refund; asserts the audit row attributes the refund to the buyer's own order.
-- **`setupTestDb()`** – called at module scope to provision the test database.
-- **`beforeEach(useOutboxMail)`** – resets the in-memory mail outbox before every test.
+- **`SHOPPER`**: signup credentials (email, username, password) for the shopper.
+- **`salesTotals(bearer)`**: reads `/stats/sales` for 2026-01-01 to 2026-12-31 and returns the first currency's `totals`.
+- **Journey 1, "adds up across money, stock, documents, stats, audit and mail"**:
+  - Creates two products (20.00 and 30.00, 10 on hand each), signs up, verifies the email from the outbox mail, and logs in.
+  - Adds an address, builds a cart (2 × dog food + 1 toy, `standard` shipping), and checks out. Expects a total of 75.00 including 5.00 shipping, with 2 units reserved.
+  - Pays by card with `pm_card_visa`.
+  - Staff process, ship and deliver the order, which moves stock from reserved to decremented.
+  - **`sendBack(lines)`**: a local helper that creates a withdrawal return, approves it if its status is `requested`, receives it as staff, and drains the queue.
+  - First return, 1 dog food: refund 20.00 (goods only), stock restored for that unit only, and stats show `unitsReversed: 1`.
+  - Second return, the last dog food and toy: refund 55.00 (goods plus shipping).
+  - Final assertions:
+    - The payment's `amountRefunded` is 75.00, with two succeeded refunds.
+    - There is one invoice, and credit notes numbered `2026-000001` and `2026-000002`, in sequence and linked to the refund ids.
+    - Audit action counts are `[1, 1, 1, 2, 2]`.
+    - Each customer mail was sent once, and `returns.notice` was sent twice per return (two "received" and two "refunded" subjects).
+- **Journey 2, "records a staff buyer's refund of their own order as theirs"**: a moderator, who holds `create:Refund`, buys a product through the same flow and refunds their own order. The visible excerpt ends mid-flow, during payment confirmation. Per the module header, the refund goes through and its audit row notes it was their own order.
 
 ## Relationships
-
-- **`tests/support/setup-test-db.ts`** – provides `setupTestDb` to create a fresh schema per run.
-- **`tests/support/contract.ts`** – imported for global contract-test assertions (response-shape validation).
-- **`tests/support/http.ts`** – source of `api`, `authenticateAs`, `authenticateAsRole`, and `loginBearer`; every HTTP call in the file goes through these.
-- **`tests/support/body-of.ts`** – `bodyOf` validates each response against its Zod schema and returns a typed object, so every assertion works on a checked shape.
-- **`tests/support/checkout-as.ts`** – `checkoutAs` encapsulates the cart-finalization call that creates the order.
-- **`tests/support/drain.ts`** – `drain` flushes queued background jobs (payments, mail, inventory) so assertions see settled state.
-- **`tests/support/journey-mail.ts`** – `useOutboxMail` (reset hook), `waitForMail` (poll for a verification email), and `mailsTo` (filter outbox by recipient + template) are the mail-assertion toolkit.
-- **`tests/support/journey-orders.ts`** – `paymentOf` and `stockOf` are convenience getters that query the payment and inventory for a given order/product.
-- **`src/modules/products/tests/factories.ts`** – `createProduct` seeds products with a given price and on-hand stock before the journey starts.
-- **`src/modules/invoicing/index.ts`** – re-exports `invoicingService`, used to look up the invoice linked to the order (verifying the `2026-NNNNNN` number format).
-- **`src/modules/invoicing/services/index.ts`** – barrel that makes `invoicingService` importable from the module root.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` prepares the test database.
+- `tests/support/http.ts`: provides `api()`, `authenticateAs`, `authenticateAsRole` and `loginBearer` for requests and auth.
+- `tests/support/body-of.ts`: `bodyOf(response, Schema)` validates responses against generated Zod schemas.
+- `tests/support/contract.ts`: imported for its side effects only.
+- `tests/support/checkout-as.ts`: `checkoutAs` performs checkout.
+- `tests/support/drain.ts`: `drain()` flushes asynchronous work after payment, delivery and returns.
+- `tests/support/journey-mail.ts`: `useOutboxMail` (registered in `beforeEach`), `waitForMail` and `mailsTo` inspect mail.
+- `tests/support/journey-orders.ts`: `stockOf` and `paymentOf` read inventory and payment state.
+- `tests/support/api.ts`: a neighbor, but not directly referenced in the visible content.
+- `src/modules/products/tests/factories.ts`: `createProduct` seeds products.
+- `src/modules/invoicing/index.ts`: the invoicing module entry point, imported by the test to fetch the invoice directly. Everything else goes through HTTP. `src/modules/invoicing/services/index.ts` is a neighbor but is not directly referenced in the visible content.
 
 ## Notes
-
-- The test asserts **cross-module invariants only**; each individual rule (e.g. "shipping is excluded from partial refunds") is covered by module-level unit tests elsewhere.
-- A **partial** return (1 of 2 dog-food units) refunds only the goods (`20.00`); the **final** return (remaining dog-food + toy) includes the shipping cost (`55.00` = 20 + 30 + 5). This two-step refund/credit-note split is a deliberate scenario choice.
-- Credit notes must be **sequential within the same series** as the invoice (`2026-000001`, `2026-000002`) and each must link back to its payment refund via `refundId`.
-- `drain()` is called after payment confirmation and after each `receive` to let async side-effects (refund creation, mail dispatch, stock release) settle before assertions run.
-- The second test deliberately uses a **moderator** (not admin) as the buyer to exercise the "staff-is-also-a-customer" path and to confirm the audit log records the refund under the buyer's own order rather than under a staff override.
-- The shipment-creation call sets a random `Idempotency-Key` (`randomUUID()`) to satisfy the delivery API's replay-safety contract.
+- The test is order-sensitive. `drain()` calls are required before asserting on stock, mail, credit notes or audit rows.
+- Credit note numbers are hard-coded to the year 2026, and the stats query is fixed to 2026. The test will break if the clock or the year changes.
+- A return may auto-approve, so `sendBack` only calls approve when the status is `requested`.
+- The shipping fee is refunded only when the last units go back.

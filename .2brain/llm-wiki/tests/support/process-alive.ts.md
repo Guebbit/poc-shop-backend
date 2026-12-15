@@ -1,0 +1,25 @@
+---
+source: tests/support/process-alive.ts
+source_sha256: 2cf19160460ec2cbf2bf50cb679d25f26a8c3c1f3c73f8f6d05701cfb372b64b
+context_sha256: 5ba7006bab38be6f43f42c9c3528cec0fb44f026fc48ee8396b1e216e6c4da9f
+generated_at: 2026-12-14T16:03:30.456101+00:00
+model: claude-code:claude-sonnet-5-5
+---
+
+# tests/support/process-alive.ts
+
+## Purpose
+Provides a single helper that reports whether a process with a given pid is still running. It is deliberately free of `@` path aliases because jest's `globalSetup` imports it, and that import chain cannot resolve aliases.
+
+## Key elements
+- `isProcessAlive(pid: number): boolean` — calls `process.kill(pid, 0)` (signal 0 checks existence only, nothing is sent). Returns true if the call succeeds. If it throws, returns true only when the error code is `EPERM` (process exists but belongs to another user), otherwise returns a falsy result, meaning not alive.
+
+## Relationships
+- Neighbors `tests/support/container-engine.ts` and `tests/support/global-setup.ts` sit in the same support/setup chain; the module's alias-free constraint exists for the `globalSetup` import path.
+- The `pid` parameter is documented as read from outside the process: a container's owner label, or a data directory's name.
+- `tests/unit/support/container-engine.test.ts` is a related test neighbor in the dependency graph.
+
+## Notes
+- Import only relative or alias-free modules here; adding `@` alias imports would break jest's `globalSetup`.
+- Any error other than `EPERM` (e.g. `ESRCH`, no such process) is treated as "not alive".
+- The cast to `NodeJS.ErrnoException` assumes `process.kill` only throws Node system errors that carry `code`.

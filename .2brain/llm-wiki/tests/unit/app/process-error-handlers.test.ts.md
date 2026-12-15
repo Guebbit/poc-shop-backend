@@ -1,33 +1,36 @@
 ---
 source: tests/unit/app/process-error-handlers.test.ts
-sha256: b713d72e33bd87bb59690260a8ef1311f54fa628f9044adc15a70d32e30a17d2
-generated_at: 2026-11-08T10:02:51.723448+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 68122c1c13d8db2e44b6cd4d239cf476af150f25b281f5331a7110d76cf8a391
+context_sha256: 44c202ddf8e849b44ef290db774a4005c45ab87f1f55762054cda704b68979c8
+generated_at: 2026-12-14T16:09:21.591676+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/process-error-handlers.test.ts
 
 ## Purpose
-
-Verifies that `installErrorHandling` registers process-level `uncaughtException` and `unhandledRejection` listeners correctly per environment: no listener under a test runner (so Jest's own handler reports the failure), and exactly one listener in `development`/`production` that logs via `auditLogger` and, for exceptions only, calls `process.exit(1)`. The file exists because a listener *replaces* Node's default behaviour rather than adding to it—a branch that skipped logging would make fatal defects pass silently in both CI and local dev.
+Unit tests for the process-level `uncaughtException` and `unhandledRejection` listeners installed by `installErrorHandling` in `src/app/error-handling.ts`. The file exists to pin two opposing properties for both events: outside a test runner the handlers must always log (and, for exceptions, always exit), while under a test runner they must install nothing, so Jest's own handlers still report failures against the test that caused them.
 
 ## Key elements
-
-- **`appStub()`** — returns a minimal object shaped like an Express app (just `use: jest.fn()`) so `installErrorHandling` can be called without a real server.
-- **`installUnder(nodeEnv: string)`** — sets `NODE_ENV` via `setEnvironment`, calls `installErrorHandling(appStub())`, diffs `process.listeners` before/after to capture only the newly added listeners, and returns them alongside a `remove()` cleanup that calls `process.off` for each.
-- **`describe('installErrorHandling — uncaughtException')`** — asserts zero handlers installed under `test`; under `development`/`production` asserts one handler that calls `auditLogger.error('process.uncaughtException', …)` *before* `process.exit(1)`.
-- **`describe('installErrorHandling — unhandledRejection')`** — asserts zero handlers under `test`; under `development`/`production` asserts one handler that calls `auditLogger.error('process.unhandledRejection', …)` and does **not** exit (process state remains defined after a rejection).
+- `appStub()` — builds a minimal Express-app stub (`{ use: jest.fn() }`) via `asStub`, typed from `installErrorHandling`'s first parameter.
+- `removers` + `afterEach` — collects cleanup callbacks for the listeners each case installed. `afterEach` runs them even if the case failed, then calls `jest.restoreAllMocks()`.
+- `installUnder(nodeEnv)` — snapshots the existing process listeners, sets `NODE_ENV` via `setEnvironment`, and calls `installErrorHandling`. It returns only the newly added `addedExceptions` and `addedRejections`, and registers their removal. The rejection listeners are cast to `(reason: unknown) => void`.
+- `uncaughtException` suite:
+  - Under `test`, no listener is added.
+  - Under `development` and `production` (`it.each`), exactly one listener is added. Calling it with `new Error('boom')` must call the logger's `error` with `'process.uncaughtException'` and an object holding the Error under `error` and `origin: 'uncaughtException'`, then `process.exit(1)`. `process.exit` is stubbed.
+- `unhandledRejection` suite:
+  - Under `test`, no listener is added.
+  - Under `development` and `production`, exactly one listener is added. Calling it audits `process.unhandledRejection` with the raw reason under `error`. It does not exit.
 
 ## Relationships
-
-- **`src/app/error-handling.ts`** — module under test; this file imports and invokes `installErrorHandling`.
-- **`src/infrastructure/adapters/logger.ts`** — provides `auditLogger`; tests spy on its `error` method to assert call arguments and ordering relative to `process.exit`.
-- **`tests/support/environment.ts`** — provides `setEnvironment` to switch `NODE_ENV` between test cases.
-- **`tests/support/stub.ts`** — provides `asStub` used by `appStub()` to build the fake Express app parameter.
+- `src/app/error-handling.ts` — the unit under test. Only `installErrorHandling` is exercised.
+- `src/infrastructure/adapters/logger.ts` — the `auditLogger` export is imported, and its `error` method is spied on and mocked in the `development`/`production` cases. The comments note that `redactFormat` there serializes the raw Error, including name and stack.
+- `tests/support/environment.ts` — `setEnvironment` switches `NODE_ENV` per case.
+- `tests/support/stub.ts` — `asStub` supplies the Express app stub.
 
 ## Notes
-
-- **Listeners are process-global.** Every test that installs a listener must call the returned `remove()` in its teardown; a leaked handler silences Jest's own reporting for the remainder of the suite run.
-- **`process.exit` is mocked.** The real `exit` would terminate the Jest worker, so the test spies on it with a no-op and asserts the code (`1`) is passed.
-- **Arity cast on rejections.** Node types `unhandledRejection` listeners as `(reason, promise) => void`, but this app's handler only reads `reason`. The test file narrows the type via a cast so it can call the handler with a single argument.
-- **Order assertion is intentional.** The `uncaughtException` test checks that `auditLogger.error` was called *before* `process.exit`—the audit write must not be lost if the process dies.
+- The listeners are real and process-global. A leaked one would silence the runner for the rest of the suite, so cleanup is by exact reference through `removers`.
+- `process.exit` is mocked in the exception cases because it would otherwise end the Jest worker.
+- The tests assert that the logger call is made with the raw Error object, not a hand-picked `message` or `{name, message}`, so the logger's formatter does the serialization.
+- The rejection handler audits and continues, while the exception handler logs and exits. The file's comments explain this by the process state each leaves behind (defined after a rejection, unknown after an exception).
+- The header comment records the failure this guards against: an early-returning branch that caught exceptions without logging or exiting, which left the process running silently in an unknown state.

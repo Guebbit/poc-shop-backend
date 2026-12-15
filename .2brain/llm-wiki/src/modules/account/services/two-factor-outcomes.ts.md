@@ -1,44 +1,50 @@
 ---
 source: src/modules/account/services/two-factor-outcomes.ts
-source_sha256: b167437f63cb8844f6ae4e715b8433466fb35680a49019e8a2c9db6c2ea5af3d
-context_sha256: 739ea975b4e36ece0b25a58ce2a71633b384b3e516e91f7511176e1526da9e89
-generated_at: 2026-11-22T03:43:57.856863+00:00
+source_sha256: aecc18d4a9ddf586858248cc8e54718f214e6b5d26e52d21f9cfa9e3188c8045
+context_sha256: 4c31f60c6725d1d9ed2e378df5b1ecf4bc0449fd2b69fcc87456130bbb86ad6e
+generated_at: 2026-12-14T11:42:26.023978+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/services/two-factor-outcomes.ts
 
 ## Purpose
-Internal helper module holding what the two-factor flows say back to callers: audited outcomes, refusal responses, out-of-band email notices, and a method's public summary. It has no flow of its own; the challenge, enrollment, lockout and reauth services share it so their refusals, cooldowns and notices stay consistent.
+Internal helper module for the two-factor flows. It holds what those flows "say back": audited outcomes, standard refusals (wrong code, locked, factors off, resend too soon), fire-and-forget email notices, and the public summary of a 2FA method. It has no flow of its own. It also contains the shared "deliver a code" routine used by both the login challenge and signed-in endpoints.
 
 ## Key elements
-- `notifyChange(user, change, method, context)` — fire-and-forget email that an account's second factors changed. Queue failures are only logged as warnings.
-- `audited(outcome, context, action, method)` — wraps a response promise, calls `recordAudit` with `success` or `failure` plus `{ method }`, and returns the result unchanged.
-- `rejectWrongCode(user)` — returns a 422 "wrong code" rejection. If the user document `isModified()`, it first persists the two-factor methods via `accountUserService.persistTwoFactorMethods`, so spent delivered-code attempts are saved. A lost race (account gone) is logged and swallowed; other errors are rethrown.
-- `rejectLocked(user, now = new Date())` — returns a 429 via `generateRateLimited`. The retry-after is the remaining time on `user.mfaLockedUntil` (at least 1 second). If the lock is missing or expired on the loaded document, it falls back to the full `MFA_LOCK_MS`.
-- `notifyLocked(user, context)` — fire-and-forget email telling the holder that wrong codes locked their 2FA checks. It states the lock length in minutes (`MFA_LOCK_MS / MINUTE_MS`).
-- `summarize(handler, user)` — builds a `TwoFactorMethodSummary`: `method`, `delivers`, optional `target`, and `resendAfter` (`DELIVERED_CODE_RESEND_SECONDS`) for delivered methods. It deliberately omits `enrolledAt`.
-- `tooSoon(seconds)` — binds this flow's error code (`TWO_FACTOR_RESEND_TOO_SOON`) and copy onto `resendTooSoon`, so clients can render a resend countdown.
-- `armedEntries(user)` — the user's enrolled factors (those with `enrolledAt`), in the registry's order from `orderedEntries`.
-- `deliverArmedCode(user, method, context)` — shared send path for the login challenge and signed-in endpoints:
-  - An unarmed or unknown method, or one with no `send`, gives a 422.
-  - A method still in its cooldown gives `tooSoon`.
-  - Otherwise it sends the code, persists the methods, and returns a success carrying the delivery.
+- `notifyChange(user, change, method, context)`: emails the account holder that their second factors changed. It is fire-and-forget, and a queue failure is only logged as a warning.
+- `notifyBackupCodeUsed(user, context, use)`: emails that a backup code was used. It includes the remaining backup-code count and is also fire-and-forget.
+- `notifyLocked(user, context, total)`: emails that wrong codes locked 2FA checks. It names the wait, and it says whether the app and emailed codes are now off (`total >= MFA_MAX_TOTAL_FAILURES`).
+- `ProofNote`: a mutable `{ byBackupCode }` note. A code check fills it in, and `audited` reads it after the outcome resolves.
+- `audited(outcome, context, action, method, proof?)`: calls `recordAudit` with a success or failure outcome and returns the result unchanged. Failures are audited too. Backup-code use is recorded as `metadata.factor = BACKUP_CODE_FACTOR`.
+- `saveSpent(user)`: persists a user's modified 2FA methods via `accountUserService.persistTwoFactorMethods`. It writes nothing if the document is unmodified. A lost race (`isLostRace`) is logged and swallowed, and other errors are rethrown.
+- `rejectWrongCode(user)`: calls `saveSpent`, then returns a 422 with the wrong-code message.
+- `rejectFactorsOff()`: returns a 422 with the `TWO_FACTOR_FACTORS_OFF` code. It is 422 rather than 429 because waiting does not help, and only a backup code works again.
+- `rejectLocked(user, now?)`: returns a 429 via `generateRateLimited`. The retry-after comes from `mfaLockedUntil` when it is still in the future. Otherwise it comes from `lockLengthMs(user.mfaTotalFailures)`.
+- `summarize(handler, user)`: builds a `TwoFactorMethodSummary` with `method`, `delivers`, an optional `target`, and `resendAfter` for delivered methods. It deliberately omits `enrolledAt`.
+- `tooSoon(seconds)`: binds this flow's `TWO_FACTOR_RESEND_TOO_SOON` code and message onto `resendTooSoon`.
+- `armedEntries(user)`: the account's enrolled factors (those with `enrolledAt`), in registry order.
+- `deliverArmedCode(user, method, context, { pending })`: sends a code through one armed, delivered method. With `pending`, it also serves a pending enrolment whose code is still live. Its refusals are:
+  - 422 for an unknown or unarmed method, or a method that cannot send.
+  - 422 "setup expired" for a pending method whose code is gone, expired or burned.
+  - The resend cooldown response while `deliveryCooldownRemaining` is above zero.
+  - The send itself is `target.handler.send(user, target.entry, context)`. The rest of the function is not shown.
 
 ## Relationships
-- `../two-factor` (the registry, not in the neighbor list) supplies `orderedEntries`, `deliveryCooldownRemaining`, `TwoFactorMethodHandler` and the constants `DELIVERED_CODE_RESEND_SECONDS` and `MFA_LOCK_MS`.
-- `../emails` builds the notice content (`twoFactorChangedEmail`, `twoFactorLockedEmail`) and the locale and name helpers. `./mail` (`sendAccountMail`) queues the messages.
-- `../cooldown` supplies `resendTooSoon`.
-- `@infrastructure/http/response` provides `generateReject`, `generateRateLimited` and `generateSuccess`, plus the response types.
-- `@infrastructure/observability/audit` provides `recordAudit`. `@infrastructure/persistence/versioning` provides `isLostRace`. `@infrastructure/adapters/logger` provides `logger`.
-- `@infrastructure/i18n` provides `t` for the localized messages.
-- `@domain-primitives/time` provides `MINUTE_MS`.
-- `@modules/users/friends/account` (`accountUserService`) persists the two-factor methods.
-- The sibling services (`two-factor-challenge`, `two-factor-enrollment`, `two-factor-lockout`, `reauth`) are the likely callers. The file itself only states that it is shared by the two-factor flows. The unit tests are in `src/modules/account/tests/unit/two-factor-outcomes.test.ts`.
+- **Responses and i18n:** uses `generateReject`, `generateRateLimited` and `generateSuccess` from `infrastructure/http/response`, and `t` from `infrastructure/i18n` for every user-facing message.
+- **Audit:** `recordAudit` and `AuditAction` come from `infrastructure/observability/audit`. `BACKUP_CODE_FACTOR` comes from `modules/account/audit`.
+- **Mail:** builds mail content with `twoFactor*Email`, `recipientLocale` and `greetableName` from `../emails`, and sends it through `sendAccountMail` in `./mail`.
+- **Logging:** `infrastructure/adapters/logger` records warnings when a mail cannot be queued or a write finds the account gone.
+- **Persistence:** `isLostRace` from `infrastructure/persistence/versioning` is used in `saveSpent`. `accountUserService` (`@modules/users/friends/account`) does the write.
+- **Cooldown:** `resendTooSoon` from `../cooldown` backs `tooSoon`.
+- **Time:** `MINUTE_MS` from `domain-primitives/time` converts the lock length to minutes for the lock mail.
+- **Two-factor registry:** imports `orderedEntries`, `checkDeliveredCode`, `deliveryCooldownRemaining`, `lockLengthMs`, `DELIVERED_CODE_RESEND_SECONDS`, `MFA_MAX_TOTAL_FAILURES` and `TwoFactorMethodHandler` from `../two-factor`.
+- **Sibling services:** `reauth.ts`, `two-factor-challenge.ts`, `two-factor-enrollment.ts`, `two-factor-lockout.ts` and `src/infrastructure/i18n/context.ts` are graph neighbors, but this file's visible imports do not reference them. The challenge, enrollment and lockout flows are presumably the callers of these helpers, though that is not visible here.
 
 ## Notes
-- Persisting in `rejectWrongCode` only when the document is modified is intentional. Dropping the write would turn the attempt ceiling into no ceiling, while writing on every miss would let bursts of wrong TOTPs collide with the one right code.
-- `rejectLocked` takes `now` as a parameter so tests can pin the clock.
-- Unarmed and unknown methods return the same 422 in `deliverArmedCode`, so a wrong guess reveals nothing. An armed method in its cooldown does reveal that it is armed.
-- The cooldown is enforced here, not only by the route limiter, because these endpoints send mail on the caller's say-so.
-- `RESEND_TOO_SOON_CODE` is deliberately module-private.
+- The audit metadata key is `factor`, not `backupCode`, because the audit scrubber redacts any key containing "backupcode".
+- `summarize` omits `enrolledAt` on purpose. The login step is answered by someone who has proved only a password. `twoFactorStatus` adds it for the authenticated owner.
+- `deliverArmedCode` answers an unarmed method and an unknown one identically, so a wrong guess teaches nothing. It enforces the cooldown itself, not only through the route's rate limiter.
+- `saveSpent` skips the write when nothing changed, so bursts of wrong TOTP codes do not collide with each other or with the one right code.
+- `RESEND_TOO_SOON_CODE` is module-private, and clients read it from the response.
+- `hasLiveCode` (not exported) calls `checkDeliveredCode(entry, '')` and treats a `'match'` or `'miss'` verdict as live.

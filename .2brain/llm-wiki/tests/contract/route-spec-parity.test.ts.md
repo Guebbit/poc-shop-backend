@@ -1,36 +1,38 @@
 ---
 source: tests/contract/route-spec-parity.test.ts
-sha256: 921d9369b6e38db0519a8bd944368d4c450f5f5ae4fb87eb68c417a47e400ba7
-generated_at: 2026-11-08T09:21:22.543640+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e2eeb9b0b2f1064dcb4b2ccd238a34e551aeb3705ae7bca18a723084e958d9cf
+context_sha256: 1b55e8841d67ad51b0fc5b0c828a727d6b30b3718b5e88da1ad22a3c72f60e2e
+generated_at: 2026-12-14T15:19:52.245971+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/route-spec-parity.test.ts
 
 ## Purpose
-
-Contract test that asserts the routes the Express app actually mounts are identical, operation-for-operation, to the operations declared in the bundled `openapi.yaml`. It guards against undocumented endpoints (mounted but not declared) and broken promises (declared but not mounted), and also catches duplicate route registrations.
+A contract test that checks the routes the app actually mounts against the operations its bundled `openapi.yaml` declares, in both directions. A mounted route missing from the spec is an undocumented endpoint. A declared operation that nothing serves is a broken promise. The route table is read from live Express routers, not from source text, so routes registered through loops, helpers or renamed imports are still counted.
 
 ## Key elements
-
-- **`toSpecPath`** — Converts an Express path (`:id`) to OpenAPI spelling (`{id}`) so both sides can be compared in a single format.
-- **`operationsOf(prefix, router)`** — Reads a single router's route table (via `routeTable` from `tests/support/routes.ts`) and returns its operations as `METHOD /full/path` strings, prepending the mount prefix.
-- **`mountedOperations()`** — Collects every operation the app serves: each enabled module's mounts (from `enabledModules`), then the system router at `/`, then the config router at `/`.
-- **`declaredOperations()`** — Parses `openapi.yaml` and extracts every `METHOD /path` pair from its `paths` object.
-- **`isTestLever`** — Filters out `/__test/*` routes (demo-extension levers, intentionally excluded from the API contract).
-- **`describe('mounted routes and the published contract')`** — Four assertions: non-vacuity guard (>100 ops on each side), spec covers mounts, mounts cover spec, and no duplicate `METHOD path` pairs.
+- `HTTP_METHODS` — the OpenAPI path-item keys treated as operations (`get`, `post`, `put`, `patch`, `delete`).
+- `OperationKey` — the shared `METHOD /spec/{path}` string format both sides are reduced to.
+- `toSpecPath` — converts Express `:id` params to OpenAPI `{id}`.
+- `operationsOf(prefix, router)` — reads a router's route table through `routeTable` and prefixes each route with its mount path. A `/` route collapses to the prefix itself, or to `/` when the prefix is empty.
+- `mountedOperations()` — collects operations from every `enabledModules` mount (`basePath` plus `routes`), then from `systemRouter` and `configRouter` mounted at `''`.
+- `declaredOperations()` — parses `openapi.yaml` from the repo root with `yaml` and flattens `paths` into operation keys.
+- `isTestLever` — identifies `/__test/*` operations so they can be excluded from both sides.
+- Test cases:
+  - Sanity check: both lists hold more than 100 operations, so an empty walker can't pass vacuously.
+  - Every mounted operation is declared.
+  - Every declared operation is mounted.
+  - No operation is mounted twice.
 
 ## Relationships
-
-- **`src/modules.ts`** — Provides `enabledModules`, the registry of module descriptors (each carrying `mounts` with `basePath` and `routes`). The test iterates this instead of a booted `app` because Express 5 routers don't record their mount path.
-- **`src/app/system-routes.ts`** — Exports `router`, the root-level system router. The test mounts it at `''` (root).
-- **`src/app/config-routes.ts`** — Exports `router`, the root-level config router. Also mounted at `''`.
-- **`tests/support/routes.ts`** — Exports `routeTable`, the helper that walks a live Express router and returns its registered `{ method, path }` entries.
+- `src/modules.ts` — supplies `enabledModules`, whose `mounts` (`basePath`, `routes`) give the module routes and their mount paths.
+- `src/app/system-routes.ts` and `src/app/config-routes.ts` — supply the `router` exports mounted at the root and added to the mounted set.
+- `tests/support/routes.ts` — supplies `routeTable` (imported as `@tests/routes`), which extracts method and path pairs from an Express router.
+- `docs/understand/defences/api-surface.md` — a documentation neighbor in the graph. The test file does not reference it.
 
 ## Notes
-
-- The test reads **live router objects**, not source text, so routes registered in loops, helpers, or renamed imports are all captured.
-- `express.static` (in `app/static-assets.ts`) is deliberately out of scope: it has no route table and the spec declares no operation for it.
-- The non-vacuity check (`> 100` ops) exists because a broken `routeTable` walker would make both the "covers" assertions pass trivially on empty lists.
-- `HTTP_METHODS` is a `Set` used to filter out non-operation keys (e.g. `summary`, `description`) that may appear on an OpenAPI path item.
-- Comparison keys use upper-cased methods on the declared side (`GET /x`) and the router side (`get /x` → upper-cased via template), so case consistency depends on `routeTable` already returning lower-case methods.
+- It uses the `enabledModules` registry rather than a booted `app`, because Express 5's router stack keeps no mount paths, so a booted app can't say where sub-routers were mounted.
+- Out of scope on purpose: `/__test/*` (the demo extension's levers) and `express.static` (no route table, no operation in the contract).
+- The duplicate check matters because the second registration of a method and path is unreachable, and the contract can describe only one.
+- Failure output is sorted lists of offending operation keys, and an empty list means a pass.

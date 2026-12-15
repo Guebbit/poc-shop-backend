@@ -1,40 +1,37 @@
 ---
 source: scripts/scaffold/apply.ts
-source_sha256: a06cf32cda9dc1c8603859359ddc0e7abbae80f5be91ad579d56d0d978df4bc7
-context_sha256: afdc47cdb1851c3543d0120ade8f6fcb1d927f32f0e124522606cc3bca1af8ed
-generated_at: 2026-11-22T02:13:43.617657+00:00
+source_sha256: 97bf03434291bceb337cb49421e27b1b8dcb6866fd815bed1835ee34692a979e
+context_sha256: 8dc8ebc8ce0fbce09722af527f3fa3b785dbd874706e6f5344f2c537ad0db835
+generated_at: 2026-12-14T10:29:51.511499+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/scaffold/apply.ts
 
 ## Purpose
-The I/O half of the module scaffolder. It refuses to scaffold when the module already exists or its schema names collide, then writes the planned files and applies the central registry edits. All decisions live in the pure neighbouring files. This file only touches the disk, under a caller-supplied `root`, so tests can point it at a scratch directory.
+The I/O half of the module scaffolder. It refuses when the target module already exists or its schema names collide, collects names already taken on disk, and then writes the planned files. All decisions live in the pure sibling files. This file only touches the disk, under a caller-supplied `root`, so tests can point it at a scratch directory.
 
 ## Key elements
-- `refusalsFor(root, plan)` (exported): returns a list of human-readable reasons the scaffold can't proceed. It checks these in order:
+- `applyScaffold(root, options, formatText)`: Builds a plan with `planModule(options, labelledFields(root))` and runs `refusalsFor`. If there are any problems it throws one `Error` with the reasons joined by newlines, and writes nothing. Otherwise it writes each planned file in order and returns the `ScaffoldPlan`.
+- `refusalsFor(root, plan)`: Exported. Returns a list of human-readable refusals, which is empty when the scaffold can go ahead. It checks:
   - `src/modules/<kebab>/` already exists.
   - `docs/modules/<kebab>.md` already exists.
-  - The module is already registered in the registry file (`src/modules.ts`).
-  - Schema names collide with another module's contract. The message suggests `--entity <Name>`.
-- `applyScaffold(root, options, formatText)` (exported, async): plans the module, throws an `Error` listing every refusal joined by newlines, computes all central edits, then writes the planned files and the edits. It returns the `ScaffoldPlan`.
-- `takenSchemaNames(root)` (internal): collects the schema names under `components.schemas` from every module's contract fragment.
-- `writePlanned(...)` (internal): creates the parent folder, formats the content, and writes the file.
-- `REGISTRY`: the constant `'src/modules.ts'`.
+  - Schema names that collide with those in other modules' contracts. This uses `collidingSchemas`, and the message suggests `--entity <Name>`.
+- `takenSchemaNames(root)` (private): Collects every schema name declared in the `components.schemas` of each module's contract fragment under `src/modules`.
+- `labelledFields(root)` (private): Collects the keys of `validation.attributes` from the shared English dictionary and from each module's own English dictionary. `validation` and `attributes` may each be absent. This tells the planner which request fields already have labels.
+- `writePlanned(root, relative, content, formatText)` (private): Creates the parent folder, formats the content, and writes the file.
 
 ## Relationships
+- `./plan`: supplies `planModule`, `collidingSchemas` and the `ScaffoldPlan` type.
 - `./options`: supplies the `ScaffoldOptions` type.
-- `./plan`: provides `planModule` (options → plan), `collidingSchemas`, and the `ScaffoldPlan` type.
-- `./central-edits`: `centralEdits` returns the edits to existing central files. Each has a `path` and an `apply(text)` function.
-- `./registry`: `isRegistered` checks whether the module is already registered.
-- `./format-text`: provides the `FormatText` type. The formatter is injected, not imported.
-- `../modules-on-disk` (`modulesWith`): enumerates module folders that contain a contract fragment file.
-- `../contracts/fragments` (`readModuleFragment`): reads each module's contract fragment.
-- `scripts/scaffold/scaffold-module.ts` is a graph neighbour. It is presumably the entry point that calls `applyScaffold`, but the call is not visible in this file.
-- `tests/unit/scripts/scaffold/apply.test.ts` exercises this file. `tests/unit/scripts/mutation/ci/waves.test.ts` is also a graph neighbour, and this file does not show how it relates.
+- `./format-text`: supplies the `FormatText` type. The formatter is injected, never imported as an implementation.
+- `../modules-on-disk` (`modulesWith`): finds the modules that have a given file.
+- `../contracts/fragments` (`readModuleFragment`): reads a module's contract fragment to get its schema names.
+- `scaffold-module.ts`: a neighbor in the graph. Its link to this file is not visible here.
+- `tests/unit/scripts/scaffold/apply.test.ts`: tests this file against a scratch root.
+- `tests/unit/scripts/mutation/ci/waves.test.ts`: related through the graph. The nature of the link is not visible here.
 
 ## Notes
-- **Nothing is written on a refusal.** Refusals are checked first, and all central edits are computed, formatted and read from disk before any write. A central file that has changed shape therefore leaves the tree untouched rather than half-scaffolded.
-- **Atomicity is limited to the compute phase.** The write loops themselves are not transactional.
-- **`formatText` is required, not defaulted**, so this file never loads Prettier. Tests pass an identity function.
-- **Write order:** the planned new files are written first, then the central edits.
+- `formatText` is deliberately a required parameter with no default. This keeps the file from loading Prettier itself, and a test can pass an identity function.
+- The refusal check happens before any write, so a refusal leaves the disk untouched. A failure partway through writing, however, can leave some files already written.
+- The schema scan covers only modules that have a contract fragment. The label scan covers the shared dictionary plus each module's own dictionary.

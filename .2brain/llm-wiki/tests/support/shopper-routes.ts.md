@@ -1,27 +1,25 @@
 ---
 source: tests/support/shopper-routes.ts
-sha256: d11472f4b29fb95f485d7308ed137dec7ec5566431c75a19e8225aa3ab036688
-generated_at: 2026-11-08T10:00:36.976646+00:00
-model: ollama:qwen3.8:27b
+source_sha256: da5dcb99196f4ce5bbaac00af4ffa92b9cc178ecde5155dcca23bcff9a4a5072
+context_sha256: 5b38f723399539c930f365d47aef7055223e015345e198989aa9a06fc4121869
+generated_at: 2026-12-14T16:06:16.045512+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/shopper-routes.ts
 
 ## Purpose
-
-Determines which seeded role (`user` or `admin`) a spec-walking test suite should authenticate as for a given API path. All routes default to `admin` so that any refusal is attributable to the controller's logic rather than a permission gate; the exception is shopper-owned routes (cart, 2FA enrollment, payment intent/confirm/sync), which are sent as `user` because they operate on the caller's own basket and order.
+Decides which seeded role a spec-walking test should send as when calling an API operation. The suites normally send as an administrator so that any refusal comes from the controller itself rather than a permission gate. A few routes act on the caller's own basket or order, so those are sent as a customer.
 
 ## Key elements
-
-- **`SHOPPER_ROUTE`** (module-level regex) — Matches paths for `/cart`, `/account/2fa`, and `/payments/{id}/confirm`, `/payments/{id}/sync`, `/payments/intent`.
-- **`roleReaching(operation)`** (exported) — Accepts an object with a `path` property (subset of the `Operation` type from `spec-walk`) and returns `'user'` if the path matches `SHOPPER_ROUTE`, otherwise `'admin'`.
+- `SHOPPER_ROUTE` (module-private regex): matches paths starting with `/cart`, `/account/2fa`, `/payments/{id}/confirm`, `/payments/{id}/sync`, or `/payments/intent`. Per the source comment, these are the basket, the card steps of a payment (intent, confirm, sync), and second-factor enrolment. An armed administrator would be asked for a code first on the 2FA route.
+- `roleReaching(operation)`: exported function. It takes anything with a `path` (`Pick<Operation, 'path'>`) and returns `'user'` if the path matches `SHOPPER_ROUTE`, otherwise `'admin'`.
 
 ## Relationships
-
-- **`tests/support/spec-walk.ts`** — Supplies the `Operation` type that `roleReaching` consumes as its parameter type.
-- **`tests/contract/request-contract.test.ts`**, **`tests/contract/write-methods.test.ts`**, **`tests/integration/malformed-ids.test.ts`** — Test suites that call `roleReaching` to decide the authentication role before dispatching each operation through the spec walker.
+- Imports the `Operation` type from `tests/support/spec-walk.ts`. Only the `path` field is used.
+- The contract and integration suites listed as neighbors (`request-contract.test.ts`, `write-methods-shop.test.ts`, `write-methods.test.ts`, `malformed-ids.test.ts`) are the graph neighbors that depend on this file. They presumably call `roleReaching` to choose the role for each operation. That usage is not visible in this file.
 
 ## Notes
-
-- The regex uses a `{id}` placeholder rather than a concrete ID; it matches any literal segment in that position.
-- The 2FA enrollment route is classified as shopper-owned because an armed administrator would be challenged for a code before reaching the controller, which would conflate permission checks with the behavior under test.
+- Matching is by prefix on the spec path template, so path parameters appear literally as `{id}`.
+- The regex has no trailing boundary. Any path that merely starts with `/cart` (for example `/cartography`) would also be treated as a shopper route.
+- The file's comment says the suite builds the customer's basket. That setup is not done here.

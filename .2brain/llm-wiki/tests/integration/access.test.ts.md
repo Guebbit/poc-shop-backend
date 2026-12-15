@@ -1,37 +1,34 @@
 ---
 source: tests/integration/access.test.ts
-sha256: 127aa8766115f2d7d81369248506f2ed4fed39912840ab5e9e8c9b4635ed36e2
-generated_at: 2026-11-08T09:34:51.158395+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e25d3f58bcc95f06f7d838bc14ece968f8e3a1e1ac59f050b0b6649945619833
+context_sha256: 0ba45fa301c6917bcc15632343c8c52b84aa06e64fb8e8f8dc8137124cec0384
+generated_at: 2026-12-14T15:33:15.771306+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/access.test.ts
 
 ## Purpose
-
-Integration test that verifies the seeded demo access model and enforces the cross-module invariant: a role exists **only** in the membership row and is never mirrored onto the user document. It sits outside the access module's own test suite (which covers `assignRole`, `revokeRole`, and audit internals) to pin down the boundary between `@modules/access` and `@modules/users`.
+Integration tests for the demo seed's authorization side, plus the cross-module invariant it relies on: a role is stored only in the membership row (owned by the access module), never mirrored onto the user document owned by `@modules/users`. Module-scoped tests for the access module's writers (`assignRole`, `revokeRole`, invariants, audit trail) live in `src/modules/access/tests/integration/access.test.ts`. This file keeps only the system-level rule spanning two modules and the demo scenario that seeds both.
 
 ## Key elements
-
-- **`seedUsers()`** — helper that calls `shopModules.users.seed()` to create the user rows needed by the cross-module invariant test.
-- **`describe('the seeded model')`** — four test cases:
-  - Root account holds two memberships (`platform/operator` + `tenant/admin`); other demo staff hold exactly one tenant role each; the customer holds none.
-  - Manager, warehouse, and support each get their single shop role; the pure platform operator gets no tenant role at all.
-  - `seedAccessModel()` is idempotent (running it twice still yields two memberships for admin).
-  - The user document returned by `userRepository.findById` carries **no** `role` field — the membership row is the sole source of truth.
+- `setupTestDb()` — called at module level to prepare the test database.
+- `seedUsers` — local helper wrapping `moduleFixtures.users.seed()`. It is used only by the last test, which compares against user rows.
+- `describe('the seeded model')` with four cases, each calling `seedAccessModel()`:
+  - **Demo accounts and root's two jobs** — root (`SEED_ADMIN_ID`) has two memberships, `platform/operator` and `tenant/admin`. The customer (`SEED_USER_ID`) has no tenant membership. The editor and moderator each hold exactly one tenant role.
+  - **Staff roles** — `SEED_MANAGER_ID` and `SEED_SUPPORT_ID` hold `manager` and `support` in the deployment tenant. `SEED_OPERATOR_ID` has only a `platform/operator` membership and no tenant one.
+  - **Idempotency** — seeding twice leaves root with exactly 2 memberships.
+  - **Single source of truth** — after seeding users and the access model, the admin's membership role is `admin`, while the user document from `userRepository.findById` has no `role` property.
 
 ## Relationships
-
-- **`scenarios/accounts.ts`** — supplies the `SEED_*_ID` constants and the `seedAccessModel()` function that this file exercises.
-- **`scenarios/index.ts`** — provides `shopModules`, whose `users.seed()` populates the user rows for the invariant test.
-- **`src/modules/access/index.ts`** — exports `accessService`, the API under test (`membershipsOf`, `membershipIn`).
-- **`src/kernel/access/tenant.ts`** — exports `DEPLOYMENT_TENANT_ID`, the tenant scope used in every lookup.
-- **`src/modules/users/tests/factories.ts`** — provides `userRepository` (a test factory wrapping the real repository) used to read the raw user document.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` is called at module load to prepare the in-test database.
-- **`tests/support/stub.ts`** — `asStub<T>()` narrows the user document so the test can assert `role` is `undefined` without a full type assertion.
+- `@scenarios/access-model` (`seedAccessModel`) and `@scenarios/accounts` (the `SEED_*_ID` constants) define the demo data under test.
+- `@scenarios/index` (`moduleFixtures`) provides the fixtures used to seed the user documents.
+- `@modules/access` (`accessService`) is the read API used to inspect memberships.
+- `@kernel/access/tenant` provides `DEPLOYMENT_TENANT_ID`, the tenant used in tenant-scoped membership lookups.
+- `@modules/users/tests/factories` provides `userRepository`, used to read the user document directly.
+- `@tests/setup-test-db` supplies the DB lifecycle, and `@tests/stub` (`asStub`) lets the test read a `role` property that the user type doesn't expose.
 
 ## Notes
-
-- The file's doc-comment explicitly states it is **not** where the access module's own writer tests live; those are in `src/modules/access/tests/integration/access.test.ts`. This file exists only for the cross-module rule and the demo seed that spans both modules.
-- The invariant test is the one that requires `seedUsers()` before `seedAccessModel()`; the other three tests seed access only.
-- `asStub` is used specifically to check for the *absence* of a field on the user document, not to fake a value.
+- Membership lookups take a scope (`'tenant'` or `'platform'`). The test comments say which role a request acts as is decided by the key it asks about.
+- A customer is computed from `verifiedAt` rather than from a role, so the customer has no membership.
+- Only the last test seeds users. The earlier tests seed just the access model.

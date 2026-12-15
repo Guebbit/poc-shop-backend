@@ -1,34 +1,38 @@
 ---
 source: src/modules/tasks/presenter.ts
-sha256: 95fc618173a7659acf438005f3a94725c771f04d56592b1b6c67caee46b4c36a
-generated_at: 2026-11-14T22:09:31.937908+00:00
-model: ollama:qwen3.8:27b
+source_sha256: fc8efcc1518733a855e06457a0f90b04ca2992fc9abcf8a3e393a8ae0f969258
+context_sha256: 1164017ea1e7e35edd55ef6c3729c7d2b3ab7a5ebcb8c51e71d4b8cc18766f0d
+generated_at: 2026-12-14T14:24:23.962324+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/presenter.ts
 
 ## Purpose
-
-Single transformation point that turns a stored `TaskDocument` into the wire shape declared in `openapi.yaml`. It layers per-reader computed fields (`overdue`, `actions`, `assigneeName`, `earlierTasks`) onto the stored record and provides the inbox row projection. Every consumer that returns a task to a client (contact-form 201, staff reads, etc.) goes through this file so the mapping lives in exactly one place.
+Turns a stored task into the wire shape declared in `openapi.yaml`. It takes the stored fields and adds what is computed per reader or per read: `overdue`, `actions`, the assignee's name and the earlier tasks. The staff reads and every door share it.
 
 ## Key elements
-
-- **`StoredTask`** (type) — `Task` minus the four reader-computed fields. Represents the task exactly as it leaves storage.
-- **`TaskView`** (interface) — The per-reader additions: `actions` (flags), optional `assigneeName`, optional `earlierTasks`.
-- **`storedTaskOf(document)`** — Calls the model's `toJSON()` (handles `_id → id` and date-to-ISO-string) and casts to `StoredTask`.
-- **`withView(stored, view, now?)`** — Merges a `StoredTask` with a `TaskView`; computes `overdue` as "open **and** `dueAt` is in the past" using the supplied clock (defaults to `new Date()`).
-- **`presentTask(document, view)`** — Convenience: `storedTaskOf` + `withView` in one call.
-- **`previewOf(message)`** (private) — Truncates to `PREVIEW_LENGTH` (160) *grapheme clusters* via `Intl.Segmenter`, appending `…`; never splits a surrogate pair or composed emoji.
-- **`presentTaskListItem(task)`** — Projects a fully-presented `Task` into a `TaskListItem` row for the staff inbox, including the message preview and omitting `undefined` optional fields.
+- `StoredTask`: the contract's `Task` without `actions`, `overdue`, `assigneeName` and `earlierTasks`.
+- `TaskView`: what a reader adds to a stored task. It holds `actions` (`TaskActionFlags`) and optional `assigneeName` and `earlierTasks` (`TaskRef[]`).
+- `storedTaskOf(document)`: calls `document.toJSON()` and casts the result to `StoredTask`. The model's JSON transform maps `_id` to `id`, converts dates to ISO strings and drops the dedup key.
+- `withView(stored, view, now = new Date())`: returns a full `Task`.
+  - `overdue` is computed at read time. It is true when the status is open (`isOpen`) and `dueAt` is before `now`.
+  - `assigneeName` and `earlierTasks` are included only when defined.
+- `presentTask(document, view)`: `storedTaskOf` followed by `withView`.
+- `presentTaskListItem(task)`: builds a `TaskListItem` for the staff inbox from an already-viewed `Task`.
+  - It copies the fields the inbox renders and replaces `message` with `messagePreview`.
+  - Optional fields are included only when present.
+  - It omits the full message, the notes and the sender's account. Those belong to the audited detail read.
+- `previewOf` (private) and `PREVIEW_LENGTH` (160): truncate the message by grapheme cluster using `Intl.Segmenter`. A truncated preview ends in `…` and is 160 characters in total.
 
 ## Relationships
-
-- **`src/types/index.ts`** (`@types`) — Source of the `Task`, `TaskListItem`, and `TaskRef` wire types this file maps to.
-- **`src/modules/tasks/domain/index.ts`** (`./domain`) — Re-exports `isOpen` (status check used for the `overdue` computation) and the `TaskActionFlags` type.
-- **`src/modules/tasks/model.ts`** (`./model`) — Provides `TaskDocument`; its `toJSON()` method performs the storage-to-wire field renaming that `storedTaskOf` relies on.
+- `src/modules/tasks/domain/index.ts`: supplies `isOpen`, used for the overdue calculation, and the `TaskActionFlags` type used for the `actions` field of `TaskView`.
+- `src/modules/tasks/model.ts`: supplies the `TaskDocument` type that `storedTaskOf` and `presentTask` accept.
+- `src/types/index.ts`: supplies the contract types `Task`, `TaskListItem` and `TaskRef` (imported as `@types`).
+- The other neighbors (`src/modules/tasks/domain/actions.ts`, `src/modules/tasks/domain/lifecycle.ts`, `src/modules/tasks/repository.ts`, `src/modules/tasks/services/read.ts`, `src/modules/tasks/services/workflow.ts`, `src/modules/tasks/views.ts`) are not imported here. The header says the staff reads and every door use this file's output. The code does not show which of these files call it.
 
 ## Notes
-
-- `overdue` is **always** recomputed at read time from `dueAt` and the clock; there is no background sweep keeping it current. Passing an explicit `now` to `withView` makes it testable.
-- `previewOf` uses `Intl.Segmenter` for grapheme-cluster-aware slicing. The length is measured in *characters* (segments), not UTF-16 code units, so a 160-character preview of emoji-heavy text is shorter in bytes than a 160-byte slice would be.
-- `presentTaskListItem` deliberately omits `message`, `notes`, and sender account details — those belong to the audited detail read, not the inbox row.
+- `overdue` is never stored. It is derived on each presentation, so no sweep has to keep it true.
+- The `toJSON() as StoredTask` cast relies on the model's transform. The comment says `serialize.ts` and the contract tests check the rest.
+- `presentTaskListItem` takes a `Task` that already has its view. Run `withView` or `presentTask` first.
+- The `now` parameter of `withView` can be passed in, which makes the overdue check testable.

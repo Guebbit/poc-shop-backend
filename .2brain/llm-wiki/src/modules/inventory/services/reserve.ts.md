@@ -1,53 +1,55 @@
 ---
 source: src/modules/inventory/services/reserve.ts
-source_sha256: db317dffa05a81003d1fe222e3bf16b0c834832b1f1fb88bc30c4f898e26e9aa
+source_sha256: d8fb31d34fc6b2d23311a0805b67f8f9e5c57d2ac50827535198cfc542ace8f1
 context_sha256: bfeb7746c18dddd468ca2f42b9470c034a711a2c6ab508965bd7683cb75f9d84
-generated_at: 2026-11-22T05:23:20.213716+00:00
+generated_at: 2026-12-14T12:41:17.211461+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/services/reserve.ts
 
 ## Purpose
-Takes an inventory hold for an order: every line is reserved or none are. It writes an empty hold first, takes each line in its own transaction, and unwinds everything if any line is refused or throws.
+Takes a stock hold for an order using an all-or-nothing rule: every line is held, or none is and anything already taken is given back. It makes checkout retries safe and keeps the hold record consistent with the stock counters, even if the process dies partway through.
 
 ## Key elements
-- **`reserveForOrder(orderId, lines, holdMinutes = reservationTtlMinutes())`** is the exported entry point.
-  - It inserts an empty hold with an expiry. The hold's unique `orderId` makes retries exactly-once: if the insert loses, it returns `{ held: true, expiresAt: <existing hold's expiry>, owed: [] }`.
-  - It takes the lines in lock order inside a try block. On a refusal it reads the blocker's level and the product title back to build a `StockShortfall`, then unwinds. A thrown error unwinds the same way and is then rethrown.
-  - It returns a `ReserveOutcome`: `held`, or the lines that fell short with what is actually available.
-  - After the last line it clears the availability entries once for the lines taken.
-- **`takeLine`** takes one line. A spilling, non-backorder line goes to `takeSpillLine`. Any other line is one transaction: `applyTransition` plus `pushed`.
-- **`takeSpillLine`** takes a spilling line in a single transaction.
-  - It takes the whole line from the shelf if it fits.
-  - Otherwise it takes the shelf part and claims the rest from the backorder cap as an "owed" part.
-  - If the cap refuses, it throws `OwedRefused` to abort, and the function returns `null`.
-- **`pushed`** adds the taken parts to the hold in the same transaction as the counter changes. If the hold was already claimed, it throws `HoldClaimed`.
-- **`giveBack`** unwinds an unfinished reserve through `releaseForOrder`. If the release fails, it logs the error rather than throwing, and clears availability for the products already taken.
-- **`inLockOrder`** sorts lines by product id so two multi-line checkouts cannot refuse each other.
-- **`takeReasonFor`** maps a `backorder` line to `StockMovementReason.backorder` and anything else to `reserve`.
-- **`leftFor`** computes how many units a refused line could still have been given: shelf units, preorder room (`roomOn`), or both for a spilling line.
-- **`owedPartsOf`** extracts the backorder parts of a line that was asked for as shelf units.
-- **`OwedRefused`** and **`HoldClaimed`** are internal `Error` subclasses used to abort transactions.
+- **`reserveForOrder(orderId, lines, holdMinutes = reservationTtlMinutes())`** is the only export visible here. It does the following:
+  - It first inserts an empty hold. The unique `orderId` means a retry loses the insert, and the function then returns `held: true` with the existing hold's expiry and `owed: []`.
+  - It takes the lines one by one in lock order and collects the owed (backorder) parts.
+  - On a refused line it reads the blocker's level and product to build a `StockShortfall`, then unwinds. The rest of that branch is beyond what I can see.
+  - It returns a `ReserveOutcome`: `held`, or the shortfalls with the actual availability.
+  - A line that throws unwinds the same way and then rethrows.
+- **`giveBack(orderId, takenProductIds)`** calls `releaseForOrder`. If the release fails, it logs the error and calls `forgetAvailability` for the taken products. It never throws, so the caller still reports the original refusal.
+- **`inLockOrder(lines)`** returns a copy of the lines sorted by product id. The consistent order stops two multi-line checkouts from refusing each other.
+- **`takeLine(orderId, line)`** takes one line in one transaction, which also pushes the line onto the hold. Lines with `spill` that aren't backorders go to `takeSpillLine`.
+- **`takeSpillLine(orderId, line)`** takes the whole line from the shelf if it fits. Otherwise it takes the shelf part and claims the rest against the preorder cap as a `backorder` part. If the cap refuses, it throws `OwedRefused`, the transaction rolls back, and the function returns `null`.
+- **`pushed(orderId, parts, session)`** adds the parts to the hold in the same transaction. It throws `HoldClaimed` if the hold is no longer `held`.
+- **`takeReasonFor(line)`** maps a backorder line to `StockMovementReason.backorder` and any other line to `reserve`.
+- **`leftFor(line, level)`** computes the units still available after a refusal:
+  - For a backorder line, it returns the room left on the allowance (`roomOn`).
+  - For a spill line, it returns shelf units plus room.
+  - For any other line, it returns shelf units only.
+- **`owedPartsOf(line, parts)`** returns the backorder parts of a line that was asked for as shelf units. A line asked for as a backorder yields none.
+- **`OwedRefused` / `HoldClaimed`** are internal error classes that abort a line's transaction.
 
 ## Relationships
-- **`../repository`**: `reservationRepository` (`insertHold`, `findByOrderId`, `pushItems`) records and updates the hold, and `stockLevelRepository` reads the product's stock level.
-- **`./transition`**: `applyTransition` moves the stock counters inside the caller's session.
-- **`./holds`**: `releaseForOrder` performs the unwind.
-- **`./availability`**: `forgetAvailability` clears availability entries.
-- **`./types`**: `StockLine`, `StockShortfall` and `ReserveOutcome`.
-- **`../domain`**: `roomOn` gives the remaining preorder allowance.
-- **`../config`**: `reservationTtlMinutes` gives the default hold window.
-- **`../model`**: `StockLevelDocument`.
-- **`@infrastructure/runtime/database`**: `withTransaction` wraps each line's take.
-- **`@infrastructure/adapters/logger`**: `logger` records rollback failures.
-- **`@modules/products`**: `productService` supplies the product title for shortfalls.
-- **`@domain-primitives/time`**: `MINUTE_MS` converts the hold window to milliseconds.
+- **`./transition` (`applyTransition`)** moves the stock counters for every take, always inside the caller's transaction session.
+- **`../repository`** supplies `reservationRepository` (`insertHold`, `pushItems`, `findByOrderId`) and `stockLevelRepository` (`findByProductId`).
+- **`./holds` (`releaseForOrder`)** unwinds a failed reserve. The hold is never deleted. It ends `released`, or stays `held` for the sweep if the release fails.
+- **`./availability` (`forgetAvailability`)** clears cached availability entries after the lines are taken and when a release fails.
+- **`@infrastructure/runtime/database` (`withTransaction`)** wraps each line's take.
+- **`@infrastructure/adapters/logger`** logs failed rollbacks.
+- **`../config` (`reservationTtlMinutes`)** supplies the default hold TTL.
+- **`../domain` (`roomOn`)** computes the remaining preorder allowance.
+- **`@modules/products`** is imported, and its `productService` is used to look up the blocking product when a line is refused.
+- **`./types` and `../model`** supply `StockLine`, `StockShortfall`, `ReserveOutcome` and `StockLevelDocument`.
+- **`@domain-primitives/time` (`MINUTE_MS`)** converts the hold minutes to an expiry.
+- **`./index`** is the services barrel, and `src/modules/delivery/tests/unit/fulfillment.test.ts` appears in the dependency graph. I can't see how either one uses this file.
 
 ## Notes
-- The hold is never deleted. A released hold ends as `released`, and a failed release leaves it `held` for the sweep to free later.
-- Each line's counter moves and its hold update commit together. The hold therefore never lists a line whose counters did not move, even if the process dies between lines.
-- Availability entries cannot roll back with a transaction. They are cleared once after the last line, and a refusal or throw is refreshed by the release that unwinds it.
-- A hold already claimed by the sweep releases nothing in `giveBack`, so there is no double give-back.
-- The ledger shows the take and the give-back as separate movements rather than netting them to nothing.
-- Sorting uses `localeCompare` with a fixed `'en'` locale, so every worker orders ids the same way.
+- Each line gets its own transaction, not the whole order. Cross-line atomicity comes from the hold record plus `giveBack`, not from one big transaction.
+- The hold is written empty first and each line is added in the same transaction as its counter move. So the hold never lists a line whose counters didn't move, and the sweep can't release a unit the order never held.
+- The ledger shows the take and the give-back as separate entries instead of netting them to nothing.
+- Availability cache entries can't roll back with a transaction. They are cleared once after all lines are taken, and a refusal or throw is refreshed by the release that unwinds it.
+- A hold the sweep has already claimed releases nothing in `giveBack`, so units are not given back twice.
+- `holdMinutes` can be overridden for payment methods with longer windows, such as `bank_transfer`.
+- The ESLint `no-restricted-syntax` rule is deliberately disabled around the `try` block in `reserveForOrder`, because partial rollback needs a manual try/catch.

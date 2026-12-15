@@ -1,47 +1,44 @@
 ---
 source: tests/integration/scenarios/shop.test.ts
-sha256: 0b452acc91b0772cb61fd9b6d1a39dcacc972f0e84b302169201b2e412671dac
-generated_at: 2026-11-08T09:47:42.887375+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 4d80a4dc3ccff17219b9564cee55b5e4e8148f330be3f65298f9d1610ac5f248
+context_sha256: 2f19395cba42d7ed89b6bb1ac60587b6f16e334e92bdf3b5f6ee272cc5426b2d
+generated_at: 2026-12-14T15:49:06.567355+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/scenarios/shop.test.ts
 
 ## Purpose
-
-Integration test that runs the full `buildScenario('shop')` pipeline (the same call used by `npm run demo` and `scenario:apply`) once against a live database, then validates four contract-level claims: (1) the guarantee map is bidirectionally consistent, (2) every subject id resolves to a real row, (3) each row carries the property its name implies *where the consumer reads it*, and (4) a produced row, in wire shape, satisfies the API's own response schema.
+Integration test that builds the `shop` scenario once for real (seeded, then driven through the app's own checkout, payment, shipping, refund and admin endpoints, then backdated) and checks the resulting database. It uses the same `buildScenario` that `npm run demo` and `scenario:apply` use. It makes four claims: every module's `scenario.shop` guarantee resolves to a subject with none left over; each subject id names a row that exists; each row has the property its name claims, checked where the consumer looks; and a produced row, read back as `GET`/`POST` would serve it, is valid input to the contract's response schema.
 
 ## Key elements
-
-- **`wireShape<T>(value)`** — JSON round-trip helper that converts `Date`/`ObjectId` to their wire strings, replicating Express's `JSON.stringify` without going over HTTP.
-- **`subjects`** — module-level `Readonly<Record<string, string>>` map (guarantee name → row id) populated by the single `buildScenario` call.
-- **`BUILD_TIMEOUT_MS` (300 000)** — timeout for the one-time build; far above suite default due to 12 password-hash logins and several hundred middleware-stack round trips.
-- **`beforeAll(connect)` / `afterAll(disconnect + emptyFileSandbox)`** — lifecycle. The file sandbox is cleaned because the build uploads a product image through the real route.
-- **`describe("the shop scenario's guarantees")`** — calls `assertScenarioGuarantees('shop', subjects)` to verify bidirectional consistency between declared guarantees and produced rows.
-- **`describe('each subject names a row that really has the property')`** — a series of `it()` blocks that fetch individual rows by id and assert the semantic property (e.g. `product.outOfStock` has `presentProduct(p).available === 0` while remaining active/undeleted; `product.heavy` weighs > 5000 g but ≤ 30 000 g; staff accounts are active & verified).
-- **Catalogue aggregate checks** — `countDocuments` queries asserting reduced/zero/exempt VAT classes exist, > 100 weighted products, and ≥ 3 non-shipping (digital) products.
-- **`createApp()`** — instantiated once at module scope; registers all enabled modules so `buildScenario` can use the real service/presenter layer.
+- `beforeAll(connect)` / `afterAll(disconnect → emptyFileSandbox)`: uses `connect`/`disconnect` instead of `setupTestDb()`, because `setupTestDb` empties the database before each `it()` and the database is the subject here. The file sandbox is emptied because the build uploads a product picture through the real route.
+- `BUILD_TIMEOUT_MS` (300 000): timeout for the single build, which involves about twelve password-hash logins and several hundred HTTP round trips.
+- `const { app } = createApp()`: creates the app, registering every enabled module, including the `products` translatables declaration. `buildScenario('shop', app)` fills the module-level `subjects` map (guarantee name → row id).
+- `wireShape`: JSON round-trip that turns `Date` and `ObjectId` into the strings a real response would carry, since the test never goes over HTTP.
+- `availableOf` / `reservedOf`: read the `available` and `reserved` counters from the stock level via `countersOf`.
+- `describe("the shop scenario's guarantees")`: calls `assertScenarioGuarantees('shop', subjects)` and expects it not to throw.
+- `describe('each subject names a row that really has the property')`: per-subject checks on `product.*` guarantees (`softDeleted`, `inactive`, `offSale`, `outOfStock`, `barebones`, `inStock`, `rich`, `digital`, `lowStock`, `noWithdrawal`, `heavy`).
+  - Catalogue-wide count checks: VAT classes (reduced, zero-rated, exempt), weighed products (more than 100), and at least 3 digital products.
+  - Persona account states: unverified, banned (`active === false`), and pending-email (via `+pendingEmail`).
+  - The file continues beyond the visible portion with further cases. The header comment mentions twenty-two cases in total.
+- The imports also bring in many other models, services and seed constants (orders, payments, shipments, returns, users, audit logs, address book, reservations and stock movements). The response schemas imported are `CreateProduct201Response`, `CreateOrder201Response`, `GetUserById200Response`, `ListAuditEntries200Response` and `ListAddresses200Response`.
 
 ## Relationships
-
-- **`scenarios/index.ts`** — provides `buildScenario`, the seeding entry point this test drives.
-- **`scenarios/check.ts`** — provides `assertScenarioGuarantees`, the bidirectional guarantee validator.
-- **`scenarios/accounts.ts`** — supplies all seeded user ids (`SEED_ADMIN_ID`, `SEED_USER_ID`, etc.) and `seedCredentials` used to locate persona rows.
-- **`scenarios/users.ts`** — supplies `SEED_CUSTOMER_IDS` for customer-row assertions.
-- **`src/app.ts`** — `createApp` builds the full application (all modules, middleware, routes) that `buildScenario` exercises.
-- **`src/modules/products/model.ts` / `presenter.ts`** — `productModel` for row fetches; `presentProduct` to read `available` exactly as the storefront does.
-- **`src/modules/orders/model.ts` / `services/index.ts`** — `orderModel` and `orderService` used in order-related row checks.
-- **`src/modules/payments/model.ts`** — `paymentModel` for payment-row assertions.
-- **`src/modules/delivery/model.ts`** — `fulfillmentOrderModel`, `shipmentModel` for shipping-row checks.
-- **`src/modules/inventory/model.ts`** — `reservationModel`, `stockMovementModel` for stock-level assertions.
-- **`src/modules/addresses/model.ts` / `pii.ts`** — `addressBookModel` for row fetches; `decryptAddressItem` to reproduce the repository's read path before schema-checking the wire shape.
-- **`src/modules/audit-logs/model.ts`** — `auditLogModel` for audit-entry row checks.
-- **`src/modules/account/two-factor/backup-codes.ts`** — `hashBackupCode` to verify backup-code rows are correctly hashed.
+- `scenarios/index.ts`: supplies `buildScenario`, which does the one build.
+- `scenarios/check.ts`: supplies `assertScenarioGuarantees`, which checks both directions (every declared guarantee has a subject, and no subject is left over).
+- `scenarios/accounts.ts`: supplies the seed IDs (`SEED_ADMIN_ID`, `SEED_USER_ID`, etc.), `seedCredentials`, `SEED_PENDING_EMAIL_TARGET` and `SEED_TWO_FACTOR_BACKUP_CODES`.
+- `scenarios/users.ts`: supplies `SEED_CUSTOMER_IDS`.
+- `src/app.ts`: supplies `createApp`.
+- `src/kernel/access/tenant.ts`: supplies `DEPLOYMENT_TENANT_ID`.
+- `src/modules/access/index.ts`: supplies `accessService`. `src/modules/access/services/index.ts` is a graph neighbour, but its use is not visible in the shown portion.
+- `src/modules/account/two-factor/backup-codes.ts`: supplies `hashBackupCode`.
+- `src/modules/addresses/model.ts` and `src/modules/addresses/pii.ts`: supply `addressBookModel` and `decryptAddressItem`, which decrypts the PII fields of the stored address shape before it is checked against the contract's `Address`.
+- `src/modules/audit-logs/model.ts`, `src/modules/delivery/model.ts` and `src/modules/inventory/model.ts`: supply `auditLogModel`, the fulfillment-order and shipment models, and the reservation, stock-level and stock-movement models.
+- `src/modules/orders/index.ts`: supplies `orderService`.
 
 ## Notes
-
-- **Only suite using `connect`/`disconnect`** rather than `setupTestDb`. `setupTestDb` wipes the database before every `it()`; here the database *is* the subject, so the build runs exactly once and all cases read the shared state.
-- **`wireShape` exists because** Mongoose `toJSON()` preserves `Date` and `ObjectId` as live instances; only `JSON.stringify` (as Express does) converts them to wire strings. `structuredClone` would keep them live, so it is explicitly avoided.
-- **`available` vs `onHand`**: stock assertions go through `presentProduct(...).available` (the derived counter the storefront badge reads), not the raw `onHand` field, because a row held entirely in reservations can have `onHand > 0` but `available === 0`.
-- **Locales are intentionally NOT schema-checked**: `scenarios/locales.ts` publishes a stored shape with no raw-serving endpoint; the locale tier-merge builds the response, so parsing a stored row against the response schema would be a false guardrail.
-- **Address books are the exception**: despite being a stored shape, they are schema-checked because `decryptAddressItem` (the same function `addresses/repository.ts` readers use) makes the decrypted entry serialize identically to the contract's `Address` response.
+- Out of stock is asserted as `available === 0`, not `onHand === 0`, because the storefront reads the derived counter.
+- Not every collection has a response schema. `scenarios/locales.ts` publishes a stored shape that no endpoint serves, so it is deliberately not parsed against a response schema. Addresses are the one stored shape that is checked, after decryption.
+- The build runs once and every case reads the database it leaves behind. Rebuilding per test would take about a quarter of an hour.
+- Per the file's header, a behaviour check belongs in `npm test`, not in a build step (`CLAUDE.md`).

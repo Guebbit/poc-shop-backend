@@ -1,33 +1,35 @@
 ---
 source: src/modules/tasks/tests/integration/idempotent-note.test.ts
-sha256: 7e141cf0207034dece5820327d3027da6da44de9af2570ef980fc74974483d42
-generated_at: 2026-11-14T22:14:55.423594+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 7e141cf0207034dece5820327d3027da6da44de9af2570ef980fc74974483d42
+context_sha256: 30395c8d7dac1347c882971dc3f9948598a5e10754ca3f0fe8b4c5a4ae6497a2
+generated_at: 2026-12-14T14:28:38.076092+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/idempotent-note.test.ts
 
 ## Purpose
-
-Integration test that verifies the `POST /tasks/{id}/notes` endpoint honors an `Idempotency-Key` header: a retried request must replay the original response rather than appending a duplicate note to the task thread. It exists because task notes have no delete endpoint, so an accidental double-submit would be unrecoverable.
+Integration test for `POST /tasks/{id}/notes` when sent with an `Idempotency-Key` header. A task note has no delete endpoint, so a retry after a lost response must replay the original answer and not append the note a second time.
 
 ## Key elements
-
-- **`note(taskId, bearer, key, body)`** – Helper that issues a `POST /tasks/{taskId}/notes` request with an `Authorization` bearer token and an `Idempotency-Key` header.
-- **`threadOf(taskId)`** – Reads the task document from MongoDB (via `taskModel.findById`) and returns the ordered array of note bodies.
-- **`"appends one note and replays its answer to a retry"`** – Fires the same note twice under one key (`sendTwice`); asserts both responses are `200`, the retry carries `idempotent-replayed: true`, bodies match, and the thread contains exactly one note.
-- **`"appends another note for a new key: two clicks make two"`** – Sends under `task-note-1` (twice, idempotent) then under `task-note-2` (once); asserts the thread now has two notes.
+- `note(taskId, bearer, key, body)`: helper that posts `{ body }` to `/tasks/{id}/notes` with the `Authorization` and `Idempotency-Key` headers set.
+- `threadOf(taskId)`: reads the task straight from `taskModel` (`findById().lean()`) and returns the ordered list of note bodies. It returns an empty list if the task or its notes are missing.
+- Test "appends one note and replays its answer to a retry":
+  - Sends the same request twice through `sendTwice` with the same key.
+  - Expects both responses to have status 200.
+  - Expects the retry to carry `idempotent-replayed: true` and a body equal to the first response's body.
+  - Expects the thread to contain exactly one note.
+- Test "appends another note for a new key": sends a note twice under `task-note-1`, then a third note under `task-note-2` with the same body. Expects the thread to contain two notes, so a new key is a new note.
 
 ## Relationships
+- `tests/support/setup-test-db.ts`: `setupTestDb()` is called at module level to set up the test database.
+- `tests/support/http.ts`: provides `api()` for requests and `authenticateAsRole('admin')`, which returns the bearer token.
+- `tests/support/replay.ts`: `sendTwice` issues the request twice and returns `{ first, retry }`.
+- `src/modules/tasks/model.ts`: `taskModel` is used to check the persisted notes directly.
+- `src/modules/tasks/tests/factories.ts`: `createSystemTask` creates the task under test.
 
-- **`tests/support/setup-test-db.ts`** – Calls `setupTestDb()` at module load to provision a clean database per test run.
-- **`tests/support/http.ts`** – Uses `api` (supertest wrapper) and `authenticateAsRole` to issue authenticated HTTP calls.
-- **`tests/support/replay.ts`** – Uses `sendTwice` to execute the same request twice and return both responses.
-- **`src/modules/tasks/model.ts`** – Imports `taskModel` to read the `notes` array directly from the persisted document.
-- **`src/modules/tasks/tests/factories.ts`** – Imports `createSystemTask` to seed a task in the test DB.
+The invoicing, notes and orders services listed as graph neighbors are not used directly in this file.
 
 ## Notes
-
-- The test targets the **server-side idempotency layer** (likely middleware or a route handler in the tasks module), not the client. The assertion on the `idempotent-replayed` response header is the contract under test.
-- `threadOf` uses `.lean()` and accesses `task.notes` as a plain array—this assumes `notes` is a subdocument array on the task schema, not a separate collection.
-- The two tests share the same idempotency key format (`task-note-1`, `task-note-2`); no other side effects (e.g., audit logs) are verified here.
+- Both tests authenticate as `admin`.
+- The tests assert on the database state (`threadOf`), not only on the HTTP responses. This is what shows that the replay did not append a duplicate.

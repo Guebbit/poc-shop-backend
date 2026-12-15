@@ -1,42 +1,50 @@
 ---
 source: tests/contract/product-write.test.ts
-sha256: c15aff13dfdb5a6a98e00350a7ff271c44015674a8212862cdeab85371b1580b
-generated_at: 2026-11-14T22:58:33.461424+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0a7fb672d95742ff73bf9a62760fc3f94bdefc5bba1abc7f86772adc661566de
+context_sha256: 918d0b2578d6bc503a3f52e4905d8382cec8d8c8d3220af0e9518e0378d42f94
+generated_at: 2026-12-14T15:19:09.165700+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/product-write.test.ts
 
 ## Purpose
-
-Contract tests for the multilingual product write HTTP surface (`POST /products`, `PUT`/`PATCH /products/{id}` and the `translations` map on `GET`). Runs over real HTTP with a seeded test database. Lives at the top-level `tests/contract/` rather than under `src/modules/products/tests/` because driving these routes requires a real `locales` collection row, which the products module may only reach through the kernel translation port.
+Contract tests for the multilingual product write surface over real HTTP: `POST /products`, `PUT /products/{id}`, `PATCH /products/{id}`, and the `translations` map and `source` of `GET /products/{id}`. It sits at the top level of `tests/` rather than under `src/modules/products/tests/` because the routes need a real `locales` collection row, which `products` may only reach through the `src/kernel/translation.ts` port.
 
 ## Key elements
-
-- **`setupTestDb()`** — called at module level; initialises the test database before any test runs.
-- **`fieldPriceMin()`** — builds the expected 422 error message for an invalid price by resolving the shipped `en` i18n string (`validation.invalid-format`).
-- **`titleTooShort()`** — builds the expected 422 message for a title below the 5-character floor (`validation.too-small-string`).
-- **`FALLBACK`** (`'en'`) — the fallback locale; seeded via `givenLocale` in `beforeEach`.
-- **`describe('POST /products')`** — covers creation: happy path, title-length validation, price format/locale coercion, rejection of `null` fields, missing fallback locale, no-description default, stock-independence (receipt flow), and rejection of `onHand` in the create body.
-- **`describe('PUT /products/{id}')`** — covers full replacement: happy path, `releaseDate` clearing ending a preorder, required-field enforcement (no "cleared" state for booleans), and deletion of locales omitted from the body.
-- **`beforeEach`** — seeds the `en` fallback locale row via `givenLocale`.
+- `setupTestDb()` — sets up the test database for the suite.
+- `fieldPriceMin()` / `titleTooShort()` — build the expected English validation messages via `translator('en')`. `titleTooShort` uses the `validation.too-small-string` key with `minimum: '5'`. `fieldPriceMin` uses `validation.invalid-format` with the price attribute.
+- `FALLBACK = 'en'` — the default language. A `beforeEach` calls `givenLocale(FALLBACK)` to create its locale row.
+- `describe('POST /products')` — covers these cases:
+  - Creating with a title and description returns 201.
+  - A 4-character title is rejected with 422, and the error details name the `title` field.
+  - A JSON-number, over-precision or non-decimal price is rejected with 422.
+  - A price such as `'10.5'` is answered as `'10.50'`.
+  - A null locale or null `imageUrl` is rejected, since a create has nothing to clear.
+  - A product created without a description stores none and returns none.
+  - A missing title is rejected with 422, because the default language needs its own words.
+  - An entry or null for the default language inside `translations` is rejected.
+  - A new product starts with zero stock; a later `/inventory/levels/{id}/receive` call gives it its opening count and one `receive` movement.
+  - An `onHand` field in the create body is rejected.
+- `describe('PUT /products/{id}')` — covers these cases:
+  - A full replacement returns 200 with the new price and title.
+  - Omitting `releaseDate` clears it, which ends a preorder.
+  - Omitting `allowBackorder` or `noWithdrawal` returns 422, since a PUT body is the whole resource and these fields have no cleared state.
+  - A PUT body missing a required field is rejected.
+  - The visible portion of the file ends partway through this block.
 
 ## Relationships
-
-- **`tests/support/http.ts`** — provides `api()`, `authenticateAs`, `authenticateAsRole`; importing it boots the real app and registers all module translatables.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` initialises the test database.
-- **`tests/support/contract.ts`** — side-effect import (`import '@tests/contract'`) that configures contract-test globals/utilities.
-- **`tests/support/replay.ts`** — `sendTwice` for idempotency/replay assertions.
-- **`tests/support/credentials.ts`** — `credentialHolding` for role-specific auth token construction.
-- **`src/modules/products/tests/factories.ts`** — `createProduct` seeds products; `productRepository` reads stored state for assertions.
-- **`src/modules/locales/tests/factories.ts`** — `givenLocale` seeds a locale row required for the translation pipeline.
-- **`src/infrastructure/i18n/index.ts`** / **`context.ts`** — `translator('en')` resolves shipped i18n strings so tests assert on the actual copy rather than hardcoded literals.
-- **`src/kernel/outbox.ts`** — `settleOutboxNudges()` flushes pending outbox events (used before reading stock after a receipt).
+- `@tests/contract` is imported for its side effects only (the contract-matching setup).
+- `@tests/http` provides `api()`, `authenticateAs` and `authenticateAsRole`. Its import boots the real app, which registers every enabled module's `translatables`.
+- `@tests/setup-test-db` provides `setupTestDb`.
+- `@modules/products/tests/factories` provides `createProduct` and `productRepository`. The repository is used to check stored state directly, for example that no description or `releaseDate` is persisted.
+- `@modules/locales/tests/factories` provides `givenLocale`, which creates the locale rows the routes need.
+- `@infrastructure/i18n` provides `translator`, used to build the expected error messages.
+- `@kernel/outbox` provides `settleOutboxNudges`, awaited before reading inventory after a create.
+- `@tests/replay` provides `sendTwice` and `@tests/credentials` provides `credentialHolding`. Neither is used in the visible portion.
 
 ## Notes
-
-- **`en` is the fallback locale** in every environment this suite targets (documented in `.env-example`); tests that omit it from `translations` expect a 422.
-- **PUT is a full RFC 9110 §9.3.4 replacement**: every writable field (`active`, `purchasable`, `requiresShipping`, `allowBackorder`, `noWithdrawal`, `categories`, `tags`, `translations`) is required in the body. Omitting one is a 422, not a no-op.
-- **Stock is not a product field.** `onHand` in a create body is rejected; units enter only via the inventory receipt endpoint, which is why that test uses `admin` (needs `read:StockLevel`) and `settleOutboxNudges`.
-- **Error messages are resolved through `translator('en')`**, not hardcoded, so they stay in sync with shipped i18n copy.
-- **PUT clearing `releaseDate`** (by omitting it) ends a preorder; `PATCH` is the mechanism for keeping a subset of locales.
+- Most tests authenticate as `editor` via `authenticateAsRole`. The stock test uses `admin` via `authenticateAs`, because reading the ledger needs `read:StockLevel`.
+- The `receive` call in the stock test sets `Idempotency-Key` twice, first to a random UUID and then to `'opening-count-1'`.
+- Expected error text comes from the shipped English copy, so changes to the translation strings affect these assertions.
+- `en` is assumed to be the default language in every environment this suite runs in (see `.env-example`).

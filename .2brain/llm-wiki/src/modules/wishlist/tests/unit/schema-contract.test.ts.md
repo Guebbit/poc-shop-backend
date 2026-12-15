@@ -1,34 +1,30 @@
 ---
 source: src/modules/wishlist/tests/unit/schema-contract.test.ts
-sha256: 87dc31a9c242998317d3ab607c59c613e2ad1b46858fa33b105518e7e666063b
-generated_at: 2026-11-08T09:15:49.995539+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 135a01860b8ff11e1da632ab0e38504cfe35b71e25dc7190ab9017275762ebdd
+context_sha256: afef88fd672c56259246b0ffb1e075495e39ff1a8e4b76852e411e7a9f1e536b
+generated_at: 2026-12-14T15:06:47.607954+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/tests/unit/schema-contract.test.ts
 
 ## Purpose
-
-Unit test that pins the Mongoose schema contract for the wishlist: which fields are required, how uniqueness is enforced at the database level, what defaults exist, and which indexes are declared. It exists so that any change to `wishlistSchema` in the model must be consciously reflected in these expectations, making the "one wishlist per user / no per-line id / no quantity" invariants a hard, reviewed fact rather than an implicit assumption.
+Unit tests that pin the contract of `wishlistSchema`. They assert that the schema declares the things the rest of the wishlist module relies on: one wishlist per user enforced by the database, an always-present `items` array, lines with no `_id` and no quantity, and the indexes that product deletion needs.
 
 ## Key elements
-
-- **`describe('wishlistSchema', …)`** — single top-level suite; no nested suites. Every assertion is a flat `it` block.
-- **Required-path check** — asserts `requiredPaths(wishlistSchema)` equals `['userId']`; `items` is intentionally optional so the creating upsert can omit it.
-- **Unique-index check** — asserts `indexOptionSpecs` contains `'userId_1: unique=true'`, guaranteeing one document per user at the DB level.
-- **Default check** — asserts `defaultOf(…, 'items')` is `[]` so readers never see `undefined`.
-- **Reference / type checks** — `typeOf` + `refOf` confirm `userId → ObjectId/User` and `items.productId → ObjectId/Product`.
-- **Item-subschema checks** — `optionsOf(item)._id` is `false`; `requiredPaths` and `pathNames` both equal `['productId']` only (no `_id`, no `quantity`).
-- **Index-spec check** — asserts the exact index list: `items.productId_1` (for product-deletion lookups) and `userId_1`. The `items.productId` index is deliberately left unnamed.
-- **Timestamps check** — `optionsOf(…).timestamps` is `true`.
+- `describe('wishlistSchema')` has seven tests, all inspecting the schema without a database:
+  - **Required paths:** only `userId` is required. `items` is not, because the upsert that creates a wishlist has no items to supply.
+  - **Unique owner:** `indexOptionSpecs` contains `userId_1: unique=true`, so "one wishlist per user" is a database fact. This is what lets mutations be a single unguarded `findOneAndUpdate(..., { upsert: true })`.
+  - **Default items:** `items` defaults to `[]`, so readers never see `undefined`.
+  - **References:** `userId` is an `ObjectId` ref to `User`. `items[].productId` is a ref to `Product`.
+  - **Line shape:** the `items` sub-schema has `_id: false`, because `WishlistItem` in `openapi.yaml` is `additionalProperties: false`. Its only path, and its only required path, is `productId`, so there is no quantity.
+  - **Indexes:** `indexSpecs` equals exactly `['items.productId_1: items.productId+1', 'userId_1: userId+1']`. The `items.productId` index serves the lookup of wishlists that contain a product when that product is deleted. It is left unnamed on purpose.
+  - **Timestamps:** `timestamps` is `true`.
 
 ## Relationships
-
-- **`src/modules/wishlist/model.ts`** — the sole SUT. The test imports `wishlistSchema` and asserts every structural property of it. Changing the schema without updating these expectations breaks the build.
-- **`tests/support/schema.ts`** — provides the assertion vocabulary (`requiredPaths`, `indexOptionSpecs`, `indexSpecs`, `optionsOf`, `defaultOf`, `pathNames`, `refOf`, `subSchema`, `typeOf`). This file never calls Mongoose directly; all introspection goes through those helpers.
+- Imports `wishlistSchema` from `src/modules/wishlist/model.ts`, the only code under test.
+- Imports the helpers `defaultOf`, `indexOptionSpecs`, `indexSpecs`, `optionsOf`, `pathNames`, `refOf`, `requiredPaths`, `subSchema` and `typeOf` from `@tests/schema`, which maps to `tests/support/schema.ts`. They turn Mongoose schema internals into plain values that can be compared.
 
 ## Notes
-
-- The test file's module docblock encodes *why* two choices are load-bearing: `unique: true` on `userId` makes every write an unguarded `findOneAndUpdate(…, { upsert: true })`, and `_id: false` on the item sub-schema mirrors `WishlistItem`'s `additionalProperties: false` in `openapi.yaml`. Removing either silently breaks a cross-cutting assumption.
-- The `items.productId` index is intentionally unnamed; the comment notes that nothing else creates an index on that path, so Mongoose's auto-derived name is the only name and cannot conflict.
-- "No quantity" is a domain boundary: the wishlist answers *whether* a product is wanted, not *how many*; quantity lives in the cart. The test enforces this by asserting `pathNames(item)` is exactly `['productId']`.
+- The index assertions use exact equality, so adding a field or index to the schema fails these tests until they are updated.
+- The comments in the file record the design reasons: no quantity, so `$addToSet` alone makes adds idempotent; an empty default array instead of an absent one; and the unnamed product index, which Mongoose names itself because nothing else creates it.

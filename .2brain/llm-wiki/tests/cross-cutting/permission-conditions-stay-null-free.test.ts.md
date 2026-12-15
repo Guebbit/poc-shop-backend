@@ -1,30 +1,27 @@
 ---
 source: tests/cross-cutting/permission-conditions-stay-null-free.test.ts
-sha256: 3c63fc53eaf52e99c71a8f05e71ec25dfc8f2e94daf860a7c9936f7470dda9aa
-generated_at: 2026-11-14T23:05:43.769041+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 3c63fc53eaf52e99c71a8f05e71ec25dfc8f2e94daf860a7c9936f7470dda9aa
+context_sha256: 2289283f1a79b8ec52986deae1396bb8617ac6445ecf3f24171cfcb88db07981
+generated_at: 2026-12-14T15:27:18.125743+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/permission-conditions-stay-null-free.test.ts
 
 ## Purpose
-
-Cross-cutting guard that inspects every condition value inside `PERMISSION_RULES` and asserts two invariants before they can leak onto the wire: the only permitted `null` is a top-level `deletedAt`, and no `$exists`-style operator key may appear at any nesting depth. It exists so that a rule accidentally introducing a new null or a Mongo-existence operator is caught at the permission-definition level rather than surfacing in a session answer.
+A Jest-style cross-cutting test that guards the permission rules declared in `PERMISSION_RULES`. Session answers carry every rule's conditions, and the never-null response check exempts exactly one null there: `deletedAt: null`. If a rule put any other null, or an `$exists`-style operator, into its conditions, it would reach the wire. This test makes such a rule fail here first.
 
 ## Key elements
-
-- **`entriesDeep(value, path?)`** — Recursive helper that walks a (potentially nested) object and returns a flat `[dotPath, leafValue][]` list. Non-object and `null` values yield no entries.
-- **`conditions`** (computed once per suite) — `PERMISSION_RULES` flattened via `entriesDeep` into `{ id, path, value }` tuples for every rule.
-- **Canary test** — Asserts `conditions.length > 0` so the two substantive checks cannot pass vacuously.
-- **"holds a null only as the top-level deletedAt"** — Filters for entries whose value is `null` and whose path is not exactly `deletedAt`; expects none.
-- **"$exists-style operator" test** — Filters for any path whose last segment matches `$exists` (regex `(?:^|\.)\$exists$`); expects none.
+- `entriesDeep(value, path)`: recursively flattens a condition object into `[dottedPath, value]` pairs. Nested keys are included, with their parent keys joined by dots. Non-objects and `null` yield no entries.
+- `conditions`: every rule's flattened conditions, each tagged as `{ id, path, value }` with the rule's `id`.
+- Canary test: asserts that `conditions` is non-empty, so the other checks can't pass vacuously.
+- Null test: asserts that no entry has a `null` value unless its path is exactly `deletedAt` (top-level).
+- `$exists` test: asserts that no path matches `$exists` as a whole key segment (`/(?:^|\.)\$exists$/`).
 
 ## Relationships
-
-- **`src/kernel/permissions.ts`** — Imports `PERMISSION_RULES`, the single source of truth for every permission rule's `id` and `conditions` object. This test is the downstream consumer that validates the shape of that data without exercising any runtime path.
+- Imports `PERMISSION_RULES` from `@kernel/permissions` (`src/kernel/permissions.ts`). It reads each rule's `id` and `conditions`, and nothing else.
 
 ## Notes
-
-- The canary test is intentional: if `PERMISSION_RULES` were ever empty or every rule had `conditions: undefined`, the null and `$exists` assertions would trivially pass. The canary fails in that scenario.
-- `entriesDeep` skips `null` leaves (returns `[]`), so a *top-level* `null` in a condition object is only visible through the parent's `Object.entries` entry—consistent with the check that only `deletedAt` may hold it.
-- The `$exists` regex is anchored to the final path segment (`(?:^|\.)\$exists$`), so a key like `foo$exists` would **not** be flagged; only a key that is exactly `$exists` is.
+- Failures list the offending entries, including the rule `id` and the path, because the tests compare the stray list to `[]`.
+- Only a top-level `deletedAt: null` is allowed. A nested `deletedAt` null would fail, because its path would include the parent keys.
+- Arrays are walked as objects, so their keys are index strings such as `0`.

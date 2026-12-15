@@ -1,32 +1,32 @@
 ---
 source: src/modules/invoicing/jobs.ts
-source_sha256: 1ff17f16e87ba328c760f1e883a592c32d7d48ea948f3cfb23ef76c00b5a1d84
-context_sha256: 437923c641c2c27cda6fbb5e79d9fb9bb28b2aa46c40641432eca831e559bffb
-generated_at: 2026-11-22T05:31:49.692830+00:00
+source_sha256: c000e1a85239fd5ff99d6bd8a158ea4fcc0f17694aff96a1ffc198590c5480c0
+context_sha256: 368e6497b1c5c655897ef85665682e7cfea36b9be64259e6407ec271494a8b0e
+generated_at: 2026-12-14T12:46:21.054025+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/jobs.ts
 
 ## Purpose
-Declares the scheduled jobs owned by the `invoicing` module: one that reaps stored invoice PDFs past their retention window, and one that erases buyer blocks on invoices that are due for erasure. The file exports them as a list of `JobDeclaration`s for the kernel to register.
+Declares the scheduled jobs owned by the `invoicing` module: one that reaps stored invoice PDFs past their retention window, and one that erases invoice buyer blocks that are due for erasure. The kernel's job registry picks up the exported list.
 
 ## Key elements
-- `invoicingJobs` — `readonly JobDeclaration[]` with two entries:
-  - **`reapInvoicePdfs`** — calls `reapDocuments(NODE_INVOICE_PDF_RETENTION_DAYS * DAY_MS)` and logs `checked` and `reaped` counts. Sets `connectFirst: false`, because the sweep never touches Mongo (only the outcome record does).
-  - **`reapInvoices`** — calls `eraseDueBuyers()` and logs the returned result under "Invoice buyer blocks erased."
-- Each entry spreads its base declaration from `invoicingJobData` (imported from `./jobs.generated`) and adds the `run` function.
+- `invoicingJobs`: a `readonly JobDeclaration[]` with two entries. Each entry spreads static metadata from `invoicingJobData` (imported from `./jobs.generated`) and adds a `run` function.
+  - `reapInvoicePdfs`: calls `reapDocuments(NODE_INVOICE_PDF_RETENTION_DAYS * DAY_MS)`, then logs the `checked` and `reaped` counts at info level. It sets `connectFirst: false`.
+  - `reapInvoices`: calls `eraseDueBuyers()`, then logs the returned result fields, spread into the log entry, at info level.
 
 ## Relationships
-- `src/kernel/registry.ts` — provides the `JobDeclaration` type that the exported array conforms to.
-- `src/infrastructure/adapters/document-store.ts` — `reapDocuments` does the stored-PDF sweep.
-- `src/infrastructure/adapters/logger.ts` — the `logger` used to report the outcome of each run.
-- `src/modules/invoicing/config.ts` — `invoicingConfig().NODE_INVOICE_PDF_RETENTION_DAYS` sets the PDF retention window.
-- `src/modules/invoicing/services/retention.ts` — `eraseDueBuyers` implements the buyer-block erasure.
-- `src/domain-primitives/time.ts` — `DAY_MS` converts retention days to milliseconds.
-- `src/modules/invoicing/module.ts` is a graph neighbor, but this file does not import it. Any link between them is not visible here.
+- `src/kernel/registry.ts`: supplies the `JobDeclaration` type that the exported array conforms to.
+- `src/modules/invoicing/providers/document-store.ts`: supplies `reapDocuments`, which the PDF job runs.
+- `src/modules/invoicing/services/retention.ts`: supplies `eraseDueBuyers`, which the buyer-block job runs.
+- `src/modules/invoicing/config.ts`: `invoicingConfig()` provides `NODE_INVOICE_PDF_RETENTION_DAYS`.
+- `src/domain-primitives/time.ts`: provides `DAY_MS`, used to convert retention days to milliseconds.
+- `src/infrastructure/adapters/logger.ts`: its `logger` records each job's outcome at info level.
+- `src/modules/invoicing/module.ts` is listed as a graph neighbor, but this file does not import it.
 
 ## Notes
-- A retention of zero days means a window of nothing, so every stored PDF is reaped.
-- The retention config is read inside `run`, on each invocation, not at module load.
-- Only `reapInvoicePdfs` sets `connectFirst`. `reapInvoices` leaves it unset, so any default or inherited value comes from elsewhere and is not visible here.
+- A retention of zero days means a window of nothing, so everything stored is reaped.
+- `connectFirst: false` on the PDF job is explained in the file: the sweep never touches Mongo, and only the outcome record does. The buyer-block job does not set it.
+- The retention config is read inside `run`, when the job fires, not at import time.
+- The per-job metadata comes from a generated file, `./jobs.generated`, which is not described here.

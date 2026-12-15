@@ -1,31 +1,40 @@
 ---
 source: tests/unit/kernel/access-query.test.ts
-sha256: a6d915a99d92df0ac3e0348d578101ad6c752be66af96ce4bea72416fab520ef
-generated_at: 2026-11-08T10:26:12.734507+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a494f3105fcb41f7de374a106b0ac002a92d46c58e78bc25d73415a66032d3a8
+context_sha256: de942e6f46e74e2722b5d3b1f9b52f80178f3e9add96140fce393c841de442ac
+generated_at: 2026-12-14T16:32:12.811710+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/access-query.test.ts
 
 ## Purpose
-
-Unit tests for the access-query kernel (`src/kernel/access/query.ts`). The file pins two invariants that replace four previously hand-written filter fragments: an unrestricted role compiles to `{}` (never `undefined`), and a caller with no applicable rule compiles to CASL's empty-result query (never a missing filter). It also verifies the `Caller`-based entry point and the anonymous-read comparison used by the HTTP cache middleware.
+Unit tests for `accessibleFilter`, `accessibleFilterFor` and `hasAnonymousReadScope` from `@kernel/access/query`. These functions compile access rules into the filter a collection is read with. The tests assert two properties: an unrestricted role narrows nothing (`{}`), and a caller with no matching rule gets a filter that matches nothing (fails closed) instead of no filter at all.
 
 ## Key elements
-
-- **`describe('accessibleFilter')`** — 9 cases covering: admin (unrestricted → `{}`), customer (scoped to `active`/`deletedAt`), owner-scope reads (userId as `ObjectId`, not string), no-rule callers (→ `{ $expr: { $eq: [0, 1] } }`), operator-as-customer parity, anonymous reads, tenant-discriminator exclusion, and write-action compilation (`'update'`).
-- **`describe('accessibleFilterFor')`** — 3 cases asserting the `Caller`-based API returns identical filters to the session-based `accessibleFilter` for the same effective role.
-- **`productScope` / `orderScope`** — thin wrappers adapting `accessibleFilter` to the `(context) => filter` signature that `hasAnonymousReadScope` expects.
-- **`describe('hasAnonymousReadScope')`** — 4 cases on the comparison logic itself: anonymous-vs-anonymous is true; a role whose filter is *identical* to the guest's is true; a role that is *wider* is false; a role whose filter merely *differs* (owner-scoped orders vs. guest's empty result) is also false.
+- **`describe('accessibleFilter')`**: covers these cases:
+  - Admin and manager get `{}` for reads and for writes on `Product`.
+  - A customer reading `Product` gets `{ active: true, deletedAt: null }`.
+  - Owner-scope reads of `Order` become `{ userId: ObjectId(...), deletedAt: null }`. The id must be a `Types.ObjectId`, not a string.
+  - The platform operator is treated as an ordinary customer for `Order`, and has no rule for `Shipment`.
+  - A guest (`undefined` caller) can read `Product` as `{ active: true, deletedAt: null }`, but gets the match-nothing filter for `Order`.
+  - A customer's `update` on `Product` gets the match-nothing filter.
+  - The `tenantId` discriminator never appears in the compiled filter.
+- **`describe('accessibleFilterFor')`**: compiles from an already-resolved `Caller`. A bare admin key gives `{}`. A `callerAs('customer')` caller matches `accessibleFilter(asCustomer(), ...)`. An `undefined` caller matches the guest result.
+- **`productScope` / `orderScope`**: small wrappers around `accessibleFilter(context, 'Product' | 'Order')`. They have the shape `hasAnonymousReadScope` expects.
+- **`describe('hasAnonymousReadScope')`**: covers these cases:
+  - Anonymous vs anonymous is `true`.
+  - A customer on `Product` is `true`, because they read the same filter as a guest.
+  - An admin on `Product` is `false`, because the filter is wider.
+  - A customer on `Order` is `false`, because the filter differs from the guest's without being a superset or subset.
 
 ## Relationships
-
-- **`src/kernel/access/query.ts`** — the module under test; exports `accessibleFilter`, `accessibleFilterFor`, and `hasAnonymousReadScope`.
-- **`tests/support/callers.ts`** — provides the caller fixtures (`asCustomer`, `asManager`, `asAdmin`, `asOperator`, `callerAs`) that simulate resolved session/API-key contexts for each role.
+- **`src/kernel/access/query.ts`**: the module under test. It supplies `accessibleFilter`, `accessibleFilterFor` and `hasAnonymousReadScope`.
+- **`tests/support/callers.ts`**: supplies the caller fixtures `asCustomer`, `asManager`, `asAdmin`, `asOperator` and `callerAs`. The `as*` helpers take an optional user id.
 
 ## Notes
-
-- The `requires-module: products, orders` header comment signals this test file depends on those Mongoose models being registered (likely for schema-side effects or `Types.ObjectId` context).
-- The tenant-discriminator assertion uses `JSON.stringify(...).not.toContain('tenantId')` rather than a structural check, because the field must be entirely *absent* from the compiled filter — its presence would silently lock out all users on a non-partitioned collection.
-- The ObjectId case (`asCustomer('507f…')`) is specifically a regression guard: if the kernel ever passes the userId string through without conversion, the filter matches zero rows, which is a "missing restriction wearing the opposite disguise."
-- `hasAnonymousReadScope` tests compare *equality of the compiled filter*, not set-superset logic: a customer's order scope (`{ userId, deletedAt }`) is neither a superset nor a subset of the guest's empty result, and the function must still return `false`.
+- The match-nothing filter is `{ $expr: { $eq: [0, 1] } }`. A comment attributes it to CASL's `EMPTY_RESULT_QUERY`.
+- The file header declares `// requires-module: products, orders`.
+- A comment says the model is tenant-aware, but these collections have no tenant field in this deployment. Compiling `tenantId` into the query would lock everyone out.
+- The `hasAnonymousReadScope` tests rely on the `accessibleFilter` results proven earlier in the file. They test the comparison, not each role's rules.
+- A comment says `hasAnonymousReadScope` is used by an HTTP cache middleware to decide whether a caller can share the guest cache entry.

@@ -1,38 +1,43 @@
 ---
 source: src/modules/account/tests/contract/account-view.contract.test.ts
-source_sha256: 8401b3834c053da67cc46e78b3bbb660089c0a0d9fc9f6212aaf7a5049a1ff45
-context_sha256: ca5f0d07ea444ebc49b27be728dc86bea9a4bd345e4a0554785e78fba08de848
-generated_at: 2026-11-22T03:49:31.077383+00:00
+source_sha256: 5f09b751c2f6e09f536daa4153461619fcbf687f8cf9d5962a90f039730ca0f3
+context_sha256: 212d73a17d0a28283948777ece66878a8d1598fa6e8d7f6c308e2f1228ac0811
+generated_at: 2026-12-14T11:43:56.756612+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/contract/account-view.contract.test.ts
 
 ## Purpose
-Contract tests for `GET /account`, which returns the caller's CASL abilities and idle-activity clock. The tests check the round trip rather than the payload shape. They pack rules on the server, unpack them the way a browser would, and then ask the rebuilt ability the same questions the server enforces. This guards against a client-side copy of the policy drifting from the server's.
+Contract tests for `GET /account`. They check that the abilities a client receives are the same rules the server enforces. The tests pack the rules on the server, unpack them as a browser would, and then query the rebuilt ability. They don't just check the response shape. The goal is to catch a client-side copy of the policy drifting from the server's, which would show up as a rendered button that returns 403.
 
 ## Key elements
-- `abilityFrom(body, scope)` rebuilds a `MongoAbility` for one scope (`'tenant'` or `'platform'`). It calls `unpackRules` on `body.abilities[scope]` and then `createMongoAbility`. The scopes are never merged.
-- `describe('GET /account abilities')` holds the cases below:
-  - **Customer rules:** a signed-in `user` can read their own `Order` but not another user's.
-  - **Admin rules:** an `admin` can `delete` a `Product`, so the tenant rules narrow nothing.
-  - **Scope separation:** an admin who is also a platform operator gets `ObservabilitySnapshot` readable in `platform` but not in `tenant`.
-  - **Empty platform list:** a caller with no platform membership gets `abilities.platform` as `[]`, not an absent field.
-  - **Version:** `abilities.version` equals `permissionModelVersion(PERMISSION_RULES.map(e => e.id))`.
-  - **Grantable roles:** an admin's `grantableRoles` includes `manager`, `moderator` and `admin`, and excludes `operator` and `customer`.
-  - **Removed field:** `abilities` has no `subjects` property.
-  - **Activity:** `activity.lastActiveAt` is a string, and `idleTimeoutSeconds` is absent for a shopper.
-  - **Tag, benign case:** the `etag` header from an earlier read is still accepted by `PATCH /account` (via `If-Match`) after a later read (200). The header matches `"<digits>.<token>"`.
-  - **Tag, role change:** the same flow returns 412 when an admin assigns the `support` role between the read and the write.
+- `abilityFrom(body, scope)`: rebuilds one scope's (`tenant` or `platform`) CASL `MongoAbility` from the wire payload with `unpackRules` and `createMongoAbility`. The scopes are never merged.
+- `describe('GET /account abilities')`: covers the base response.
+  - A staff member (`editor`) can read only their own `Note` rows.
+  - A tenant `admin` can delete notes in their tenant.
+  - The tenant and platform lists stay separate. The platform ability can read `ObservabilitySnapshot` and the tenant one cannot.
+  - A caller with no platform membership gets `platform: []`, not an absent field.
+  - `abilities.version` equals `permissionModelVersion(PERMISSION_RULES ids)`.
+  - `grantableRoles` for an admin includes `manager`, `moderator` and `admin`, but not `operator` or `customer`.
+  - The removed `subjects` property is absent.
+  - `activity.lastActiveAt` is a string, and a customer has no `idleTimeoutSeconds`.
+  - `PATCH /account` accepts an earlier read's ETag (`If-Match`) and returns 200. The ETag matches `/^"\d+\.[\w-]+"$/`. A later read changes only the body part of the tag, so the write passes.
+  - `PATCH /account` with an ETag read before an `assign-role` change returns 412, because a role change moves the edit part of the tag.
+- `describe('GET /account with a module’s part')`: covers extra response parts that modules contribute through `setAccountViews`.
+  - A part's members, such as `purchaseHold`, are merged into the response beside the abilities.
+  - If a part rejects, the whole request returns 500 with no `abilities` in the body. The `logger.error` call is mocked to silence it.
+  - `afterEach` resets the parts with `setAccountViews([])` and calls `jest.restoreAllMocks()`.
 
 ## Relationships
-- `@kernel/permissions` (`src/kernel/permissions.ts`) supplies `permissionModelVersion` and `PERMISSION_RULES`. The version test uses them to compute the expected value independently of the endpoint.
-- `@tests/contract` is imported for its side effects only, and sets up the contract-test environment.
-- `@tests/http` supplies `api()` (the HTTP client) and `authenticateAs(role)`, which returns `{ user, bearer }`.
-- `@tests/setup-test-db` supplies `setupTestDb()`, called once at module level to provision the test database.
-- The role-change test also calls `POST /users/:id/assign-role`, which belongs to another module.
+- `tests/support/http.ts` (`@tests/http`): supplies `api()`, `authenticateAs` and `authenticateAsRole` for authenticated requests.
+- `tests/support/contract.ts` (`@tests/contract`): imported for its side effects to set up the contract suite.
+- `tests/support/setup-test-db.ts` (`@tests/setup-test-db`): `setupTestDb()` prepares the test database.
+- `src/kernel/permissions.ts` (`@kernel/permissions`): provides `permissionModelVersion` and `PERMISSION_RULES`, which the version assertion uses.
+- `src/modules/account/session/account-view.ts`: provides `setAccountViews`, which installs or clears module-contributed response parts.
+- `src/infrastructure/adapters/logger.ts` (`@infrastructure/adapters/logger`): the `logger` export is spied on (its `error` method is mocked) in the rejecting-part test.
+- `tests/support/api.ts` is a graph neighbor, but this file doesn't visibly import it. It reaches `api()` through `@tests/http`.
 
 ## Notes
-- The `admin` fixture is both a shop admin and a platform operator. The scope-separation test depends on this.
-- The tag has two parts, a body part and an edit part. A read moves the body part through `lastActiveAt`, but writes compare only the edit part. A role change moves the edit part, which is why it produces a 412.
-- `abilityFrom` casts its inputs with `as never`, because the wire payload is untyped.
+- The tests rely on seeded fixtures. For example, the `admin` caller from `authenticateAs` has both tenant and platform (operator) memberships, and the scope-separation test depends on that.
+- In the rejecting-part test, the user signs in before `setAccountViews` is called. The sign-in response also carries the account view, so installing the failing part first would break sign-in.

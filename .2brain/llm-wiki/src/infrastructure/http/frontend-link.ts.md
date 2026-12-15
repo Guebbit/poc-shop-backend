@@ -1,31 +1,32 @@
 ---
 source: src/infrastructure/http/frontend-link.ts
-source_sha256: 794ac53093bb84749174519584740a3ccd4b62be014eb462e3bc78441c3f758d
-context_sha256: 28e05bda1e51d2fa0c70df4aba8123da63310f1dc5c3c433c394aa04443d5c92
-generated_at: 2026-11-22T02:48:11.638696+00:00
+source_sha256: 2311c8728220e3c5cb5605afc45b92acf5d7656e1da4638ced57db90a1127ce1
+context_sha256: dc72458825cc94fab07b8d67e0303139a63e1671b6b257871c52b7d49de2b8d9
+generated_at: 2026-12-14T10:57:15.137346+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/frontend-link.ts
 
 ## Purpose
-Turns a path template plus parameters into a link into the paired frontend: the frontend's origin, the caller's locale, then the filled-in path. Infrastructure only builds URLs. It does not know which links exist. Modules such as `account` and `orders` own their link kinds, `NODE_FRONTEND_LINK_*` env overrides and default templates, and pass in an already-resolved template.
+Turns a path template plus parameters into a link into the paired frontend: the frontend's origin, a served locale segment, and the filled-in path. Infrastructure only builds URLs here. It doesn't know which links exist. Each module that sends links owns its own link kinds, `NODE_FRONTEND_LINK_*` env vars and default templates, and passes in a template that is already resolved.
 
 ## Key elements
-- `FRONTEND_LINK_RULES`: the default link templates and sitemap static pages, loaded from `shared/rules/frontend-links.yaml` through `loadSharedRules('frontend-links', frontendLinksSchema)`. The paired frontend reads the same file, so a path its router lacks fails there.
-- `supportedLocale` (internal): walks `localeCandidatesFor(locale)` (the tag, its base language, then the fallback) and returns the first served one. If none is served it returns `getFallbackLocale()`. For example, `it-CH` becomes `it`.
-- `fillPath(template, parameters = {})`: replaces every `{name}` placeholder with the URL-encoded value. Names the template lacks are ignored. It uses a function replacer, so `$&` in a value is treated as plain text. It can also be used on its own to store a screen path, such as `orders/64b7...`, before an origin or locale is known.
-- `frontendLink(template, locale, parameters = {})`: returns `${NODE_FRONTEND_URL}/${supportedLocale(locale)}/${fillPath(template, parameters)}`.
+- `FRONTEND_LINK_RULES`: the default link templates and the public pages that take no id. It is loaded from `frontend-links.generated.yaml` via `loadSharedRules` and validated with `frontendLinksSchema`. The paired frontend reads the same file.
+- `linkTemplate`: re-exported from `config/shared-rules/frontend-links`. It is the Zod type for one path template, used in the `shape` argument of `ownLinkRows`.
+- `ownLinkRows(section, shape)`: parses the `links` or `staffPages` section of `FRONTEND_LINK_RULES` against a module's own Zod shape. A missing row fails at boot and the error names the row.
+- `fillPath(template, parameters)`: replaces every `{name}` placeholder with the URL-encoded value. It returns only the path, with no origin or locale. Modules also use it to store a screen to open, such as `notes/<id>`.
+- `frontendLink(template, locale, parameters)`: returns `${NODE_FRONTEND_URL}/${locale}/${filledPath}`.
+- `supportedLocale` (private): picks the locale segment. It tries `localeCandidatesFor(locale)`, keeps the first candidate that `isServedLocale` accepts, and otherwise uses `getFallbackLocale()`. For example, `it-CH` opens `/it/`.
 
 ## Relationships
-- `src/infrastructure/config/shared-rules/load.ts` and `src/infrastructure/config/shared-rules/frontend-links.ts`: supply `loadSharedRules` and `frontendLinksSchema` for `FRONTEND_LINK_RULES`.
-- `src/infrastructure/http/config.ts`: `siteConfig().NODE_FRONTEND_URL` provides the origin.
-- `src/infrastructure/i18n/index.ts`: provides `getFallbackLocale`, `isServedLocale` and `localeCandidatesFor`, which decide the locale segment.
-- `src/modules/account/config.ts` and `src/modules/orders/config.ts`: own the link kinds, env overrides and default templates, and call this file with the template already resolved.
+- `src/infrastructure/config/shared-rules/load.ts` and `src/infrastructure/config/shared-rules/frontend-links.ts` supply `loadSharedRules`, `frontendLinksSchema` and `linkTemplate`.
+- `src/infrastructure/http/config.ts` supplies `siteConfig()`, which provides `NODE_FRONTEND_URL`.
+- `src/infrastructure/i18n/index.ts` supplies `getFallbackLocale`, `isServedLocale` and `localeCandidatesFor`. The `src/infrastructure/i18n/catalog.ts` and `src/infrastructure/i18n/served.ts` neighbors sit behind that import.
+- The module configs (`src/modules/account/config.ts`, `src/modules/orders/config.ts`, `src/modules/products/config.ts`) and the modules that send links (`src/modules/notes/sitemap.ts`, `src/modules/notifications/emails.ts`, `src/modules/notifications/staff-routing.ts`, `src/modules/shop-tasks/emails.ts`, `src/modules/shop-tasks/services/tasks.ts`) are neighbors. They are the callers that supply templates and call `ownLinkRows`, `fillPath` or `frontendLink`.
 
 ## Notes
-- The locale segment is never part of `template`. It always comes first, taken from `locale`, because every frontend route lives under `/:locale`.
-- The locale is restricted to served tags because a frontend redirect from a stray tag drops the `#token` fragment of reset, signup and email-change links.
-- Templates may carry a fragment, for example `password-reset/confirm#token={token}`.
-- The origin is read lazily on each call, so a test can set it after import. The fallback is the frontend's local dev port, not the backend's, the same as `oauthFrontendCallbackBase` in `src/modules/account/oauth/config.ts`.
-- Modules may depend downward on this file but not sideways, and infrastructure may not know a module by name.
+- The locale segment is never part of `template`. It is always prepended from `locale`, because every frontend route lives under `/:locale`.
+- The locale is always a served tag. The frontend routes only served tags, and a redirect from a stray one would drop the `#token` fragment of reset, signup or email-change links.
+- `fillPath` uses a function replacer, so a `$&` in a value is treated as text. A parameter name the template lacks is never substituted.
+- `siteConfig()` is read lazily on each call, so tests can set `NODE_FRONTEND_URL` after import.

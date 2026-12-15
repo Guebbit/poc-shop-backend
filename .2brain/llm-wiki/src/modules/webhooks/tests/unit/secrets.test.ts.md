@@ -1,33 +1,29 @@
 ---
 source: src/modules/webhooks/tests/unit/secrets.test.ts
-sha256: 51d06ed54c8e50697e9c6d87e9342f6c2e62a5eef5871872c66aaa6b1b190df4
-generated_at: 2026-11-08T09:10:38.911998+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 51d06ed54c8e50697e9c6d87e9342f6c2e62a5eef5871872c66aaa6b1b190df4
+context_sha256: aa3137ca307b2d38b18ea1b65346da806b53c7c9dcb93ea9a0003af662bfdc99
+generated_at: 2026-12-14T15:01:46.728631+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/unit/secrets.test.ts
 
 ## Purpose
-
-Unit tests for the secret-ring operations exported by `secrets.ts` — encryption/decryption of individual entries, minting new secrets, resolving the active signing set under the 24-hour overlap window, listing secrets that are retiring, and removing an entry by id. The file deliberately does **not** re-test the underlying crypto or version-mismatch logic; that belongs to `versioned-secret.test.ts`. Here it verifies the ring-level wiring and timing semantics.
+Unit tests for the webhook secret-ring helpers in `src/modules/webhooks/secrets.ts`: encryption at rest, minting, active/live/retiring selection under the overlap window, and removal. The crypto and version-mismatch behavior is tested elsewhere (`tests/unit/infrastructure/security/versioned-secret.test.ts`); this file only covers the wiring. `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` is set for all suites by `tests/support/setup-environment.ts`.
 
 ## Key elements
-
-- **`encryptRingSecret` / `decryptRound-trip tests`** — Confirms a plaintext round-trips under its own entry id and that decrypting under a *different* entry id throws.
-- **`mintRingSecret` tests** — Verifies the returned plaintext starts with `whsec_`, the entry id is a valid UUID v4, `createdAt` is a `Date`, the entry decrypts back to the plaintext, and successive mints produce distinct values.
-- **`activeRingSecrets` tests** — Checks that all entries in the ring are returned oldest-first, that an empty ring yields `[]`, and that the 24-hour overlap window correctly includes/excludes a superseded secret relative to its successor's mint time.
-- **`liveRingEntries` tests** — Confirms only entries still within the signing window are returned; the newest entry never expires.
-- **`retiringRingSecrets` tests** — Asserts that a superseded entry is listed with `retiresAt` equal to the successor's `createdAt` + 24 h, and that the list is empty for a single-entry ring or once the window has elapsed.
-- **`removeRingSecret` tests** — Verifies exact-id removal and no-op behaviour for an unknown id.
-- **`mintedAt` (local helper)** — Calls `mintRingSecret()` then overwrites `entry.createdAt` with a supplied `Date`, enabling deterministic expiry tests without real waiting.
+- **`encryptRingSecret` / `decryptRingSecret`**: tests that a secret round-trips, and that a ciphertext decrypted under a different entry id (`'entry-2'` vs `'entry-1'`) throws.
+- **`mintRingSecret`**: tests that it returns a `whsec_`-prefixed plaintext and an entry with a UUID v4 `id`, a `Date` `createdAt`, and a `ciphertext` that decrypts (with the entry id) to the plaintext. Also tests that each mint is unique.
+- **`activeRingSecrets`**: tests that it decrypts all entries in ring order (oldest first) and returns `[]` for an empty ring. It takes an optional `now`.
+- **`mintedAt(at)`** (local helper): mints a secret and overrides `entry.createdAt`, so expiry can be tested without waiting.
+- **Overlap window tests**: a superseded secret still signs at 24 hours after its mint. It is dropped 25 hours after its own mint, which is 24 hours after its successor's mint (the test uses a successor minted one hour later). `liveRingEntries` mirrors this filtering. The newest secret never expires, however old.
+- **`retiringRingSecrets`**: returns `{ id, retiresAt }` for superseded entries, where `retiresAt` is the successor's `createdAt` plus 24 hours. It returns nothing for a ring of one, or once the window has ended.
+- **`removeRingSecret`**: removes only the entry with the given id, and is a no-op for an unknown id.
 
 ## Relationships
-
-- **`src/modules/webhooks/secrets.ts`** — The module under test. All seven functions (`encryptRingSecret`, `decryptRingSecret`, `mintRingSecret`, `activeRingSecrets`, `liveRingEntries`, `removeRingSecret`, `retiringRingSecrets`) are imported and exercised here.
-- **`src/modules/webhooks/model.ts`** — Provides the `WebhookSecretRingEntry` type, used to build ring arrays in fixtures and as the expected element type in `activeRingSecrets` / `liveRingEntries` assertions.
+- Imports all seven functions under test from `@modules/webhooks/secrets` (`src/modules/webhooks/secrets.ts`).
+- Imports the `WebhookSecretRingEntry` type from `src/modules/webhooks/model.ts` to type ring arrays.
 
 ## Notes
-
-- `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` is set globally by `tests/support/setup-environment.ts`; this file does not set it.
-- The 24-hour overlap window is a default in `secrets.ts`; tests use a fixed `t0` (`2026-10-06T00:00:00Z`) and arithmetic offsets to hit the boundary (24 h vs 25 h) without sleeping.
-- The crypto primitives (AES-GCM / version tagging) are intentionally out of scope; see `tests/unit/infrastructure/security/versioned-secret.test.ts` for that layer.
+- The 24-hour default window is exercised via the default `now`-based API. Tests pass an explicit `now` to control time rather than faking timers.
+- Ciphertexts are bound to their entry id, so an entry cannot be moved to another ring slot.

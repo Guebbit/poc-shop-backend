@@ -1,30 +1,35 @@
 ---
 source: tests/unit/scripts/docs/document-facts.test.ts
-sha256: d8c4642eeaf37b90926c89f45a4e95e75cf038a29cc7aefd72850d07343060e0
-generated_at: 2026-11-15T00:26:07.637194+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a1274512f6bcaab04f6cd235d359b786a74304f8cac1c3338bd1fb93c073594e
+context_sha256: 558e2f7058fd5f1af4efbd372735f9fcf6b4b29cda20e83d370686cdf1dc6064
+generated_at: 2026-12-14T16:43:11.063935+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/docs/document-facts.test.ts
 
 ## Purpose
-
-Unit tests for the `document-facts` module. They verify two things: that `npmScriptsCited` correctly extracts and deduplicates `npm run` script names from Markdown text (including wildcard prose), and that `missingScripts` reports which cited scripts are absent from a known-scripts set.
+Unit tests for `scripts/docs/document-facts.ts`, the docs checker that determines which `npm run` scripts a documentation page cites, which of those don't exist, and which pages lack valid front matter. The tests use small in-memory page objects (`{ path, text }`) rather than real docs.
 
 ## Key elements
-
-- **`describe('npmScriptsCited')`** — two cases:
-  - Extracts `check` and `gen:api` from a mix of inline code and a fenced `sh` block, confirming duplicates are removed.
-  - Confirms a prose wildcard like `` `npm run test:*` `` is reduced to the base name `test`.
-- **`describe('missingScripts')`** — one case with a fixed `pages` array:
-  - Given a set of known scripts `['here', 'there']`, expects only the unknown script `gone` to appear in the result, with the problem message `` "`npm run gone` is not a script" ``.
+- **`npmScriptsCited` tests**
+  - Finds commands in both inline code and fenced blocks. Each script is reported once, and arguments such as `-- --x` are dropped (`['check', 'gen:api']`).
+  - A prose wildcard like `npm run test:*` is reduced to `test` (the trailing colon is dropped).
+- **`missingScripts` tests**
+  - Takes pages plus a `Set` of known script names. Scripts that are not in the set are reported as `{ page, problem: '`npm run gone` is not a script' }`.
+  - The test name says a script defined in either repo is accepted, but the test passes a single set. The merging of the two repos' scripts is not visible here.
+- **`page(text, path?)` helper** — builds a page object, with a default path under `docs/build`.
+- **`missingFrontMatter` tests**
+  - Accepts a page with a known `type` and a non-empty, known `audience` list.
+  - A page with no front-matter block is reported as `no front-matter block (type, audience)`.
+  - An unknown `type` produces a problem containing `` `type` must be one of ``.
+  - A missing, empty or unknown `audience` produces a problem containing `` `audience` must be a non-empty list ``.
+  - A home page (path `docs/index.md`, with `layout: home` front matter) is exempt and yields no findings.
 
 ## Relationships
-
-- Imports `npmScriptsCited` and `missingScripts` from `scripts/docs/document-facts.ts` — the module under test.
-- No other runtime dependencies; all inputs are inline literals.
+- Imports `npmScriptsCited`, `missingScripts` and `missingFrontMatter` from `scripts/docs/document-facts.ts`, which is the only module under test.
+- The other listed neighbors (`check-references.ts`, `code-citations.ts`, `frontend-links-assembly.ts`, and the `src/` and image-store files) are not imported here. They appear to be related only through the graph, and the content shows no direct interaction.
 
 ## Notes
-
-- The `pages` fixture for `missingScripts` is defined at the `describe` scope, so any new test case in that block reuses the same single-page array. Add a new `it` inside the describe or move the fixture if you need different page data.
-- The expected output shape for `missingScripts` is an array of `{ page, problem }` objects — if the source module changes its return shape, this test will fail on a deep-equality mismatch rather than a type error (no explicit type assertion here).
+- The first-line comment `citation-fixture` marks the `docs/…` strings in this file as checker inputs, not real citations. This presumably keeps the docs citation checker from treating them as references to verify.
+- The sample page paths used in the tests are fictional fixtures, not files that must exist.

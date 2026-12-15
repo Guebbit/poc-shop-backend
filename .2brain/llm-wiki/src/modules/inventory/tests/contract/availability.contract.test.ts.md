@@ -1,45 +1,47 @@
 ---
 source: src/modules/inventory/tests/contract/availability.contract.test.ts
-source_sha256: 600a82923f74c628e1c1a97154a6b0fa418f6df55cfd4a94fca277f1689f2cfc
-context_sha256: 7630b77955893cdc07805c537cd09d779e3f8cb4eb78501eb6961e4e6c41a026
-generated_at: 2026-11-22T05:25:00.659159+00:00
+source_sha256: 380822d518c92408ac38e4a90be3ae9324309dca81341ded2082a1e801ac4df9
+context_sha256: ff14598683822df500315eb2ab54343e6c079697df730bf2067f5a73a95326a8
+generated_at: 2026-12-14T12:41:58.046215+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/contract/availability.contract.test.ts
 
 ## Purpose
-Contract (HTTP-level) tests for the availability reads under `/products`: single-product (`GET /products/{id}/availability`) and batch (`GET /products/availability?id=...`). They cover the response shapes, the 100-id batch bound, the omission rule for unknown ids, and who may see a hidden (inactive) product. The rule that turns settings and counts into an availability value is not tested here; it lives in the products unit suite.
+Contract tests for the availability reads under `/products`. They cover the single-product read, the batch read, the batch size bound, the rule for omitting products, and who may see a hidden product. The rule that turns settings and counts into an availability value is tested in the products unit suite, not here.
 
 ## Key elements
-- `query(list)`: helper that builds a repeated `id=` query string.
-- **Single-product suite**:
-  - `in_stock` for a product with shelf units, with no date. It also checks `Cache-Control: public, no-cache`.
-  - `out_of_stock` for an empty shelf.
-  - `preorder` with `availabilityDate` equal to the release day.
-  - `backorder` with `availabilityDate` equal to the restock day.
-  - A backorder with no restock date is promised `shopDayOf(now + BACKORDER_PROMISE_DAYS * DAY_MS)`.
-  - 404 for both an unknown id and a malformed id.
-  - An inactive product is 404 for a guest and 200 for an admin.
-  - Revalidation: sending `If-None-Match` with the first response's ETag returns 304.
-- **Batch suite**:
-  - Returns `items` for every requested product, and the test name says inventory answers this route rather than `/products/:id`.
-  - Unknown ids are left out and the rest are answered.
-  - A duplicated id is answered once.
-  - A hidden product is omitted for a guest and included for an admin.
-  - 100 ids are accepted and a 101st gets 422.
-  - A malformed id gets 422 with a `VALIDATION_ERROR` error whose `details.field` matches `id` or `id.<n>`.
+- `query(list)`: a local helper that builds a repeated `id=` query string.
+- `describe('GET /products/{id}/availability')`:
+  - `in_stock` returns `quantityAvailable` and no date. The response has `cache-control: public, no-cache`.
+  - `out_of_stock` returns `quantityAvailable: 0`, including for a product that is not purchasable.
+  - `preorder` returns the release day as `availabilityDate`. The test sets a backorder limit through `PATCH /inventory/levels/{id}` as admin.
+  - `backorder` returns the restock day as `availabilityDate`. A `null` limit leaves `quantityAvailable` absent.
+  - A backorder with no restock date gets the shop day `BACKORDER_PROMISE_DAYS` days from now.
+  - An unknown id and a malformed id both return 404.
+  - An inactive product returns 404 to a guest and 200 to an admin.
+  - A repeated request with `If-None-Match` set to the ETag returns 304.
+- `describe('GET /products/availability')`:
+  - Returns `items` for every requested product.
+  - Leaves out unknown ids and still answers the rest.
+  - Answers a duplicated id once.
+  - Treats an upper-case id as its stored spelling, so it appears once beside its lower-case twin.
+  - Leaves out a hidden product for a guest and includes it for an admin.
+  - Accepts 100 ids and returns 422 for 101.
+  - Returns 422 for a malformed id with a `VALIDATION_ERROR` whose `details.field` matches `id` or `id.<n>`.
 
 ## Relationships
-- `@tests/contract` is imported for its side effects. `setupTestDb` (`tests/support/setup-test-db.ts`) is called at module level to prepare the test database.
-- `api` and `authenticateAs` (`tests/support/http.ts`) make the requests and produce the admin bearer token.
-- `createProduct` (`src/modules/products/tests/factories.ts`) seeds products with `onHand`, `active`, `allowBackorder`, `releaseDate` and `restockDate`.
-- `MISSING_ID` (`tests/support/ids.ts`) is a well-formed id that matches no product.
-- `BACKORDER_PROMISE_DAYS` and `shopDayOf` come from `src/modules/shop/index.ts`, with logic in `src/modules/shop/service.ts`. `DAY_MS` comes from `src/domain-primitives/time.ts`. Together they compute the expected default backorder date.
-- The preorder and backorder cases configure stock by calling `PATCH /inventory/levels/{id}` as an admin with `backorderLimit`.
-- `src/modules/stats/controllers/respond.ts` is listed as a graph neighbor, but the file shows no direct use of it.
+- `@tests/contract` is imported for its side effects, as the shared contract-test setup.
+- `setupTestDb` (from `tests/support/setup-test-db.ts`) prepares the test database.
+- `api` and `authenticateAs` (from `tests/support/http.ts`) make HTTP requests and produce an admin bearer token.
+- `createProduct` (from `src/modules/products/tests/factories.ts`) seeds products with `onHand`, `active`, `purchasable`, `allowBackorder`, `releaseDate` and `restockDate`.
+- `MISSING_ID` (from `tests/support/ids.ts`) supplies a well-formed id that matches no product.
+- `BACKORDER_PROMISE_DAYS` and `shopDayOf` (from `src/modules/shop/index.ts`) are used to compute the expected promised date.
+- `DAY_MS` (from `src/domain-primitives/time.ts`) converts the promise days to milliseconds.
+- The other listed neighbors (`tests/support/api.ts`, `tests/support/contract.ts`, `tests/support/zammad-stub.ts`, `src/modules/shop/service.ts`, `src/modules/stats/controllers/respond.ts`) are not imported directly. The only link visible here is that `@tests/contract` is imported.
 
 ## Notes
-- All availability dates are shop-day strings such as `2999-01-05`. Fixtures use the year 2999 so they stay in the future.
-- The default backorder date test computes its expectation from `Date.now()` at run time, so it could be flaky if the shop day rolls over mid-test.
-- Batch result order is not asserted. The tests use `arrayContaining` and compare lengths.
+- The batch test name says the batch read is "answered by inventory rather than `/products/:id`". This means `/products/availability` must not be handled as an id route.
+- The test that sets the date promise computes the expected value from `Date.now()`, so it depends on the current time.
+- The capital-letter id test first asserts that `id.toUpperCase()` differs from `id`. This guards against an id with no letters, which would prove nothing.

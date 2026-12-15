@@ -1,53 +1,41 @@
 ---
 source: tests/integration/concurrency/payment-races.test.ts
-sha256: 85ecc0a08d690372a1f92bd33b784013ab51a6831230e811bf0267b36f0f5063
-generated_at: 2026-11-14T23:11:35.416416+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2affd3bf940089505556377621b911d86f35740feabea98b174dd78f94086441
+context_sha256: 5dc359bcf30b02d38ee27cf05118ce86ed529d450443516499ea73100f8d26f1
+generated_at: 2026-12-14T15:35:04.714523+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/concurrency/payment-races.test.ts
 
 ## Purpose
-
-Integration test suite that exercises payment-settlement and stock-reservation under real concurrent contention over HTTP, against a single in-memory Mongo. It verifies the `settlePayment` guarantee — "a delivery that arrives twice, or races the browser's own call, settles once" — by firing N parallel requests and asserting that exactly one `PAYMENT_SUCCEEDED` event fires, one stock commit lands, and losers receive a conflict rather than a second success.
+HTTP-level concurrency tests for money and stock across the `payments`, `orders` and `inventory` modules. They exercise the claim that settlement is written as conditional writes, so a payment delivered or confirmed more than once settles only once. Everything runs against one in-memory Mongo. "Once" is verified from counters, the ledger and the event bus, not from status codes.
 
 ## Key elements
-
-- **`loggedInCustomer()`** – Creates a distinct verified customer, assigns an address, logs in, and returns the Bearer token. Uses a module-level counter so addresses don't collide.
-- **`orderAwaitingPayment(productId, quantity)`** – Drives the full HTTP checkout (cart → shipping → checkout → payment intent) so a real reservation exists for settlement to commit. Returns `{ bearer, orderId, paymentId }`.
-- **`providerRefOf(paymentId)`** – Reads `providerRef` directly from the `paymentModel` row (not exposed via any API).
-- **`deliver(event)`** – POSTs a signed webhook payload to `/payments/webhook/fake` with the correct `WEBHOOK_SIGNATURE_HEADER`.
-- **`countSucceededEvents()`** – Registers a passive `onDomainEvent(PAYMENT_SUCCEEDED, …)` listener and returns a per-orderId counter function.
-- **`settleEvents()`** – Awaits `settleOutboxNudges()` then `relayOutbox()` so all settlement transactions and their outbox deliveries complete before assertions.
-- **`GOOD_METHOD`** (`'pm_card_visa'`) – The method the fake provider maps to a `succeeded` outcome.
-- **`RACE_SIZE` / `raceN`** (from `@tests/race`) – Configurable parallelism and the race runner used by every test.
-- **P1** – N parallel confirms of one intent → exactly one 200, rest 409, one event, correct stock.
-- **P2** – N parallel redeliveries of one webhook event → all 204, one event, correct stock.
-- **P3** – Half confirms, half distinct webhook events racing → one event, correct stock.
-- **P4** – More buyers than units, all checking out simultaneously → exactly `units` succeed (201), rest get 409 with `CART_INSUFFICIENT_STOCK`, stock never negative.
-- **P5** (truncated) – Cancellation racing settlement; pinned deterministically elsewhere because the window is too narrow to hit reliably at `RACE_SIZE=20`.
+- **Scenarios**, each a `describe` block:
+  - **P1** races many confirms of one intent. It expects 200 or 409 responses, exactly one `PAYMENT_SUCCEEDED`, counters of `{ onHand: 10, reserved: 2, available: 8 }`, and the order `paid`.
+  - **P2** redelivers the same webhook event in parallel. It expects every delivery to return 204, one settlement, and the payment `succeeded`.
+  - **P3** mixes browser confirms (even indices) with webhooks that have distinct event ids (odd indices). The event claim therefore can't be what prevents double settlement, only the conditional writes can.
+  - **P4** has `RACE_SIZE` buyers checking out against `floor(RACE_SIZE/2)` units. It expects exactly that many 201s, the rest 409 with code `CART_INSUFFICIENT_STOCK`, `reserved` equal to the units, and one order per success.
+  - **P5** is described in the header as a customer cancelling while the payment settles. Its test body is beyond the part of the file shown here.
+- `loggedInCustomer()` creates a verified customer with an address, logs in through `/account/login`, and returns the `Bearer` header. It uses a module-level counter to keep emails, usernames and addresses distinct.
+- `orderAwaitingPayment(productId, quantity)` goes through the real cart, the `pickup` shipping method, checkout (`checkoutAs`) and `POST /payments`. It returns `{ bearer, orderId, paymentId }`, with stock reserved and nothing paid.
+- `providerRefOf(paymentId)` reads the unpublished `providerRef` straight from `paymentModel`.
+- `deliver(event)` posts a signed webhook to `/payments/webhook/fake`, using `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER`.
+- `countSucceededEvents()` registers an extra `onDomainEvent(PAYMENT_SUCCEEDED)` listener and returns a per-order counter.
+- `settleEvents()` awaits `settleOutboxNudges()`, then runs one `relayOutbox()` pass, so outbox-delivered events are counted.
+- `GOOD_METHOD = 'pm_card_visa'` is the payment method the fake provider settles as `succeeded`.
 
 ## Relationships
-
-- **`tests/support/http.ts`** → `api()` provides the supertest request client used by every HTTP call in this file.
-- **`tests/support/checkout-as.ts`** → `checkoutAs()` performs the real checkout PUT so a stock reservation exists before settlement tests begin.
-- **`scenarios/support/doubles/payments/fake.ts`** → `setFakeOutcome()` tells the fake provider which outcome to return for a given `providerRef` (used in P2, P3).
-- **`src/modules/payments/providers/index.ts`** → re-exports `signWebhookPayload` and `WEBHOOK_SIGNATURE_HEADER`, used to construct valid webhook deliveries.
-- **`src/modules/payments/events.ts`** → exports the `PAYMENT_SUCCEEDED` event constant that `countSucceededEvents` subscribes to.
-- **`src/modules/payments/model.ts`** → `paymentModel` is queried for `providerRef` and asserted for final `status`.
-- **`src/modules/payments/index.ts`** → re-exports `displayStatusOf` (imported here, presumably used in the truncated P5 assertions).
-- **`src/modules/orders/model.ts`** → `orderModel` is used to assert final order status (`paid`) and count orders per product.
-- **`src/kernel/events.ts`** → `onDomainEvent` is the subscription API the event counter hooks into.
-- **`src/kernel/outbox.ts`** → `relayOutbox` / `settleOutboxNudges` flush pending outbox entries so event listeners fire before assertions.
-- **`src/modules/products/tests/factories.ts`** → `createProduct` seeds stock; `countersOf` reads `onHand` / `reserved` / `available` for assertions.
-- **`src/modules/users/tests/factories.ts`** → `createUser` and `PLAIN_PASSWORD` set up test customers.
-- **`src/modules/addresses/tests/factories.ts`** → `giveAddress` assigns a shipping address required by checkout.
+- **Test support:** `@tests/http` (`api`), `@tests/checkout-as`, `@tests/setup-test-db` and `@tests/race` (`raceN`, `RACE_SIZE`, `countStatus`, `expectNoServerErrors`) provide the HTTP client, checkout helper, DB setup and race harness. The users, addresses and products `tests/factories` modules seed data, and `countersOf` reads stock counters.
+- **`scenarios/support/doubles/payments/fake.ts`:** `setFakeOutcome(providerRef, { status: 'succeeded' })` fixes what the fake provider reports back when a webhook is settled (P2, P3).
+- **`payments` module:** the tests use `signWebhookPayload`, `WEBHOOK_SIGNATURE_HEADER` (providers), `PAYMENT_SUCCEEDED` (events) and `paymentModel`. `displayStatusOf` is imported from the module index. No test in the part of the file shown here uses it.
+- **`orders/model`:** `orderModel` is used to assert order status and order counts.
+- **`@kernel/events` and `@kernel/outbox`:** the events listener and the outbox relay used to count emissions.
 
 ## Notes
-
-- The suite mocks `@infrastructure/adapters/pdf` because the placed-order email renders an invoice; without the mock every checkout would log a failed render.
-- "Once" is verified by counting `PAYMENT_SUCCEEDED` emissions on the event bus, not by inspecting HTTP status codes — a second settlement that is a no-op still counts as "the system settled once."
-- `settleEvents()` must be awaited **before** reading `countSucceededEvents()` results; events are written inside the settlement transaction but delivered by the outbox relay, not synchronously.
-- P5's race window (between `markPaid` and the payment write) was never hit in three runs at `TEST_RACE_SIZE=20` with the fix reverted; the bug is pinned deterministically in `src/modules/payments/tests/integration/service.test.ts`.
-- `customerCounter` is module-level; each call yields a unique email/username so the default factory address doesn't cause unique-index collisions on the second customer.
-- `GOOD_METHOD` is not arbitrary: it is the method the fake provider's contract explicitly maps to a `succeeded` outcome.
+- `@modules/browser`'s `renderHtmlToPdf` is mocked with a stub. This avoids a real Chromium launch and failed-render logs from the placed-order email's invoice.
+- `RACE_SIZE` comes from the `TEST_RACE_SIZE` setting named in the header comment.
+- The header says P1–P4 contend on every run. P5's race window was never hit in 3 runs at `TEST_RACE_SIZE=20` with the fix reverted. Its bug is instead pinned deterministically in `src/modules/payments/tests/integration/service.test.ts`.
+- A duplicate webhook must still return a 2xx, because a provider reads anything else as a request to retry.
+- The event is written in the settlement's transaction and delivered by the outbox relay, so the tests must call `settleEvents()` before counting.

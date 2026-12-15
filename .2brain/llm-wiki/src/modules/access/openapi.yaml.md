@@ -1,32 +1,32 @@
 ---
 source: src/modules/access/openapi.yaml
-source_sha256: 7b2a54a0cd8651240085d855bf1af3b1d8d6e87951373c9cf8992e03b9b7b2f4
-context_sha256: c71f4c0d76ef6c1cb5e738a430dd3b1b6bec5258f04f670d3abf6a78aa9dd6ff
-generated_at: 2026-11-22T03:16:47.447960+00:00
+source_sha256: 1ac3b6a23c934d2091558ac3ebc8b24c8c7413a662953844bffb849a487e8d42
+context_sha256: 07d6ff1691cfeea977261732d4c65c93acf14829f33cf05936c288460a9612ed
+generated_at: 2026-12-14T11:23:18.957929+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/access/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract for the `access` module (version `0.1.0`). It declares no HTTP routes (`paths: {}`); it only supplies shared schemas and a personal-data declaration. The `account` module exposes these on its own endpoints, so a client can grey out UI from the same authorization rules the server enforces.
+OpenAPI 3.1 contract for the `access` module. It declares no HTTP routes (`paths: {}`). It only supplies shared component schemas that describe what a caller may do (CASL permission rules), plus an `x-personal-data` declaration for the account data export.
 
 ## Key elements
-- **`x-personal-data.roles`**: Declares the role list as this module's section of the account data export. It is an array of `{role: string, scope: tenant|platform}` objects with `additionalProperties: false`. Only scope is exposed, never the tenant id. The reason given is that the deployment ships a single shop, so the id would mean nothing to a subject.
-- **`components.schemas.Abilities`**: What the caller may do, in CASL packed-rule format (the shape `unpackRules` takes). Required fields:
-  - `tenant` and `platform`: two separate `PackedRules` lists, one per scope. They never merge, so a client builds one ability per scope.
-  - `version`: integer ≥ 1. It is the permission model's version and changes when the rules change, not when a role does. It tells a client its cache is stale.
-  - `grantableRoles`: the tenant-scope roles the caller may assign through the `/users` writes. They come in the order declared in `shared/rules/authorization-roles.yaml`. The list is computed by the same rule as the write's `403`/`422`, and is empty if the caller can grant nothing.
-  - `secondFactorRequired`: `true` when the caller holds a staff role that grants nothing yet because no authenticator app is armed. The client then shows an enrol prompt rather than a staff menu.
-  - `tenantId` (optional): the shop that `tenant` refers to. It is absent for a pure platform operator with no tenant membership.
-- **`components.schemas.PackedRules`**: An array of packed rules, each `[action, subject, conditions|0, inverted 1|0, fields, reason]` with trailing absent members omitted. OpenAPI has no tuple type, so each item is an array whose elements are `oneOf` string, integer (`0` or `1`), or object.
+- **`x-personal-data.roles`**: this module's section of the account data export. It is an array of `{role, scope}` objects (`additionalProperties: false`), where `scope` is `tenant` or `platform`. The tenant id is deliberately left out because the deployment ships a single tenant. Roles live in membership rows, not on the user document, so `profile` alone doesn't show what an account may do.
+- **`Abilities`**: the caller's permissions. Required fields: `tenant`, `platform`, `version`, `grantableRoles`, `secondFactorRequired`. Optional field: `tenantId`.
+  - `tenant` and `platform` are separate `PackedRules` lists. Both scopes are always answered, because a client renders tenant and platform screens together. The lists never merge, so a client builds one ability per scope.
+  - `tenantId` is the tenant the `tenant` rules apply to. It is absent for a pure platform operator with no tenant membership.
+  - `version` is an integer (minimum 1). It is the permission model's version and changes when the rules change, not when a role does. Clients use it to invalidate caches.
+  - `grantableRoles` lists the tenant-scope roles the caller may assign through `POST`/`PUT`/`PATCH /users`. It uses the order in `authorization-roles.generated.yaml` and the same rule as the write's `403`/`422` answers.
+  - `secondFactorRequired` is `true` when the caller holds a staff role that grants nothing yet because no authenticator app is armed. A client then shows an enrolment prompt instead of a staff menu.
+- **`PackedRules`**: an array of packed CASL rules, in the form `[action, subject, conditions|0, inverted 1|0, fields, reason]`. Trailing absent members are omitted. Each rule is an array whose items are `oneOf` string, integer (`0` or `1`), or object, because OpenAPI 3.1 has no tuple type here.
 
 ## Relationships
-- **`src/modules/account/openapi.yaml`**: The file's header comment says `account` carries these rules on `GET /account`, on the sign-in answers and on the refresh answer. `account` also carries the role list in its data export.
-- **`shared/rules/authorization-roles.yaml`**: Defines the order of the roles in `grantableRoles`.
+- `shared/rules/authorization-roles.generated.yaml`: its role declaration order defines the order of `grantableRoles`.
+- `src/modules/account/openapi.yaml`: the header comment says `account` carries the rules on `GET /account`, the sign-in answers and the refresh answer. The role list is this module's section of the account data export.
+- `src/modules/access/openapi.root.yaml`: a graph neighbor. The file content doesn't show how the two interact.
 
 ## Notes
-- The client copy of the abilities has no authority. It decides what to render, and every request is re-evaluated server-side.
-- Both scopes are published because a client renders tenant and platform screens together. Tenant rules alone would leave platform screens with nothing to grey out.
-- The `tenant` and `platform` properties use `allOf` with a `$ref` so that a `description` can sit beside the reference.
-- Roles are stored in membership rows, not on the user document. For that reason `profile` alone does not show what an account may do.
+- The client's copy of the rules has no authority. It only decides what to render, and every request is re-evaluated server-side. The same applies to `grantableRoles`.
+- A tenant rule can never satisfy a platform key, and the reverse is also impossible. The description attributes this to the one invariant in `shared/authorization-keys.generated.yaml`.
+- `PackedRules` is shared by `tenant` and `platform` through `allOf` with a `$ref`, so each property can carry its own description.

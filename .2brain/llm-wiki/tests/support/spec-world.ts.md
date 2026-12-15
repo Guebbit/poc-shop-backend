@@ -1,37 +1,46 @@
 ---
 source: tests/support/spec-world.ts
-sha256: 3a0a0115805a4fa429f4b7b0718b63b90f4b12979d269c7914a78d6e77e677b8
-generated_at: 2026-11-08T10:01:25.745014+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:07:20.872867+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/spec-world.ts
 
 ## Purpose
-
-Shared test infrastructure that turns a templated OpenAPI path (e.g. `/orders/{orderId}/items`) into a concrete URL whose `{id}` placeholders resolve to real, freshly-seeded database rows. This lets the fuzz suite and the write-operation contract walk exercise handlers past their 404 guards rather than stopping at "not found."
+Builds the "world" of seeded database rows that spec-driven requests can name, and turns templated OpenAPI paths (e.g. `/orders/{id}`) into concrete URLs. It is shared by the fuzz suite and the write-operation contract walk, so that `{id}` refers to a row that exists and handlers get past their 404. It is module-agnostic: each module contributes its own seeder, found on disk, so removing a module removes its seeder and the sweeps keep running on the remaining modules.
 
 ## Key elements
-
-- **`OBJECT_ID`** – A fixed, syntactically valid ObjectId that nothing owns. Used as a fallback for path parameters whose resource kind is not seeded; a 404 is an acceptable outcome, a 500 is not.
-- **`World`** (interface) – The three IDs (`productId`, `orderId`, `userId`) that a seeded test database contains.
-- **`seedWorld(owner)`** – Creates one product (50 on hand), one order for that product owned by `owner`, and a second user. Returns their IDs as a `World`. Must be called per operation because each test starts on an empty database.
-- **`LITERAL_PARAMETERS`** (internal) – Fixed string values for non-ID path parameters (`locale`, `entityType`, `method`, `provider`, `app`). `app` must name an app this deployment actually serves; an unknown value is refused before the request body is read.
-- **`parameterValue(path, name, world)`** (internal) – Resolves a single path-parameter name to a value: looks up `LITERAL_PARAMETERS` first, then matches the parameter name or path prefix to the correct `World` ID, falling back to `OBJECT_ID`.
-- **`requiredHeadersOf(operation)`** – Returns a record with a fresh `randomUUID()` for every header the operation marks as required (currently only `Idempotency-Key`; a reused key replays or mismatches).
-- **`buildUrl(operation, world)`** – Substitutes every `{param}` in `operation.path` with the value returned by `parameterValue`, producing a ready-to-send URL string.
+- `OBJECT_ID`: a well-formed ObjectId that nothing holds. It is the fallback for path parameters whose resource kind isn't seeded.
+- `World`: `Record<string, string>` mapping each contribution's `key` (`productId`, `orderId`, ...) to the id of the row it seeded.
+- `SpecWorldContribution`: the interface each module's `src/modules/<name>/tests/spec-world.ts` exports as `specWorld`. Fields:
+  - `key`: the `World` key the seeded id is stored under.
+  - `seed(owner, world)`: creates one row and returns its id.
+  - `needs`: keys that must be seeded first.
+  - `prepareForDelete`: optional hook that puts the row in a state its DELETE accepts.
+  - `parameters`: path-parameter names that always mean this row.
+  - `pathPrefixes`: path-prefix regexes whose parameters (including `{id}`) mean this row.
+  - `literals`: fixed values for vocabulary-type parameters.
+  - `personalData`: the personal-data export section the row lands in, used by the export isolation sweep.
+- `loadContributions()`: discovers modules that have `tests/spec-world.ts`, using `modulesWith(MODULES_ROOT, ...)`. It dynamically imports each one and caches the promise for the whole run. It throws if a file has no usable `specWorld` export, which is checked by the `hasContribution` type guard.
+- `seedWorld(owner, path?, alsoKeys?)`: seeds only the rows the path names, plus `alsoKeys` and their transitive `needs`. With no path it seeds every module's row. Seeding is dependency-ordered in rounds, and it throws if a `needs` key has no seeder. The contributions used are recorded in a `WeakMap` keyed by the returned world.
+- `prepareForDelete(path, world)`: finds the contribution that owns `{id}` for the path and runs its `prepareForDelete`. It does nothing if the module ships no such hook.
+- `requiredHeadersOf(operation)`: returns a fresh `randomUUID()` for each required header. Today that header is `Idempotency-Key`.
+- `buildUrl(operation, world)`: substitutes every path parameter, using the private `parameterValue` for each one.
 
 ## Relationships
-
-- **`src/modules/users/tests/factories.ts`** – Imports `createUser` to seed the second user.
-- **`src/modules/products/tests/factories.ts`** – Imports `createProduct` to seed the product.
-- **`src/modules/orders/tests/factories.ts`** – Imports `createOrder` and `toOrderItem` to seed the order.
-- **`src/modules/users/index.ts`** – Imports the `UserDocument` type used as the `owner` parameter of `seedWorld`.
-- **`tests/support/spec-walk.ts`** – Imports the `Operation` type; `buildUrl` and `requiredHeadersOf` consume its `path`, `pathParameters`, and `requiredHeaders` fields.
-- **`tests/fuzz/endpoints.fuzz.test.ts`** and **`tests/contract/request-contract.test.ts`** – Primary consumers; both call `seedWorld` and `buildUrl` to construct the request URL for each spec operation.
+- `scripts/modules-on-disk.ts`: supplies `modulesWith`, which finds the modules that ship a `tests/spec-world.ts`.
+- `src/modules/*/tests/spec-world.ts` (account, addresses, cart, delivery, notes, notifications, orders, payments, products, returns, stock-alerts, users): each exports a `specWorld` contribution that is loaded through `import('@modules/<name>/tests/spec-world')`.
+- `src/modules/users` (`index.ts`, `model.ts`): `UserDocument` is imported as a type only, for the `owner` argument of `seed`.
+- `./paths` provides `MODULES_ROOT`, and `./spec-walk` provides the `Operation` type. Both are used here.
 
 ## Notes
-
-- `seedWorld` must be re-invoked for every operation under test; the database is wiped between tests, so IDs from a prior call are stale.
-- `parameterValue` relies on path-prefix heuristics (e.g. `/products/`, `/orders/`, `/users/`) to pick the correct ID. Adding a new resource kind to the API requires extending this function and `LITERAL_PARAMETERS` if the new kind has fixed-vocabulary parameters.
-- `requiredHeadersOf` generates a new UUID on every call by design—callers must not cache the result across requests if idempotency semantics matter.
+- The first pass runs as an admin owner, and the world is created per operation because each test starts with an empty database.
+- Parameter resolution order in `parameterValue`:
+  1. Built-in `LITERAL_PARAMETERS` (`locale`, `method`, `provider`, `app`).
+  2. Any name containing "token", which resolves to `'tok'`.
+  3. A contribution's `literals`.
+  4. The owning contribution's seeded id.
+  5. `OBJECT_ID`, so the handler returns a 404 rather than a 500.
+- Ownership resolution (`owningContribution`) prefers a match on `parameters` over a match on `pathPrefixes`. For example, `{orderId}` under another module's prefix still resolves to an order.
+- A hand-built `World` that wasn't returned by `seedWorld` has no recorded contributions, so every non-literal parameter falls back to `OBJECT_ID`.
+- The dynamic `import()` uses a computed specifier so that jest's CJS runtime resolves it through `moduleNameMapper`.

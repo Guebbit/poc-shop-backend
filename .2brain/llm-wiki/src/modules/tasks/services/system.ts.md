@@ -1,50 +1,54 @@
 ---
 source: src/modules/tasks/services/system.ts
-sha256: 416d5884033eaa591e4d8c83fa36932bb7374c1c66fb49b127350001808c15c4
-generated_at: 2026-11-08T08:37:20.233822+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ca39fb3e67ead39568ed426d10b1d160b466357ae98c97bc866077939c4bd30d
+context_sha256: 0d6f6da08f91e5441fd27da225264513508df46f3738110bd2af393fa3cec073
+generated_at: 2026-12-14T14:26:50.137701+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/services/system.ts
 
 ## Purpose
-
-Handles the system-driven side of the task lifecycle: opening a task when a domain event flags a situation (account review flag, export failure) and clearing it when the situation resolves. Every operation is idempotent and ownership-free — the system acts on behalf of the platform, not a human, so there is no permission gate.
+Opens and closes tasks that the system itself manages, regardless of who owns the underlying situation. A producer's event opens (or touches) one task per situation. The event that ends the situation closes it as `cleared`. Both halves are idempotent: a redelivered event (same `eventId`) changes nothing, racing events open a single task (unique `openKey`), and clearing a task staff already closed is a no-op.
 
 ## Key elements
-
-- **`openSystemTask(opening, meta)`** – Inserts one system task (keyed by `openKey`) and publishes a `task.opened` outbox row atomically. Idempotent: a redelivered `eventId` short-circuits; a duplicate `openKey` rolls back and falls through to a no-op `touchOpen`.
-- **`clearSystemTasks(kinds, link, note?)`** – Public entry point that resolves a set of `TaskKind` values against a record link, then delegates to `clearMatching`. No permission check by design.
-- **`clearMatching(filter, note?)`** – Finds all open system tasks matching `filter`, then conditionally moves each from its current status to `cleared`. Appends a system note if one is supplied. A concurrent staff close wins; this one no-ops.
-- **`guarded(name, work)`** – Catches a handler error, logs it via `logger.error`, and **rethrows** so the outbox redelivers. A missed open would be a silently lost task.
-- **`userWork(userId)`** – Builds the staff-frontend URL for a user page using `FRONTEND_LINK_RULES`.
-- **`systemTasks`** (exported object) – The four event handlers that `module.ts` subscribes:
-  - `onReviewFlagged` → opens an `account_review` task
-  - `onReviewCleared` → clears the `account_review` task for that user
-  - `onExportFailed` → opens an `export_failed` task
-  - `onExportReady` → clears prior `export_failed` tasks for that user
+- `OpenSystemTaskOptions` – options for opening; `replaceOpen: { note }` closes an open task of the same situation as `cleared` (with the note) and opens a new one in the same transaction, but only if the message differs. If the message is the same, the task is only touched.
+- `openSystemTask(opening, meta, options?)` – derives `openKey` from `openKeyOf(kind, link)`, then:
+  - If `meta.eventId` was already seen (`sawEvent`), does nothing.
+  - Otherwise opens the task inside `announceInTransaction`: it optionally clears the old one, calls `insertSystem`, and emits `task.opened` through the outbox.
+  - After commit, writes audit lines (`SYSTEM_TASK_OPENED`, plus `SYSTEM_TASK_CLEARED` if a task was replaced).
+  - A duplicate-key error (lost race) falls back to `touchOpen`.
+- `clearSystemTasks(kinds, link, note?)` – exported door for modules that own a situation's ending. It closes open tasks of the given kinds on one record, with no permission check.
+- `systemTasks` – event handlers subscribed by `module.ts`:
+  - `onExportFailed` opens an export-failed task, with `work` set to the staff user page.
+  - `onExportReady` clears open `export_failed` tasks whose `subjectId` is the user.
+- Internal helpers:
+  - `closeSystemTask` – one conditional write via `moveFrom` with `clear(now)`, then an optional system note via `appendNote`.
+  - `clearOpenByKey` – finds the open task for a key and closes it inside a session.
+  - `clearMatching` – finds open system tasks by filter, closes each, and audits each close.
+  - `auditCleared` – writes the audit line for a system close.
+  - `guarded` – logs a handler failure and rethrows so the outbox redelivers.
+  - `userWork` – builds the staff user page path with `fillPath` and `STAFF_PAGES.user`.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `@infrastructure/adapters/logger` | `guarded` logs handler failures before rethrowing. |
-| `@infrastructure/observability/audit` | `recordAudit` is called **after** a successful commit (open) or per-task move (clear). |
-| `@infrastructure/persistence/mongo-errors` | `isDuplicateKey` distinguishes a race on `openKey` from a real error. |
-| `@infrastructure/http/frontend-link` | `fillPath` + `FRONTEND_LINK_RULES` build the `work` URL stored on the task. |
-| `@kernel/outbox` | `announceInTransaction` couples the task insert and the `task.opened` outbox row in one session. |
-| `@kernel/events` | `DomainEventMap` / `DomainEventMeta` types shape handler signatures. |
-| `@kernel/permissions` | `systemCallerContext('Task')` supplies the audit actor identity. |
-| `../domain` (index → `domain/system.ts`, `domain/lifecycle.ts`) | Provides `SystemOpening`, `accountReviewOpening`, `exportFailedOpening`, `openKeyOf`, `clear`. |
-| `../events` | `TASK_OPENED` event name and `taskFactOf` payload mapper for the outbox row. |
-| `../repository` | All MongoDB reads/writes (`insertSystem`, `touchOpen`, `sawEvent`, `findOpenSystem`, `moveFrom`, `appendNote`). |
-| `../audit` | `tasksAuditActions` enum values for audit records. |
-| `../module.ts` | Subscribes the four `systemTasks` handlers to the event bus (the consumer side of this file's exports). |
+- **`../repository`** (`taskRepository`): all persistence – `findOpenByKey`, `findOpenSystem`, `insertSystem`, `touchOpen`, `sawEvent`, `moveFrom`, `appendNote`.
+- **`../domain`** (`clear`, `openKeyOf`, `exportFailedOpening`, `SystemOpening`): lifecycle transition, dedup key, and the opening built from an export-failed event.
+- **`../events`**: `TASK_OPENED` and `taskFactOf` build the outbox event announced when a task is opened.
+- **`@kernel/outbox`** (`announceInTransaction`): commits the task and its outbox row together.
+- **`@kernel/events`**: `DomainEventMap` and `DomainEventMeta` types for the handler payloads and delivery facts.
+- **`@kernel/permissions`** (`systemCallerContext('Task')`): the caller context for audit records.
+- **`@infrastructure/observability/audit`** (`recordAudit`) and **`../audit`** (`tasksAuditActions`): audit lines.
+- **`@infrastructure/persistence/mongo-errors`** (`isDuplicateKey`): detects a lost open race.
+- **`@infrastructure/http/frontend-link`** (`fillPath`) and **`../staff-pages`**: staff page links.
+- **`@infrastructure/adapters/logger`**: logs handler failures.
+- **`../model`**: `TaskDocument` type.
+- **`../module`**: subscribes the `systemTasks` handlers.
 
 ## Notes
-
-- **Audit timing is deliberate.** `recordAudit` runs *after* the `announceInTransaction` promise resolves. Recording inside the transaction would produce an audit line for a row that might roll back.
-- **`clearMatching` is per-task, not bulk.** Each task gets its own conditional `moveFrom(id, fromStatus, clear(now))`. This is what lets a simultaneous staff close win without a lock.
-- **`guarded` always rethrows.** Swallowing the error would stop the outbox from redelivering, turning a transient failure into a permanent lost task.
-- **`openSystemTask` short-circuits on `sawEvent`.** The `eventId` dedup check happens *before* the insert attempt, avoiding an unnecessary write and audit entry on replay.
-- **Optional fields (`work`, `subjectId`, `noDueSoon`)** are conditionally spread into the insert object to keep the stored document free of `undefined` keys.
+- Audit lines are written after the transaction commits, so a rolled-back task is never audited.
+- The duplicate-key catch wraps the whole transaction, so a lost race also rolls back its outbox row, then falls through to a touch.
+- With `replaceOpen`, the redelivery check runs first, so a redelivered event cannot close the task its first delivery opened.
+- With `replaceOpen` and an unchanged message, the existing task is only touched, so staff keep it and its assignee.
+- Closes are conditional on the status as read, so a staff close at the same moment wins and the system close steps aside.
+- `guarded` rethrows after logging because a missed open would be a lost task.
+- Only `meta.eventId` being falsy skips the redelivery check.

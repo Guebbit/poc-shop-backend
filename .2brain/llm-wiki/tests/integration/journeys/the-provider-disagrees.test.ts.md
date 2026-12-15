@@ -1,41 +1,48 @@
 ---
 source: tests/integration/journeys/the-provider-disagrees.test.ts
-sha256: 2183f4a00405f620fbfb94881b32dc55e747915789b317951f50042de3d88ab2
-generated_at: 2026-11-08T09:41:20.320386+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2183f4a00405f620fbfb94881b32dc55e747915789b317951f50042de3d88ab2
+context_sha256: 04fe08818b668f2ea16bf6a7ec6fa4f4a21ba52af38b7201f374d1d3279a7444
+generated_at: 2026-12-14T15:41:35.925704+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/the-provider-disagrees.test.ts
 
 ## Purpose
-
-Integration test exercising three failure/divergence scenarios where the payment provider's state disagrees with the server's: wrong settlement amount, a refund the provider refuses, and a payment the provider completes without the server ever seeing a confirm. Each scenario verifies the system converges to a correct, consistent state (no leaked money, no misplaced stock, no duplicate side-effects).
+An integration "journey" test with three short scenarios that only the fake payment provider's levers can reach: the provider reports the wrong amount, refuses a refund, or settles a payment without the server's involvement. Each scenario ends by asserting that no money or stock is out of place.
 
 ## Key elements
-
-- **`providerRef(paymentId)`** – Builds the fake provider's internal reference string (`fake_pi_<id>`) used as the key for every lever call.
-- **`describe('the provider reports the wrong amount')`** – Seeds a 1¢-short receipt via `setFakeReceipt`, confirms the card, asserts a 409, canceled order, full refund, restored stock, no "payment-received" mail, and an `amount_mismatch` audit entry.
-- **`describe('the provider refuses a refund')`** – Uses `setFakeRefundFailure` to make the first refund fail, then advances the clock past `NODE_PAYMENT_REFUND_RETRY_MINUTES` and drains the `sweep:payment-effects` worker. Asserts the sweep retries with the **same idempotency key** (exactly 2 refund calls) and final state is fully refunded.
-- **`describe('the provider settles a payment behind the server's back')`** – Confirms with a 3DS `authentication_required` result, then injects a `succeeded` outcome via `setFakeOutcome` and calls the `/payments/:id/sync` endpoint. Asserts paid-once, mailed-once, stock reserved (not consumed), and no refund.
-- **`afterEach`** – Restores real timers and all jest mocks after every test.
-- **`beforeEach(useOutboxMail)`** – Captures outbound mail per test for assertions.
+- `providerRef(paymentId)`: builds the provider-side name (`fake_pi_<paymentId>`) that every fake-provider lever is keyed by.
+- **"the provider reports the wrong amount"**: uses `setFakeReceipt` to report an amount 1 less than the order total, then confirms the card. Expects:
+  - a 409 on confirm and a `canceled` order;
+  - a payment whose amount and `amountRefunded` both equal the short amount, with one `succeeded` refund;
+  - stock back at `{ onHand: 10, reserved: 0 }`;
+  - no `payments.payment-received` mail;
+  - a `payment.amount_mismatch` audit entry.
+- **"the provider refuses a refund"**: pays by card, spies on `fakePaymentProvider.refund`, and sets `setFakeRefundFailure(ref, 'provider_unavailable')`. It then cancels the order and expects one `failed` refund. After the failure is cleared and the date advanced by 61s, `drain('sweep:payment-effects')` should settle the refund. The test checks that:
+  - `refund` was called twice, with the same `idempotencyKey` both times;
+  - `amountRefunded` equals the order total;
+  - stock is released.
+- **"the provider settles a payment behind the server's back"**: confirms with `pm_card_authentication_required`, leaving the order `pending`. It then uses `setFakeOutcome` to mark the payment `succeeded` at the provider and calls `POST /payments/:id/sync`. Expects:
+  - the order becomes `paid`;
+  - `amountRefunded` is `'0.00'`;
+  - stock is `{ onHand: 10, reserved: 1 }`;
+  - exactly one `payments.payment-received` mail.
+- Setup: `setupTestDb()`, `useOutboxMail` in `beforeEach`, and `jest.useRealTimers()` plus `jest.restoreAllMocks()` in `afterEach`.
 
 ## Relationships
-
-- **`scenarios/support/doubles/payments/fake.ts`** – Provides `fakePaymentProvider`, `setFakeReceipt`, `setFakeRefundFailure`, `setFakeOutcome`; the levers that let this test steer provider behaviour.
-- **`tests/support/journey-orders.ts`** – Supplies the high-level order/payment journey steps (`newShopper`, `placeOrder`, `openIntent`, `confirmCard`, `payByCard`, `orderOf`, `paymentOf`, `stockOf`).
-- **`tests/support/drain.ts`** – `drain()` flushes queued async work (refunds, mail, sweeps) so assertions run against settled state; `drain('sweep:payment-effects')` targets a specific worker.
-- **`tests/support/http.ts`** – `api()` and `authenticateAs` for raw endpoint calls (cancel, sync, audit).
-- **`tests/support/body-of.ts`** – `bodyOf` parses and validates response bodies against Zod schemas.
-- **`tests/support/clock.ts`** – `freezeDate` / `advanceDate` control the refund-retry age threshold.
-- **`tests/support/contract.ts`** – Imported as a side-effect to enable API contract validation across all requests.
-- **`tests/support/journey-mail.ts`** – `useOutboxMail` captures mail; `mailsTo` asserts which templates were sent.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` provisions a clean database for the suite.
-- **`src/modules/products/tests/factories.ts`** – `createProduct` creates the fixture product (price, stock) per test.
+- `scenarios/support/doubles/payments/fake.ts`: supplies `fakePaymentProvider` and the levers `setFakeOutcome`, `setFakeReceipt` and `setFakeRefundFailure`. The `levers.ts` neighbor is not imported directly here.
+- `@tests/journey-orders` (`tests/support/journey-orders.ts`): scenario helpers `newShopper`, `placeOrder`, `openIntent`, `confirmCard`, `payByCard`, `orderOf`, `paymentOf` and `stockOf`.
+- `@tests/http` (`tests/support/http.ts`): `api` and `authenticateAs('admin')`, used for direct `/audit`, `/orders/:id/cancel` and `/payments/:id/sync` calls.
+- `@tests/clock` (`tests/support/clock.ts`): `freezeDate` and `advanceDate`, used to age the failed refund past the sweep threshold.
+- `@tests/drain` (`tests/support/drain.ts`): `drain` runs queued background work, including the named `sweep:payment-effects` job.
+- `@tests/journey-mail` (`tests/support/journey-mail.ts`): `useOutboxMail` and `mailsTo`.
+- `@tests/body-of` (`tests/support/body-of.ts`): `bodyOf` validates responses against generated Zod response schemas.
+- `@tests/contract` (`tests/support/contract.ts`): imported for its side effects.
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb` provisions the test database.
+- `@modules/products/tests/factories` (`src/modules/products/tests/factories.ts`): `createProduct` seeds products with `onHand: 10`.
 
 ## Notes
-
-- The idempotency-key assertion in the refund-failure test is the critical guarantee: the sweep must retry with the **same** key so the provider can deduplicate.
-- The "behind the server's back" scenario intentionally leaves stock at `reserved: 1` (not `onHand` decremented), reflecting that the order is *paid* but not yet *fulfilled/shipped*.
-- `advanceDate(61_000)` is just over 1 minute, matching the `NODE_PAYMENT_REFUND_RETRY_MINUTES` env default; using a smaller value would skip the sweep.
-- The `providerRef` helper is local to this file; if other test files need the same convention, they must replicate the `fake_pi_` prefix or import from the fake module.
+- The refund-retry test relies on `NODE_PAYMENT_REFUND_RETRY_MINUTES` being 1. The sweep only retries records older than that, hence the 61,000 ms `advanceDate`.
+- The mismatch scenario's refund amount is the amount actually received, not the order total.
+- `tests/support/api.ts` is a graph neighbor, but the file imports `api` through `@tests/http`.

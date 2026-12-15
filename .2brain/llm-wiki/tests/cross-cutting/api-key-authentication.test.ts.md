@@ -1,38 +1,40 @@
 ---
 source: tests/cross-cutting/api-key-authentication.test.ts
-sha256: db49e8aff8fa8340c7f31b8c54920b0c31c5f3b09c8dc9ba4d5ba464e7f8d1d5
-generated_at: 2026-11-08T09:23:02.597308+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5862babf33c2ab91d754402ca45e61effa32df279a1f18fd4e678ce3ee931bd6
+context_sha256: 92ba707f76353bf294a677b27b456f06cb426bf032de3e4719e1e4a4722327da
+generated_at: 2026-12-14T15:21:52.625040+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/api-key-authentication.test.ts
 
 ## Purpose
-
-Proves that an `sk_…` credential actually traverses the real Express chain to reach a route whose identity guard is `isAuthOrCredential` — the "middle link" that neither the unit-level `resolveCredential` tests nor the session-token contract tests cover. A second half statically verifies that no module mounts both identity guards (`isAuth` and `isAuthOrCredential`), keeping the credential-eligibility of a route a property of its module rather than of individual lines.
+Verifies that an `sk_...` API-key credential can reach the routes built to accept one, and only those, over the real mounted Express chain. It covers the identity guard that sits between credential resolution (`getAuth`) and permission checking (`requirePermission`), which other suites only test in isolation. A second half statically enforces that no module's router file mounts both identity guards.
 
 ## Key elements
-
-- **`describe('an api key over the real chain')`** — request-level tests:
-  - 200 on a tenant route the credential's permission covers.
-  - 403 (not 401) on a route the credential authenticates to but lacks permission for.
-  - 401 (never 500) on self-referencing routes (`/cart`, `/account`, `/account/sessions`) filtered by `isDeployed`.
-  - 401 for a syntactically valid but unknown `sk_` key.
-  - 401 + `WWW-Authenticate: Bearer error="invalid_token"` on a public route with a bad `sk_` key (RFC 6750 §3.1).
-  - 404 (served as anonymous) on a public route with an expired session bearer — only `sk_` keys are rejected.
-  - 401 when attempting to mint a second credential via `POST /api-keys` (credential minting stays a human/session act).
-- **`codeOf(file)`** — reads a file, strips comment lines, returns the code text for regex matching.
-- **`describe('the guard split')`** — iterates every `routes.ts` under `MODULES_ROOT`; asserts `isAuth` and `isAuthOrCredential` never both appear in the same file's code.
+- **`describe('an api key over the real chain')`**: request-level tests using a real credential:
+  - `GET /users` with a `read:User` key returns 200.
+  - The same request carries `RateLimit-Policy` containing `"api-key";`, showing the key's own rate-limit budget applied.
+  - `GET /webhooks/subscriptions` with that key returns 403 (authenticated, but lacks the permission).
+  - Caller-subject routes `/cart`, `/account/sessions` and `/account` return 401, never 500. These cases are filtered by `isDeployed(owner)`.
+  - An unknown `sk_` key returns 401 on `/users`.
+  - An unknown `sk_` key on the public route `/account/oauth/not-a-provider` returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750).
+  - A non-`sk_` expired session bearer on that same public route still gets 404, i.e. it is served as anonymous.
+  - `POST /api-keys` with a credential returns 401, so a credential cannot mint credentials.
+- **`codeOf(file)`**: reads a file and drops lines starting with `*`, `//` or `/*`, so guard names that appear only in explanatory comments are not counted as mounts.
+- **`describe('the guard split')`**: scans every `MODULES_ROOT/<name>/routes.ts` that exists. For each, it asserts that the code does not reference both `isAuth` and `isAuthOrCredential`, using word-boundary regexes.
 
 ## Relationships
-
-- **`tests/support/credentials.ts`** — `credentialHolding(permissions)` mints a real `sk_` credential with the specified permission set for use in requests.
-- **`tests/support/http.ts`** — `api()` returns a Supertest-style client bound to the running test server.
-- **`tests/support/paths.ts`** — `isDeployed(owner)` gates route tests to skip undeployed modules; `MODULES_ROOT` is the directory the guard-split test enumerates.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` initialises a per-test-database before any test runs.
+- `tests/support/http.ts`: provides `api()`, the HTTP client used for all requests.
+- `tests/support/credentials.ts`: provides `credentialHolding(permissions)`, which yields a real `sk_` secret holding the given keys.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` is called at module load to prepare the test database.
+- `tests/support/paths.ts`: provides `isDeployed(module)`, used to skip routes of modules that are not deployed, and `MODULES_ROOT`, the directory scanned for the per-module router files.
+- `tests/support/api.ts`: listed as a graph neighbor, but the file does not import it directly.
 
 ## Notes
-
-- `codeOf` strips `//`, `*`, and `/*` lines before the regex check because two modules (`orders`, `api-keys`) carry prose comments that *name* a guard to explain why it is **not** mounted; a raw-text match would flag those as violations.
-- The public-route test deliberately targets a foundation route (`/account/oauth/not-a-provider`) so it remains valid even when the shop module is removed via `demo:remove`.
-- The guard-split test is source-level (reads `routes.ts` files on disk) rather than request-level, because it asserts a structural invariant that a request could only probe if someone had already added the route to the test matrix.
+- The guard-split check is source-text based on purpose: it tests how modules are written, which request-level tests cannot cover for routes nobody remembered to add.
+- Comment stripping is line-based, so it only skips lines that begin with a comment marker. Trailing inline comments are still scanned.
+- The `/api-keys` refusal is a deliberate design decision, not a result of the mechanical rule about controllers reading the auth context. The `create:ApiKey` permission itself cannot be minted (step-up), so the test key holds `read:WebhookSubscription` instead.
+- The complementary rule, that no controller behind `isAuthOrCredential` reads `request.authContext`, is checked in a separate cross-cutting test (`authenticated-controllers.test.ts`) per route rather than per file.
+- Public-route tests use a core route (`/account/oauth/...`) so they hold even if the shop module is removed.
+- See `docs/understand/security.md#machine-to-machine-credentials` for background.

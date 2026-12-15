@@ -1,28 +1,33 @@
 ---
 source: tests/support/clock.ts
-sha256: 5aede5179d5d716b87400dae53c44859a6e715594f5d779267871046ee05a30a
-generated_at: 2026-11-08T09:52:31.527542+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 866baf46857cfa9e79eacb60dbb211a035418a1fd37e46723b7e3cb34b743ab4
+context_sha256: e6bade4be9b7a4405abc95037d4d83b79303677c0f37b2c1650c0754ae7ea209
+generated_at: 2026-12-14T15:58:37.546108+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/clock.ts
 
 ## Purpose
-
-Provides a controlled wall clock for tests that also talk to a real MongoDB instance. It freezes `Date` (via Jest fake timers) while deliberately leaving every real timer primitive untouched, so the Mongo driver's internal timers (heartbeats, socket timeouts, server selection) keep running and the round-trip does not hang.
+A test helper that gives Jest tests a controllable wall clock for suites that also talk to a real Mongo. It fakes only `Date`. The MongoDB driver's own timers (heartbeats, socket timeouts, server selection) stay real, because faking them would freeze the driver and hang the round trip. This is enough because the rules under test read time in JavaScript (`Date.now()`, `new Date()`), not from the server.
 
 ## Key elements
-
-- **`REAL_TIMERS`** — A frozen array of the timer primitives (`setTimeout`, `setInterval`, `nextTick`, `performance`, `queueMicrotask`, etc.) that Jest's modern fake timers would otherwise replace. Used as the `doNotFake` list.
-- **`freezeDate(at?)`** — Activates Jest modern fake timers with all `REAL_TIMERS` excluded, then pins the system clock to `at` (defaults to current time). Call `jest.useRealTimers()` in teardown to restore.
-- **`advanceDate(ms)`** — Moves the already-frozen clock forward by `ms` milliseconds without waiting in real time and without firing any scheduled callbacks.
+- `REAL_TIMERS` (internal): the list of timer primitives passed to Jest's `doNotFake`: `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `nextTick`, `hrtime`, `performance` and `queueMicrotask`.
+- `freezeDate(at = Date.now())`: calls `jest.useFakeTimers({ doNotFake: [...REAL_TIMERS] })` and sets the system time to `at` (a number or a `Date`). `Date.now()` then returns that instant until the clock is moved.
+- `advanceDate(ms)`: moves a clock frozen by `freezeDate` forward by `ms` via `jest.setSystemTime(Date.now() + ms)`. It does not wait and does not fire any scheduled timers.
 
 ## Relationships
+Used by integration and contract tests across several modules:
+- account: `auth-events`, `email-change-door`, `jwt`, `oauth-links`, `session-family`, `session-modes`, plus the contract tests `api.contract.test.ts` and `reauth.contract.test.ts` under `src/modules/account/tests/contract/`
+- api-keys: `activity`, `outcomes`, plus the contract test `api-keys.contract.test.ts` under `src/modules/api-keys/tests/contract/`
+- cart: `checkout-version`
+- delivery: `preorder-late`, plus the contract test `api.contract.test.ts` under `src/modules/delivery/tests/contract/`
+- invoicing: `issue-credit-note`
 
-Imported by integration and contract tests across every domain module (account, api-keys, cart, delivery, invoicing, orders) that exercises time-sensitive logic against a live Mongo connection. Examples include session-mode, JWT expiry, credit-note issuance, and order export tests. All of them use `freezeDate`/`advanceDate` to assert "now"-dependent behaviour without sleeping.
+It depends on the global `jest` object and has no imports of its own.
 
 ## Notes
-
-- Must be paired with `jest.useRealTimers()` in an `afterEach` or `finally`; the module does **not** auto-restore.
-- Only `Date` is faked. Do not add `setTimeout` or `setImmediate` to the fake set — the Mongo driver depends on real timers for heartbeats and server selection, and freezing them will deadlock the test.
-- `advanceDate` does **not** execute any pending `setTimeout`/`setInterval` callbacks; it only shifts the reported wall time.
+- Callers should restore real timers afterwards with `jest.useRealTimers()`, in an `afterEach` or a `finally`.
+- Because timers are real, advancing the date never triggers `setTimeout`/`setInterval` callbacks. Tests that depend on timers firing must handle that separately.
+- Anything that gets time from the Mongo server rather than from JavaScript would not follow this fake clock.
+- `advanceDate` is meant to follow `freezeDate`. The comments describe it as moving a clock frozen by `freezeDate`.

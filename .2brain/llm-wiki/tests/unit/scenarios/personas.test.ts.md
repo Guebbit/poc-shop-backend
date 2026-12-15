@@ -1,32 +1,29 @@
 ---
 source: tests/unit/scenarios/personas.test.ts
-sha256: 1a52451c5aa930036ffaa3acc2de3fc022cdf03362e571bab96421cf29e5b7de
-generated_at: 2026-11-08T10:30:29.831990+00:00
-model: ollama:qwen3.8:27b
+source_sha256: bc26e888b10d8fea2fc4babb7adcfb3c890fb26a354a01e2f239f73ca59beccb
+context_sha256: 3738f2cf8e1cf98a98866588ad167812a87b9c93c5faa45a8d07d4cdc8643872
+generated_at: 2026-12-14T16:35:52.020645+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scenarios/personas.test.ts
 
 ## Purpose
-
-Cross-validates the persona account definitions (from the personas schema) against the shared authorization-roles file, ensuring role references are legal, authenticator state is consistent with staff membership, and account identifiers are unique.
+Unit test that checks the internal consistency of the generated persona scenario data (`shared/scenarios/personas.generated.yaml`, as exposed through `@scenarios/personas-schema`). It cross-checks persona memberships against the generated authorization roles file and enforces a few invariants on the accounts.
 
 ## Key elements
-
-- **`definedRoles`** – A `Set<string>` of `scope:name` pairs, parsed at module load from `shared/authorization-roles.yaml` (read via `readFileSync` + `yaml.parse`). Serves as the whitelist for membership checks.
-- **`memberships`** – A flat `string[]` of `scope:role` pairs collected from every account in `personas.accounts` (iterated over `PERSONA_NAMES`).
-- **`describe('shared/scenarios/personas.yaml')`** – Contains three assertions:
-  - *Role validity*: every membership string exists in `definedRoles`.
-  - *Authenticator ↔ staff alignment*: accounts with `state.authenticator` set are exactly those with ≥ 1 membership.
-  - *Identifier uniqueness*: `email` and `username` are each unique across all accounts.
+- `definedRoles` — a `Set` of `scope:name` strings built by reading and parsing `shared/rules/authorization-roles.generated.yaml` (resolved from `process.cwd()`) with `yaml`.
+- `memberships` — every membership of every account in `PERSONA_NAMES`, flattened to `scope:role` strings.
+- Test "only grants roles the roles file defines" — every membership must be in `definedRoles`.
+- Test "arms an authenticator on exactly the accounts that hold a staff role" — the accounts with `state.authenticator` set must equal, in order, the accounts with at least one membership.
+- Test "gives every account its own address and username" — `email` and `username` values must each be unique across all accounts.
 
 ## Relationships
-
-- **`scenarios/personas-schema.ts`** – Provides `PERSONA_NAMES` (list of account keys) and `personas` (the full account structure including `memberships` and `state.authenticator`). This test is the primary consumer that enforces referential integrity on that schema.
-- **`shared/authorization-roles.yaml`** (data dependency, not a code import) – The source of truth for which roles exist; this test ensures personas never reference an undefined role.
+- Imports `PERSONA_NAMES` and `personas` from `scenarios/personas-schema.ts` (via the `@scenarios` alias). The tests read account data from `personas`, and `PERSONA_NAMES` supplies the account names to iterate.
 
 ## Notes
-
-- `definedRoles` and `memberships` are computed at **module top level**, not inside test callbacks. The YAML file is read once when the module is first imported; if the file is missing or malformed the error surfaces as an import-time crash rather than a test failure.
-- Test 2's title says "staff role" but the assertion is simply `memberships.length > 0` — it does not filter by a specific role name. Any membership qualifies.
-- The `describe` label references `shared/scenarios/personas.yaml`, but the actual data comes from the `personas` object in `personas-schema.ts`; the YAML file is an upstream source for that schema, not read directly by this test.
+- The roles file path is relative to `process.cwd()`, so the tests assume they run from the repository root.
+- The roles file is read directly from disk, not through the schema module.
+- The authenticator test compares arrays with `toEqual`, so it depends on both filters iterating `PERSONA_NAMES` in the same order.
+- "Staff role" is inferred from having any membership. The test doesn't inspect role names.
+- `describe`, `it` and `expect` are used as globals, with no import from a test framework.

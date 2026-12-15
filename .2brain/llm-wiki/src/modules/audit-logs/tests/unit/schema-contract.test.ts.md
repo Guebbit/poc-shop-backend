@@ -1,35 +1,39 @@
 ---
 source: src/modules/audit-logs/tests/unit/schema-contract.test.ts
-source_sha256: 6ac753cb85c09eca73e90a5418aef24cde54e62a76984fb844dabaa323e05aae
+source_sha256: fcb88d75bfe6ca33d39c43fe0e7e6ddf6efb1c9b1b8cdd7f4ed31c706331ec28
 context_sha256: 7058b803c7a0d1f2cc4cacaa0d8fe8bc0253d34843057268d03d27b70487667f
-generated_at: 2026-11-22T04:28:57.802151+00:00
+generated_at: 2026-12-14T12:15:22.727822+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/tests/unit/schema-contract.test.ts
 
 ## Purpose
-Unit test that pins the contract of `auditLogSchema` (the audit-log Mongoose schema). It treats the schema as a compliance artifact: required fields, closed enums, timestamp/buffering options, and indexes including the TTL retention index. It checks the schema definition only, with no database involved.
+Unit tests that pin the contract of `auditLogSchema` (the audit-log Mongoose schema). The audit log is treated as a compliance artifact. The tests assert which fields are required, which values are restricted to closed sets, the schema options, and the index and TTL retention setup. They do this without a database connection, by inspecting the schema object.
 
 ## Key elements
-- `RETENTION_SECONDS` — computed from `currentEnvironment().NODE_AUDIT_RETENTION_DAYS` (default 180 days) × 86400. The TTL assertion compares against this value, not a literal.
-- **What an entry must carry** — `requiredPaths` must be exactly `action`, `actorRole`, `actorScope`, `actorUserId`, `level`, `outcome`, `timestamp`.
-  - `actorRole` is restricted to `admin | user | anonymous | system`, `outcome` to `success | failure`, and `level` to `info | warn`.
-  - `anonymous` must be present so unauthenticated events (e.g. a failed login) remain attributable.
-  - `actorRoleName` exists, is not required, and has no enum, so renaming a preset role can't fail a write.
-- **Credential** — `actorCredentialId` exists and is optional (the API-key id).
-- **Options** — `timestamps: false` with a required `timestamp` (the entry is stamped when the event happens, not when it is written), and `bufferCommands: false`, so an unreachable database makes the write reject instead of buffering. The caller's fallback of logging the entry depends on that rejection.
-- **Indexes and retention**
-  - `indexSpecs` must equal four compound `<field>_1_timestamp_-1` indexes (`action`, `actorUserId`, `subjectId`, `targetId`) plus `timestamp_1`.
-  - `indexOptionSpecs` must show `expireAfterSeconds=${RETENTION_SECONDS}` on `timestamp_1` only, and `(none)` on the others.
-  - `timestamp_1` must be a single-field ascending index, the direction TTL requires.
+- `RETENTION_SECONDS`: `NODE_AUDIT_RETENTION_DAYS` (default 180) from `currentEnvironment()`, converted to seconds. The TTL assertion compares against it instead of a literal.
+- **"what an entry must carry"**
+  - Required paths are exactly `action`, `actorRole`, `actorScope`, `actorUserId`, `level`, `outcome` and `timestamp`.
+  - `actorRole` is restricted to `admin`, `user`, `anonymous` and `system`. `outcome` is `success` or `failure`. `level` is `info` or `warn`.
+  - `anonymous` is a valid role, so unauthenticated events such as a failed login can still be attributed.
+  - `actorRoleName` exists but is optional and has no enum. A renamed preset role must not fail a write.
+- **"the credential behind an entry"**: `actorCredentialId` (the API-key id) exists and is not required.
+- **"options"**
+  - `timestamps` is `false`, and `timestamp` is required. The emitter stamps it, not the writer.
+  - `bufferCommands` is `false`, so an unreachable database rejects the write instead of buffering it. The caller's fallback depends on that rejection.
+- **"indexes and retention"**
+  - Six indexes are expected. Five are compound, each ending in `timestamp` descending: `action`, `actorCredentialId` (which also has `_id` descending), `actorUserId`, `subjectId` and `targetId`.
+  - The sixth is `timestamp_1`, ascending.
+  - Only `timestamp_1` carries `expireAfterSeconds=${RETENTION_SECONDS}`. The others have no index options.
+  - The test that asserts `timestamp_1` is ascending is there because a TTL index must be single-field ascending.
 
 ## Relationships
-- `src/modules/audit-logs/model.ts` — provides `auditLogSchema`, the sole subject under test.
-- `tests/support/schema.ts` — imported as `@tests/schema`. It supplies the introspection helpers `enumOf`, `indexOptionSpecs`, `indexSpecs`, `optionsOf`, `pathNames` and `requiredPaths`.
-- `src/infrastructure/config/store.ts` — `currentEnvironment()` supplies `NODE_AUDIT_RETENTION_DAYS` for the expected TTL.
+- `src/modules/audit-logs/model.ts`: provides `auditLogSchema`, the only schema under test. The retention default here is meant to mirror the model's own default.
+- `tests/support/schema.ts` (imported as `@tests/schema`): provides the schema-introspection helpers `requiredPaths`, `enumOf`, `pathNames`, `optionsOf`, `indexSpecs` and `indexOptionSpecs`. All assertions go through them.
+- `src/infrastructure/config/store.ts`: `currentEnvironment()` supplies `NODE_AUDIT_RETENTION_DAYS` for the expected TTL value.
 
 ## Notes
-- The test's `?? 180` default is meant to mirror the model's own default. If the two diverge, the TTL assertion would fail.
-- Index and required-path assertions use exact array equality, so adding, removing or reordering any index or required field requires updating this test.
-- The index spec strings use the format `name: field+1, timestamp-1`, as produced by the helpers.
+- `RETENTION_SECONDS` duplicates the model's `180`-day fallback. If the model's default changes while the env var is unset, this test must change too.
+- Index specs are compared as exact, ordered strings (for example `action_1_timestamp_-1: action+1, timestamp-1`). Adding, removing or reordering an index breaks the tests.
+- Comments in the file tie the `bufferCommands: false` choice to `auditSinkFailuresTotal`, and the `actorRoleName` choice to `AuditEvent.actorRoleName`.

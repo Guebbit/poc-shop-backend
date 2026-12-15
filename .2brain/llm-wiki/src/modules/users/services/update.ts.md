@@ -1,51 +1,51 @@
 ---
 source: src/modules/users/services/update.ts
-sha256: f3bda8bc4a593df1f16608f42f3470a852153c80faee356e0420de5c3ef3ba12
-generated_at: 2026-11-14T22:32:27.268877+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 79e5ee037b98005a9ae6eef09740ff6d4cbdad6644c46e62c3e2299f05740359
+context_sha256: 51ff38c4b91b80eeed42d5928fd291dfbb4a5d099320d6a6e7bbe377d5bc7b92
+generated_at: 2026-12-14T14:42:20.479606+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/update.ts
 
 ## Purpose
-
-Admin-side user update service: assigns requested fields onto a loaded `UserDocument`, saves it inside a database transaction (atomically with any caller-supplied `SaveHook`), cleans up a replaced avatar image, and enqueues a GDPR rectification event only when a personal-data field actually changed. It also exposes the public `updateById` entry point that wraps the core `update` with a staff-role check and an admin audit row.
+Admin-side user update. It assigns changed fields onto a loaded user document and saves it in a transaction. It also enqueues an outbox event when personal data was rectified, cleans up a replaced avatar, and writes an audit row. Every service here returns a result envelope (`ResponseSuccess | ResponseReject`) instead of throwing.
 
 ## Key elements
-
-- **`update`** *(internal)* — Core write. Assigns `username`, `imageUrl`, `locale`, `phone` (PII-encrypted), `website`, and optionally `analyticsConsent` onto the document; then delegates to `saveThenClean`. Returns a `ResponseSuccess | ResponseReject` envelope (never throws).
-- **`updateById`** *(public)* — Loads the document via `withClearedAccount` (staff-role gate), then calls `applyUpdate`, which records an admin audit row on success.
-- **`SaveHook`** *(exported type)* — `(session: ClientSession) => Promise<unknown>`; a write that joins the update's transaction so it commits or rolls back atomically.
-- **`rectifiedFields`** *(private)* — Compares incoming vs. stored values (decrypting phone first) and returns the list of `UserChangedField`s that genuinely moved. Must be called *before* assignment.
-- **`announcing`** *(private)* — Wraps the caller's `SaveHook` with an outbox row for `USER_PROFILE_CHANGED` when `rectifiedFields` is non-empty, so the event commits in the same transaction.
-- **`saveInTransaction`** *(private)* — Runs `userRepository.save` inside `withTransaction`, calling `rearmPrecondition` on each attempt for optimistic-concurrency retry.
-- **`saveThenClean`** *(private)* — After a successful commit, removes the old avatar via `imageStore.remove`, then calls `enqueueIfPending` (deferred image upload) and wraps the result in `generateSuccess`.
-- **`applyUpdate`** *(private)* — Captures audit metadata via `userAuditChanges` *before* `update` mutates the document, then records the audit row on success.
+- **`update(user, data, alsoInSave?)`** – exported, `@internal`. This is the step beneath `updateById` and `account`'s `updateOwnProfile`, and it does not do the staff-role check.
+  - It assigns `username`, image fields (via `applyImageWriteback`), `locale`, `phone` (encrypted with `encryptPii` and `phoneAad(user.id)`), `website` and `analyticsConsent`.
+  - `data` is `WithServerImage<Omit<UpdateUserByIdRequest, 'role'>>` plus an optional `analyticsConsent`.
+  - `null` clears `locale`, `website` and `phone`. `undefined` leaves a field alone.
+  - After the save commits, it calls `nudgeOutbox()` if any field changed.
+- **`updateById(id, data, context)`** – exported. It runs `withClearedAccount(id, context, …)`, which loads the user and applies the staff-role protection, then calls `applyUpdate`.
+- **`SaveHook`** – exported type, `(session: ClientSession) => Promise<unknown>`. It is a caller's extra write that joins the update's transaction.
+- **`rectifiedFields`** (private) – returns the `UserChangedField[]` among `username`, `phone`, `website` and `imageUrl` that the change-set really moves. It must be called before the data is assigned.
+- **`announcing`** (private) – wraps the caller's hook so that, when fields changed, a `USER_PROFILE_CHANGED` outbox row is enqueued in the same session after the caller's own hook runs.
+- **`saveInTransaction`** (private) – runs `withTransaction`, calls `rearmPrecondition()`, then `userRepository.save`, then the hook.
+- **`saveThenClean`** (private) – after the save, removes the old avatar with `imageStore.remove`. It then calls `enqueueIfPending(saved)` and wraps the result with `generateSuccess`.
+- **`applyUpdate`** (private) – computes `userAuditChanges` before updating, calls `update`, and on success calls `recordAudit` with `ADMIN_USER_UPDATED`.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/image-store.ts`** — `applyImageWriteback` assigns the new image URL and returns the old one; the exported `imageStore` is used post-commit to delete the replaced file and thumbnail.
-- **`src/infrastructure/http/response.ts`** — All return values are `ResponseSuccess<UserDocument>` or `ResponseReject`; `generateSuccess` wraps the final envelope.
-- **`src/infrastructure/security/pii-encryption.ts`** — `encryptPii` / `decryptPii` (with `phoneAad` as AAD) protect the `phone` field on write and enable plaintext comparison in `rectifiedFields`.
-- **`src/infrastructure/persistence/changes.ts`** — `clearedOrValue` maps `null` → `$unset` for `locale` and `website`.
-- **`src/infrastructure/persistence/versioning.ts`** — `rearmPrecondition` re-checks the caller's `If-Match` header on each transaction retry.
-- **`src/infrastructure/runtime/database.ts`** — `withTransaction` provides the `ClientSession` and retry loop.
-- **`src/infrastructure/observability/audit.ts`** — `recordAudit` writes the admin audit row after a successful save.
-- **`src/kernel/outbox.ts`** — `enqueueOutboxEvent` writes the `USER_PROFILE_CHANGED` row inside the transaction; `nudgeOutbox` triggers the relay after commit.
-- **`src/modules/users/model.ts`** — `UserDocument` type and `phoneAad` (AEAD associated-data helper).
-- **`src/modules/users/repository.ts`** — `userRepository.save` performs the actual Mongoose write.
-- **`src/modules/users/audit.ts`** — Provides the `ADMIN_USER_UPDATED` action constant for the audit row.
-- **`src/modules/users/events.ts`** — `USER_PROFILE_CHANGED` event name and `UserChangedField` union type.
-- **`src/modules/users/services/image.ts`** — `enqueueIfPending` queues a deferred image upload if the avatar field is set.
-- **`src/modules/users/services/audit-changes.ts`** — `userAuditChanges` snapshots which fields differ for the audit metadata.
-- **`src/modules/users/services/cleared-account.ts`** — `withClearedAccount` enforces the staff-role protection and loads the document.
+- **Persistence and runtime:**
+  - `userRepository` (`../repository`) saves the document.
+  - `withTransaction` (`runtime/database`) provides the transaction.
+  - `rearmPrecondition` (`persistence/versioning`) re-arms the `If-Match` check.
+  - `clearedOrValue` (`persistence/changes`) turns `null` into an unset.
+- **Image handling:** `imageStore` and `applyImageWriteback` (`adapters/image-store`) handle the avatar write-back and deleting the old file. `enqueueIfPending` comes from `./image`.
+- **Security:** `encryptPii` (`security/pii-encryption`) encrypts the phone. `phoneAad` (`../model`) supplies its AAD.
+- **Outbox and events:** `enqueueOutboxEvent` and `nudgeOutbox` (`kernel/outbox`) handle the outbox. `USER_PROFILE_CHANGED` and `UserChangedField` come from `../events`.
+- **Model and presenter:** `UserDocument` (`../model`) is the document type. `readablePhone` (`../presenter`) gives the stored plaintext phone for comparison.
+- **Audit:** `recordAudit` (`observability/audit`), `usersAuditActions` (`../audit`) and `userAuditChanges` (`./audit-changes`) produce the audit row.
+- **Account protection:** `withClearedAccount` (`./cleared-account`) loads the user and applies the staff-role protection for `updateById`.
+- **HTTP responses:** `generateSuccess` and the response types come from `infrastructure/http/response`.
 
 ## Notes
-
-- **`update` is intentionally `@internal`.** A sibling service could bypass the staff-role check by calling it directly; always go through `updateById` (admin) or the self-service path.
-- **`analyticsConsent` is deliberately absent from `UpdateUserByIdRequest`.** Consent is a data-subject self-service field; it rides along via the single caller (`account`'s `updateProfile`) through the widened parameter type.
-- **Phone comparison requires decryption.** The stored value uses a random IV, so two identical plaintexts never match as ciphertext. `rectifiedFields` decrypts before comparing.
-- **Order matters:** `rectifiedFields` and `userAuditChanges` must be called *before* any field is assigned onto the document; `applyImageWriteback` captures the old URL before overwriting.
-- **Image cleanup is post-commit.** `imageStore.remove` runs only after the transaction succeeds, so a rollback leaves the old file intact.
-- **`nudgeOutbox` fires after commit**, not inside the transaction, because the relay reads durable rows.
-- **`rearmPrecondition` inside the transaction callback** ensures each retry attempt re-validates the caller's `If-Match` against the current row, not the first attempt's already-consumed token.
+- **Consent:** `analyticsConsent` is not in the admin contract. Only `account`'s self-service profile update passes it. It is applied only when it is absent from the stored record or differs from the stored value, and `analyticsConsentAt` is then reset to now.
+- **Rectification detection:** Only real changes to personal data trigger `user.profile_changed` (GDPR Art. 19). The phone is encrypted with a random IV, so `rectifiedFields` compares plaintexts. A `null` phone counts as changed whenever one is stored, even if it is unreadable.
+- **Transaction retries:** `rearmPrecondition()` runs inside the transaction callback because the transaction may re-run on a transient conflict. Each attempt must check `If-Match` against the row it holds.
+- **Ordering:**
+  - The outbox row is enqueued inside the transaction, after the caller's hook, so it commits atomically with the save.
+  - `nudgeOutbox()` runs only after the commit.
+  - The old avatar is deleted only after the save succeeds.
+- **Audit order:** In `updateById`, the audit metadata is computed before `update` mutates the document. The audit row is recorded only when `result.success`.
+- **Account loading:** `updateById` uses the plain finder. The pending address stays unloaded and out of the response.

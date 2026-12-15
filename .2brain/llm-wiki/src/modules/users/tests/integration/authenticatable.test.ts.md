@@ -1,33 +1,31 @@
 ---
 source: src/modules/users/tests/integration/authenticatable.test.ts
-sha256: ba0e31fa4a95239cdd3a34031b87b3cb77a3b45a390034f3f59f5a5adc9a0522
-generated_at: 2026-11-08T08:53:44.715458+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ba0e31fa4a95239cdd3a34031b87b3cb77a3b45a390034f3f59f5a5adc9a0522
+context_sha256: 196a7ebfe17846e80d3dc4cb7c5318f7228319e23e3094d6e86c33eb6965ca9b
+generated_at: 2026-12-14T14:43:19.211314+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/authenticatable.test.ts
 
 ## Purpose
-
-Integration tests that verify the Mongo filter (`AUTHENTICATABLE_FILTER`) and the in-memory predicate (`isAuthenticatable`) produce the same answer for every combination of the `active` and `deletedAt` flags, using a real database. A second block exercises `linkOAuthAccount` on the user repository.
+Integration tests, run against a real database, that check the authenticatable specification gives the same answer on both paths. `AUTHENTICATABLE_FILTER` is the Mongo query form. `isAuthenticatable` is the predicate for an already-loaded account. The two must never disagree. The file also contains one test for `userRepository.linkOAuthAccount`.
 
 ## Key elements
-
-- **`STATES`** – A const array of four cases (enabled+live, banned, soft-deleted, banned+soft-deleted), each specifying the field overrides to apply and the expected `authenticatable` boolean.
-- **First `describe` ("AUTHENTICATABLE_FILTER and isAuthenticatable")** – For each state, creates a user, then asserts both that `isAuthenticatable(user)` matches the expected value *and* that a Mongo `count` using `AUTHENTICATABLE_FILTER` yields 1 iff the account is authenticatable.
-- **"treats an explicit null deletedAt like a missing one"** – Edge-case test: sets `deletedAt` to `null` via `updateMany` and confirms the filter still matches.
-- **`googleEntry(providerId)`** – Small helper returning a provider-link object for Google with a given `providerId` and a fresh `connectedAt` timestamp.
-- **Second `describe` ("linkOAuthAccount")** – Links two different `providerId`s under the same provider (`google`); asserts the first call returns `true`, the second returns `false`, and `oauthAccounts` holds exactly one entry.
+- `setupTestDb()`: called at module level to prepare the test database.
+- `STATES`: a table of four account states. These are enabled and live, banned (`active: false`), soft-deleted (`deletedAt` set), and banned plus soft-deleted. Each state carries an expected `authenticatable` boolean. Only the enabled and live state is `true`.
+- Parameterized test (`it.each(STATES)`): creates a user in each state with a unique email and username. It counts matches with `userRepository.count({ _id, ...AUTHENTICATABLE_FILTER })`. It asserts that both `isAuthenticatable(user)` and `matched === 1` equal the expected value.
+- Null `deletedAt` test: sets `deletedAt: null` through `updateMany`, then asserts the filter still matches the user. An explicit null is treated like a missing field.
+- `googleEntry(providerId)`: helper that builds a Google provider link entry with `connectedAt: new Date()`.
+- `linkOAuthAccount` test: links two Google entries (`'a'`, then `'b'`) for one user. It expects the return values `[true, false]`. It then expects `findByIdWithCredentials` to show exactly one stored `oauthAccounts` entry.
 
 ## Relationships
-
-- **`src/modules/users/authenticatable.ts`** – Source of `AUTHENTICATABLE_FILTER` and `isAuthenticatable`, the two implementations under test. The test's core contract is that they never disagree.
-- **`src/modules/users/repository.ts`** – Provides `userRepository`, which exposes the Mongo-backed methods used here (`count`, `updateMany`, `findByIdWithCredentials`, `linkOAuthAccount`).
-- **`src/modules/users/tests/factories.ts`** – Supplies `createUser` (persist a user with optional overrides) and the `userRepository` instance bound to the test DB.
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` is called at module load to spin up a real (or in-memory) MongoDB instance for the test run.
+- `src/modules/users/authenticatable.ts`: supplies `AUTHENTICATABLE_FILTER` and `isAuthenticatable`, the code under test.
+- `src/modules/users/repository.ts`: `userRepository` is used through the factories module. The tests call its `count`, `updateMany`, `linkOAuthAccount` and `findByIdWithCredentials` methods.
+- `src/modules/users/tests/factories.ts`: provides `createUser` (accepts field overrides) and `userRepository`.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`, imported through the `@tests/setup-test-db` alias.
 
 ## Notes
-
-- The central invariant being guarded: the **query path** (Mongo filter) and the **predicate path** (in-memory check) must agree on every flag combination. A regression in either the filter or the predicate will surface here.
-- `linkOAuthAccount` enforces **one entry per provider**, not per `providerId`. A second call with the same `provider` but a different `providerId` returns `false` and does not add a new entry.
-- The `null` vs. *absent* `deletedAt` distinction is explicitly tested because the Mongo filter uses `$ne: null` (or equivalent) and a naive predicate might only check for key presence.
+- Each test uses a distinct email and username, which the `createUser` calls rely on to avoid collisions.
+- The `linkOAuthAccount` test lives in this file but is not about the authenticatable specification. Its `describe` block is separate from the specification tests.
+- `STATES` evaluates `new Date()` once, when the module loads.

@@ -1,30 +1,27 @@
 ---
 source: src/serve.ts
-sha256: bbd5666c614d69d25cbb9cd818c8e533de7897f09861d8b44a21c155afdb06f1
-generated_at: 2026-11-14T22:55:16.198570+00:00
-model: ollama:qwen3.8:27b
+source_sha256: bf3093e8c1deb5c50efeb11d3436658cdb8aa17e6dae63b4dc624e33f4da51cb
+context_sha256: 0350da3c6c1c7a0be6b2a18264e4a48b1f443e9818a25082a09aaec3e943eda2
+generated_at: 2026-12-14T15:14:45.501568+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/serve.ts
 
 ## Purpose
-
-The single process entry point that calls `start()` to begin serving traffic. It exists so that "build the app" and "serve the app" are separate concerns: `createApp()` in `app.ts` remains agnostic about whether its caller wants to listen on a port, while this file is the one place that actually starts the server and wires shutdown signals.
+Executable entry point (`#!/usr/bin/env node`) that builds the app with `createApp()`, registers process signal handlers, and starts it listening. It is the one place that actually calls `start()`. `main.ts` imports this rather than `./app` directly when it wants the app built, serving, and gracefully closed on a signal.
 
 ## Key elements
-
-- **`start` / `stop`** — obtained from `createApp()` at module load; `start` begins listening, `stop` performs graceful shutdown.
-- **`registerSignalHandlers(stop)`** — hooks SIGTERM/SIGINT to invoke `stop`; described as a no-op under jest.
-- **`start().catch(…)`** — kicks off listening; on failure delegates to `failBoot(error, stop)` to tear down partially-started services and exit non-zero.
+- `createApp()` destructured into `{ start, stop }`: the single app instance this process serves.
+- `registerSignalHandlers(stop)`: SIGTERM/SIGINT trigger the app's graceful shutdown. The file's own comment says it is a no-op under jest.
+- `start().catch(error => failBoot(error, stop))`: starts listening. On a boot failure, `failBoot` tears down whatever already came up and exits non-zero. The promise is deliberately not awaited (`void`).
+- No exports; the module works through side effects.
 
 ## Relationships
-
-- **`src/app.ts`** — provides `createApp()`, the sole factory for the app instance this file serves.
-- **`src/infrastructure/runtime/mongoose-boot.ts`** — imported purely for its side effect (setting Mongoose defaults); must execute before any model is loaded.
-- **`src/infrastructure/runtime/server-lifecycle.ts`** — supplies `registerSignalHandlers` (signal → `stop`) and `failBoot` (error → teardown + non-zero exit).
+- `src/app.ts`: provides `createApp()`, which returns `start` and `stop`.
+- `src/infrastructure/runtime/mongoose-boot.ts`: imported first, purely for its side effect. Mongoose defaults must be set before any model loads.
+- `src/infrastructure/runtime/server-lifecycle.ts`: provides `registerSignalHandlers` and `failBoot`.
 
 ## Notes
-
-- Import order matters: the `mongoose-boot` import is intentionally first so its side effects land before `createApp()` (transitively) loads any Mongoose models.
-- `main.ts` and the worker branch of `cluster.ts` import **this file** rather than `./app` directly, so they share the same build-then-serve contract.
-- Callers that build the app *without* serving (e.g. `tests/support/http.ts`, `scenarios/apply.ts`) import `createApp()` from `app.ts` and never touch this file.
+- Import order matters: the `mongoose-boot` side-effect import must stay above `./app`.
+- The file is deliberately thin. `createApp` has no opinion on whether the process should serve traffic. `tests/support/http.ts` and `scenarios/apply.ts` build the app without serving it, so no environment variable is needed to switch serving off.

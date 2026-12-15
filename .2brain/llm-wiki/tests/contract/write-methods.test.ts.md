@@ -1,43 +1,40 @@
 ---
 source: tests/contract/write-methods.test.ts
-sha256: 6de82e63dbe346ecf44c3bb758f6ea2d81605136632f13b0b018d8e58a065be0
-generated_at: 2026-11-14T22:59:46.371425+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 4e594b5a64243ad814c29cc02773d20d65d208243bf8a1fedd7fd9cd95ebe1d6
+context_sha256: d10457925c35fc25491c000609e6f54f32af9738c3eceffee58d2fe3c0fef9a7
+generated_at: 2026-12-14T15:21:01.735360+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/write-methods.test.ts
 
 ## Purpose
-
-Cross-module contract tests for write-method API rules that must hold on **every** route, exercised over real HTTP. Each `describe` block pins one universal rule (empty-string rejection, `Location` on 201, idempotency replay, content-type enforcement, conditional writes, 304 revalidation, cache headers). Module-specific write assertions intentionally live in the owning module's own test files.
+Contract tests, run over real HTTP, for the cross-module write-method standard: rules that hold across every module's writes (an empty string is never a stored value, a create says where the new thing lives, conditional writes and revalidating reads follow RFC 9110). Rules specific to one module's write live in that module's own tests. The shop's rows live in `tests/contract/write-methods-shop.test.ts`. The file's header points to `docs/understand/write-methods.md#the-three-verbs-in-one-table`.
 
 ## Key elements
-
-- **`EMPTY_STRING_CASES`** – `readonly WriteCase[]` listing every optional free-text field with `minLength: 1` across the API (16 entries). Each tuple is `[method, url, body]` where the body is valid except the target field is `''`.
-- **`describe('an empty string is never a stored value')`** – parameterised over `EMPTY_STRING_CASES`; asserts 422. Sends an `Idempotency-Key` on every case because stock/ship routes gate on that header (400) before parsing the body.
-- **`describe('the body media type')`** – PATCH with `text/plain` → 415 + `Accept-Patch` header; PATCH with `application/merge-patch+json` → 200; PUT with merge-patch → 415.
-- **`describe('stock writes replay under an Idempotency-Key')`** – POSTs to `/inventory/levels/{id}/receive` and `adjust` twice with the same key; second call returns `idempotent-replayed: true` and identical body.
-- **`sendKeyedContact`** – local helper POSTing to `/tasks` with a fixed key; used to verify a bodiless 202 replays as an empty 202.
-- **`describe('a 201 names the new resource in Location')`** – checks `Location` header on user creation, webhook subscription creation, and `/account/signup` (always `/account`, success or refusal).
-- **`STALE_TAG`** (`'"1.stale"'`) – a well-formed two-part ETag that no fresh row would carry; used in conditional-write tests.
-- **`describe('conditional writes (RFC 9110 §13.1.1)')`** – stale `If-Match` on PATCH/DELETE → 412 with `PRECONDITION_FAILED`; matching `If-Match` → 200 with a **new** ETag.
-- **`describe('a revalidating read answers 304 …')`** (×3) – `If-None-Match` on `GET /users` (private, no-cache), `GET /products/facets` (public cache), and `GET /config` (public, max-age=60); each returns empty 304 with preserved ETag.
+- `WriteCase`: tuple type `[method, url, body]` for one table row (`post`/`put`/`patch`).
+- `EMPTY_STRING_CASES`: table of free-text write fields with `minLength: 1`, each sent as `''` (or `['']`) in an otherwise valid body, so the empty string is the only cause of the 422. It covers notes, `assign-role`, 2FA login, password-reset confirm, and webhook subscriptions.
+- `describe('an empty string is never a stored value')`: `it.each` over those cases. It authenticates as `roleReaching({ path: url })`, sends a random `Idempotency-Key` and expects 422.
+- `describe('the body media type')`:
+  - A PATCH with an undeclared type (`text/plain`) gets 415 with an `Accept-Patch` header and the resource is left unchanged. This covers `/notes/{id}` and `/account`. The `/account` header also lists `multipart/form-data`.
+  - `application/merge-patch+json` is applied on PATCH.
+  - `application/merge-patch+json` is refused with 415 on PUT.
+- `describe('a 201 names the new resource in Location')`: checks `Location` for `/notes/{id}`, `/users/{id}`, `/webhooks/subscriptions/{id}`, and `/account` (signup).
+- `STALE_TAG` and `describe('conditional writes')`: a stale `If-Match` on PATCH or DELETE gives 412 (`PRECONDITION_FAILED` on PATCH). A read's `ETag` is accepted on the next write, which returns a different `ETag`.
+- `describe('a revalidating read answers 304')`: a matching `If-None-Match` on `GET /notes` and `GET /users` gives an empty 304 that keeps the `ETag`.
+- `describe('a public cached read answers 304 too')`: starts with `GET /locales` revalidation. The shown content is truncated here, so the rest is not described.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `tests/support/contract.ts` | Side-effect import (`@tests/contract`); installs shared response assertions (ETag on 200, 412 must be spec-declared, `cache-policy-declared`) that run against every `api()` call in this file. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` called at module top-level to provision a clean test database before any test runs. |
-| `tests/support/http.ts` | Provides `api()` (supertest-style client), `authenticateAs(role)`, and `authenticateAsRole(role)` used by every authenticated request. |
-| `tests/support/shopper-routes.ts` | `roleReaching({ path })` returns the least-privileged role that can hit a given URL, used to pick the correct bearer token per case. |
-| `tests/support/ids.ts` | Exports `MISSING_ID`, a sentinel placed in route parameters where the test expects validation (422) to fire before the id is resolved. |
-| `src/modules/products/tests/factories.ts` | `createProduct()` factory creates a product row for conditional-write, idempotency, and empty-string tests. |
-| `src/modules/users/tests/factories.ts` | `PLAIN_PASSWORD` constant used in the `/account/signup` Location-header test. |
+- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): `setupTestDb()` is called at module top to prepare the test database.
+- `@tests/contract` (`tests/support/contract.ts`): imported for its side effect. The comments say it is the shared response check, which fails a response whose status or headers the OpenAPI spec doesn't declare (such as a missing `ETag` or an undeclared 412 or 304).
+- `@tests/http` (`tests/support/http.ts`): provides `api()`, the HTTP client, and `authenticateAs` and `authenticateAsRole`, which return a `bearer` token (and `user`).
+- `@tests/shopper-routes` (`tests/support/shopper-routes.ts`): `roleReaching` picks a role that can reach a given path for the empty-string cases.
+- `@tests/ids` (`tests/support/ids.ts`): `MISSING_ID` is a non-existent id used in URLs for the PATCH/PUT/assign-role/webhook cases.
+- `@modules/users/tests/factories` (`src/modules/users/tests/factories.ts`): `PLAIN_PASSWORD` is used in the signup body.
+- `tests/support/api.ts` is a graph neighbor, but no direct use is visible in the shown content.
 
 ## Notes
-
-- **`Idempotency-Key` on empty-string cases is deliberate.** Without it, stock/ship routes return 400 (missing header) before the body is validated, masking the 422 assertion.
-- **`MISSING_ID` is intentional**, not a bug. The 422 is expected from body validation (`minLength: 1`), not from a missing resource; the id is never resolved.
-- **The shared `@tests/contract` import is a side-effect.** It registers global response assertions, so a server that drops an `ETag` or undeclared `412` will fail here even if the test's own `expect` passes.
-- **`GET /config` is the only route where this file is the sole cache-policy guard**, because the root contract is outside the `cache-policy-declared` shared check that covers the other 304 tests.
+- Each empty-string case sends an `Idempotency-Key` header because a route that requires one answers 400 before it validates the body.
+- The 415 tests refer to "Bug W8": a PATCH in another media type used to parse as `{}`, which every all-optional schema accepts.
+- The `GET /users` 304 test is marked "Core only" because it is a second `privateNoCache` read with its own spec entry.
+- `GET /notes` mounts `privateNoCache`, and `GET /locales` mounts `setCache`.

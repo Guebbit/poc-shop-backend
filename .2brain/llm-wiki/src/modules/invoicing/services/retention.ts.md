@@ -1,36 +1,38 @@
 ---
 source: src/modules/invoicing/services/retention.ts
-source_sha256: f75b206317a8f5a3f38694501ad028000058363957323700c61a4b1482bb889a
-context_sha256: 1413046b49ace783ba6052695e7320013309eb34ff554831f029450bb0945959
-generated_at: 2026-11-22T05:36:53.222826+00:00
+source_sha256: 9a220dc3b8cb2b62ba798141dd8644ae25f43e7bf2e168e518f8915e3e05b86d
+context_sha256: 033d7f8d7051634b07226a849158be4f5bf4f0dc19bb09f773a84cf0c4e8cf1b
+generated_at: 2026-12-14T12:49:13.215150+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/services/retention.ts
 
 ## Purpose
-Implements the `reap:invoices` sweep. It blanks the buyer block of every invoice and credit note whose tax retention period has ended. The numbered document stays, with its seller, lines and amounts, because stats read revenue from it and a credit note points at its invoice. Only the person's data is removed. It also deletes the cached PDFs of the blanked documents.
+Implements the `reap:invoices` sweep. It blanks the buyer block of invoices and credit notes whose tax retention period has ended. The numbered document stays, with its seller, lines and amounts, because stats read revenue from it and a credit note points at its invoice. Only the buyer's personal data is removed.
 
 ## Key elements
-- `BuyerErasureReport`: interface with `invoices` and `creditNotes` counts of documents that lost their buyer block.
-- `eraseKind(kind, years, now)` (internal): handles one document kind.
-  1. Finds buyer-bearing candidates older than `buyerRetentionScanBound(years, now)`.
-  2. Filters them with `isBuyerRetentionOver`.
-  3. Calls `invoicingRepository.eraseBuyers` with the due ids and `now`.
-  4. Removes each document's cached PDF with `removeDocument(storedDocumentName(kind, id))`.
-  5. Returns the count reported by `eraseBuyers`. If nothing is due, it returns 0 and skips the repository write and the PDF deletion.
-- `eraseDueBuyers(now = new Date())` (exported): the sweep entry point. It reads `NODE_INVOICE_BUYER_RETENTION_YEARS` from `invoicingConfig()` and runs `eraseKind` for `'invoice'` and `'credit-note'` concurrently. It resolves to a `BuyerErasureReport`. The `now` parameter lets tests inject a time.
+- **`BuyerErasureReport`**: interface with `invoices` and `creditNotes` counts of documents that lost their buyer block.
+- **`eraseKind(kind, years, now)`** (internal): handles one document kind in this order:
+  1. Fetch candidates from the repository, using `buyerRetentionScanBound(years, now)` as the bound.
+  2. Filter them with `isBuyerRetentionOver`.
+  3. Blank the due ones with `eraseBuyers`, passing their ids and `now`.
+  4. Delete each document's cached PDF with `removeDocument(storedDocumentName(kind, id))`.
+  
+  It returns the count reported by `eraseBuyers`, or `0` if nothing is due.
+- **`eraseDueBuyers(now = new Date())`**: the exported entry point. It reads `NODE_INVOICE_BUYER_RETENTION_YEARS` from `invoicingConfig()`. It runs `eraseKind` for `'invoice'` and `'credit-note'` concurrently and returns a `BuyerErasureReport`.
 
 ## Relationships
-- `src/modules/invoicing/config.ts`: `invoicingConfig()` supplies the retention years.
-- `src/modules/invoicing/domain/index.ts` (retention logic in `src/modules/invoicing/domain/retention.ts`): provides `buyerRetentionScanBound` and `isBuyerRetentionOver`.
-- `src/modules/invoicing/repository.ts`: `invoicingRepository` is used to find candidates and to erase buyers.
+- `src/modules/invoicing/config.ts`: supplies the retention years via `invoicingConfig()`.
+- `src/modules/invoicing/domain/index.ts`: provides `buyerRetentionScanBound` and `isBuyerRetentionOver`. `src/modules/invoicing/domain/retention.ts` is a neighbor in the graph, but this file does not import it directly.
+- `src/modules/invoicing/repository.ts`: `invoicingRepository` is used for the reads and writes (finding candidate documents and erasing buyers).
 - `src/modules/invoicing/pii.ts`: provides the `InvoiceDocumentKind` type.
-- `src/modules/invoicing/services/render.ts`: `storedDocumentName` gives the cached PDF name for a document.
-- `src/infrastructure/adapters/document-store.ts`: `removeDocument` deletes the cached PDF.
-- `src/modules/invoicing/jobs.ts` and `src/modules/invoicing/services/index.ts` are not imported by this file.
+- `src/modules/invoicing/providers/document-store.ts`: `removeDocument` deletes the cached PDFs.
+- `src/modules/invoicing/services/render.ts`: `storedDocumentName` gives the stored PDF name for a document.
+- `src/modules/invoicing/jobs.ts` and `src/modules/invoicing/services/index.ts` are graph neighbors, but this file shows no interaction with them. The `reap:invoices` name suggests the job layer calls `eraseDueBuyers`; the file doesn't confirm that.
 
 ## Notes
-- Order matters: buyers are blanked first and PDFs deleted second. A PDF rendered between the two steps would carry no buyer. A PDF that survives a crash is reaped by `reap:invoice-pdfs` within its own window.
-- The sweep is idempotent: a document without a buyer block is not a candidate.
-- Candidates are narrowed twice: first by the repository query using the scan bound, then by the per-document `isBuyerRetentionOver` check.
+- **Order matters.** Buyers are blanked before PDFs are deleted. A PDF rendered between the two steps would carry no buyer. A PDF left behind by a crash is reaped by `reap:invoice-pdfs` within its own window.
+- **Idempotent.** A document with no buyer block is not a candidate, so re-running the sweep is safe.
+- **Testing.** `now` is injectable so tests can pass their own time.
+- **Detail.** Further detail on retention is in `docs/modules/invoicing.md#retention`.

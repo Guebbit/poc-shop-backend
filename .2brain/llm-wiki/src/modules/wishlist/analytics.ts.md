@@ -1,32 +1,26 @@
 ---
 source: src/modules/wishlist/analytics.ts
-sha256: 29f1d9feda25a71d4e582e05d9af716a4fa90c8e6f5fa79baed38b7c14a497ae
-generated_at: 2026-11-08T09:11:40.358810+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:02:49.690323+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/analytics.ts
 
 ## Purpose
-
-Defines the wishlist module's analytics event names and registers them into the shared analytics port's type map. This exists so event names are single-sourced, type-safe, and follow the project-wide naming convention, while the wishlist save funnel (add/remove) is clearly linked to the purchase funnel via the `WISHLIST_MOVED_TO_CART` exit event.
+Defines the analytics event names the wishlist module emits and registers them with the app-wide analytics port's type system. The events form a save funnel with a single exit into the purchase funnel. The file contains no runtime logic beyond a constant object of names.
 
 ## Key elements
-
-- **`wishlistAnalyticsEvents`** — `as const` object mapping intent to snake-case event name strings. Three keys:
+- `wishlistAnalyticsEvents`: a `const` object mapping intent keys to event-name strings:
   - `WISHLIST_ITEM_ADDED` → `'wishlist_item_added'`
   - `WISHLIST_ITEM_REMOVED` → `'wishlist_item_removed'`
-  - `WISHLIST_MOVED_TO_CART` → `'wishlist_moved_to_cart'` (the funnel-exit event)
-- **Module augmentation** (`declare module '@infrastructure/observability/analytics'`) — adds a `wishlist` property to the global `AnalyticsEventMap` interface, constrained to the union of values in `wishlistAnalyticsEvents`.
+  - `WISHLIST_MOVED_TO_CART` → `'wishlist_moved_to_cart'`. This is the exit event that ties the save funnel to the purchase funnel.
+- Module augmentation of `@infrastructure/observability/analytics`: adds a `wishlist` key to `AnalyticsEventMap`. Its type is the union of the values of `wishlistAnalyticsEvents`.
 
 ## Relationships
-
-- **`src/modules/wishlist/service.ts`** — Consumer of these event names; the service emits them through the analytics port at the corresponding wishlist actions.
-- **`src/modules/wishlist/tests/unit/analytics.test.ts`** — Unit-tests the exported event names and the shape of the module augmentation.
-- **`src/modules/wishlist/tests/integration/service.test.ts`** — Integration tests that verify the service emits the expected event names from this file.
+- `src/modules/wishlist/service.ts`: the file's neighbor in the module, so presumably where these events are emitted. The file itself shows no call sites.
+- `src/modules/wishlist/tests/unit/analytics.test.ts` and `src/modules/wishlist/tests/integration/service.test.ts`: test neighbors that cover this file and the service. The file doesn't show what they assert.
 
 ## Notes
-
-- Event names must follow the convention documented at `docs/tools/analytics.md#naming` (snake-case, module-prefixed).
-- The module-augmentation pattern mirrors `cart/audit.ts`; if you add a new wishlist event, you only edit `wishlistAnalyticsEvents` — the type union updates automatically via the `typeof … [keyof typeof …]` reference.
-- `WISHLIST_MOVED_TO_CART` is deliberately the *only* event that bridges into the purchase funnel; treat it as the canonical hand-off point in any funnel analysis.
+- Because of `as const` and the `keyof`/indexed-access type, adding a key to `wishlistAnalyticsEvents` automatically widens the `wishlist` entry in `AnalyticsEventMap`.
+- The `declare module` block only has type-level effect. It makes the event names valid in the analytics port's app-wide union.
+- The file's header comment says this follows the same augmentation pattern that `cart/audit.ts` uses for audit actions, and points to `docs/understand/analytics.md#naming` for naming guidance.

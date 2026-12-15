@@ -1,34 +1,46 @@
 ---
 source: tests/unit/infrastructure/observability/audit.test.ts
-sha256: c7546a4005871ed5b2706c245511467b4cf218335595fd988fda47241d9f2a45
-generated_at: 2026-11-08T10:20:42.989453+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 85d88829dfeaa6ee0d3b85c9cf9f622fff9239747b3ea6c13a5a4af6198b1f22
+context_sha256: 935e705b1a4c52e4a6f50a1be49d30fb5459ad9598379c9bdfbb2190b5dd1038
+generated_at: 2026-12-14T16:27:34.606545+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/observability/audit.test.ts
 
 ## Purpose
-
-Unit-test suite for the audit observability module. It verifies that audit events are built with the correct actor metadata, emitted at the right log level, handed to a registered sink with a proper `Date` timestamp, and that a broken sink can never crash the calling request path.
+Jest unit tests for the audit-event emitter in `@infrastructure/observability/audit`. They cover how events become log lines and persisted entries, how the sink is invoked, how request context is extracted, and how the actor role is resolved. `auditLogger` is spied on, so nothing is written to disk.
 
 ## Key elements
-
-- **`coreAuditActions` block** – asserts the three app-level security action strings (`security.unauthorized`, `security.forbidden`, `security.rate_limit_hit`) that core owns.
-- **`emitAuditEvent` block** – confirms `auditLogger.log` is called with `info` (success) or `warn` (failure / security) and that all event fields pass through intact.
-- **`registerAuditSink` block** – verifies the sink receives a populated `AuditEntry`, that `timestamp` is a `Date` instance (not a string), that the log line is still written when no sink is registered, and that a throwing sink is caught and reported via `auditLogger.warn('audit.sink.failed', …)` without propagating.
-- **`extractRequestContext` block** – checks extraction of `ip`, `userAgent`, `requestId` from a request object; `traceId` is expected `undefined` (no OTel span in tests).
-- **`buildAuditEvent` – clientRequestId block** – asserts `clientRequestId` is merged into `metadata` alongside caller-supplied keys, and that no `metadata` property is added when the caller sent none.
-- **`buildAuditEvent` – default actorRole block** – pins the resolution order: `anonymous` → `user` → `admin` → `system`. The `system` case (`id: 'system'`) must be checked before `admin` because both carry unrestricted scope.
+- **Module-level setup**
+  - `SAMPLE_ACTION` is `coreAuditActions.SECURITY_FORBIDDEN`. `OTHER_SAMPLE_ACTION` is `SECURITY_REAUTH_REQUIRED`. Both are app-tier actions, so no domain module has to be present.
+  - `jest.spyOn` mocks `auditLogger.log` and `auditLogger.warn`.
+- **`coreAuditActions`**: checks the three core-owned strings: `security.unauthorized`, `security.forbidden` and `security.rate_limit_hit`.
+- **`emitAuditEvent`**
+  - Logs at `info` for a success outcome and `warn` for a failure outcome, including `security.unauthorized` events.
+  - Passes all event fields through to the logger, including `targetType`, `targetId`, `traceId` and `metadata`.
+- **`recordAudit`**: with an `undefined` caller context (a background job), it emits nothing. Neither the sink nor the logger is called.
+- **`registerAuditSink`**
+  - The sink receives the emitted entry.
+  - Credential-like metadata keys such as `token` and `password` (including nested ones) become `[REDACTED]`. Other keys and the raw `ip` are kept.
+  - The entry's `timestamp` is a `Date`, and its `level` is derived from the outcome.
+  - A no-op sink still lets the log line be written.
+  - A throwing sink does not propagate. The log line is written, then `auditLogger.warn('audit.sink.failed', { error })` is called with the original `Error` object.
+- **`extractRequestContext`**: returns `ip`, `userAgent` and `requestId`. Missing fields come back `undefined`. `traceId` is `undefined` in tests because no OTel span is active.
+- **`buildAuditEvent`**
+  - `clientRequestId` is merged into `metadata`. No `metadata` property is added when the caller sent none.
+  - Default `actorRole` is `anonymous` for a caller with no id, `user` for an authenticated caller holding only some keys, and `admin` for a caller holding every key its scope declares.
+  - Tests for the `system` actor start at the end of the visible content, and the rest of the file is not covered here.
 
 ## Relationships
-
-- **`src/infrastructure/observability/audit.ts`** – the module under test. All exported functions (`buildAuditEvent`, `emitAuditEvent`, `extractRequestContext`, `registerAuditSink`), the `coreAuditActions` constant, and the `AuditEvent` / `AuditEntry` types are imported here.
-- **`src/infrastructure/adapters/logger.ts`** – provides the singleton `auditLogger`. The test file spies on its `log` and `warn` methods at module load time to prevent real disk writes and to capture call arguments.
-- **`tests/support/callers.ts`** – supplies the test-fixture helpers `strangerCaller`, `testCallerContext`, and `callerContextAs` used to construct various caller shapes (anonymous, user-scoped, admin-scoped, system).
+- `src/infrastructure/observability/audit.ts` is the module under test. It provides `buildAuditEvent`, `emitAuditEvent`, `extractRequestContext`, `recordAudit`, `recordAuditLine`, `registerAuditSink`, `coreAuditActions` and the `AuditEvent` and `AuditEntry` types.
+- `src/infrastructure/adapters/logger.ts` supplies `auditLogger`, whose `log` and `warn` are spied on to assert levels, event arguments and sink-failure reporting.
+- `tests/support/callers.ts` supplies `callerContextAs`, `strangerCaller` and `testCallerContext`, the fixture callers used for the role and request-context cases.
 
 ## Notes
-
-- **Sink is closure-held.** `registerAuditSink` stores the callback in module-level state, so the `afterEach` in the sink block resets it to a no-op; without this, a later test's `emitAuditEvent` call would invoke the previous test's sink.
-- **`timestamp` must be a `Date`.** The comment in the source notes this is intentional: the downstream store uses a BSON date so the TTL index and `timestamp: -1` sort operate on real dates rather than lexicographic strings.
-- **`system` before `admin`.** Both roles are unrestricted, but `resolveActorRole` checks the `system` id first. The test with `callerContextAs('system', 'system')` guards against a regression where a background job's audit entry would be mislabelled as `admin`.
-- **`traceId` is `undefined` in tests.** It is derived from the active OpenTelemetry span; the unit-test environment has no SDK active, so the field is simply absent.
+- The sink is held in a module-level closure. The `recordAudit` and `registerAuditSink` suites therefore reset it with `afterEach(() => registerAuditSink(() => {}))`, so a sink from one test cannot receive the next test's events.
+- `jest.clearAllMocks()` runs in `beforeEach`, so each case starts with fresh call counts.
+- Comments in the file explain the design reasons behind several assertions:
+  - The timestamp is a `Date` so the TTL index and the `timestamp: -1` sort work on a real BSON date.
+  - A broken sink must never turn a request into a 500.
+  - Admin role detection depends on `unrestricted` being carried on `Caller`.

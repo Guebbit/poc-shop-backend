@@ -1,50 +1,47 @@
 ---
 source: src/modules/locales/tests/integration/translations.test.ts
-source_sha256: ce02a9376bff20e3d46e088a56afba06d25dc078e499d6f68fca8005896f839a
+source_sha256: 3987b056bca7d4c0f6e9d4800f35a88bbef038240077bb929ad1d6a196ebfc77
 context_sha256: 1850dd2f48361574fceccae2212a43d9406c09116754471110a2f6b9c8b0c218
-generated_at: 2026-11-22T05:50:57.888118+00:00
+generated_at: 2026-12-14T12:56:24.205219+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/locales/tests/integration/translations.test.ts
 
 ## Purpose
-Integration test suite for `localeService.getEntityTranslations` and `localeService.updateEntityTranslations`, run against a real Mongo database. It covers registry lookup, locale existence/active checks, transactional behaviour, draft-locale visibility, and how translation rows are read back through `translationRepository`.
+Integration tests, run against a real Mongo database, for the locales service's translator-facing API: `localeService.getEntityTranslations` and `localeService.updateEntityTranslations`. They cover the registry lookup, the `locales` collection check, the digest computed from the entity's own text, and default-language handling.
 
 ## Key elements
-- `setupTestDb()`: wires up the test database for the suite.
-- `beforeAll` / `afterAll`: install the real translatable targets via `localeService.setTranslatables(resolveTranslatables(enabledModules))`, then reset them to `{}`.
-- `FALLBACK` (`'en'`) and a `beforeEach` that creates that locale with `givenLocale`, since every case writes the fallback locale at least once.
-- `describe('getEntityTranslations')`: covers
-  - 404 for an unregistered `entityType`.
-  - An empty list for an entity with no rows.
-  - 404 for a missing entity.
-  - Rows sorted by locale (`de`, `en`, `it`).
-- `describe('updateEntityTranslations')`: covers
-  - 404 for an unregistered type.
-  - 422 for an unknown locale.
-  - 404 for a nonexistent entity, with no rows written.
-  - A rejection before any write for a malformed entity id.
-  - Rollback: no row is written when the target's `markEdited` rejects, because the row write and the tag bump share one transaction.
-  - Drafting content in an inactive locale.
-  - Draft text is not served by `resolveEntityFields` or found by `findEntityIdsByFieldMatch`, unless a preview names that draft tag as the fifth argument.
-  - A draft tag whose language row was deleted serves nothing.
-  - Text is served again once the language is set `active`.
-  - Rows whose language is a draft or an orphan (`xx`, with no `locales` row) are never served.
-  - The fallback locale is served even with no locale row for it (the visible content ends partway through this case).
+- **`setupTestDb()`**: sets up the test database for the suite.
+- **`beforeAll` / `afterAll`**: `beforeAll` injects the real translatable targets with `localeService.setTranslatables(resolveTranslatables(enabledModules))`. `afterAll` resets them to `{}`.
+- **`FALLBACK = 'en'`**: the default language. A `beforeEach` registers it via `givenLocale(FALLBACK)` before every case.
+- **`leftoverDefaultRow(id, fields)`**: writes a default-language row straight through `translationRepository.upsertEntityLocale`. This simulates data left by an old write or a changed fallback locale, which the service itself refuses to write.
+- **`describe('getEntityTranslations')`** checks that:
+  - an unregistered `entityType` returns 404;
+  - the entity's own text comes back as `source`, with a digest from `deriveSourceDigest`, and an entity with no rows gets an empty list;
+  - a missing entity returns 404;
+  - rows are sorted by locale and exclude the default language;
+  - a row is flagged `outdated` only after the entity's text changes.
+- **`describe('updateEntityTranslations')`** checks that:
+  - an unregistered type returns 404, an unknown locale returns 422, and a missing entity returns 404 with no rows written;
+  - a malformed entity id rejects before anything is written;
+  - a failing `markEdited` (the tag bump) leaves no row written, because both share one transaction;
+  - inactive (draft) locales accept content and the editor lists them;
+  - draft text is not served by `resolveEntityFields` and not found by `findEntityIdsByFieldMatch`, unless a preview names that exact draft tag;
+  - a draft tag whose language row was deleted serves nothing;
+  - text is served again once the language is set active.
 
 ## Relationships
-- `@kernel/registry` (`src/kernel/registry.ts`): `resolveTranslatables` builds the translatable-target map from `enabledModules`.
-- `src/modules.ts`: supplies `enabledModules`, imported by relative path.
-- `@modules/locales/services` (`src/modules/locales/services/index.ts`): the `localeService` under test.
-- `@modules/locales/repository` (`src/modules/locales/repository.ts`): `translationRepository` (`findEntityTranslations`, `resolveEntityFields`, `findEntityIdsByFieldMatch`, `upsertEntityLocale`) and `localeRepository` (`findByTag`, `save`) are used for assertions and setup. `deriveSourceDigest` is also imported.
-- `@modules/locales/model` (`src/modules/locales/model.ts`): exports `localeModel`, which is imported and used directly to delete a language row, simulating a language removed outside the cascade.
-- `@modules/locales/tests/factories` (`src/modules/locales/tests/factories.ts`): `givenLocale` seeds locales, optionally with `{ active: false }`.
-- `@modules/products/tests/factories` (`src/modules/products/tests/factories.ts`): `createProduct` and `readProduct` supply the product entity.
-- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`): provides `setupTestDb`.
+- `@kernel/registry` (`resolveTranslatables`) and `src/modules.ts` (`enabledModules`) supply the real registered translatable targets, such as `product`.
+- `locales/services` provides `localeService`, the unit under test.
+- `locales/repository` provides `translationRepository`, `localeRepository` and `deriveSourceDigest`. The tests use them for direct writes, reads, and digest expectations.
+- `locales/model` provides `localeModel`, used to delete a language row directly and bypass the cascade.
+- `locales/tests/factories` provides `givenLocale`, which creates locales (optionally `active: false`).
+- `products/tests/factories` provides `createProduct`, `readProduct` and `saveProduct`, used to build and edit the entity under translation.
+- `tests/support/setup-test-db` provides the DB lifecycle through `setupTestDb`.
 
 ## Notes
-- It uses the real registered `product` target instead of a hand-rolled one. The inline comment says a locales test importing the products repository directly is the hidden cross-module coupling `tests/cross-cutting/translatable-targets.test.ts` guards against.
-- The tag-bump failure test swaps in a `product` target with a rejecting `markEdited`, then restores the real targets with `setTranslatables(real)` at the end of the test body. The restore is not in a `finally`, so a failed assertion leaves the stub in place until `afterAll`.
-- The malformed-id test asserts a thrown error, not a status code. The comment says the controller's `catchAs` turns it into a 422, and the property being tested is that the rejection comes before any row is written.
-- The comment states `en` is the fallback locale in every environment this suite runs in (see `.env-example`).
+- Products' own registered target is used deliberately. Importing the products repository from a locales test would create the hidden cross-module coupling that `tests/cross-cutting/translatable-targets.test.ts` guards against.
+- The test for a malformed id expects a thrown error (a `BSONError` from `target.revisionOf`) rather than an error result. The property being tested is ordering: rejection happens before any row is written.
+- The transaction-rollback test temporarily replaces the product target with a failing `markEdited`, then restores the real targets at the end of the test.
+- Tests assume `en` is the default language in every environment, per `.env-example`.

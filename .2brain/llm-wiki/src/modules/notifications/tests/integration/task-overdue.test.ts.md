@@ -1,44 +1,43 @@
 ---
 source: src/modules/notifications/tests/integration/task-overdue.test.ts
-source_sha256: 7179723b3f95d942837fb4a43bc85ffaba672ec30fb72265d46df5a9eb356550
+source_sha256: 703b7b4ddeaf74d89d35d9c54a53ec7c31f05a13d6257eee4919f4e7fd5453ef
 context_sha256: aec6a31428a66faa9ccced3f3fb33703468a228aeef40dd90359f76a02f22026
-generated_at: 2026-11-22T05:58:45.320157+00:00
+generated_at: 2026-12-14T13:12:02.667372+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/tests/integration/task-overdue.test.ts
 
 ## Purpose
-Integration test for the overdue-task reminder, driven as production does it: a task is opened and alerted, its due date is backdated, then `taskService.remindOverdue()` runs. It checks that the reminder reaches the same people as the opener (bell and mail), only once, never for a closed task, and falls back like the opener when nobody can be told.
+Integration test for the overdue-task reminder. It drives the flow as production does: a task is opened and alerted, its due date is backdated, and the tasks sweep (`taskService.remindOverdue()`) runs. It checks that the reminder reaches the same people as the opener (bell and mail), is sent once, is never sent for a closed task, and falls back as the opener does when nobody can be told.
 
 ## Key elements
-- `mockEnqueueEmail`: the mailer's `enqueueEmail` is replaced with a Jest mock, so assertions are on enqueued mail rather than rendered copy.
-- `setupTestDb()` plus a `beforeEach` that resets the mock, sets `NODE_SUPPORT_EMAIL` to `desk@example.com`, resets domain events and calls `registerModules(enabledModules)`. `afterEach` resets domain events again.
-- `staff(role, email)`: creates a user with the given role and an authenticator app enabled (`authenticatorEnabledAt`), which makes them reachable.
-- `overdueBellOf(role, userId)`: lists the user's visible notifications through the notifications service, scoped to the deployment tenant, and keeps only `notifications.staff.task-overdue` items.
-- `overdueMails()`: enqueued mails using template `notifications.staff-notice` whose subject starts with "Overdue".
-- `mailboxMails()`: enqueued mails using template `tasks.contact` (the support mailbox).
-- `overdueContact()`: creates a contact task through the tasks service, settles outbox nudges, backdates its due date and clears the mail log.
-- Contact-task cases:
-  - Bell rings once for `support` only, not `manager`. No per-person mail goes out, and a single mailbox mail to `desk@example.com` is sent with `replyTo` set to the contact's address, even after two sweeps.
-  - Delivering the `onTaskOverdue` event twice yields one bell item.
-  - A task closed via `closeDirectly` produces no bell item and no mail.
-  - When the only support user has no authenticator armed, the mailbox gets an "Overdue contact request…" mail carrying the original message.
-- System-task cases (`createSystemTask`, kind `export_failed`):
-  - Only the `moderator` holding the task's route set gets the bell item and the per-person mail. `support` gets neither.
-  - With nobody holding the set, `remindOverdue()` resolves to `1` and no mail is enqueued, because there is no main mailbox.
+- **Mailer mock**: `@infrastructure/adapters/mailer` is replaced with a `jest.fn()` for `enqueueEmail` (`mockEnqueueEmail`). The tests assert on the mail enqueued, not on delivered copy.
+- **`beforeEach`/`afterEach`**: reset the mock, set `NODE_SUPPORT_EMAIL` to `desk@example.com`, reset domain events, and call `registerModules(enabledModules)`. `afterEach` resets domain events again. `setupTestDb()` provides the database.
+- **`staff(role, email)`**: creates a user with the given role and an authenticator app enabled (`authenticatorEnabledAt`). Only such users count as people who can be told.
+- **`overdueBellOf(role, userId)`**: lists the visible notifications for a user, scoped to the deployment tenant. It keeps only items with code `notifications.staff.task-overdue`.
+- **`overdueMails()`**: enqueued `notifications.staff-notice` mails whose subject starts with `Overdue`.
+- **`mailboxMails()`**: enqueued `tasks.contact` mails, which go to the support mailbox.
+- **`overdueContact()`**: creates a contact task through `taskService.create`, settles the outbox, backdates its due date, and clears the mail log. It returns the task.
+- **Contact-task cases**:
+  - Support staff get one bell item, and the manager gets none. No per-person mail is sent. The support mailbox gets one reminder with `replyTo` set to the contact's address and a `[#<last 8 of id>]` subject tag. This holds when the sweep runs twice.
+  - Delivering the `onTaskOverdue` event twice still produces one bell item.
+  - A task closed before the sweep produces no bell item and no mail.
+  - When the only support user has no authenticator, the reminder falls back to the mailbox. Its subject matches `/^Overdue contact request/`.
+- **System-task cases**:
+  - A system task (`createSystemTask`, kind `export_failed`) notifies only the holder of its own set. Here that is the moderator, who gets a bell item and a mail. Support gets neither.
+  - When nobody holds the set, nothing is enqueued, and `remindOverdue()` resolves to `1`.
 
 ## Relationships
-- `@infrastructure/adapters/mailer`: mocked, so the tests observe `enqueueEmail` calls.
-- `@modules/notifications/services`: the notifications service is read for the bell, and `onTaskOverdue` is invoked directly with a fact.
-- `@modules/tasks` and `@modules/tasks/services`: the tasks service, via `taskService` (`create`, `remindOverdue`), is the code under test.
-- `@modules/tasks/tests/factories`: `createSystemTask`, `backdateDue` and `closeDirectly` set up task state.
-- `@modules/users/tests/factories`: `createUser` creates staff.
-- `@tests/callers`, `@tests/environment`, `@tests/setup-test-db`: supply `asRole`, `setEnvironment` and the database lifecycle.
-- `@kernel/access/tenant` (`DEPLOYMENT_TENANT_ID`) and `@kernel/permissions` (`callerInScope`) build the tenant-scoped caller.
-- `@kernel/outbox` (`settleOutboxNudges`) waits for outbox delivery. `@kernel/events` (`resetDomainEvents`) and `@kernel/registry` (`registerModules`) with `modules.ts` (`enabledModules`) wire the real module set between tests.
+- **`@modules/tasks`** (`taskService`) and **`@modules/tasks/tests/factories`** (`createSystemTask`, `backdateDue`, `closeDirectly`): create, age, and close tasks, and run the sweep.
+- **`@modules/notifications/services`** (`notificationsService`): `listVisible` reads the bell, and `onTaskOverdue` is called directly in the idempotency test.
+- **`@kernel/outbox`** (`settleOutboxNudges`): flushes outbox-delivered notices before assertions.
+- **`@kernel/events`** (`resetDomainEvents`) and **`@kernel/registry`** with **`src/modules.ts`** (`registerModules(enabledModules)`): wire the real modules' event handlers for each test.
+- **`@kernel/permissions`** (`callerInScope`) and **`@kernel/access/tenant`** (`DEPLOYMENT_TENANT_ID`): build the tenant-scoped caller for the bell lookup.
+- **`@infrastructure/adapters/mailer`**: mocked, as described above.
+- **`@modules/users/tests/factories`** (`createUser`), **`@tests/callers`** (`asRole`), **`@tests/environment`** (`setEnvironment`), and **`@tests/setup-test-db`** (`setupTestDb`): test support for users, callers, environment variables, and the database.
 
 ## Notes
-- The outbox must be settled after each `remindOverdue()` and after creation, or notifications and mails may not have landed when asserted.
-- `overdueContact()` and the system-task cases call `mockEnqueueEmail.mockClear()` after backdating, so only mail from the sweep is counted.
-- Reachability depends on an armed authenticator: a user without `authenticatorEnabledAt` is treated as someone who cannot be told, triggering the mailbox fallback.
+- The tests use real module registration, so they cover the actual event-to-notification wiring. Only the mail queue is mocked.
+- After `overdueContact()` and in the system-task tests, `mockEnqueueEmail.mockClear()` removes the opener's mail. Later assertions therefore cover only the reminder.
+- The system-task fallback differs from the contact-task one. A contact task falls back to the support mailbox, but a system task has no main mailbox and sends nothing.

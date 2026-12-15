@@ -1,33 +1,37 @@
 ---
 source: src/modules/tasks/tests/unit/routing.test.ts
-sha256: e352052919303d4aa065163cb6f89c24bbf406e16e9e251006fbefa756f1c085
-generated_at: 2026-11-08T08:42:01.103281+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 79938659aadbba4f6585e43597543fef1ad5677775b5358d4f53f0d45d94462d
+context_sha256: 34c0d5c707ca4b86df4b9a407135cc7ada604633d9e91db638f1552c8cde3d5a
+generated_at: 2026-12-14T14:31:32.390359+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/unit/routing.test.ts
 
 ## Purpose
-
-Unit tests for task routing and jurisdiction logic. Verifies that every task type (contact messages, account reviews, failed exports) is routed to a declared permission set, that an administrator holds all routed sets by virtue of role permissions (not a special case), and that `inJurisdiction` correctly grants or denies task visibility based on the caller's held sets.
+Unit tests for task routing and jurisdiction. They check that contact messages and system tasks are routed to real permission sets, that an administrator holds every set a task can be routed to, and that a caller sees a task only if they hold its route set (visitor tasks are the exception).
 
 ## Key elements
-
-- **`describe('routing')`** — asserts `CONTACT_ROUTE_SET === 'TaskDisplay'`; parameterised (`it.each`) checks that each task's `routeSet` appears in `PERMISSION_SETS`; parameterised check that every rule of the routed set is present in `permissionsOfRole('admin')`.
-- **`describe('the jurisdiction of a system task')`** — exercises `inJurisdiction` with a `{ source: TaskSource.system, routeSet: 'UserBanning' }` task: visible to a moderator (holds `UserBanning`), hidden from support (does not), visible to admin. Also asserts a `TaskSource.visitor` task is visible to any caller regardless of sets held.
-- **`NOW`** — fixed timestamp (`2030-05-01T10:00:00Z`) passed to opening factories to keep tests deterministic.
+- `NOW`: fixed date (`2030-05-01T10:00:00Z`) passed to `exportFailedOpening` so the test is deterministic.
+- `describe('routing')`:
+  - Asserts `CONTACT_ROUTE_SET` is `'TaskDisplay'`.
+  - For a failed-export opening (`exportFailedOpening(...).routeSet`) and for `CONTACT_ROUTE_SET`, asserts the route set's name appears in `PERMISSION_SETS`.
+  - For the same two route sets, asserts every rule of the set is in `permissionsOfRole('admin')`. This is the "no special case" admin check.
+- `describe('the jurisdiction of a system task')`, using a `review` task with `source: TaskSource.system` and `routeSet: 'UserErasure'`:
+  - A `moderator` holds `UserErasure` (via `heldRouteSets`) and `inJurisdiction` returns true.
+  - A `support` caller gets false.
+  - An `admin` gets true.
+  - A visitor-source task (`TaskSource.visitor`, `routeSet: 'TaskDisplay'`) is visible to `support`.
 
 ## Relationships
-
-- **`src/modules/tasks/access.ts`** — the module under test; imports `heldRouteSets` and `inJurisdiction`.
-- **`src/modules/tasks/domain/index.ts`** — re-exports `CONTACT_ROUTE_SET`, `accountReviewOpening`, `exportFailedOpening` used as routing fixtures.
-- **`src/modules/tasks/domain/system.ts`** — likely origin of the opening factories (`accountReviewOpening`, `exportFailedOpening`) re-exported through `domain/index`.
-- **`src/kernel/permissions.ts`** — imports `PERMISSION_SETS` and `permissionsOfRole` to validate routing declarations and admin coverage.
-- **`src/types/index.ts`** — imports `TaskSource` (`TaskSource.system`, `TaskSource.visitor`) for jurisdiction assertions.
-- **`tests/support/callers.ts`** — imports `callerAs` to construct role-scoped caller objects for visibility checks.
+- `src/modules/tasks/access.ts`: provides `heldRouteSets` and `inJurisdiction`, the functions under test.
+- `src/modules/tasks/domain/index.ts`: provides `CONTACT_ROUTE_SET` and `exportFailedOpening`.
+- `src/modules/tasks/domain/system.ts`: not imported directly. It is presumably where the system-task openings behind `exportFailedOpening` are defined.
+- `src/kernel/permissions.ts`: provides `PERMISSION_SETS` and `permissionsOfRole`, used to check that route sets are declared and that admin holds their rules.
+- `src/types/index.ts`: provides the `TaskSource` enum (`system`, `visitor`).
+- `tests/support/callers.ts`: provides `callerAs(role)`, which builds test callers for `moderator`, `support` and `admin`.
 
 ## Notes
-
-- The admin routing test is explicitly framed as "with no special case": it checks that admin's permission set *contains every rule* of the routed set, rather than asserting a bypass. If admin permissions are ever refactored to a wildcard, this test will fail and signal the design change.
-- Visitor-source tasks short-circuit set-based visibility — they are visible to all roles. This is the only visibility path that ignores `routeSet`.
-- `it.each` tables are duplicated between the "declared set" and "admin holds" tests; adding a new task type requires updating both tables.
+- The admin tests derive their expectation from `PERMISSION_SETS` and `permissionsOfRole('admin')`, not from a hard-coded list. A new route set that admin lacks, or one missing from `PERMISSION_SETS`, makes them fail.
+- If a route set name is not found in `PERMISSION_SETS`, `set?.rules.every(...)` evaluates to `undefined` and the admin test fails.
+- The `review` task fixture is a plain object with only `source` and `routeSet`.

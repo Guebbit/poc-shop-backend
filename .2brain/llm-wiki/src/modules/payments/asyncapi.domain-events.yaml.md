@@ -1,40 +1,39 @@
 ---
 source: src/modules/payments/asyncapi.domain-events.yaml
-generated_at: 2026-11-22T06:39:52.918737+00:00
+generated_at: 2026-12-14T13:36:45.649315+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/asyncapi.domain-events.yaml
 
 ## Purpose
-AsyncAPI fragment declaring the domain events the payments module emits. It is merged into the `domain-events` section of the shared contract and is not a standalone document. It gives listeners (invoicing, tasks, webhooks) a contract for each payment fact.
+AsyncAPI fragment declaring the domain events the payments module emits. It is backend-only and is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml`. It is a fragment, not a standalone document. Each event is described in detail: when it fires, what its payload fields mean, and how listeners should treat it.
 
 ## Key elements
-All channels use `x-transport: outbox` and each references a message under `#/components/messages/`. The `domain.payment.*` channels, with their addresses:
-
-- `succeeded` (`payment.succeeded`): a payment settled. It is emitted alongside `order.status_changed` (`to: 'paid'`) from the same at-most-once write. `webhooks` is the first listener that needs it.
-- `failed`: the provider declined the method. It is retryable with another method, so it can fire more than once per order.
-- `refunded`: one refund settled, from `settleRefund`. It can fire more than once per payment. `amount` is this refund's, and `full` marks a refund of the whole payment. `invoicing` issues a credit note from it. It is absent while a hand-paid refund waits for an operator.
-- `refund_canceled`: staff voided a refund (`cancelRefund`). No money moved and the share is refundable again.
-- `refund_failed`: the provider refused a refund. `final` says whether retrying ends. It is emitted once per new refusal (first, or a changed reason). `failureReason` is a closed code.
-- `refund_reversed`: the provider took back a settled refund. The record reopens and is owed another way. A later `payment.refunded` fires for the same `refundId`.
-- `dispute_opened` and `dispute_updated`: the card dispute lifecycle. A dispute does not change the order and is not a refund. `evidenceDueBy` is the deadline for the shop's answer.
-- `refund_owed_after_dispute`: a dispute ended and a refund refused as `disputed` is owed again. One event is raised per refund. Its flags are `bankKept`, `otherCurrency`, `markedReturned` and `followsFlip`.
-- `refund_owed_by_hand`: a refund of a hand-recorded payment is owed outside the app (cash, transfer).
-- `amount_mismatch`: the provider reported a success that does not match the frozen payment. The order was canceled and a refund opened.
-- `refund_unrecorded`: a refund made in the provider's dashboard could not be imported (`lost_race` or `other_currency`). "Re-sync refunds" (`POST /payments/{id}/refunds/sync`) reruns the import.
-- `return_refund_short`: a return asked for more money than the payment could give back (`opened` can be `0.00`).
-
-An `operations` section follows the channels. In the visible part, each operation uses `action: send` and references its channel, for example `domainPaymentSucceeded` and `domainPaymentFailed`.
+- **`channels`**: one channel per event, named `domain.payment.*`. Each has an `address` (such as `payment.succeeded`), a long `description`, `x-transport: outbox`, and a `messages` entry that `$ref`s `#/components/messages/<Name>DomainEvent`. The channels are:
+  - `succeeded`: a payment settled. It is emitted alongside `order.status_changed` (`to: 'paid'`).
+  - `failed`: the provider declined the method. It can fire more than once per order, because retrying with another method is allowed.
+  - `refunded`: one refund settled, emitted from `settleRefund`. Partial refunds each raise it. `amount` is for this refund only, and `full` marks a refund of the whole payment.
+  - `refund_canceled`: staff voided a refund. No money moved.
+  - `refund_failed`: the provider refused a refund. `final` says whether retrying has ended, and `failureReason` is a closed code.
+  - `refund_reversed`: the provider took back a refund it had settled.
+  - `dispute_opened` and `dispute_updated`: the lifecycle of a buyer's bank dispute.
+  - `refund_owed_after_dispute`: a dispute ended and a refund that was refused as `disputed` is owed again. It is raised once per refund. Its flags are `bankKept`, `otherCurrency`, `markedReturned` and `followsFlip`.
+  - `refund_owed_by_hand`: a refund of a hand-recorded payment is owed outside the app.
+  - `amount_mismatch`: the provider reported a success that does not match the frozen payment. The order is canceled and a refund is opened.
+  - `refund_unrecorded`: a dashboard refund the import could not record. The reason is `lost_race` or `other_currency`.
+  - `return_refund_short`: a return asked for more money than the payment could give back.
+- **`operations`**: `send` operations such as `domainPaymentSucceeded` and `domainPaymentFailed`. Each points at its channel and message. Only the first two operations are visible in the content shown. The rest are cut off.
 
 ## Relationships
-- `src/modules/orders/asyncapi.domain-events.yaml` and `src/modules/inventory/asyncapi.domain-events.yaml` are sibling fragments that, like this one, contribute to the same `domain-events` section. The orders module owns the `order.status_changed` event that is emitted together with `payment.succeeded`.
-- `src/modules/invoicing/module.ts` is the module behind the credit-note behavior described for the `refunded` event.
-- `src/modules/tasks/module.ts` is the module behind the staff to-dos or attention rows. These open on `dispute_opened`, `refund_owed_after_dispute`, `refund_unrecorded` and `return_refund_short`. They close on `refund_canceled`.
+- `src/modules/payments/asyncapi.webhooks.yaml`: the `succeeded` description names `webhooks` as the first listener that needs the payment fact on its own. The `refund_canceled` description notes that no webhook carries that event.
+- `src/modules/returns/asyncapi.domain-events.yaml`: the sibling fragment for the returns module. `return_refund_short` is raised from a return's own transaction, and a returns-side event closes the loop.
+- `src/modules/shop-tasks/openapi.tasks.yaml`: several events (`dispute_opened`, `refund_canceled`, `refund_owed_after_dispute`, `refund_unrecorded`, `return_refund_short`) open or close staff tasks. The `tasks` listener consumes these.
 
 ## Notes
-- Delivery is at-least-once through the transactional outbox, so listeners must dedupe on `meta.eventId`.
-- `payment.succeeded` can arrive after the settlement's response. If a settlement died after charging, it can arrive minutes later.
-- Events are emitted in the same transaction as the state change they describe. This is why redeliveries or crashes do not duplicate to-dos.
-- `refund_failed` stays silent when a retry fails the same way.
-- `dispute_updated` announces nothing for a repeated or older report.
+- All events go through the transactional outbox, written in the transaction of the state change. Delivery is **at-least-once**, so listeners must dedupe on `meta.eventId`. They can arrive after the HTTP response.
+- Emitters are referenced in the descriptions: `./services/announce.ts` (including `recordDecline`), `./services/refund-settlement.ts` (`settleRefund`) and `./services/refunds.ts` (`cancelRefund`).
+- Several events can fire repeatedly for the same order or payment (`failed`, `refunded`, `refund_owed_after_dispute`). Each occurrence is its own fact.
+- `refund_failed` is emitted once per new refusal, so a retry that fails for the same reason is silent. `dispute_updated` stays silent for a repeated or older report.
+- `failureReason` is a closed code, never the provider's wording.
+- `refund_reversed` is followed by `payment.refunded` again for the same `refundId`, once staff mark the refund as returned.

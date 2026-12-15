@@ -1,33 +1,34 @@
 ---
 source: src/modules/products/controllers/get-products.ts
-source_sha256: 79761778330dfb053b6e4c6f2f5c3bf17b43d0abff673f62afa913a86d137769
+source_sha256: d5d6f0fdc3839373396217082d7289c5a61371134d405f3829ffcf6674735bbe
 context_sha256: b84b471a2b4aad902603f3d7486bf88b23883c50aef1464c3c0ae538124e9312
-generated_at: 2026-11-22T07:08:03.711305+00:00
+generated_at: 2026-12-14T13:49:39.752968+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/controllers/get-products.ts
 
 ## Purpose
-List/search controller for the product catalogue. It builds the query schema that both `GET /products` and `POST /products/search` validate against, derives the response-cache key inputs from that same schema, and wires everything onto the shared `createSearchController` factory.
+Controller for listing and searching the product catalogue. It builds the query schema that both `GET /products` and `POST /products/search` validate against. It also derives the response-cache key inputs from that schema, and wires everything onto the shared `createSearchController` factory.
 
 ## Key elements
-- **`searchProductsQuerySchema`** (private): extends the orval-generated `SearchProductsBody` (kept in sync with `openapi.yaml`). It takes `page`/`pageSize` from the shared schemas, turns blank `priceMin`/`priceMax` into absent, and parses `active`, `purchasable` and `deleted` as optional booleans (query strings carry them as text).
-- **`searchProductsKeyParameters`**: the keys of the schema shape. These are the parameters that change the answer, and therefore the cache key.
-- **`extendSearchInput`** (private): reduces `category` and `tag` to their first value via `coerceStringArray`, because OpenAPI models them as single-value filters. The controller and the cache key both use it.
-- **`searchProductsKeyValues(request)`**: merges the request input with `mergedSearchInput`, validates it with the schema and returns the parsed data. It returns `undefined` if validation fails, meaning there is nothing to cache.
-- **`searchProductsOrderedParameters`**: `['sort']`. This array's order is meaningful. Other arrays, such as `id`, are treated as sets, and the cache key sorts them.
-- **`getProducts`**: the controller, created by `createSearchController` with `entity: 'products'`, the schema and `extendInput`. Its `runSearch` calls `productService.searchForCaller` with the parsed input, `productService.callerScope(request.caller)` and `callerContextOf(request)`.
+- **`searchProductsQuerySchema`** (private): extends the generated `SearchProductsBody` (from `@api/schemas.zod`, kept in sync with `openapi.yaml`). It overrides these fields:
+  - `page` and `pageSize` use the shared `pageSchema` and `pageSizeSchema`. Absent values stay absent, because `normalizePagination` owns the defaults.
+  - `priceMin` and `priceMax` are wrapped in `z.preprocess(blankToUndefined, …)`, so a blank value counts as no filter. The amount stays decimal text.
+  - `active` and `purchasable` use `optionalBooleanSchema`, which reads query-string booleans from text.
+- **`searchProductsKeyParameters`**: the keys of the schema's shape. These are the query parameters that go into the cache key. Deriving them from the schema keeps the key and the schema from drifting apart.
+- **`extendSearchInput`** (private): maps `category` and `tag` to a single value, the first element of `coerceStringArray(...)`. OpenAPI models both as single-value filters, so arrays and CSV input are reduced to their first entry.
+- **`searchProductsKeyValues(request)`**: runs `mergedSearchInput(request, extendSearchInput)` through the schema. It returns the parsed data, or `undefined` if validation fails (so nothing is cached).
+- **`searchProductsOrderedParameters`**: `['sort']`. This is the array parameter whose order matters. Other arrays, such as `id`, are treated as sets, and the cache key sorts them.
+- **`getProducts`**: the controller, built with `createSearchController` using `entity: 'products'`, the schema, `extendInput`, and a `runSearch`. `runSearch` calls `productService.searchForCaller(parsed, productService.callerScope(request.caller), callerContextOf(request))`.
 
 ## Relationships
-- `src/infrastructure/http/request.ts`: provides `callerContextOf`, which builds the caller context passed to the service.
-- `src/infrastructure/http/schemas.ts`: provides `blankToUndefined`, `optionalBooleanSchema`, `pageSchema` and `pageSizeSchema`, so all search endpoints agree on what is legal.
-- `src/infrastructure/surfaces/create-search-controller.ts`: provides `createSearchController`, which builds the controller, and `mergedSearchInput`, which merges the request input.
-- `src/modules/products/services/index.ts`: provides `productService`, which executes the search and computes the caller's scope.
-- `src/modules/products/routes.ts`: this is a graph neighbour of the file. The content shows no direct reference to it. The route wiring and cache-key configuration presumably import `getProducts` and the `searchProducts*` exports from here.
+- **`src/infrastructure/surfaces/create-search-controller.ts`**: supplies `createSearchController`, which builds `getProducts`, and `mergedSearchInput`, which merges request input for the cache key.
+- **`src/infrastructure/http/schemas.ts`**: supplies `blankToUndefined`, `optionalBooleanSchema`, `pageSchema` and `pageSizeSchema` for the query schema.
+- **`src/infrastructure/http/request.ts`**: supplies `callerContextOf`, which turns the request into the context passed to the service.
+- **`src/modules/products/services/index.ts`**: provides `productService`, whose `searchForCaller` and `callerScope` do the actual search.
+- **`src/modules/products/routes.ts`**: the route layer for this module. This file's exports (`getProducts` and the cache-key helpers) are meant for it to consume. The file itself does not show how routes.ts uses them.
 
 ## Notes
-- The cache key is derived from the schema, not hand-listed. This prevents two different requests from sharing one cached response. For the same reason, `priceMin: ""` and an absent `priceMin` produce the same key.
-- `page` and `pageSize` defaults are not set here. They stay absent, and `normalizePagination` owns the defaults.
-- Visibility depends on the caller. Admins see all products, including inactive and deleted ones. The public sees only active ones. This is enforced through `productService.callerScope`.
-- Prices stay as decimal text.
+- The controller reads the same schema and the same `extendSearchInput` merge that the cache key uses. As a result, `priceMin: ""` and an absent `priceMin` produce the same key, and a request the controller would reject never gets a key.
+- Per the doc comment, admins see all products, including inactive and deleted ones. Public callers see only active ones. This is applied through `callerScope(request.caller)` in the service, not in this file.

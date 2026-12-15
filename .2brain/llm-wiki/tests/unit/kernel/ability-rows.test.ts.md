@@ -1,32 +1,33 @@
 ---
 source: tests/unit/kernel/ability-rows.test.ts
-sha256: c6913f8028682306439e3e491b28ee2ae7cbf7a95def3715b956e5560235233f
-generated_at: 2026-11-08T10:25:59.962061+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e774788e4b89475d83d5cd2398b05cbcd8d8b801849edc8a816b8cb0e957c64a
+context_sha256: 4aa31c631a9ca664ef1faf7ab8204d8beedd0e76df80f20764151176161aa39d
+generated_at: 2026-12-14T16:31:51.930901+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/ability-rows.test.ts
 
 ## Purpose
-
-Unit tests for `permitsOnRows`, the per-row permission check that answers "may this caller update or delete **this** row?" for the `Example` module. It verifies that row-level authorization (ownership via `userId` match, admin bypass, rule-absence denial, and tenant isolation) behaves as the `authorization.yaml` rules dictate.
+Unit tests for two helpers exported from `@kernel/ability`: `permitsOnRows`, which answers "may this caller update or delete this particular row?", and `holdsSet`, which tells whether a caller holds a named set of rules. The tests pin down that per-row answers come from the same ability (the `authorization.yaml` conditions such as `userId: $caller.id`) that the query filter is compiled from. The file is tagged `// requires-module: notes`.
 
 ## Key elements
-
-- **`rowOf(userId)`** — local helper returning a minimal row shape (`{ userId, status: 'draft' }`) that mirrors the `Example` module's row model.
-- **`describe('permitsOnRows', …)`** — four test cases:
-  - Owner can update/delete their own row but not another's.
-  - Admin role can act on any row regardless of ownership.
-  - A caller with no matching rule for the subject gets `{ update: false, delete: false }`.
-  - A `tenantId` embedded in the row is ignored; the caller's own tenant governs.
+- `rowOf(userId)`: local helper that builds a note-like row `{ userId, status: 'draft' }`.
+- `describe('permitsOnRows')`: `permitsOnRows(caller, 'Note', actions)` returns a function that maps a row to `{ action: boolean }`. Cases covered:
+  - An `editor` may update and delete rows they own, but not another author's.
+  - An `admin` may act on anyone's row.
+  - A `customer` with no rule for `Note` gets `false` for every action.
+  - A row carrying a different `tenantId` does not change the result. The caller's own tenant is used.
+- `describe('holdsSet')`: `holdsSet(caller, setName)` returns a boolean. Cases covered:
+  - It is `false` for an undeclared set (`NoSuchSet`), even for an admin.
+  - It is `true` for an unrestricted admin on `NoteManagement`.
+  - It requires every rule in the set. A `moderator` holds `NoteDisplay` but not `NoteManagement`.
+  - It is `false` for a `customer` holding none of the set.
 
 ## Relationships
-
-- **`src/kernel/ability.ts`** — SUT. Exports `permitsOnRows(caller, moduleName, actions)` which this file imports and exercises.
-- **`tests/support/callers.ts`** — Provides `callerAs(role, id)`, a shared factory that builds caller objects (role + identity) used throughout the test suite.
+- `src/kernel/ability.ts`: the module under test, imported via the `@kernel/ability` alias. It provides `permitsOnRows` and `holdsSet`.
+- `tests/support/callers.ts`: supplies `callerAs(role, id)`, which builds the caller objects used in every test.
 
 ## Notes
-
-- The leading `// requires-module: example` comment signals that the tests depend on an `authorization.yaml` defining the `Example` module's rules; running them in isolation without that fixture will fail.
-- The tenant-isolation test deliberately spreads a foreign `tenantId` onto the row to assert the API never trusts row-supplied tenancy — the caller's context always wins.
-- Action lists are passed as arrays (`['update', 'delete']`); the return value is a plain object keyed by action name, making the contract easy to assert with `toEqual`.
+- The tests rely on the role and rule configuration of the `notes` module (`editor`, `admin`, `moderator`, `customer`; sets `NoteDisplay` and `NoteManagement`). The inline comment says `NoteDisplay` is `display:Note` and `NoteManagement` adds `admin:Note`.
+- The `tenantId` test checks only the `update` action.

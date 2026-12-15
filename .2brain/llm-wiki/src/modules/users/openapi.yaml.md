@@ -1,37 +1,38 @@
 ---
 source: src/modules/users/openapi.yaml
-sha256: 2fe820e649d7b16e50a03b64084d89f43dab2257b90919f88958e3fa4b92f00b
-generated_at: 2026-11-14T22:24:04.585776+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c50dcde30d6f3fb6e6b5896a294e3f65069a657b1c32bcd632febdfc8bb68876
+context_sha256: a179aa36dd4d451063f8cf920cc0accd8a55b0565cd0cf18cdd86515b4b32ee9
+generated_at: 2026-12-14T14:36:34.274257+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/openapi.yaml
 
 ## Purpose
-
-The OpenAPI 3.1.0 contract for the **users** module: it declares the REST endpoints, request/response schemas, error codes, and tag metadata that the users service exposes. The file is a *module fragment* intended to be merged into a single API document by a bundler, so it intentionally omits global servers, security schemes, and shared components (those live in the root contract).
+OpenAPI 3.1.0 contract (v0.1.0) for the `users` module. It defines the module's admin-facing user-account endpoints and its schemas. It also declares module-level extension metadata that a bundler consumes when assembling the full API contract.
 
 ## Key elements
-
-- **`x-error-codes` (top-level)** — Module-wide catalogue of domain-specific `409` errors (e.g. `USER_ALREADY_ACTIVE`, `USER_ROLE_NOT_ASSIGNED`, `USER_PURCHASE_HOLD_ALREADY_SET`). These are referenced by individual operations via a per-operation `x-error-codes` block.
-- **`tags`** — Single `Users` tag (`x-family: Core`) under which every operation in this file is grouped.
-- **`x-personal-data`** — Declares the `signInMethods` section that the bundler splices into the global `AccountExportResponse` schema. Removing this key removes the section from the export.
-- **`paths./users`** — `GET` (paginated list with rich query filters: sort, text, email, username, active, deleted, purchaseHold, purchaseHoldReview) and `POST` (create; no password in body — the owner is emailed a self-service link).
-- **`paths./users/{id}`** — `GET` and `PUT` (RFC 9110 §9.3.4 full-replace) operations, both accepting `application/json` and `multipart/form-data` where applicable.
-- **`x-versioned`** — Marks which methods the bundler should decorate with `ETag` / `If-Match` / `Content-Location` / `412` semantics (listed as `get, put, patch, delete` on `/users/{id}` and `post` on `/users`).
-- **Security** — Every operation accepts either `bearerAuth` or `apiKeyAuth` with fine-grained scopes (`read:User`, `create:User`, `update:User`).
+- **`x-error-codes`** (top level): module-specific 409 codes: `USER_NOT_DELETED`, `USER_ERASURE_DUE`, `USER_ALREADY_ACTIVE`, `USER_ALREADY_INACTIVE`, `USER_ROLE_ALREADY_ASSIGNED`, `USER_ROLE_NOT_ASSIGNED`. Each has a status and a description tied to restore, activate, deactivate, assign-role and revoke-role.
+- **`tags`**: a single `Users` tag with `x-family: Core`.
+- **`x-personal-data`**: this module's `signInMethods` section of the `POST /account/export` response. It references `#/components/schemas/ExportSignInMethods`, and the bundler adds it to `AccountExportResponse`.
+- **`/users`**:
+  - `GET listUsers`: paginated list with page, page-size, `sort` (`UserSort`, JSON:API style comma-separated with `-` for descending), text, id, `email`, `username`, `active` and `deleted` (`exclude`/`only`/`include`) filters. It returns `UsersResponse`.
+  - `POST createUser`: takes JSON or multipart (`CreateUserRequest` / `CreateUserRequestMultipart`) and returns 201 with a `Location` header and a `User`. It has no password field. The owner is mailed a link to choose their own password.
+- **`/users/{id}`**:
+  - `GET getUserById`: returns a `User`.
+  - `PUT replaceUserById`: full replacement (RFC 9110). Omitted optional fields are cleared. Credentials and image are outside the representation.
+  - `PATCH updateUserById`: RFC 7396 merge. It accepts `application/json`, `application/merge-patch+json` and multipart.
+  - Further operations on this path, and the rest of the file, are not visible in this excerpt.
+- Operations use `bearerAuth` and `apiKeyAuth` with scopes such as `read:User`, `create:User` and `update:User`.
 
 ## Relationships
-
-- **`shared/contracts/openapi.root.yaml`** — Primary dependency. This file `$ref`s shared parameters (`PageParam`, `PageSizeParam`, `IdPathParam`, `TextParam`, `IdParam`), common responses (`Unauthorized`, `Forbidden`, `NotFound`, `ValidationError`, `Conflict`, `TooManyRequests`), shared schemas (`User`, `Email`), and the `Location` header. The users contract is meaningless without it.
-- **`src/modules/users/authorization.yaml`** — Defines the scope/role rules (`ROLE_MANAGEMENT_REQUIRED`, `REAUTH_REQUIRED`) that the `x-error-codes` entries in this file reference; the `403` error codes map to policies declared there.
-- **`src/modules/users/asyncapi.webhooks.yaml`** — Companion spec for the asynchronous webhooks the same module emits alongside the synchronous REST endpoints described here. The two files are independent documents kept in lock-step.
-- **`src/modules/users/module.ts`** — The TypeScript entry-point that wires this OpenAPI fragment, the authorization rules, and the webhook definitions into the running service; it is the runtime consumer of every schema and operation-id declared here.
+- `src/modules/users/authorization.yaml` is a sibling contract file in the same module. This file does not reference it in the visible content, so how the two interact isn't shown here.
 
 ## Notes
-
-- The file is a **fragment**, not a standalone OpenAPI document: it has no `servers`, no `securitySchemes`, and relies on `#`-relative refs for its own schemas while reaching three directories up (`../../../shared/contracts/openapi.root.yaml`) for everything shared.
-- `purchaseHold` and `purchaseHoldReview` query parameters are intentionally `enum: [true]` only — there is no `false` value because "not held" is the absence of a state, not a filterable one.
-- The `deleted` query parameter is described as *admin-effective*: a caller without permission to see soft-deleted rows receives an empty page rather than a `403`.
-- The `PUT` description explicitly carves out `email`, `password`, and `image` from the representation; they are managed through `/account` or a dedicated upload. A `PUT` that omits `imageUrl` **keeps** the existing image (it is not cleared), unlike other optional fields which are.
-- `uploadLimiter` middleware (referenced in `429` comments) is defined in `routes.ts`, not in this spec — the `429` responses here are documentation-only.
+- Shared parameters, responses and schemas (for example `PageParam`, `IdPathParam`, `Unauthorized`, `User`) are pulled in by `$ref` from a shared root contract outside this module. Module-local schemas (`UserSort`, `UsersResponse`, the create/replace/update request schemas, `ExportSignInMethods`) are referenced under `#/components/schemas`.
+- `x-versioned` on a path tells the bundler to add concurrency headers. On `/users` it adds `ETag` and `Content-Location` to 2xx answers of `post`. On `/users/{id}` it adds an `If-Match` parameter and a 412 response to `put`, `patch` and `delete`, plus `ETag` on the 200s. The 412 and `If-Match` are therefore not written out in the operations.
+- Per-operation `x-error-codes` map an HTTP status to named codes, for example `REAUTH_REQUIRED` on 401 and `ROLE_MANAGEMENT_REQUIRED` on 403. Those codes are not defined in this file's visible portion.
+- `x-cache: private-no-cache` marks the GETs.
+- Comments note that the `uploadLimiter` rate limiter fronts the upload-capable routes (see `routes.ts`), which is why they declare 429.
+- `GET /users/{id}` is documented as equivalent to `GET /users?id={id}`.
+- The `deleted` filter is admin-effective. A caller who cannot see deleted rows gets an empty page for `only`.

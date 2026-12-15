@@ -1,39 +1,37 @@
 ---
 source: src/modules/tasks/tests/unit/system-openings.test.ts
-sha256: caf94b35cbe610265e55366af8f4727f1081b4ee3fb78625a5acaccf2c32a8ac
-generated_at: 2026-11-14T22:18:22.992754+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c51788479da18e2879a4907d7a6fc7ee4a21b3ceae5fb0bf3d79cff6fe0125d1
+context_sha256: b59a288e35fb24a96af2ef66cabf0784f287edc6ab545b28799ef031d8e63ca3
+generated_at: 2026-12-14T14:31:47.732494+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/unit/system-openings.test.ts
 
 ## Purpose
-
-Unit tests for the system-owned task openings (`accountReviewOpening`, `exportFailedOpening`) and the `clear` helper defined in the tasks domain (`src/modules/tasks/domain/system.ts`). Verifies structural invariants—kind membership, declared route sets, dedup-key format, due-date offset, subject binding, and message privacy—using only pure in-memory values with no mocks or database.
+Pure unit tests (no mocks, no database) for the openings that the `tasks` module itself owns, defined in `src/modules/tasks/domain/system.ts`. It checks what each situation opens: kind, linked record, route set, subject, due date, and message content. It also tests `clear`, which closes an opening when the situation no longer owes it. Per the header comment, a module's own openers are tested beside the module that owns them.
 
 ## Key elements
-
-- **`describe('the openings', …)`** — table-driven tests over two openings (account review, export failed).
-  - Validates `opening.kind` is a declared `TaskKind` enum value.
-  - Validates `opening.routeSet` exists in `PERMISSION_SETS`.
-  - Confirms `openKeyOf` produces `kind:linkType:linkId`.
-  - Asserts the specific route set (`UserBanning` / `UserErasure`) and link shape per opening.
-  - Asserts `subjectId` is the person's id in both cases.
-  - Asserts `dueAt` is exactly 72 h after the pinned `NOW`.
-  - Asserts `message` contains no `@` (no free-text identity).
-- **`describe('clear …')`** — verifies `clear(NOW)` returns a patch object: `set` with `status: 'resolved'`, `resolution: 'cleared'`, `closedAt`, and `unset: ['openKey']`.
+- `NOW` — fixed instant (`2030-05-01T10:00:00Z`) that all openings are judged at.
+- `all` — table of `[name, SystemOpening]` pairs, currently only `export failed`, built with `exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW)`. It drives the `it.each` checks.
+- Per-opening checks (over `all`):
+  - `kind` is a member of `TaskKind`.
+  - `routeSet` names a set in `PERMISSION_SETS`.
+  - `openKeyOf(kind, link)` equals `` `${kind}:${link.type}:${link.id}` ``.
+  - `dueAt` is exactly 72 hours after `NOW`.
+  - `message` contains no `@` (ids only, no address or name).
+- Export-specific tests:
+  - A failed export routes to `UserErasure` with link `{ type: TaskLinkType.export, id: 'e1' }`.
+  - `subjectId` is the user id (`u1`).
+- `clear(NOW)` test — expects `{ set: { status: 'resolved', resolution: 'cleared', closedAt: NOW }, unset: ['openKey'] }`.
 
 ## Relationships
-
-- **`src/modules/tasks/domain/index.ts`** — barrel from which `accountReviewOpening`, `exportFailedOpening`, `openKeyOf`, `clear`, and `SystemOpening` are imported.
-- **`src/modules/tasks/domain/system.ts`** — the module under test (per the file's doc comment); defines the opening factories and `clear`.
-- **`src/modules/tasks/domain/lifecycle.ts`** — part of the same domain; likely defines or re-exports the `clear` patch-shape helper tested here.
-- **`src/kernel/permissions.ts`** — provides `PERMISSION_SETS` used to assert that each opening's `routeSet` is a registered permission set name.
-- **`src/types/index.ts`** — provides `TaskKind` and `TaskLinkType` enums used to validate opening kind and link type.
+- `src/modules/tasks/domain/system.ts` — source of `exportFailedOpening` and the `SystemOpening` type, imported via the domain barrel (`../../domain`).
+- `src/modules/tasks/domain/index.ts` — barrel the test imports `clear`, `exportFailedOpening`, `openKeyOf` and `SystemOpening` from.
+- `src/modules/tasks/domain/lifecycle.ts` — presumably where `clear` and `openKeyOf` live; the test reaches them only through the barrel.
+- `src/kernel/permissions.ts` — provides `PERMISSION_SETS`, used to confirm an opening's `routeSet` is a declared set.
+- `src/types/index.ts` — provides the `TaskKind` and `TaskLinkType` enums.
 
 ## Notes
-
-- The fixed date `2030-05-01T10:00:00Z` is a module-level constant (`NOW`) shared across all assertions to keep the 72-hour due-offset check deterministic.
-- The `it.each` table (`all`) keeps the two openings in a single array; adding a third system opening means appending one entry there and all structural checks run automatically.
-- The message privacy check (`not.toMatch(/@/)`) is a project convention ensuring openings never embed a username or e-mail address in free text.
-- `clear` returns a patch-shaped object (`{ set, unset }`) rather than a full record, implying the caller (a task store or reducer) applies it; the test only pins the shape, not persistence.
+- Adding a new system opening means adding it to the `all` table so it gets the shared kind, route set, open-key, due-date and no-`@` checks. Opening-specific routing still needs its own test.
+- The 72-hour due window is asserted for every entry in `all`, so any opening with a different window would fail that test.

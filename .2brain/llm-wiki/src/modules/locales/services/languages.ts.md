@@ -1,39 +1,39 @@
 ---
 source: src/modules/locales/services/languages.ts
-source_sha256: 8a47c48dded3c93b1bce8e01df0bf8040ca570a59857e1840214cb9aecf8983a
+source_sha256: 295c41055c2c3da1c8efd466a09a8e6e58939dc8a044646498ddd380525879ff
 context_sha256: facba21622125841ad3b6c33c5bf7f993bd2d300e07c29eaada17af05dcc88fd
-generated_at: 2026-11-22T05:48:00.808116+00:00
+generated_at: 2026-12-14T12:53:57.571861+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/locales/services/languages.ts
 
 ## Purpose
-Service layer for language (locale) rows: registering, editing, activating/deactivating, and deleting a language together with everything translated into it. It also hosts the shared rules other files in the module reuse: the standard "language not found" rejection, and refusing writes under an unknown app.
+Service layer for language (locale) rows: registering, editing, activating/deactivating, and removing a language together with everything translated into it. It also hosts the shared rules other services reuse: what "language not found" looks like, and that a write under an unknown app is refused (it would store invisible copy). Reads filtered by an unknown app need no rule, since they naturally return an empty page.
 
 ## Key elements
-- `languageNotFound()` – 404 `LOCALE_LANGUAGE_NOT_FOUND` rejection, used by every route in the module.
-- `rejectUnknownApp(app)` – returns a 422 `LOCALE_APP_UNKNOWN` rejection if `isKnownApp(app)` fails, else `undefined`. Applies to writes only; reads filtered by an unknown app just return an empty page.
-- `createLanguage(payload, context?)` – normalizes the tag, rejects a duplicate with 409 `LOCALE_LANGUAGE_EXISTS`, creates the row (trimmed names, default direction `ltr`, default `active: true`), audits `ADMIN_LOCALE_CREATED`, refreshes the overlay, returns 201.
-- `updateLanguage(tag, payload, context?)` – edits only `name`, `nativeName` and `direction`, and only the fields provided. Builds audit metadata via `auditChanges` before mutating, saves, audits `ADMIN_LOCALE_UPDATED`, then refreshes the overlay.
-- `activateLanguage` / `deactivateLanguage` – thin wrappers over the private `setActive`.
-- `setActive` (private) – the only place `active` changes after creation. Returns 409 if the language is already in the requested state, and 409 `LOCALE_LANGUAGE_IS_FALLBACK` when deactivating the fallback locale. It saves, clears translatable caches, audits activated/deactivated with a `{ changes: { active: { from, to } } }` payload, and refreshes the overlay.
-- `removeLanguage(tag, context?)` – refuses the fallback locale, calls `localeRepository.deleteLocaleCascade`, clears translatable caches, audits `ADMIN_LOCALE_DELETED` with `removedEntries` and `removedTranslations` counts, refreshes the overlay, and returns those counts.
-- `rejectFallbackLocale` and `clearTranslatableCaches` (private) – the fallback guard and the cache-tag invalidation helper.
+- `languageNotFound()`: the standard 404 reject (`LOCALE_LANGUAGE_NOT_FOUND`) used across the module's routes.
+- `rejectUnknownApp(app)`: returns a 422 reject (`LOCALE_APP_UNKNOWN`) if `isKnownApp` fails, otherwise `undefined`.
+- `createLanguage(payload, context?)`: normalizes the tag and returns 409 if it exists. Otherwise it creates the row with trimmed names, direction defaulting to `ltr` and `active` defaulting to `true`. It then audits, refreshes the overlay and returns 201.
+- `updateLanguage(tag, payload, context?)`: edits `name`, `nativeName` and `direction`, assigning only fields that are not `undefined`. It builds the audit metadata with `auditChanges` before the assignments, saves, audits and refreshes the overlay. It does not change `active`.
+- `activateLanguage` / `deactivateLanguage`: thin wrappers over the private `setActive`. That function returns 409 if the language is already in the target state, and 409 if deactivating the fallback locale. Otherwise it saves, clears translatable caches, audits and refreshes the overlay.
+- `removeLanguage(tag, context?)`: refuses the fallback locale (409). Otherwise it calls `deleteLocaleCascade`, clears translatable caches, audits the removed entry and translation counts, refreshes the overlay, and returns `{ removedEntries, removedTranslations }`.
+- Private helpers: `clearTranslatableCaches` and `rejectFallbackLocale` (409 `LOCALE_LANGUAGE_IS_FALLBACK`).
 
 ## Relationships
-- `../repository` (`localeRepository`): all persistence (`findByTag`, `create`, `save`, `deleteLocaleCascade`).
-- `../model`: `normalizeTag` and the `LocaleDocument` type.
+- `../repository` (`localeRepository`): `findByTag`, `create`, `save` and `deleteLocaleCascade` do all persistence.
+- `../model`: supplies `normalizeTag` and the `LocaleDocument` type.
 - `../apps`: `isKnownApp` backs `rejectUnknownApp`.
-- `../audit` plus `infrastructure/observability/audit` and `audit-changes`: `localeAuditActions`, `recordAudit` and `auditChanges` produce the audit trail.
+- `../audit`, `@infrastructure/observability/audit` and `audit-changes`: `localeAuditActions` supplies the action names, `recordAudit` emits them, and `auditChanges` builds the diff metadata for updates.
 - `@infrastructure/i18n`: `t` for messages and `getFallbackLocale` for the fallback guard.
-- `@infrastructure/http/response`: `generateSuccess` / `generateReject` build every return value.
+- `@infrastructure/http/response`: `generateReject` and `generateSuccess` build all return values.
 - `@infrastructure/adapters/cache`: `invalidateCacheTagsLogged` is used with `translatableCacheTags()` from `./translatables`.
-- `./overlay`: `refreshOverlayNow` is called after each mutation so this worker's in-memory served-language list updates immediately.
-- Sibling services (`entries`, `messages`, `capabilities`, `index`) share `languageNotFound` and `rejectUnknownApp`, as the module header describes.
+- `./overlay`: `refreshOverlayNow` is called after every successful mutation, so the worker's in-memory served-language list updates immediately.
+- Sibling services (`entries`, `messages`, `capabilities`) are graph neighbors of this file. They are expected to reuse `languageNotFound` and `rejectUnknownApp`, but this file does not import them.
 
 ## Notes
-- Audit emission is skipped when `context` is omitted, which is what tests calling these as plain helpers do.
-- The unique index on tag backs the duplicate-tag check, so a concurrent create race reaches E11000, which the shared interpreter answers with 409.
-- Cache clearing happens after save/cascade but before the audit and overlay refresh. It is needed because translated text is cached by language for an hour.
-- Deleting an active language is allowed directly; any confirmation step is left to the client.
+- The fallback locale can be neither deactivated nor deleted, because every translatable entity's own text is written in it.
+- Audit emits are skipped when `context` is omitted. Tests call these functions as plain helpers.
+- Cached translated text is cleared on activate, deactivate and delete, but not on create or update.
+- Concurrent creation of the same tag is caught by a unique index (E11000), which the shared interpreter maps to 409. The `findByTag` check exists mainly for the message.
+- Deleting an active language is allowed directly. A confirm step is the client's job.

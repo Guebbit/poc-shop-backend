@@ -1,47 +1,58 @@
 ---
 source: src/modules/users/tests/contract/api.contract.test.ts
-sha256: ab33b04ee00e2cd3a2b81a92cc8c06159fd1b40d0fbc660868968e51a3682bfd
-generated_at: 2026-11-14T22:32:59.567196+00:00
-model: ollama:qwen3.8:27b
+source_sha256: bc8326484d671a5dfb27b069f7374ee5bbb6b637394166ef02d3b1c2a47e1f8f
+context_sha256: d3b26953250dbabb1bd37d53de960003fdb2b56756e495183b2124cd6dd469e0
+generated_at: 2026-12-14T14:42:42.858079+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/contract/api.contract.test.ts
 
 ## Purpose
-
-Contract tests for the user-facing API surface (`GET /users`, `GET /users/{id}`, `GET /account`, `POST /account/signup`, `POST /users`, `PUT /users/{id}`). The primary guarantee is a **credential-leak guard**: because `openapi.yaml` declares `additionalProperties: false` on the `User` schema, any undeclared field (a plaintext password, an argon2 hash) causes a test failure even if no one wrote an explicit assertion for it. Secondary guarantees cover response shape, locale normalization, PII exclusion, domain-event emission, and error-status correctness.
+Contract tests for the `/users` and `/account` HTTP endpoints. Its main job is to act as a credential-leak guard. `openapi.yaml`'s `User` schema declares `additionalProperties: false`, so any undeclared field on a user response (a password, an argon2 hash) fails here, including fields nobody thought to name.
 
 ## Key elements
-
-- **`assertNoCredentials(payload)`** — serialises the full JSON body and asserts it contains neither the string `"password"` nor `"$argon2"`. Applied to every response that returns a user object.
-- **`activeOf(id)` / `roleOf(id)`** — small async helpers that read the stored `active` flag and the tenant role directly from `userRepository` / the access service, used to assert side-effects of mutations.
-- **`storePhone(userId, phone)`** — writes an encrypted phone number (via `encryptPii` + `phoneAad`) the way production does, so list-vs-detail PII tests exercise the real cipher path rather than the factory's plaintext.
-- **`describe` blocks** — one per endpoint; each verifies status code, contract shape, and endpoint-specific invariants (e.g. `purchaseHeld` flag present, `purchaseHold` details absent from list but present on detail; `cache-control: no-store` on `/account`; 409 vs 422 on duplicate signup; 422 on `password`, `sendSetupEmail`, `verifiedAt`, `analyticsConsent`, raw `phone` in create body).
-- **Audit-port mock** — `jest.mock` replaces the entire `@infrastructure/observability/audit` module with `auditPortMock()` because `jest.spyOn` cannot redefine the non-configurable getter on a CommonJS namespace import under SWC.
-- **Domain-event wiring** — `markDomainEventsWired()`, `onDomainEvent(USER_SETUP_REQUESTED, …)`, and `settleOutboxNudges()` verify that admin-created accounts emit the setup-requested event and the outbox settles.
+- **`setupTestDb()`**: sets up the test database for the suite.
+- **`jest.mock('@infrastructure/observability/audit', ...)`**: replaces the audit port with `auditPortMock()` from `@tests/ports`. It is replaced rather than spied on because `jest.spyOn` can't redefine the non-configurable getter a CommonJS namespace import exposes under swc.
+- **`activeOf(id)`**: reads the stored `active` flag through `userRepository.findById`.
+- **`roleOf(id)`**: reads the account's tenant role through the access module's `accessService` for `DEPLOYMENT_TENANT_ID`.
+- **`assertNoCredentials(payload)`**: serializes a body and asserts it contains neither `password` nor `$argon2`.
+- **`storePhone(userId, phone)`**: writes a phone encrypted with `encryptPii` under `phoneAad(userId)`. It is a `const` arrow declared mid-file, after the `GET /users` tests that use it. The factory writes plaintext, which no code path reads back.
+- **Test groups visible in the provided content:**
+  - `GET /users`:
+    - Contract and no-credentials check.
+    - Each item carries `role`, matching `GET /users/:id`.
+    - The `deleted` filter: absent lists live accounts only, `only` lists soft-deleted ones, `include` lists both.
+    - List items omit `phone`, `website` and `pendingEmail`, and include `actions`.
+  - `GET /users/{id}`: contract and no-credentials check.
+  - `GET /account`: contract and no-credentials check, plus `Cache-Control: no-store`.
+  - `POST /account/signup`: returns 201 for a new account and 409 for an already-registered email.
+  - `POST /users` (admin create):
+    - A null `imageUrl` gets 422.
+    - `locale` is canonicalized (`PT-br` becomes `pt-BR`), and a malformed tag gets 422.
+    - Creation succeeds without a password, and the `USER_SETUP_REQUESTED` event is emitted once for the new id.
+    - A `password` or `sendSetupEmail` in the body gets 422 and creates nobody.
+    - Undeclared `verifiedAt`, `analyticsConsent` and `phone` fields get 422 and create nobody.
+  - `PUT /users/{id}`: begins at the end of the provided content.
 
 ## Relationships
-
-- **`tests/support/contract.ts`** — imported side-effect-only; installs the OpenAPI schema matcher that enforces `additionalProperties: false` on every response.
-- **`src/modules/users/tests/factories.ts`** — provides `createUser`, `PLAIN_PASSWORD`, and the shared `userRepository` instance used for seeding and post-condition queries.
-- **`src/modules/users/repository.ts`** — the repository used by the factories and by direct queries (`findById`, `findOne`, `updateMany`) to verify persisted state.
-- **`src/modules/users/model.ts`** — `phoneAad` supplies the associated-data binding for PII encryption in `storePhone`.
-- **`src/modules/users/events.ts`** — exports `USER_SETUP_REQUESTED`, the domain event the create-account path must emit.
-- **`src/modules/access/index.ts`** — re-exports the access service used to verify tenant-role assignment after mutations.
-- **`src/modules/access/services/index.ts`** — the concrete access service whose `rolesOf` method is queried to assert role state.
-- **`src/kernel/access/tenant.ts`** — `DEPLOYMENT_TENANT_ID` scopes the role lookup to the correct tenant.
-- **`src/kernel/config.ts`** — `reauthWindowSeconds` (imported, used in the reauth-window tests).
-- **`src/kernel/events.ts`** — `markDomainEventsWired`, `onDomainEvent`, `resetDomainEvents` manage the in-memory event bus for assertions.
-- **`src/kernel/outbox.ts`** — `settleOutboxNudges` flushes pending outbox entries so async side-effects complete before assertions.
-- **`src/infrastructure/observability/audit.ts`** — fully mocked via `jest.mock`; the real module is never invoked.
-- **`src/infrastructure/security/pii-encryption.ts`** — `encryptPii` encrypts phone numbers for the list-vs-detail PII tests.
-- **`tests/support/clock.ts`** — `freezeDate` / `advanceDate` pin the clock for time-sensitive assertions (purchase-hold expiry, reauth windows).
-- **`tests/support/credentials.ts`** — `credentialHolding` helper for credential-related test setup.
+- **`@tests/http`** (`tests/support/api.ts`): provides `api()`, `authenticateAs` and `authenticateAsRole` for authenticated requests.
+- **`@modules/users/tests/factories`**: provides `createUser`, `PLAIN_PASSWORD` and `userRepository`. The repository is used for direct reads and writes (`findById`, `findOne`, `updateMany`).
+- **`@modules/access`** (`src/modules/access/index.ts`) and **`@modules/access/tests/factories`**: `accessService` is imported from the access module and backs `roleOf`. `membershipModel` is imported from the factories.
+- **`@kernel/access/tenant`**: supplies `DEPLOYMENT_TENANT_ID`.
+- **`@kernel/events`**: `markDomainEventsWired`, `onDomainEvent` and `resetDomainEvents` are used to observe `USER_SETUP_REQUESTED`, which comes from `../../events`. The `POST /users` suite resets the events in `afterEach`.
+- **`@kernel/outbox`**: `settleOutboxNudges()` flushes the outbox before the event assertion.
+- **`@infrastructure/security/pii-encryption`** and **`../../model`**: `encryptPii` and `phoneAad` are used by `storePhone`.
+- **`@infrastructure/observability/audit`**: mocked, with `auditPort` and `observePort` imported to inspect it.
+- **`@tests/clock`** (`tests/support/clock.ts`): `freezeDate` and `advanceDate`.
+- **`@kernel/config`**: `reauthWindowSeconds`.
+- **`@tests/credentials`**: `credentialHolding`.
+- **Imported but not used in the visible portion:** `authenticateAsRole`, `membershipModel`, `auditPort`, `observePort`, `freezeDate`, `advanceDate`, `reauthWindowSeconds`, `credentialHolding`, `activeOf` and `roleOf`. They are presumably used by the later `PUT /users/{id}` and other tests.
 
 ## Notes
-
-- The `?role=` filter on `GET /users` was intentionally **removed** from the API and is **not** tested here; the comment explains that role is now a membership fact requiring a two-step resolve the generic repository spec cannot express.
-- `PUT /users/{id}` tests treat the body as the full replacement resource per RFC 9110 §9.3.4 — omitted optional fields are cleared, not preserved.
-- `POST /users` (admin create) explicitly **rejects** `password` and `sendSetupEmail` in the body (422); the owner sets their own password via the setup email. This is a deliberate API contract, not an oversight.
-- The audit mock uses `jest.requireActual` of `@tests/ports` to pull the mock factory — a workaround for the SWC + CJS namespace-getter issue, not a standard pattern.
-- PII (phone) is stored encrypted in these tests to match production; the factory's plaintext path is never read back by the presenter, so an unencrypted value would cause a 500 on read.
+- Side-effect import `@tests/contract` is first. It is presumably what applies the OpenAPI contract validation to responses.
+- `POST /users` deliberately accepts no password. The owner sets one through the setup email, and the paths that can set a password are listed in `tests/contract/password-set-paths.test.ts`.
+- A comment notes that the `?role=` filter on `GET /users` was removed on purpose. `role` is now a membership fact, not a document column.
+- The list-role test exists because the list endpoint once serialized through the document's `toJSON`, which has no role. Every item silently lost `role`.
+- `assertNoCredentials` is a substring check, so any response containing the word "password" fails it.
+- The `phone` field is refused on create because a plaintext phone can't be decrypted by the presenter. That would cause a 500 on the response and on every later read.

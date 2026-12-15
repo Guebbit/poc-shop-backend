@@ -1,39 +1,36 @@
 ---
 source: src/modules/products/config.ts
-source_sha256: 9c56a52f2c0c6703b8807dc8d9e722a5d92af9b9fdc97f8dad0b737c1184f8a9
-context_sha256: 534a40b6aa423feb6078bafd9b10eda01617730b4f56a4ad53967867f64cfe23
-generated_at: 2026-11-22T07:07:34.289709+00:00
+source_sha256: b1f493b02c53b87b54e277e239578cab61fd349edf70189bf999c52fbdc93f3b
+context_sha256: f08c5b22d50d75efe1a599a0de9b08c24618720cc7430b969c1c7a6dad52d4f7
+generated_at: 2026-12-14T13:49:23.556712+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/config.ts
 
 ## Purpose
-
-Defines the `products` module's runtime configuration: the two VAT rates a deployment charges and the path template for a product page on the paired frontend. Values are read per call rather than captured at import (the same pattern as `src/modules/inventory/config.ts`), so tests can vary a rate per case. The file lives in `products` because `resolveTaxRate` in `./tax` is the only reader of the rates; `orders` freezes whatever that returns onto a line and never reads a rate itself.
+Declares the `products` module's environment-backed configuration: the two VAT rates a deployment charges and the template for a product page's frontend path. Values are read per call rather than captured at import, so tests can vary a rate per case. A rate change reaches production only with a restart. The module owns this config because `resolveTaxRate` (`./tax`) is the only reader of the rates.
 
 ## Key elements
-
-- **`productsConfig`**: the `defineConfig({ name: 'products', shape })` accessor, with three environment variables:
-  - `NODE_VAT_RATE_DEFAULT`: a decimal, default `0.22`, valid in `[0, 1)`, required at boot.
-  - `NODE_VAT_RATE_REDUCED`: a decimal, default `0.1`, valid in `[0, 1)`, required at boot.
-  - `NODE_FRONTEND_LINK_PRODUCT`: text, default `FRONTEND_LINK_RULES.links.product`. `{id}` is replaced by the product id.
-- **`vatRateDefault()`**: returns the rate for a product with no `taxClass`, which is every product's fallback.
-- **`vatRateReduced()`**: returns the rate for a product whose `taxClass` is `reduced`.
-- **`productPagePath(id)`**: fills `{id}` in the product-link template with the URL-encoded id and returns the path under the language segment (e.g. `products/65f0`).
+- `productsConfig`: the `defineConfig({ name: 'products', ... })` accessor with three settings:
+  - `NODE_VAT_RATE_DEFAULT`: decimal, default `0.22`, valid in `[0, 1)`, required at boot.
+  - `NODE_VAT_RATE_REDUCED`: decimal, default `0.1`, valid in `[0, 1)`, required at boot.
+  - `NODE_FRONTEND_LINK_PRODUCT`: text, default taken from the module's own link row (`LINKS.product`). `{id}` is replaced by the product id.
+- `vatRateDefault()`: returns the rate for a product with no `taxClass`. It is every product's fallback.
+- `vatRateReduced()`: returns the rate for a product whose `taxClass` is `reduced`.
+- `productPagePath(id)`: fills the product link template with the URL-encoded id and returns the path under the language segment, e.g. `products/65f0`.
+- `LINKS` (internal): `ownLinkRows('links', { product: linkTemplate })`, the link row from the module's `frontend-links.yaml`.
 
 ## Relationships
-
-- Uses `defineConfig` from `src/infrastructure/config/define.ts` and the `decimal` and `text` field builders from `src/infrastructure/config/fields.ts`.
-- Takes the default product link template from `FRONTEND_LINK_RULES` in `src/infrastructure/http/frontend-link.ts`.
-- `src/modules/products/tax.ts` reads the VAT rates through `resolveTaxRate`.
-- `src/modules/sitemap/service.ts` and `src/modules/stock-alerts/service.ts` use the product page path (the sitemap and the back-in-stock mail), so one setting moves both.
-- `src/modules/products/index.ts` and `src/modules/products/module.ts` sit next to it in the module.
-- `src/modules/products/tests/unit/config.test.ts` and `src/modules/products/tests/unit/product-page-path.test.ts` cover this file.
+- `src/infrastructure/config/define.ts` supplies `defineConfig`, and `src/infrastructure/config/fields.ts` supplies the `decimal` and `text` field builders.
+- `src/infrastructure/http/frontend-link.ts` supplies `ownLinkRows` and `linkTemplate`. `src/infrastructure/config/shared-rules/frontend-links.ts` relates to the `NODE_FRONTEND_LINK_*` convention. This file doesn't import it.
+- `src/modules/products/tax.ts`: `resolveTaxRate` is the only reader of the VAT rates. `orders` freezes the resulting rate onto a line and never reads a rate itself.
+- `src/modules/products/sitemap.ts` and `src/modules/stock-alerts/service.ts` (the back-in-stock mail) both point at `productPagePath`, so one setting moves both.
+- `src/modules/products/index.ts` and `src/modules/products/module.ts` sit next to this file in the module.
+- `src/modules/products/tests/unit/config.test.ts` and `src/modules/products/tests/unit/product-page-path.test.ts` cover the config and the path helper.
 
 ## Notes
-
-- A rate of 1 (100%) or more is treated as a typo and rejected.
-- Both rates are required at boot. The defaults apply only under `NODE_ENV=test`, which skips that check. The demo profile does not skip it and sets both rates itself.
-- A rate change reaches production only with a restart, like any environment variable.
-- `productPagePath` passes a function replacer to `replaceAll`, so a `$&` in an id is treated as text rather than a replacement pattern.
+- The defaults (0.22 and 0.1) are for `NODE_ENV=test`, which skips the required-at-boot check. Every other deployment must set both rates, and the demo profile sets them itself.
+- A rate of 1 or more is rejected, since it is treated as a typo.
+- `productPagePath` uses a function replacer in `replaceAll`, so a `$&` in an id is literal text and not a replacement pattern.
+- The pattern follows `src/modules/inventory/config.ts`.

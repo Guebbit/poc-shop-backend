@@ -1,34 +1,31 @@
 ---
 source: src/infrastructure/persistence/translatable-columns.ts
-source_sha256: 76bb84a322b4d845cc9af8cbbcdad6367534ea2baa9b68ea26fd32a7f8a25633
-context_sha256: a4f1c35b041212810f608ee625e607f8a5639184134dd72ec216117cf7c9c6b3
-generated_at: 2026-11-22T03:04:58.892320+00:00
+source_sha256: 5ee86ca6ec4c27d17ce82f8056d2433199edcd5e43306df7d6077e785c97158e
+context_sha256: bacb196933d3de551260e86f90f12ac73e54ade5ba12446dab20887a504ca64c
+generated_at: 2026-12-14T11:13:50.626523+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/translatable-columns.ts
 
 ## Purpose
-Builds, from a Mongoose model, the three writes the `locales` translation port needs from an owning module: check an entity exists (via its edit counter), copy the fallback locale's fields onto the entity's own columns, and stamp the entity as edited. It lets modules such as `products` and `example` derive these from their model instead of hand-writing them.
+Builds, from a Mongoose model, the three operations a translation port needs from an owning module: check that an entity exists (and read its edit counter), read its default-language text, and stamp it as edited. A module such as `notes` gets these from its own model instead of writing them out. It follows the same pattern as `reencryptOf(model)` (in the security module's `reencrypt`): a function of the model.
 
 ## Key elements
-- `TranslatableColumns` (interface): the shape the translation port (`TranslatableTarget`) asks for.
-  - `revisionOf(entityId)`: returns the document's edit counter (`0` before its first edit), or `undefined` if no document has that id.
-  - `writeDerived(entityId, fields, session?)`: copies fallback-locale fields onto the document's columns. A `null` value becomes an `$unset`. Uses `timestamps: false`, since a derived copy is not a user edit.
-  - `markEdited(entityId, session?)`: sets `updatedAt` so the document's version (ETag) moves even if no column changed. Uses `timestamps: false`. Throws `PreconditionFailedError` when an open `If-Match` precondition no longer matches.
-- `translatableColumnsOf(model)`: factory returning a `TranslatableColumns` for the given model.
+- **`TranslatableColumns`** (interface): the shape the translation port (`TranslatableTarget`) asks for.
+  - `revisionOf(entityId)`: returns the document's edit counter (`0` if it has never been edited), or `undefined` if no document has that id. It ignores scope.
+  - `sourceOf(entityId, fields, session?)`: returns `{ field: string }` for the named columns, or `undefined` if the document is missing. A column with no string value is left out of the result, never set to `''`, so the same text always digests the same. A `session` makes the read join the caller's transaction.
+  - `markEdited(entityId, session?)`: bumps `updatedAt` so the document's version (the ETag) moves even if no column changed. It resolves to a boolean saying whether the row is there; `false` means the owner is gone, so nothing may be written for it. It throws `PreconditionFailedError` if the `If-Match` precondition no longer matches.
+- **`translatableColumnsOf(model)`**: the factory that returns a `TranslatableColumns` for a given `Model<TDocument>`.
 
 ## Relationships
-- `changes.ts`: `setAndUnset` and `clearedOrValue` build the `$set`/`$unset` update in `writeDerived`.
-- `create-repository.ts`: `toObjectId` converts the string id to an `ObjectId` in all three writes.
-- `revision-plugin.ts`: `EDIT_REVISION` names the counter field read by `revisionOf` and used in the fence. The plugin sees the `updatedAt` stamp in `markEdited` and adds the `$inc` of the counter.
-- `versioning.ts`: `preconditionFilter` builds the `If-Match` fence for `markEdited`; `PreconditionFailedError` is thrown when the fence is non-empty and nothing matched.
-- `src/modules/example/repository.ts` and `src/modules/products/repository.ts`: the modules whose translation port writes are built with this factory.
+- `create-repository.ts`: supplies `toObjectId`, which converts every entity id to an `ObjectId`.
+- `revision-plugin.ts`: supplies `EDIT_REVISION`, the counter field that `revisionOf` projects and that `markEdited` fences on. The plugin sees the `updatedAt` `$set` written by `markEdited` and adds the `$inc` of the counter.
+- `versioning.ts`: supplies `preconditionFilter`, which builds the `If-Match` fence, and `PreconditionFailedError`, which is thrown when the fence matches nothing.
+- `src/modules/notes/repository.ts` and `src/modules/products/repository.ts`: these are listed as graph neighbors. The file's header says `notes` uses it to get these operations from its own model. The file contains nothing that shows how `products` uses it.
 
 ## Notes
-- `revisionOf` is `async` so a malformed id (which makes `toObjectId` throw) surfaces as a rejected promise.
-- `markEdited` writes `updatedAt` by hand because Mongoose adds no `$set` to an empty update when `timestamps: false`.
-- `session` joins the caller's transaction; when `undefined`, the write runs standalone.
-- `markEdited` only throws when the fence is non-empty, so with no precondition open a zero match is silent.
-- The `as UpdateQuery<TDocument>` cast in `writeDerived` exists because column names arrive as data, which a generic `TDocument` cannot show the compiler.
-- It follows the same "function of the model" shape as `reencryptOf(model)` in `scripts/ops/reencrypt.ts`.
+- `revisionOf` and `sourceOf` are `async` partly because `toObjectId` throws on a malformed id. That makes the throw a rejected promise rather than a synchronous exception.
+- `sourceOf` builds its projection from the field names at runtime, because a generic `TDocument` cannot express them statically.
+- `markEdited` uses `updateOne` with `timestamps: false` and writes `updatedAt` by hand, because Mongoose adds no `$set` to an empty update.
+- `PreconditionFailedError` is thrown only when nothing matched and the fence is non-empty, meaning an `If-Match` named this row. With no precondition, a missing row makes `markEdited` return `false` instead.

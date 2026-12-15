@@ -1,30 +1,39 @@
 ---
 source: src/modules/webhooks/tests/unit/backoff.test.ts
-sha256: 06647fc4584ccc2674a4aa5801651f2ac8c2755de4bf133d45ac4c50beafb944
-generated_at: 2026-11-08T09:09:53.258318+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 51156171dc3776c1e4b625a8c64182e0020c8b39b5ab8645f3ceb4c45aa52a70
+context_sha256: 6736011fbd8b7f76093f9ad450c5fbcef3730e2002629b5154a030076af3c772
+generated_at: 2026-12-14T15:01:03.086083+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/unit/backoff.test.ts
 
 ## Purpose
-
-Unit tests for the pure retry-backoff rules defined in the webhooks domain layer. Validates the tiered delay schedule, the exhausted-signal convention, and the dual-threshold auto-disable logic without any external state or timers.
+Unit tests for the webhook retry backoff schedule and the auto-disable rule. These are pure rules defined in `src/modules/webhooks/domain/backoff.ts`. The tests pin down the delay tiers, the exhausted-retries signal, the attempt cap, and the conditions under which a failing webhook is auto-disabled.
 
 ## Key elements
-
-- **`describe('nextRetryDelayMs')`** — Verifies the 1-based tier lookup returns the correct delay per attempt, returns `undefined` once tiers are exhausted, and that the delay array is strictly monotonically increasing.
-- **`describe('WEBHOOK_MAX_ATTEMPTS')`** — Asserts the invariant that max attempts equals the number of retry tiers plus one (the initial try).
-- **`describe('nextAttemptAt')`** — Confirms the function adds the tier delay to a supplied `Date`, mirrors the `undefined` exhausted signal, and falls back to the real clock (`Date.now()`) when no `now` argument is provided (tested via a before/after window rather than an exact timestamp).
-- **`describe('shouldAutoDisable')`** — Exercises the combined gate: auto-disable fires only when **both** the consecutive-failure count meets `WEBHOOK_MAX_CONSECUTIVE_FAILURES` **and** the streak age meets or exceeds `WEBHOOK_MIN_FAILING_MS`. Covers boundary cases (exactly at the floor, one ms short, `undefined` failing-since) and the real-clock default.
+- **`nextRetryDelayMs` tests**
+  - For each 1-based failed attempt, the result equals the matching entry in `WEBHOOK_RETRY_DELAYS_MS`.
+  - It returns `undefined` once the tiers are spent (attempt `length + 1`). This is the "exhausted" signal.
+  - The delay table is strictly increasing.
+- **`WEBHOOK_MAX_ATTEMPTS` test**
+  - It equals the number of retry tiers plus one, i.e. the initial try plus one per tier.
+- **`nextAttemptAt` tests**
+  - It returns the given `now` plus the tier delay.
+  - It returns `undefined` at `WEBHOOK_MAX_ATTEMPTS`.
+  - With no clock argument it uses the real clock. This is checked with a before/after `Date.now()` window rather than an exact value.
+- **`shouldAutoDisable` tests**
+  - It is `false` below `WEBHOOK_MAX_CONSECUTIVE_FAILURES`, however old the streak is.
+  - It is `false` at or past the count threshold if `failingSince` is recent (including equal to `now`).
+  - It is `false` when `failingSince` is `undefined`.
+  - It is `true` only when both the count and the time floor (`WEBHOOK_MIN_FAILING_MS`) are met. This is checked at the count and at the count plus 5.
+  - The time floor is inclusive: a streak exactly `WEBHOOK_MIN_FAILING_MS` old triggers it.
+  - With no clock argument it uses the real clock.
 
 ## Relationships
-
-- **`src/modules/webhooks/domain/backoff.ts`** — Source of all symbols under test. The test imports every constant and function from this module through the barrel re-export.
-- **`src/modules/webhooks/domain/index.ts`** — The barrel (`@modules/webhooks/domain`) through which the test resolves its imports; no logic of its own is exercised here.
+- Tests the rules in `src/modules/webhooks/domain/backoff.ts`.
+- Imports every symbol (the constants and the three functions) through the `@modules/webhooks/domain` path rather than from `backoff.ts` directly.
 
 ## Notes
-
-- Attempt numbers are **1-based** throughout; the exhausted check uses `WEBHOOK_MAX_ATTEMPTS` (i.e. `delays.length + 1`) rather than `delays.length`.
-- The "defaults to the real clock" assertions use a `[before, after]` window because `Date.now()` inside the function necessarily runs a moment after the test captures `before`. Avoid changing those to strict equality.
-- `shouldAutoDisable` is inclusive at both boundaries: exactly `WEBHOOK_MIN_FAILING_MS` elapsed and exactly `WEBHOOK_MAX_CONSECUTIVE_FAILURES` count both satisfy the condition.
+- Most expectations are derived from the exported constants (e.g. `WEBHOOK_RETRY_DELAYS_MS`) rather than hardcoded numbers. The tests therefore check the relationships between the rules and don't lock in specific delay values.
+- Time-dependent cases pass a fixed `now` of `2026-01-01T00:00:00.000Z`. Only the "defaults to the real clock" cases use the real clock.

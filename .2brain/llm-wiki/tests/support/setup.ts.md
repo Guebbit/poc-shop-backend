@@ -1,41 +1,39 @@
 ---
 source: tests/support/setup.ts
-sha256: 36b127e720abdaa83012cd1619f00e95be4901daf38d5f08141f35a07da6a2b8
-generated_at: 2026-11-08T10:00:30.330840+00:00
-model: ollama:qwen3.8:27b
+source_sha256: cbe0e2ed1cf9543a5543a16f70187e20cc08ad903c8d20b0deed8dccec7d0bd4
+context_sha256: 1868cc8c01012ac4265895639459324967f8adba30e83f89a9517b5f36250294
+generated_at: 2026-12-14T16:06:11.119747+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/setup.ts
 
 ## Purpose
-
-Jest `setupFiles` bootstrap that runs once per worker, before any test module is imported. It wires up i18n resources, Zod validation messages, email template directories, a DNS stub, and test doubles at a time when the modules under test have not yet captured their import-time defaults. Doing this later (e.g. in `beforeAll`) would be too late for rate-limiter construction, i18n thunk resolution, and schema-level `strictQuery`.
+Global Jest bootstrap, used as `setupFiles`, so it runs once per worker before any test module is imported. It configures things that modules read at import time (environment, mongoose, i18n, template directories, DNS, test doubles). Setting these in a `beforeAll` would be too late, because modules under test would already have captured the defaults. It deliberately starts no database: Mongo is per-suite via `setupTestDb()`.
 
 ## Key elements
-
-- **`import './setup-environment'`** — side-effect import; writes process env vars before any subsequent import reads them.
-- **`import '@infrastructure/runtime/mongoose-boot'`** — side-effect import; sets `strictQuery` before any Mongoose schema is built.
-- **`bootI18n(…, 'en')`** — loads locale dictionaries from disk-globbed `locales/` directories under each module; must complete before any Zod message thunk evaluates.
-- **`registerValidationMessages()`** — registers the Zod error-message thunks so validation copy matches the running service.
-- **`registerTemplateDirectories(…)`** — collects per-module `templates/` directories (globbed from disk) so `templateFile()` can resolve names.
-- **`jest.mock('node:dns/promises', …)`** — stubs `resolve4` to a fixed public IP and `resolve6` to reject with `ENODATA`; preserves `Resolver` and the rest of the real module. Lets webhook-URL validation tests run offline.
-- **`registerDoubles()`** — registers the fake payment provider, mail log, and outbox. Doubles defer their own imports to first use, so a test file's `jest.mock` is already in place when they fire.
-- **`MODULES_ROOT`** (from `@tests/paths`) — the root directory scanned for per-module `locales/` and `templates/` folders.
+This file has no exports. It runs side effects in this order:
+- `import './setup-environment'` writes the environment first, so later imports can read it.
+- `import '@infrastructure/runtime/mongoose-boot'` loads before any model, because `strictQuery` is read when a schema is built.
+- `bootI18n(...)` is called with the `locales` directories found under `MODULES_ROOT`, with `'en'` as the language. It is async, and a rejection is rethrown as `Error('Test setup: the locale dictionaries could not be loaded.', { cause })`. `setupFiles` cannot await, so the failure surfaces as an unhandled rejection that Jest pins on the first test.
+- `registerValidationMessages()` installs the app's Zod messages, so tests don't assert on Zod's default English.
+- `registerTemplateDirectories(...)` registers the per-module `templates` directories found on disk, so `templateFile()` can resolve names.
+- `jest.mock('node:dns/promises', ...)` keeps the real module but stubs `resolve4` to return `93.184.216.34` and `resolve6` to reject with `ENODATA`. No test depends on a real resolver or the network.
+- `registerDoubles()` registers the production-absent doubles: the fake payment provider and the mail log/outbox.
 
 ## Relationships
-
-- **`tests/support/setup-environment.ts`** — imported first; its side effect (env mutation) must precede every other import in this file.
-- **`src/infrastructure/runtime/mongoose-boot.ts`** — imported for its side effect (sets `strictQuery` on the Mongoose connection before schema build).
-- **`src/infrastructure/i18n/boot.ts`** — provides `bootI18n`, called here with the directory list.
-- **`src/infrastructure/http/validation-messages.ts`** — provides `registerValidationMessages`, called here.
-- **`src/infrastructure/adapters/template-registry.ts`** — provides `registerTemplateDirectories`; intentionally imported as the leaf module (not the higher-level mailer adapter) to avoid pulling in `nodemailer` before test-file mocks are hoisted.
-- **`tests/support/paths.ts`** — exports `MODULES_ROOT` used to glob locale and template directories.
-- **`scenarios/support/doubles/register.ts`** — provides `registerDoubles`; the registries attach to `globalThis` so they survive module resets.
+- `./setup-environment`: imported first for its side effect.
+- `@infrastructure/runtime/mongoose-boot`: imported for its side effect before any model loads.
+- `@infrastructure/i18n` (`bootI18n`): loads locale resources for the module `locales` directories.
+- `@infrastructure/http/validation-messages` (`registerValidationMessages`): installs the Zod validation messages.
+- `@infrastructure/adapters/template-registry` (`registerTemplateDirectories`): registers the module `templates` directories.
+- `@scenarios/support/doubles/register` (`registerDoubles`): registers the doubles.
+- `@tests/paths` (`MODULES_ROOT`): the root of the module folders that are scanned on disk.
 
 ## Notes
-
-- **Async without await.** `bootI18n` returns a promise; `setupFiles` cannot `await`. The `.catch` re-throws, surfacing the failure as an unhandled rejection Jest pins to the first test rather than a silent suite running on raw keys.
-- **Disk glob instead of module-registry import.** Locale and template directories are discovered via `readdirSync(MODULES_ROOT)`. Importing `enabledModules` here would execute every module's top-level code before any `jest.mock` in a test file could intercept it, silently breaking mocks across unrelated suites.
-- **`nodemailer` is deliberately absent.** The import targets `template-registry.ts` (the leaf) rather than `@infrastructure/adapters/mailer`, because the latter also imports `nodemailer`, which would be evaluated and frozen before a test file's `jest.mock('nodemailer', …)` takes effect.
-- **No database here.** Mongo is spun up per-suite via `setupTestDb()`; this file avoids the cost of a `mongod` for pure-function tests.
-- **DNS mock is additive.** The factory spreads `jest.requireActual` first, so `Resolver` (used by MX policy checks) remains the real implementation; only `resolve4`/`resolve6` are replaced. A test that needs a different answer can override with its own `jest.mock`.
+- The i18n, validation-message and template wiring mirrors what the application does at boot. The directories are globbed from disk rather than taken from `enabledModules`. Importing the module registry here would load every module before any `jest.mock` could intercept it, which would silently un-mock repositories and services in unrelated suites.
+- It imports the `template-registry` leaf module rather than `@infrastructure/adapters/mailer`. The mailer also imports `nodemailer`, so importing it here would make `nodemailer` un-mockable for test files.
+- Under Jest, i18next is already up by the time a module-scope `t()` runs, so eagerly-resolved Zod messages work only in tests. Copy that must resolve at parse time is therefore a thunk.
+- Per the file's header, `rate-limit.ts` builds its limiters at first import, so it depends on the environment being set before it loads.
+- A suite that needs a private or failing DNS answer mocks `node:dns/promises` itself, and the test file's own `jest.mock` wins.
+- The doubles' registries hang on `globalThis`, so they survive a module reset in a test. Each double loads its dependencies on its first call, after the test's mocks are in place.

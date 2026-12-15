@@ -1,43 +1,39 @@
 ---
 source: src/modules/payments/tests/integration/staff-reads.test.ts
-source_sha256: 41a2874e2eec04c58eb33a2c9844ece17ba89d386f344e774ab32c33c8b593c9
-context_sha256: f29543d91ef14d22f8b89719a2e6d99a5eb9acc1932935c56582b0ed74127954
-generated_at: 2026-11-22T07:03:01.605448+00:00
+generated_at: 2026-12-14T13:46:15.108169+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/staff-reads.test.ts
 
 ## Purpose
-Integration tests, run against a real Mongo database, for the three reads behind the staff Payments page: the list (`paymentService.listPayments`), the refunds, and the needs-attention list (`paymentService.listAttention`). They check that every server-derived `displayStatus` label is found by its own filter, that the provider's ids reach staff only, and that a needs-attention row clears once its stored problem is fixed.
+Integration tests, run against a real Mongo database, for the three reads behind the staff Payments page: the payment list, the refunds, and the "needs attention" list. They check that every `displayStatus` label the server derives is the label its filter finds, that the provider's ids reach staff only, and that a needs-attention row clears once its stored problem is fixed. This part of the file covers the list reads. It also checks the per-row `actions` flags and the list's filters and sorting.
 
 ## Key elements
-- **Setup**: `setupTestDb()` runs at module level. `beforeEach` calls `registerCheckoutModules([paymentsModule])`. `afterEach` calls `resetDomainEvents()`.
-- **`refundRecord(overrides)`**: builds a schema-valid refund subdocument with defaults (10.00 EUR, `succeeded`, `goodwill`, and a random idempotency key).
-- **`seedPayment(overrides)`**: creates a user, a product, an order and a `paymentModel` document (50.00 EUR, `succeeded`, provider `fake`, method `card`). It uses a module-level counter to keep payer emails unique. It returns `{ user, order, payment }`.
-- **`idOf`**, **`idsOf(filters)`**: `idOf` returns a seeded row's payment id as a string. `idsOf` returns the ids on the first page of an admin `listPayments`.
-- **`backdate(payment, minutesAgo)`**: rewrites `updatedAt` with `timestamps: false`, because a normal save would stamp it with now.
-- **`staleRefund(hoursAgo)`**: seeds a payment with a single failed refund created that many hours ago.
-- **`attentionRows()`**: returns the `items` from `listAttention()`.
-- **`seedEveryLabel()`**: seeds one payment per `PaymentDisplayStatus`. The labels are incomplete, pending, succeeded, refund_pending, partially_refunded, refunded, failed and canceled. It returns a map of label to payment id.
-- **Test groups**, as far as the visible part of the file shows:
-  - `listPayments by displayStatus`: for each label, filtering returns exactly that payment and the row's `displayStatus` matches.
-  - `listPayments rows carry the actions of the caller`: asserts the per-row `actions` object. Refund is offered only on money that arrived and is not fully returned. `settleRefundByHand` and `cancelRefund` list the pending refund ids of a manual/cash payment. `pay` is always false.
-  - `listPayments filters and sort`: covers filters on method, provider, amount range, order id, reference, `createdTo` and `receivedFrom`. It also covers sorting by amount and by `payBy` (a payment with no deadline counts as earliest), and checks that each row carries its order's number and email.
-  - `what each audience is sent`: compares `getForOrder` for an admin and for the customer. Staff get the provider refund ref and failure reason, and the payer gets neither.
+- `setupTestDb()`, `beforeEach` and `afterEach` — set up the test DB. `beforeEach` registers `paymentsModule` through `registerCheckoutModules`. `afterEach` calls `resetDomainEvents()`.
+- `refundRecord(overrides)` — builds a refund subdocument with defaults: 10.00 EUR, `succeeded`, reason `goodwill`, and a random idempotency key.
+- `seedPayment(overrides)` — creates a user with a unique email, a product, an order, and a `paymentModel` document. The defaults are 50.00 EUR, `succeeded`, provider `fake`, method `card`, and no refunds. It returns `{ user, order, payment }`.
+- `idOf`, `idsOf(filters)`, `listed(filters)` — helpers for reading a row's payment id, the ids on a staff list page, and `[rows, totalItems]`.
+- `backdate(payment, minutesAgo)` — rewrites `updatedAt` with `timestamps: false`.
+- `staleRefund(hoursAgo)` — seeds a payment whose only refund failed that many hours ago.
+- `attentionRows()` — returns `paymentService.listAttention()` items as `PaymentAttentionItem[]`.
+- `seedEveryLabel()` — seeds one payment for each `PaymentDisplayStatus`: incomplete, pending, succeeded, refund_pending, partially_refunded, refunded, failed and canceled.
+- Visible test groups:
+  - `listPayments by displayStatus` — each label's filter returns exactly the payment that derives to it.
+  - `listPayments rows carry the actions of the caller` — checks the `actions` object on rows (`pay`, `sync`, `refund`, `settleRefundByHand`, `cancelRefund`, `syncRefunds`, `recordLateTransfer`).
+  - `listPayments filters and sort` — covers filtering by method, provider, amount range, order id, reference, creation date and `receivedFrom`. It also covers sorting by amount and by `payBy`, and composing each row with its order's number and email.
 
 ## Relationships
-- Seeds data through the users, products and orders test factories, and writes payments directly via `paymentModel` (`payments/model`).
-- Exercises `paymentService` (`payments/services`). It imports `refundForOrder` from `payments/services/refunds`, but the visible part of the file doesn't show it being used.
-- Uses `paymentsModule` with `registerCheckoutModules` (`tests/support/checkout-modules`) to register the module.
-- `tests/support/callers` supplies `asAdmin`, `asCustomer` and `callerContextAs`, which stand in for the staff and payer audiences.
-- `asSuccess` (`tests/support/response`) unwraps service responses.
-- `withEnvironmentOverrides` comes from `tests/support/environment`.
-- `resetDomainEvents` (`@kernel/events`) clears event state between tests.
-- `PaymentDisplayStatus` and `PaymentAttentionItem` are types and enums from `@types`.
-- `setupTestDb` comes from `tests/support/setup-test-db`.
+- Calls `paymentService` (the export of `payments/services/index.ts`) for `listPayments` and `listAttention`, and imports `refundForOrder` from `payments/services/refunds`. `refundForOrder` is imported, but the visible part of the file doesn't use it.
+- Seeds data directly through `paymentModel` (and the `PaymentDocument` type) from `payments/model`.
+- Registers `payments/module` through `tests/support/checkout-modules`.
+- Builds fixtures with the user, product and order test factories (`createUser`, `createProduct`, `createOrder`, `toOrderItem`).
+- Gets its callers from `tests/support/callers` (`asAdmin`, `asCustomer`, `callerContextAs`) and `asSuccess` from `tests/support/response`. `withEnvironmentOverrides` comes from `tests/support/environment`. These are imported, but the visible part of the file doesn't use them.
+- Clears event handlers with `resetDomainEvents` from `@kernel/events`.
+- Takes `PaymentDisplayStatus` and `PaymentAttentionItem` from `src/types/index.ts`.
 
 ## Notes
-- Each case overrides only the stored field it reads on. Labels are derived from stored `status`, `amountRefunded` and `refunds`, so the seeds set those fields directly.
-- Hand-paid (manual) payments are seeded with `providerRef: undefined` and `method: 'cash'`.
-- `seedPayment` has two stacked JSDoc blocks, so the first one, which documents an `overrides` param, is orphaned.
+- A reference filter is case-sensitive: `rcpt-9` doesn't match `RCPT-9`. This holds for both the page and the total, with or without an explicit sort.
+- Sorting by `payBy` treats a payment with no deadline as the earliest.
+- A refund action is offered only for money that arrived and isn't fully returned. Settling or cancelling a refund by hand is offered only on pending refunds of hand-paid (`manual`) payments. `pay` is `false` in every case the tests check.
+- `seedPayment` has a stray JSDoc block above the `sequence` counter, so the comment doesn't sit above the function it describes.

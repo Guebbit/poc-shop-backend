@@ -1,38 +1,34 @@
 ---
 source: src/modules/users/audit.ts
-sha256: d569c96aa6db22d84cac2e42f115ce6a170c9620725300a04f31071b6fc4f0df
-generated_at: 2026-11-08T08:43:09.357867+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T14:33:01.829105+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/audit.ts
 
 ## Purpose
-
-Declares the full set of audit-action string constants for user-record writes and registers them into the app-wide `AuditActionMap` via TypeScript module augmentation. It exists so every audit event emitted anywhere in the users module uses a single, type-safe vocabulary, and so the audit log can answer specific operational questions (e.g. "was this account banned?", "was the erasure actually discharged?") without a reader diffing row revisions.
+Declares the audit action vocabulary owned by the `users` module and registers it into the app-wide audit type system via module augmentation, instead of using a shared enum. Most actions are prefixed `admin.` because they are admin-facing writes to the user record. Actions a person performs on their own account belong to the `account` module's vocabulary.
 
 ## Key elements
-
-- **`usersAuditActions`** (`as const`) — The canonical map of every audit action this module emits. Grouped by actor prefix:
-  - `admin.*` — Staff-initiated writes (view, create, update, soft-delete, erase, restore, ban/unban, purchase-hold set/lift).
-  - `system.*` — Automated writes with no human at the keyboard (inactivity-reaper soft-delete/erase, deletion-lock restore, shop-side purchase-hold set/flag).
-- **`declare module '@infrastructure/observability/audit'`** — Augments the shared `AuditActionMap` interface so the `users` key is typed to this module's action values, giving compile-time safety on every emit site.
+- `usersAuditActions` — a `const` object mapping action constants to string values:
+  - `ADMIN_USER_VIEWED` (`admin.user.viewed`) — staff opened one account's detail, not the list.
+  - `ADMIN_USER_CREATED` / `ADMIN_USER_UPDATED` — create and update by staff.
+  - `ADMIN_USER_SOFT_DELETED` / `ADMIN_USER_ERASED` / `ADMIN_USER_RESTORED` — soft delete, hard delete (erasure), and restore.
+  - `ADMIN_USER_BANNED` / `ADMIN_USER_UNBANNED` — ban and unban, recorded as their own actions.
+  - `SYSTEM_USER_SOFT_DELETED` / `SYSTEM_USER_ERASED` — the inactivity reaper's soft and hard deletes.
+  - `SYSTEM_USER_DELETION_LOCK_RESTORED` — `ops:reapply-erasures` set or cleared an owner's deletion lock on a restored database.
+- `AuditActionMap` augmentation — a `declare module '@infrastructure/observability/audit'` block that adds a `users` key. Its type is the union of all `usersAuditActions` values.
 
 ## Relationships
-
-- **`services/update.ts`** — Emits `ADMIN_USER_UPDATED`, `ADMIN_USER_BANNED`, and `ADMIN_USER_UNBANNED`. Its internal `auditActionForUpdate` helper selects which constant to use based on the payload (ban toggle vs. generic edit).
-- **`services/create.ts`** — Emits `ADMIN_USER_CREATED` on staff-driven account creation.
-- **`services/remove.ts`** — Emits `ADMIN_USER_SOFT_DELETED`, `ADMIN_USER_ERASED`, `ADMIN_USER_RESTORED`, and the `system.*` reaper variants.
-- **`services/purchase-hold.ts`** — Emits `ADMIN_USER_PURCHASE_HOLD_SET`, `ADMIN_USER_PURCHASE_HOLD_LIFTED`, `SYSTEM_USER_PURCHASE_HOLD_SET`, and `SYSTEM_USER_PURCHASE_HOLD_FLAGGED`.
-- **`services/activation.ts`** — Emits `SYSTEM_USER_DELETION_LOCK_RESTORED` when the `ops:reapply-erasures` workflow touches a restored database.
-- **`controllers/get-user.ts`** — Emits `ADMIN_USER_VIEWED` when staff open a single account's detail page.
-- **`services/own-account.ts`** — Operates in the `account` vocabulary (see `modules/account/audit.ts`); does not use constants from this file.
-- **`tests/integration/update-audit.test.ts`** and **`tests/integration/service.test.ts`** — Assert that the correct action strings land in the audit log for each service path.
-- **`tests/integration/purchase-hold.test.ts`** — Exercises the purchase-hold action constants end-to-end.
+- `src/modules/users/services/activation.ts` — per the comments, `deactivate` writes the ban action, not the PUT.
+- Likely consumers — `src/modules/users/services/create.ts`, `update.ts`, `remove.ts`, `own-account.ts`, and `src/modules/users/controllers/get-user.ts` are graph neighbors. The file's comments don't show which action each one emits, so check them directly.
+- `@infrastructure/observability/audit` — the module whose `AuditActionMap` interface this file extends.
+- `src/modules/users/tests/integration/update-audit.test.ts` and `src/modules/users/tests/integration/service.test.ts` — neighbors, probably covering the audit behavior.
 
 ## Notes
-
-- The `admin` vs. `system` prefix is a deliberate semantic split, not just a namespacing choice: it records *who* triggered the write. Any new action must pick the correct prefix.
-- Actions are intentionally granular (e.g. `ADMIN_USER_BANNED` is separate from `ADMIN_USER_UPDATED`; `ADMIN_USER_PURCHASE_HOLD_LIFTED` is separate from `ADMIN_USER_PURCHASE_HOLD_SET`) so a single log entry is self-explanatory. Resist the temptation to collapse related actions.
-- The `audit-logs/model.ts` schema types `action` as a widened `string`, so renaming a constant here does not invalidate already-stored rows. However, the in-code constant name is the source of truth for future emits.
-- Module augmentation is used instead of a shared enum so each module owns its own vocabulary independently (see `modules/account/audit.ts` for the same pattern).
+- Hard erase and soft delete have separate actions so the trail can show whether an erasure request was actually discharged. Only the hard path scrubs the record. A soft delete is "a restore waiting to happen".
+- `ban` is separate from `ADMIN_USER_UPDATED` so history can answer "was this account banned" without diffing row revisions.
+- Automated actions use the `system.` prefix, not `admin.`, because nobody is at the keyboard.
+- The comments say the audit-log model types `action` as a widened `string`, so renaming an action does not invalidate stored history.
+- The comments point to another module's `audit.ts` (`modules/account/audit.ts`) for why augmentation is used instead of a shared enum.
+- Further docs: `docs/modules/users.md#the-pipeline`.

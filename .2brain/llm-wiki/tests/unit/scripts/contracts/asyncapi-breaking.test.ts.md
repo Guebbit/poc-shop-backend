@@ -1,33 +1,29 @@
 ---
 source: tests/unit/scripts/contracts/asyncapi-breaking.test.ts
-sha256: ca953a0fcc363ba49e457444db75927aa3da4685793e793e87cd3d598318becd
-generated_at: 2026-11-08T10:32:15.263852+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ca953a0fcc363ba49e457444db75927aa3da4685793e793e87cd3d598318becd
+context_sha256: 5eff728770f70e1f286ff753033767ef67cd312deedc9c59d28b4ada5b9d573d
+generated_at: 2026-12-14T16:37:55.655176+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/contracts/asyncapi-breaking.test.ts
 
 ## Purpose
-
-Unit tests for the `breakingChanges` function that compares two AsyncAPI 3.0.0 documents and reports which structural changes would break existing subscribers. The tests verify that version-string edits are never flagged, that channel removals are flagged, and that an "acknowledged changes" list can suppress individual findings.
+Unit tests for `breakingChanges`, the AsyncAPI breaking-change detector. They check that a change to `info.version` is never reported as breaking, that removed channels are reported, and that maintainer-acknowledged breaks can be filtered out by exact path.
 
 ## Key elements
-
-- **`document(version, channels?)`** — Local helper that builds a minimal valid AsyncAPI 3.0.0 document (one info block, optional channel map) so each test can focus on a single structural difference.
-- **`describe('breakingChanges')`** — Suite of five cases exercising the imported function:
-  - Bumping `info.version` alone produces no breaking changes.
-  - Lowering the version (2.0.0 → 0.1.0) is also not treated as breaking.
-  - Removing a channel that existed in the old document is reported with path `/channels/order.created`.
-  - The same removal is still reported when the version string changes in the same diff.
-  - Passing an `acknowledged` array (`[{ path, reason }]`) suppresses only that exact pointer; other genuine breaks (e.g. `/channels/order.paid`) are still returned.
+- `document(version, channels?)`: local helper that builds a minimal AsyncAPI `3.0.0` document with `info.title = 'Events'`, the given `info.version`, and `channels` (default `{ 'order.created': {} }`).
+- `describe('breakingChanges')` cases:
+  - Editing `info.version` (`0.1.0` → `0.2.0`) yields `[]`.
+  - Moving the version "backwards" (`2.0.0` → `0.1.0`) also yields `[]`.
+  - Replacing `order.created` with `order.shipped` reports a change whose `path` includes `/channels/order.created`.
+  - Removing the channel while also bumping the version reports exactly `['/channels/order.created']`.
+  - Passing a third argument, an acknowledged list like `[{ path, reason }]`, drops that change from the result. Only the exact JSON-pointer path is excluded: with `order.created` and `order.paid` both removed, only `/channels/order.paid` remains.
 
 ## Relationships
-
-- **`scripts/contracts/asyncapi-breaking.ts`** — The module under test. This file imports its sole export `breakingChanges` and calls it with pairs of AsyncAPI documents (and optionally an acknowledged-changes array). All assertions target the shape of the returned array of `{ path, … }` objects.
-- **`tests/integration/erasure.test.ts`** — A related integration-level test that exercises the same contract-breaking logic end-to-end; this unit file isolates the comparison algorithm without I/O.
+- Imports `breakingChanges` from `scripts/contracts/asyncapi-breaking.ts`, which is the only code under test. Its signature, as used here, is `(before, after, acknowledged?)`. It returns objects with a `path` field.
+- `tests/support/erasure-sweep.ts` is a graph neighbor, but this file does not import or use it.
 
 ## Notes
-
-- The helper hard-codes `asyncapi: '3.0.0'`; tests do not cover AsyncAPI 2.x documents.
-- The "acknowledged" parameter is the third argument to `breakingChanges`; its shape is `{ path: string, reason: string }[]`. Only an exact `path` match is suppressed—sibling pointers are unaffected.
-- Test assertions check the `path` field of each change object; the full object shape (other fields like `reason` or `kind`) is not asserted here, so the unit suite does not lock down the complete return schema.
+- Paths are JSON-pointer style, with the channel name as a segment (`/channels/order.created`).
+- Tests use the global `describe`/`it`/`expect`, with no imports from a test framework.

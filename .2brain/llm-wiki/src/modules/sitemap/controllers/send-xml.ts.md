@@ -1,29 +1,28 @@
 ---
 source: src/modules/sitemap/controllers/send-xml.ts
 source_sha256: b39b0d769a8c77624159f806f88bda4d604d78bb671c806514f2222ca1b391c5
-context_sha256: caf09b4a1f2247091236bf55ed3a23dc3c4ac3124296fbb19e233114afe22924
-generated_at: 2026-11-22T07:48:39.528712+00:00
+context_sha256: fd6ef15f297b1a833679361c891f67568b89bb9c0615014b97cb311025406e7f
+generated_at: 2026-12-14T14:16:58.341722+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/sitemap/controllers/send-xml.ts
 
 ## Purpose
-Shared helper that every sitemap controller uses to send its XML output. It streams a list of entries through an XML writer into the Express response and sets one-hour public caching.
+Shared helper that writes every sitemap response (sitemap files and sitemap index) as streamed XML with a one-hour public cache header. It centralizes the response headers and stream error handling so controllers don't repeat them.
 
 ## Key elements
-- `sendXml(response, entries, writer): void` is the only export.
-  - It sets the status to 200, the content type to `application/xml`, and `Cache-Control` to `public, max-age=3600`.
-  - It then runs Node's `pipeline(Readable.from(entries), writer, response, cb)`.
+- `CACHE_CONTROL` (private constant): `'public, max-age=3600'`. Sitemaps change with the catalogue, not per request, so crawlers and proxies may reuse them for an hour.
+- `sendXml(response, entries, writer): void` (exported):
+  - Sets status 200, content type `application/xml` and the `Cache-Control` header.
+  - Pipes `Readable.from(entries)` through `writer` (a `SitemapStream` or `SitemapIndexStream` from the `sitemap` package) into the Express `response`, using Node's `stream.pipeline`.
   - `entries` is a `readonly (object | string)[]`.
-  - `writer` is a `SitemapStream` or a `SitemapIndexStream` from the `sitemap` package, depending on the kind of file.
-- `CACHE_CONTROL` is a private constant holding the caching header value. The comment says sitemaps change with the catalogue, not per request.
 
 ## Relationships
-- `@infrastructure/adapters/logger` provides `logger`. It is used in the pipeline callback to `warn` with the message `sitemap stream aborted` and the error.
-- The sitemap controllers `get-sitemap-index.ts`, `get-sitemap-pages.ts` and `get-sitemap-products.ts` are neighbors in the dependency graph. They are the intended callers, since the module doc calls this the one way every sitemap file leaves. The file itself does not show how they call it.
+- `src/infrastructure/adapters/logger.ts`: the `logger` is used to record a failed or aborted stream as a warning (`'sitemap stream aborted'`, with the error attached).
+- `get-sitemap-index.ts` and `get-sitemap-source.ts` are the sibling controllers in the dependency graph. The module header says every sitemap file leaves through this function, so they presumably call `sendXml` with the appropriate writer. The calling code is not visible in this file.
 
 ## Notes
-- `pipeline` handles backpressure. It also destroys all streams if one fails or the client disconnects.
-- Headers are sent before streaming starts, so a mid-stream failure cannot change the response status. The error callback only logs it.
-- The function returns `void` and does not wait for the stream to finish. Errors are never thrown to the caller.
+- `pipeline` handles backpressure. If any stream fails or the client disconnects, it destroys all the streams.
+- Headers are already sent by the time the pipeline callback runs, so errors can only be logged. No error response is sent to the client.
+- The function returns `void` and does not wait for the stream to finish. Completion and errors are handled only in the callback.

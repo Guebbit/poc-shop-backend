@@ -1,28 +1,24 @@
 ---
 source: tests/unit/infrastructure/observability/metric-config.test.ts
-sha256: cb1f52efd0fd82841f83fcd15e5c7dabc5858361eb964e7ba90cf9c2e9c1bef0
-generated_at: 2026-11-08T10:20:56.916625+00:00
-model: ollama:qwen3.8:27b
+source_sha256: cb1f52efd0fd82841f83fcd15e5c7dabc5858361eb964e7ba90cf9c2e9c1bef0
+context_sha256: bf2cbd8e5ac1ad6c67964144e570242348ece5196738518073256641534d4e93
+generated_at: 2026-12-14T16:27:46.439000+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/observability/metric-config.test.ts
 
 ## Purpose
-
-Unit tests for the metric-configuration helpers in `metric-config.ts`. Verifies that the conversion from internal metric data to prom-client constructor options copies only the fields prom-client understands, omits optional fields when absent, and performs defensive copies of array values (so callers can't mutate shared readonly arrays).
+Unit tests for the helpers in `src/infrastructure/observability/metric-config.ts`. They check that plain metric data (possibly declared `as const` with readonly arrays) is converted into prom-client constructor options without sharing its readonly arrays and without leaking fields prom-client does not know.
 
 ## Key elements
-
-- **`describe('metric configuration helpers')`** — single test suite covering all three exported helpers.
-- **`counterConfig` test** — asserts the result contains exactly `name`, `help`, `labelNames` (no `kind` or other internal fields leak through).
-- **`gaugeConfig` test** — asserts `labelNames` is absent from the output when the source object has no labels.
-- **`histogramConfig` test** — asserts `buckets` in the result is a fresh mutable array (`not.toBe(buckets)`) while preserving the same values.
+- **Counter test**: `counterConfig` on data with `name`, `kind: 'counter'`, `help` and `labelNames` returns only `name`, `help` and `labelNames`. The `kind` field is dropped.
+- **Gauge test**: `gaugeConfig` on `{ name, help }` returns just `{ name, help }`. No `labelNames` key is added when the gauge has no labels.
+- **Histogram test**: `histogramConfig` returns `buckets` equal to the input (`[1, 2]`) but as a different array instance (`not.toBe`), so the caller gets its own mutable copy of the readonly input.
 
 ## Relationships
-
-- **`src/infrastructure/observability/metric-config.ts`** — the sole import; this file exercises `counterConfig`, `gaugeConfig`, and `histogramConfig` by calling them with synthetic inputs and asserting on the returned plain objects.
+- Imports `counterConfig`, `gaugeConfig` and `histogramConfig` from `src/infrastructure/observability/metric-config.ts`, the only module under test. The file has no other dependencies and does not use prom-client directly.
 
 ## Notes
-
-- Test data is declared with `as const` to simulate the readonly arrays the production types carry, ensuring the helpers' defensive-copy behavior is actually exercised.
-- The `kind` field present in the source data but absent from the expected output is the concrete check that "fields prom-client does not know" are stripped, as the file's doc comment promises.
+- Assertions use `toEqual`, which treats a key set to `undefined` as equal to a missing key. The "leaves labelNames out" test therefore does not strictly prove the key is absent.
+- The counter test passes `kind` in the input to show it is stripped. The gauge and histogram tests do not exercise this.

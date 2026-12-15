@@ -1,35 +1,39 @@
 ---
 source: src/modules/addresses/tests/integration/idempotent-create.test.ts
-generated_at: 2026-11-22T04:16:50.768567+00:00
+source_sha256: 233cc101121f45f915e1cccb2e9be5b0d11e99089d057e351b01757990cc01f9
+context_sha256: e15e3aec56ae5a63d0a76fc8e1a32e2777f5ac0e41fbeae2d3a255f63d72f82c
+generated_at: 2026-12-14T12:04:40.162277+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/addresses/tests/integration/idempotent-create.test.ts
 
 ## Purpose
-Integration test for `POST /account/addresses` when called with an `Idempotency-Key` header. It checks that a retry with the same key replays the first response instead of writing a duplicate address (which would use up a slot of the per-account address cap). It also checks that a new key still creates a new entry.
+Integration test for `POST /account/addresses` when called with an `Idempotency-Key` header. It checks that a retry with the same key replays the first response and doesn't write a duplicate. A duplicate would use up a slot of the address cap. It also checks that a new key still creates a new entry.
 
 ## Key elements
-- `setupTestDb()` is called at module top level to set up the test database.
-- `add(bearer, key)` is a helper that POSTs the `HOME` fixture to `/account/addresses` with the given `Authorization` bearer and `Idempotency-Key` headers.
-- `addressesOf(userId)` is a helper that calls `addressService.list(userId)` and returns the `addresses` array.
+- `setupTestDb()`: called at module level to prepare the test database.
+- `add(bearer, key)`: helper that POSTs the `HOME` fixture to `/account/addresses` with the given `Authorization` and `Idempotency-Key` headers.
+- `addressesOf(userId)`: helper that returns the stored addresses by calling `addressService.list(userId)` and unwrapping `.addresses`.
 - Test "writes one entry and replays its answer to a retry":
-  - Authenticates as `'user'` and sends the same key twice through `sendTwice`.
-  - Expects both responses to be `201`.
-  - Expects the retry to carry `idempotent-replayed: true` and a body equal to the first response's body.
+  - Sends the same request twice with `sendTwice`.
+  - Expects `201` on both responses.
+  - Expects the retry to carry the header `idempotent-replayed: true`.
+  - Expects the retry body to equal the first body.
   - Expects exactly one stored address.
 - Test "writes another entry for a new key: two clicks make two":
-  - Sends `address-key-1` twice, then `address-key-2` once.
-  - Expects the third request to return `201`.
+  - Sends once with `address-key-1` (via `sendTwice`), then once with `address-key-2`.
+  - Expects `201` for the second request.
   - Expects two stored addresses.
 
 ## Relationships
-- `src/modules/addresses/service.ts`: `addressService.list` is used to read stored state directly, bypassing HTTP, to count entries.
-- `src/modules/addresses/tests/integration/fixtures.ts`: supplies the `HOME` address payload sent as the request body.
-- `tests/support/http.ts` (`@tests/http`): provides `api()` as the request client and `authenticateAs('user')`, which returns `{ user, bearer }`.
-- `tests/support/replay.ts` (`@tests/replay`): provides `sendTwice`, which runs the request factory twice and returns `{ first, retry }`.
-- `tests/support/setup-test-db.ts` (`@tests/setup-test-db`): provides `setupTestDb`, which prepares the DB for the suite.
+- `src/modules/addresses/service.ts`: this file imports `addressService` and calls its `list` method to read back the persisted state, so the assertions check the stored data and not only the HTTP response.
+- `src/modules/addresses/tests/integration/fixtures.ts`: provides the `HOME` payload used as the request body.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
+- `tests/support/http.ts`: provides `api()` (the request builder) and `authenticateAs('user')`, which returns `{ user, bearer }`.
+- `tests/support/replay.ts`: provides `sendTwice`, which returns `{ first, retry }`.
+- `tests/support/api.ts` is a graph neighbor, but this file does not import it directly.
 
 ## Notes
-- Each test calls `authenticateAs` for itself, and both tests reuse the key `address-key-1`. The key is therefore scoped per user or caller, not global, otherwise the second test would replay the first test's response. The file doesn't show how scoping is implemented.
-- Persistence is checked through the service layer rather than through the API.
+- Each test authenticates a fresh user, so the stored-entry counts are per user.
+- The idempotency behavior itself (key storage and replay) isn't implemented here. The tests only check it through the HTTP surface and the service's `list`.

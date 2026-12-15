@@ -1,37 +1,39 @@
 ---
 source: tests/cross-cutting/serialize.property.test.ts
-sha256: ba253933d232ba3b8a38cf04f2e25f0473a6dc8ad08f5602494cf684a8cd03ef
-generated_at: 2026-11-14T23:07:41.018274+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5bdb896745bd53b1363395c2578fbf8288166aa8d614b66ad4dabb921337e510
+context_sha256: e8d0ffa6842d1226851cc21f32ccc87f304d00018a3a045d5530a1c6618e68be
+generated_at: 2026-12-14T15:29:54.930146+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/serialize.property.test.ts
 
 ## Purpose
-
-Property-based tests (fast-check) for `applySerialization`, verifying its universal guarantees — `_id`→`id` rename, `__v` removal, `omit` key stripping, and preservation of all other keys — across arbitrary document shapes rather than a fixed set of model fixtures. This exists because the guarantees are load-bearing: 95 schemas in `openapi.yaml` declare `additionalProperties: false`, so a single leaked `_id` or `__v` is a contract violation, and the `.lean()`/`.aggregate()` path receives raw BSON with no Mongoose help.
+Property-based tests (using `fast-check`) for `applySerialization` in `src/infrastructure/persistence/serialize.ts`, the single place where a stored document is turned into a wire payload. The tests assert universal guarantees (`_id` becomes `id`, `__v` is removed, `omit` keys are removed) for arbitrary document shapes. This matters because most `openapi.yaml` schemas are `additionalProperties: false`, so a leaked `_id` or `__v` is a contract violation. It also covers the raw `.lean()`/`.aggregate()` path, where Mongoose does none of this work itself.
 
 ## Key elements
-
-- **`RUN`** — Fast-check config: fixed seed `20_260_809`, 300 runs, stops on first failure.
-- **`fakeSchema()`** — Minimal `{ set, eachPath }` stand-in so `applySerialization` can be called without a real Mongoose schema.
-- **`buildTransform(options?)`** — Wraps `applySerialization(fakeSchema(), options)`; the entry point every test uses.
-- **`documentKey()`** — Arbitrary string key generator; filters out `__proto__` (see Notes).
-- **`documentLike()`** — Arbitrary JSON-ish object body (≤ 8 keys).
-- **`withReservedFields()`** — Layers `_id` (string) and `__v` (integer) onto a `documentLike`.
-- **10 `fc.assert` properties** — Cover: `_id` absence, `__v` absence, `_id`→string `id` rename, `dropId` removing both spellings, `omit` key removal, non-omitted key preservation, in-place mutation (same reference returned), idempotency, no-throw on arbitrary input, and `after` hook called exactly once after shared steps.
+- `RUN`: shared fast-check settings with a fixed seed (`20_260_809`), 300 runs, and `endOnFailure: true`, so failures replay deterministically.
+- `fakeSchema()` / `buildTransform(options?)`: build a `SerializeTransform` via `applySerialization` using a stub schema (`set`, `eachPath`), so no real Mongoose schema is needed.
+- `documentKey()`: arbitrary string keys, excluding `__proto__`. Spreading an object with that key would set the copy's prototype and silently lose the field, which would only produce counterexamples about the test.
+- `documentLike()`: a dictionary of up to 8 keys with JSON-like values.
+- `withReservedFields()`: `documentLike()` plus `_id` and `__v`.
+- Properties under `describe('applySerialization — universal guarantees')`:
+  - `_id` is never on the output.
+  - `__v` is never on the output.
+  - `_id` becomes a string `id` equal to the input.
+  - `dropId: true` removes both `_id` and `id`.
+  - Every `omit` key is absent.
+  - Untouched keys are preserved (guards against over-dropping).
+  - The same object is returned, mutated in place.
+  - The transform is idempotent (with `omit: ['password']`).
+  - It never throws, even for `fc.anything()` values.
+  - The `after` hook runs exactly once and sees the document already stripped of `_id`.
 
 ## Relationships
-
-- **`src/infrastructure/persistence/serialize.ts`** — The sole SUT. Imports `applySerialization` and the `SerializeTransform` type. Every property asserts invariants of that function's output.
-- **`@infrastructure/persistence/create-repository`** — Referenced in the in-place-mutation test: `normalize` there maps over lean rows and relies on the transform returning the same mutated object.
-- **`tests/contract/`** (referenced in comments) — The contract suite that would catch a leaked `_id`/`__v`; this file is the property-level safety net that runs before that.
+- Depends only on `src/infrastructure/persistence/serialize.ts`, importing `applySerialization` and the `SerializeTransform` type. The tests exercise its options `omit`, `dropId`, and `after`.
+- Comments refer to `normalize` in `@infrastructure/persistence/create-repository`, which relies on the transform returning the same object. They also refer to `tests/contract/`, which fails on contract violations. Neither is imported.
 
 ## Notes
-
-- **Seeded.** Any counterexample should be written back as a concrete example with its seed in a comment (stated in the file header).
-- **`__proto__` exclusion is a test-hygiene concern, not a serializer behavior.** Spreading an object containing `__proto__` mutates the prototype of the copy, silently dropping the field before the transform sees it. Generating it would produce false counterexamples.
-- **`Object.hasOwn` over `toHaveProperty`.** The latter walks the prototype chain and would report `toString` on every object; wire-payload correctness is about own enumerable keys.
-- **In-place mutation is a contract.** Both the `toJSON` path (discards return, keeps mutation) and the `.lean()` path (keeps return) depend on the transform mutating and returning the same object.
-- **Idempotency matters in practice:** a lean row can be normalized and then serialized a second time; the result must not change.
-- **`after` hook ordering:** it runs once, after the shared rename/delete steps, and must see the document already stripped (models use it for nested normalization).
+- Absence checks use `Object.hasOwn` rather than `toHaveProperty`, because the latter walks the prototype chain and would report inherited keys like `toString` as present.
+- The header says that a counterexample is written back as an explicit example with its seed in a comment.
+- The `toJSON` path (where Mongoose already supplies `id` and drops `__v`) is not exercised directly. Generation over plain objects stands in for the lean/aggregate path.

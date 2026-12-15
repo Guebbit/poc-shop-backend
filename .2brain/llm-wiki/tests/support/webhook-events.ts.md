@@ -1,33 +1,29 @@
 ---
 source: tests/support/webhook-events.ts
-sha256: fdd026341f2f919f1e3fe48afa1990f5e40bcc5333d403996aa904e3f9909769
-generated_at: 2026-11-08T10:02:03.400875+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d71ff06aab9dc93011275cf6a860c5c8a3ab96fe53f24267f7e286755adc4789
+context_sha256: 41f1e0cc640a7283223d4fe5066b1239cba8494882bbe2c7a722459811c25f55
+generated_at: 2026-12-14T16:08:01.350589+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/webhook-events.ts
 
 ## Purpose
-
-Test-support utility that reads each module's `asyncapi.webhooks.yaml` fragment directly from disk (never through application code) and returns the set of declared channel names. It exists so webhook-related tests can derive their expectations from the contract files themselves — delete a module, and its events disappear from the test automatically.
+Test helper that computes the set of webhook events the codebase declares, by reading each module's `asyncapi.webhooks.yaml` fragment directly. Tests derive their expected events from it rather than hardcoding names, so removing a module removes its events from the expectation just as it does from the contract.
 
 ## Key elements
-
-- **`fragmentOf(moduleName)`** *(internal)* — Builds the filesystem path to a module's `asyncapi.webhooks.yaml` under `MODULES_ROOT`. The file is optional.
-- **`deployedModules()`** *(internal)* — Returns the names of all directories under `MODULES_ROOT` (i.e. every module folder in the checkout).
-- **`declaredWebhookEvents(moduleNames?)`** *(exported)* — For each named module (defaults to all deployed modules), reads the YAML fragment if it exists, extracts the keys of its `channels` map, and returns the combined list sorted alphabetically.
+- `declaredWebhookEvents(moduleNames?)` — the only export. For each named module it reads `<MODULES_ROOT>/<module>/asyncapi.webhooks.yaml`, skips modules without that file, parses the YAML, and collects the keys of its `channels` object. It returns the channel names as a sorted array. `moduleNames` defaults to every module folder in the checkout.
+- `fragmentOf(moduleName)` — private; builds the fragment path for a module.
+- `deployedModules()` — private; lists the directory names under `MODULES_ROOT`.
 
 ## Relationships
-
-- **`tests/support/paths.ts`** — Provides `MODULES_ROOT`, the base directory from which all fragment paths are resolved.
-- **`src/modules/webhooks/tests/contract/webhooks.contract.test.ts`** — Consumes `declaredWebhookEvents` to build the expected event list for contract assertions.
-- **`src/modules/webhooks/tests/unit/catalog.test.ts`** — Consumes `declaredWebhookEvents` to verify the catalog covers every declared event.
-- **`tests/cross-cutting/webhook-event-producers.test.ts`** — Consumes `declaredWebhookEvents` to check that producers exist for each declared event.
-- **`tests/unit/scripts/mutation/ci/waves.test.ts`** — Uses the same contract-fragment data to validate CI wave groupings.
+- Imports `MODULES_ROOT` from `tests/support/paths.ts` to locate the modules folder.
+- Uses relative imports only and never loads the app, like `paths.ts`.
+- Neighbors in the graph that consume it: `webhooks.contract.test.ts`, `catalog.test.ts`, `webhook-event-producers-core.test.ts`, `webhook-event-producers.test.ts` and `waves.test.ts`. Those are expected to compare against its output, though the file itself doesn't show how each one uses it.
 
 ## Notes
-
-- The file intentionally imports **only** Node built-ins, `yaml`, and `./paths`. It never imports application code, keeping test expectations independent of runtime wiring.
-- A module directory may lack an `asyncapi.webhooks.yaml` file; `existsSync` guards against that rather than throwing.
-- Uses `.toSorted()` (ES 2023 non-mutating sort) rather than `.sort()`.
-- YAML is parsed with the `yaml` package's `parse`, not `js-yaml`.
+- A missing fragment file is silently ignored, as is a fragment with no `channels` key (treated as empty).
+- A module name that doesn't exist is also skipped, since the check is only `existsSync` on the fragment path.
+- With no argument, every directory under `MODULES_ROOT` is scanned. Non-directory entries are filtered out.
+- Results are not de-duplicated. If two modules declare the same channel, it appears twice.
+- It uses `toSorted()`, which requires a runtime that supports it (Node 20+).

@@ -1,29 +1,25 @@
 ---
 source: src/modules/webhooks/rules.yaml
-sha256: f8e39dc775af4bfdb388e64fb92dd2490259ae51236db8aa42c2f3fd6531adb0
-generated_at: 2026-11-08T09:05:02.834673+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f8e39dc775af4bfdb388e64fb92dd2490259ae51236db8aa42c2f3fd6531adb0
+context_sha256: e4e9356007140c8ca962b102b84af863d6d7c564ca6c911f8019d495903967ae
+generated_at: 2026-12-14T14:55:20.314103+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/rules.yaml
 
 ## Purpose
-
-Single source of truth for webhook-delivery retry and auto-disable thresholds. It is plain YAML consumed by a build step (`npm run regenerate` → `rules.generated.ts`) and copied into the PHP counterpart, so both runtimes enforce identical delivery policy without hand-syncing numbers.
+Plain-data definition of webhook delivery's retry and auto-disable numbers, written so the PHP counterpart can copy them. It is not read at boot: `npm run regenerate` generates a TypeScript rules file from it. Rules files contain no expressions, and units are encoded in key names, so durations are written out in full milliseconds.
 
 ## Key elements
-
-- **`retry.delaysMs`** — Ordered array of five back-off intervals (5 s, 5 min, 30 min, 2 h, 10 h). Index 0 is the wait *after* the first failed attempt (1-based attempt numbering). After the fifth delay the subscription is marked EXHAUSTED.
-- **`autoDisable.maxConsecutiveFailures`** (5) — Number of consecutive EXHAUSTED chains (not single attempts) required before a subscription is auto-disabled.
-- **`autoDisable.minFailingMs`** (259 200 000 = 3 days) — Minimum wall-clock duration the failing streak must span before auto-disable is permitted. Mirrors Stripe's own 3-day threshold and prevents a short platform outage from mass-disabling active subscribers.
+- `retry.delaysMs`: `[5000, 300000, 1800000, 7200000, 36000000]`. Delay before each retry, indexed by the attempt that just failed (1-based; the first entry is the wait after attempt 1 fails). That is 5 s, 5 min, 30 min, 2 h, 10 h.
+- `autoDisable.maxConsecutiveFailures`: `5`. Number of consecutive EXHAUSTED events (a whole retry chain giving up, not a single failed attempt) before a subscription auto-disables.
+- `autoDisable.minFailingMs`: `259200000` (3 days). Minimum time a failure streak must last before auto-disable can occur. It matches Stripe's threshold and is time-based so a platform-side outage can't disable every busy subscriber at once.
 
 ## Relationships
-
-- **`src/modules/webhooks/openapi.yaml`** — Co-located in the same module; openapi.yaml defines the webhook-subscription API surface while this file defines the operational delivery policy that governs that surface at runtime. The two are maintained together as the webhooks module's specification pair.
+- Sits alongside `src/modules/webhooks/module.yaml` in the webhooks module. The file content shows no direct reference between the two.
 
 ## Notes
-
-- **Not a runtime read.** Nothing imports this YAML at boot. The only consumer is the `npm run regenerate` script that emits `rules.generated.ts`; editing the YAML without re-running the script has no effect.
-- **No expressions allowed.** Durations must be written out as full millisecond integers in the value; units live in the key name (`…Ms`). This constraint exists so the PHP twin can copy values verbatim without a YAML-expression evaluator.
-- **`delaysMs` is indexed by failed attempt, not by retry number.** The first element corresponds to the pause *after* attempt 1 fails, so the array length (5) equals the total number of retries, not "retries + 1".
-- **EXHAUSTED ≠ a single failed attempt.** `maxConsecutiveFailures` counts full retry chains that ran out of delays, not individual HTTP failures.
+- Edit this file, then re-run `npm run regenerate`. Don't expect runtime changes without regenerating, and don't hand-edit the generated output.
+- Both auto-disable conditions are described as thresholds: the failure count and the minimum streak duration.
+- The comments say the PHP twin copies these values, so changes here need mirroring there.

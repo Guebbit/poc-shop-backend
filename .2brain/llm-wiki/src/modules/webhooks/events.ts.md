@@ -1,29 +1,22 @@
 ---
 source: src/modules/webhooks/events.ts
-sha256: 5d43895ad5d0dcc597bdf6e7e1e93ce4a9810ad8492e4ca3bd45d7bda6fe371b
-generated_at: 2026-11-08T09:02:50.086836+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 4ab5295e52883c225fa09211e24ba5ffd790992d862b68240c2ef6f7c88929bd
+context_sha256: e94b776e294151ca820ccdcccc821c604978e4f6e398a08481d7932b6c1e4d13
+generated_at: 2026-12-14T14:52:49.709825+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/events.ts
 
 ## Purpose
-
-Declares the webhooks module's domain events by augmenting the kernel's `DomainEventMap` interface. These events represent internal facts emitted to sibling modules (e.g. `notifications`); they are **not** webhook deliveries and never travel over an AsyncAPI channel.
+Declares the domain event names the webhooks module emits. These events are declared in `./asyncapi.domain-events.yaml` and are internal facts for sibling modules. They are never deliveries to a webhook subscriber.
 
 ## Key elements
-
-- **Module augmentation of `@kernel/events` → `DomainEventMap`** — adds the `'webhook.subscription_auto_disabled'` key with a payload of `{ tenantId, subscriptionId, disabledAt }`.
-- **`WEBHOOK_SUBSCRIPTION_AUTO_DISABLED`** (exported const) — the string literal `'webhook.subscription_auto_disabled'`, provided as a stable importable identifier so emitters and listeners reference the event name without magic strings.
+- `WEBHOOK_SUBSCRIPTION_AUTO_DISABLED`: a string constant with the value `'webhook.subscription_auto_disabled'`. It corresponds to the channel of the same name in `asyncapi.domain-events.yaml`. It uses `satisfies DomainEventName`, so the compiler checks the value against the kernel's event-name type.
 
 ## Relationships
-
-- **`src/modules/webhooks/services/attempt.ts`** — the sole emitter. When repeated delivery failures auto-disable a subscription, `attempt.ts` publishes the `webhook.subscription_auto_disabled` event exactly once, at the point the subscription is toggled off.
-- **`src/modules/webhooks/index.ts`** — module barrel; re-exports this file's constant so callers outside the webhooks module can import the event name.
-- **`src/modules/webhooks/tests/integration/delivery.test.ts`** — integration tests that exercise the failure-threshold path and assert the event is emitted with the expected payload.
+- `src/kernel/events.ts`: this file imports the `DomainEventName` type from `@kernel/events`, which is the type the constant is checked against.
 
 ## Notes
-
-- The JSDoc explicitly warns: this is an *internal* domain event. Do not add an AsyncAPI channel or a webhook delivery for it.
-- `disabledAt` is an ISO timestamp. A subsequent re-enable → disable cycle is a **new** event, not an update to the previous one.
-- Adding a new event here requires only a new key in the augmented `DomainEventMap` and a corresponding exported const—no kernel file edits.
+- The event name is declared in `asyncapi.domain-events.yaml` as well as in this file. Keep the two in sync.
+- Because the constant uses `satisfies` rather than a type annotation, it keeps its literal string type.

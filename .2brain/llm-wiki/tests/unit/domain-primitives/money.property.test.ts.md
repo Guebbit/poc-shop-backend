@@ -1,42 +1,48 @@
 ---
 source: tests/unit/domain-primitives/money.property.test.ts
-sha256: c368585823024d3441f09ce0c8141b76d4fa0abc41311dfbd985aa1a61a7b0a0
-generated_at: 2026-11-08T10:04:25.184183+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f93045093d6f5a29e2e3acb3bc4a0775e33ddca32eea38982706e34108456e0e
+context_sha256: 1afd3cca8123967fc85fd0808e9ad33a19d471a7bc569d04b36c65b1bad146e0
+generated_at: 2026-12-14T16:11:02.929095+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/domain-primitives/money.property.test.ts
 
 ## Purpose
-
-Property-based (fast-check) tests for the `Money` domain primitive. The file's core claim is that no monetary operation in the module can produce `NaN`, `Infinity`, or a fraction of a minor unit for *any* input. Arbitraries are deliberately hostile (booleans, strings, `null`, `Number.MAX_VALUE`) rather than realistic, so the tests pin totality. A fixed seed makes counterexamples reproducible; the run count is externalised via a knob.
+Property-based tests (fast-check, seeded) for `src/domain-primitives/money.ts`. They check the `Money` module's claim that no monetary arithmetic can yield `NaN`, `Infinity` or a fraction of a minor unit, for any input. The arbitraries are deliberately hostile. Counterexamples found are meant to be copied back as ordinary `it()` cases. Most tests use EUR (2 decimals), and a dedicated block covers per-currency minor-unit exponents (JPY 0, KWD 3).
 
 ## Key elements
-
-- **`RUN`** — single source of truth for seed (`20_260_819`), `numRuns` (from `PROPERTY_RUNS`), and `endOnFailure: true`; shared by every `fc.assert` call.
-- **`anything()`** — arbitrary that generates a wide mix of types (doubles, integers, strings, booleans, `null`, `undefined`, extreme magnitudes, `'1e400'`). Used for hostile-input totality checks.
-- **`realisticPrice()`** — arbitrary for plausible catalogue prices (`0…1e6`, no NaN/Inf). Used for round-trip and arithmetic properties.
-- **`asMoney(minorUnits)`** — local helper that casts a verified integer to the branded `Money` type; the module itself exposes no public constructor.
-- **`money()`** — arbitrary that produces a `Money` value by round-tripping a random integer through `toMinorUnits`, used by `subtractMoney` and `apportion` tests.
-- **`describe('toMinorUnits — totality')`** — asserts every output is finite + integer; junk maps to `NO_MONEY`; overflow saturates rather than producing `Infinity`.
-- **`describe('toMinorUnits ↔ toDecimalString')`** — round-trip fidelity to the cent, regex pinning of decimal places, idempotency.
-- **`describe("…each currency's own minor-unit exponent")`** — the file's actual subject: JPY (0 dp), KWD (3 dp), EUR (2 dp), unknown codes fall back to 2, ISO 4217 table is authoritative over CLDR/`Intl`, exponent is cached per currency.
-- **`describe('toMinorUnits — decimal text')`** — digit-by-digit parsing (no float intermediary), half-up rounding with sign, exponent-notation handling.
-- **`describe('fitsCurrency')`** — validation gate: accepts amounts within the currency's precision, rejects excess places and non-finite values; property that every `toDecimalString` output passes.
-- **`describe('addMoney')`** — exactness, associativity, commutativity, empty-fold to `NO_MONEY`, finiteness under hostile terms.
-- **`describe('scaleMoney')`** — agreement with repeated addition, zero-quantity → `NO_MONEY`, finiteness for any count.
-- **`describe('wholeCount')`** — totality (always integer) and identity on genuine counts.
-- **`describe('subtractMoney')`** / **`describe('apportion')`** / **`describe('scaleMoneyByRate')`** — (truncated in sample) exact integer subtraction, pro-rata splitting, and rate scaling with the same totality invariants.
+- `RUN`: shared fast-check config with a fixed seed (`20_260_819`), `numRuns: PROPERTY_RUNS` and `endOnFailure: true`.
+- `asMoney(n)`: casts a literal integer to the branded `Money` type, for hand-verified values only.
+- `EUR`: the default 2-decimal currency code.
+- `anything()`: hostile arbitrary mixing doubles, integers, strings, booleans, `null`, `undefined`, `±Number.MAX_VALUE` and `'1e400'`.
+- `realisticPrice()`: doubles from 0 to 1e6, with no NaN and no infinities.
+- `money()`: arbitrary `Money` built via `toMinorUnits(n / 100, EUR)`. It is defined mid-file, just before the `subtractMoney` tests.
+- Describe blocks covering:
+  - `toMinorUnits` totality: always a finite integer, junk becomes `NO_MONEY`, and overflow is dropped.
+  - `toMinorUnits` ↔ `toDecimalString`: round trip to within half a cent, exactly two decimals, and idempotent.
+  - Per-currency exponents:
+    - JPY, KWD and an unknown code (which falls back to 2 places).
+    - Table-driven ISO 4217 checks for HUF, IDR, COP, PKR, LBP and IQD, where the pinned table is preferred over `Intl`/CLDR digits.
+    - `minorUnitExponent` for JPY, ISK, EUR, KWD, BHD and CLF.
+  - Decimal-text parsing:
+    - Digit-by-digit with no float step.
+    - Half-up rounding that keeps the sign.
+    - Exponent notation handled via the numeric path.
+  - `fitsCurrency`: accepts amounts within the currency's places, and rejects extra places and non-finite values.
+  - `addMoney`: exact, associative and order-independent. It returns `NO_MONEY` when empty and stays finite on hostile terms.
+  - `scaleMoney`: agrees with repeated addition, gives zero for a zero count, and stays finite for any count.
+  - `wholeCount`: always an integer, and leaves genuine counts unchanged.
+  - `subtractMoney`: exact integer subtraction, and adding the subtrahend back reconstructs the minuend.
+  - `scaleMoneyByRate`: the block starts with "returns a finite integer for any rate at all".
 
 ## Relationships
-
-- **`src/domain-primitives/money.ts`** — the module under test. Every import (`addMoney`, `apportion`, `fitsCurrency`, `minorUnitExponent`, `NO_MONEY`, `scaleMoney`, `scaleMoneyByRate`, `subtractMoney`, `toDecimalString`, `toMinorUnits`, `wholeCount`, `Money`) is exercised here. The tests pin behavioural contracts (totality, ISO 4217 exponent table, rounding mode) that the implementation must satisfy.
-- **`tests/support/knobs.ts`** — provides `PROPERTY_RUNS`, the externalised iteration count for every `fc.assert` in this file. Changing it there adjusts coverage across all property test files without touching them.
+- Imports `addMoney`, `apportion`, `fitsCurrency`, `minorUnitExponent`, `NO_MONEY`, `scaleMoney`, `scaleMoneyByRate`, `subtractMoney`, `toDecimalString`, `toMinorUnits`, `wholeCount` and the `Money` type from `@domain-primitives/money` (`src/domain-primitives/money.ts`). This is the only code under test.
+- Imports `PROPERTY_RUNS` from `@tests/knobs` (`tests/support/knobs.ts`). It sets the run count, which the file comment says is controlled by `TEST_PROPERTY_RUNS`.
 
 ## Notes
-
-- The seed (`20_260_819`) is hard-coded in this file, not in the knob. If a failure reproduces, the comment at the top of the file says the counterexample should be written back as an ordinary `it()` block.
-- `asMoney` is a test-local brand cast; it is not exported and must not be confused with a real `Money` constructor.
-- The ISO 4217 `it.each` blocks explicitly assert that the pinned table overrides `Intl.NumberFormat` / CLDR display digits (e.g. HUF is 2 dp, not 0). If `Intl` changes or a new currency is added, these tests are the regression guard.
-- The `anything()` arbitrary includes `'1e400'` and `Number.MAX_VALUE` specifically because `toMinorUnits` must saturate to `NO_MONEY` rather than let a finite-but-huge number overflow during scaling.
-- The file is annotated with a reference to `docs/theory/tactical-ddd.md` §3, which presumably documents the "money as branded integer" decision.
+- The seed is fixed so failures reproduce.
+- `Money` is a brand with no public constructor, so tests either go through `toMinorUnits` or use `asMoney`.
+- The overflow test exists because `Number.MAX_VALUE` is finite but its minor-unit value is not.
+- The test titled "never confuses two currencies…" says it covers the bug where the same raw minor-unit integer must decode differently per currency. For example, 1990 decodes to `19.90` in EUR, `1990` in JPY and `1.990` in KWD.
+- `apportion` is imported, but its tests fall in the part of the file not shown here.

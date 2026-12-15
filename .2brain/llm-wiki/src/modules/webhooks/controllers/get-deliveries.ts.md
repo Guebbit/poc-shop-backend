@@ -1,32 +1,29 @@
 ---
 source: src/modules/webhooks/controllers/get-deliveries.ts
-sha256: fce007350d916e6678fc1fbf5ba3a486a41d36bca81fc89c58657fa4a17f8fa4
-generated_at: 2026-11-08T09:00:43.701647+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ae98725d5d044cbabf4ea67efe9dd7eae376595d8c964a4c98f4ffe3e08a2978
+context_sha256: 630931876a31bccaaeb71b8fb1c619335be91fd9d85ed817643de98b3ddcc158
+generated_at: 2026-12-14T14:51:02.579494+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/controllers/get-deliveries.ts
 
 ## Purpose
-
-Thin HTTP controller for `GET /webhooks/deliveries`. It validates query parameters, extracts tenant context from the request, and delegates to `webhooksService.listDeliveries`. Exists to keep route wiring (in `routes.ts`) free of validation and service-call logic.
+Controller for `GET /webhooks/deliveries`. It returns the calling tenant's webhook delivery log, newest first, optionally filtered by subscription and/or status. It is a thin declaration: query validation and the service call are configured, and the shared list-controller factory handles the rest.
 
 ## Key elements
-
-- **`listWebhookDeliveries`** (exported) — The sole export. Built via `createListController` with entity name `'webhookDeliveries'`. Accepts a partial query schema (subscription, status, page, pageSize) and returns `Promise<WebhookDeliveriesResponse>`.
-- **Query schema** — `ListWebhookDeliveriesQueryParams` extended with `pageSchema` / `pageSizeSchema`, then `.partial()`'d so every param is optional. The `status` field is constrained to the generated wire enum (unrecognised values → 422).
+- `listWebhookDeliveries`: the exported controller, built with `createListController` using `entity: 'webhookDeliveries'`.
+- `schema`: `ListWebhookDeliveriesQueryParams` (generated from the API schemas) extended with the infra `pageSchema` and `pageSizeSchema` for `page`/`pageSize`, then made `.partial()`, so every query param is optional.
+- `runList`: calls `webhooksService.listDeliveries(tenantCallerContextOf(request), parsed)` and returns `Promise<WebhookDeliveriesResponse>`.
 
 ## Relationships
-
-- **`create-list-controller` (infrastructure/surfaces)** — Factory that wraps schema validation, pagination normalization, and error shaping around the `runList` callback.
-- **`webhooksService` (modules/webhooks/services)** — Called as `webhooksService.listDeliveries(tenantCtx, parsedParams)`; owns the actual data fetch.
-- **`tenantCallerContextOf` (infrastructure/http/request)** — Extracts the tenant/caller identity from the incoming request object.
-- **`pageSchema`, `pageSizeSchema` (infrastructure/http/schemas)** — Reused infra pagination schemas; kept separate from the API-level `ListWebhookDeliveriesQueryParams` so absent values stay `undefined` for `normalizePagination` to apply defaults.
-- **`WebhookDeliveriesResponse` (types)** — Return type annotation on the `runList` callback.
-- **`routes.ts` (modules/webhooks)** — Registers `listWebhookDeliveries` on the `GET /webhooks/deliveries` route.
+- `src/infrastructure/surfaces/create-list-controller.ts`: supplies `createListController`, which wraps the `entity`, `schema` and `runList` config into the actual handler.
+- `src/infrastructure/http/schemas.ts`: provides `pageSchema` and `pageSizeSchema`, which replace the generated `page`/`pageSize` definitions.
+- `src/infrastructure/http/request.ts`: provides `tenantCallerContextOf`, which builds the tenant caller context from the request, so the listing is scoped to the caller's tenant.
+- `src/modules/webhooks/services/index.ts`: provides `webhooksService`, whose `listDeliveries` does the actual query.
+- `src/types/index.ts`: provides the `WebhookDeliveriesResponse` type (type-only import, via the `@types` alias).
+- `src/modules/webhooks/routes.ts`: the route table that mounts this controller (inferred from the module layout; the controller itself does not reference it).
 
 ## Notes
-
-- The schema is `.partial()` — every query param is optional. Pagination defaults are applied downstream by `normalizePagination` inside `createListController`, not here.
-- `status` is intentionally closed to the generated enum (mirrors the `audit-logs` `outcome` pattern) so a typo yields a 422 rather than silently returning all rows.
-- The `page`/`pageSize` fields are swapped for the infra pair specifically so that an absent value remains `undefined` (rather than defaulting to `1`/`20` at the schema level) and is handled uniformly by the list-controller factory.
+- `status` is validated against the generated wire enum. An unrecognised value is rejected with a 422 rather than silently matching every row. This is the same approach `audit-logs` uses for `outcome`.
+- `page`/`pageSize` are swapped for the infra schemas so that an absent value stays absent, leaving `normalizePagination` to apply the defaults.

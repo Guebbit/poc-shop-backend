@@ -1,54 +1,58 @@
 ---
 source: src/modules/tasks/model.ts
-sha256: 6d93d39827f694d69734269a53e4f6df586258ca99f4067133bd257794578ec2
-generated_at: 2026-11-14T22:08:40.003939+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 8f7576202a9ccc1e4ba9f1e1618c224fa4dfd11cb25dc120ed98acbf7a698062
+context_sha256: d413cbc0acf672bb32e19254d38418919fc4f4ae7bc21b8c446a4f6df449087c
+generated_at: 2026-12-14T14:23:38.577540+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/model.ts
 
 ## Purpose
-
-Defines the Mongoose schema, indexes, serialization transform, and model for the **Task** collection. A task is either a visitor's inbound message or a system-opened situation (e.g., an overdue order). The file bridges the API-generated `Task` type (string dates, string IDs) with Mongoose's native storage (Date, ObjectId) and provides the canonical serialization path back to the wire format.
+Defines the Mongoose schema and model for the tasks module's single collection. A task is either a visitor's message or a situation the system opened. The file also declares the indexes, including the TTL (retention) indexes, and the serialization rules that turn stored documents into wire-format objects.
 
 ## Key elements
-
-- **`TaskNoteDocument`** — interface for a single append-only staff note (`authorId`, `body`, `at`).
-- **`TaskDocument`** — Mongoose document type. Extends `Omit<Task, …>` with native `Date` fields, `Types.ObjectId` refs, and persistence-only fields (`openKey`, `work`, `eventIds`, `overdueNotifiedAt`, `dueSoonNotifiedAt`, `noDueSoon`).
-- **`TaskModel`** — `Model<TaskDocument>` type alias.
-- **`taskSchema`** — the full `Schema` with all fields, defaults, enums, sub-document schemas (`link`, `notes`), and **nine indexes**:
-  - `{ routeSet, status, dueAt }` — jurisdiction queue query.
-  - `{ status, dueAt }` — reminder-sweep scan.
-  - `{ assigneeId, status }` (partial) — "mine" list.
-  - `{ openKey }` unique (partial) — dedup: two racing events → one task; loser gets E11000.
-  - `{ eventIds }` (partial) — redelivery check before a system open.
-  - `{ subjectId }` and `{ email }` (partial) — data-subject (`$or`) query branches.
-  - `{ closedAt }` TTL (`retentionDays × DAY_SECONDS`) — expires closed tasks.
-  - `{ createdAt }` TTL (partial, `source: visitor`) — expires forgotten visitor messages regardless of status.
-- **`applyTaskTransform`** — built via `applySerialization(taskSchema, …)`. Omits internal fields (`openKey`, `eventIds`, `overdueNotifiedAt`, `dueSoonNotifiedAt`, `noDueSoon`, `work`), renames `_id`→`id`, drops `__v`, and converts `Date`→ISO string / `ObjectId`→string in the `after` callback.
-- **`taskModel`** — `model('Task', taskSchema)` entrypoint.
-- **`retentionDays`** — read once at import from `tasksConfig().NODE_TASKS_RETENTION_DAYS`; default 730 (24 months).
+- `TaskNoteDocument`: an append-only staff note (`authorId`, `body`, `at`).
+- `TaskDocument`: the Mongoose document type. It derives from the generated API `Task` type and replaces these fields:
+  - dates become `Date`;
+  - ids become `ObjectId`;
+  - per-caller or per-read fields are dropped (`overdue`, `actions`, `earlierTasks`, `assigneeName`).
+  
+  It also adds internal-only fields: `openKey`, `work`, `eventIds`, `overdueNotifiedAt`, `dueSoonNotifiedAt` and `noDueSoon`.
+- `TaskModel`: the `Model<TaskDocument>` type.
+- `taskSchema`: the stored shape, with `timestamps: true`.
+  - Enums come from `@types`: source, kind, category, status, resolution and link type.
+  - `routeSet` is required and defaults to `CONTACT_ROUTE_SET`.
+  - `notes` and `link` are `_id`-less subdocuments.
+  - `source` defaults to visitor, `kind` to contact, `status` to new, and `seenCount` to 1.
+- Indexes on `taskSchema`:
+  - queue and sweep indexes: `{routeSet, status, dueAt}` and `{status, dueAt}`;
+  - "mine": a partial index on `assigneeId` and `status`;
+  - dedup: a partial unique index on `openKey`;
+  - event-redelivery check: a partial index on `eventIds`;
+  - data-subject lookups: partial indexes on `subjectId` and on `email`;
+  - three TTL indexes (see Notes).
+- `applyTaskTransform`: the serialization hook built with `applySerialization`.
+  - It omits internal fields: `openKey`, `eventIds`, `overdueNotifiedAt`, `dueSoonNotifiedAt`, `noDueSoon` and `work`.
+  - It converts `Date` and `ObjectId` values to strings, and maps `notes` into wire shape.
+- `taskModel`: the registered `'Task'` model.
 
 ## Relationships
-
-- **`src/infrastructure/persistence/serialize.ts`** — provides `applySerialization`, which `applyTaskTransform` wraps to add task-specific omission and type-coercion logic.
-- **`src/modules/tasks/config.ts`** — source of `NODE_TASKS_RETENTION_DAYS` for both TTL indexes.
-- **`src/modules/tasks/domain/index.ts`** — exports `CONTACT_ROUTE_SET`, used as the schema default for `routeSet`.
-- **`src/domain-primitives/time.ts`** — exports `DAY_SECONDS` used to convert retention days into `expireAfterSeconds`.
-- **`src/modules/tasks/index.ts`** — module barrel that re-exports `taskModel`, `taskSchema`, `TaskDocument`, `applyTaskTransform`, etc. for consumers.
-- **`src/modules/tasks/services/overdue.ts`** — reads/writes `overdueNotifiedAt` and `dueSoonNotifiedAt`; queries via the `{ status, dueAt }` index.
-- **`src/modules/tasks/services/contact.ts`** — opens visitor tasks; relies on the `openKey` unique index for dedup of racing events.
-- **`src/modules/tasks/services/personal-data.ts`** — issues the `$or` (subjectId / email) data-subject query served by the two partial indexes.
-- **`src/modules/tasks/services/read.ts`** — calls `applyTaskTransform` on lean (bypass-`toJSON`) results to produce wire-shaped output.
-- **`src/modules/tasks/events.ts`** — the `eventIds` array and its index implement the redelivery no-op check before a system open.
-- **`src/modules/tasks/tests/factories.ts`** — constructs `TaskDocument` instances conforming to this schema for test setups.
+- `@infrastructure/persistence/serialize`: provides `applySerialization`, used for `applyTaskTransform`.
+- `./config`: `tasksConfig().NODE_TASKS_RETENTION_DAYS` sets the TTL windows, read once at import.
+- `./domain`: supplies `CONTACT_ROUTE_SET`, the default `routeSet`.
+- `@domain-primitives/time`: supplies `DAY_SECONDS` for the TTL arithmetic.
+- `./repository`: wraps `taskModel` and reuses `applyTaskTransform` for lean results, which bypass `toJSON`. The barrel does not expose the model.
+- Per the schema comments, the overdue sweep (`src/modules/tasks/services/overdue.ts`) writes `overdueNotifiedAt`, and system event handling uses `openKey` and `eventIds`. Per the index comments, the data-subject query lives in `./domain/ownership`.
 
 ## Notes
-
-- **TTL index is immutable at runtime.** Mongo refuses to alter an existing `expireAfterSeconds` in place. Changing `NODE_TASKS_RETENTION_DAYS` and restarting will **fail the boot** because `autoIndex` detects a conflicting index definition. The fix is `npm run db:sync`, which drops and rebuilds the index. The same caveat applies to the `audit-logs` module's TTL index.
-- **Two TTL indexes, different scopes.** The `closedAt` TTL applies to all tasks (open tasks have no `closedAt`, so they are never expired). The `createdAt` TTL is partial on `source: visitor` so that forgotten anonymous messages are cleaned up even if never closed, while system tasks (work owed) keep only the closed-only rule.
-- **`openKey` unique index is partial.** Only documents where `openKey` exists are constrained; visitor messages and closed tasks are unaffected.
-- **`link` and `notes` sub-documents disable `_id`** (`_id: false`) to keep the stored shape flat.
-- **`seenCount` defaults to 1** in the schema, even though it is not listed in the `TaskDocument` Omit list — it is a persistence-side counter not exposed on the generated API type.
-- **Serialization omits fields that are internal bookkeeping** (`openKey`, `eventIds`, `overdueNotifiedAt`, `dueSoonNotifiedAt`, `noDueSoon`, `work`). These are never on the wire.
-- **`routeSet` is frozen at open time** (default `CONTACT_ROUTE_SET`); it is not a computed or mutable routing value.
+- Retention is read at import time. Changing `NODE_TASKS_RETENTION_DAYS` fails the boot until `npm run db:sync` rebuilds the TTL indexes, because Mongo cannot change `expireAfterSeconds` in place.
+- There are three TTL indexes:
+  - `closedAt`: the default, 730 days. It runs from closure, so open tasks never expire, and a reopen unsets `closedAt`.
+  - `createdAt`: partial on visitor-source tasks, so an unanswered message is deleted a retention window after it arrived.
+  - `tasks_spam_ttl`: a named partial index on `closedAt` for `resolution: spam`, with a fixed 30-day window (`SPAM_RETENTION_DAYS`).
+- Mongo honours `expireAfterSeconds` only on single-field indexes, so each TTL index stands alone.
+- `email` is required for visitor tasks by the service, not the schema, because system tasks have none.
+- Indexes on `email` serve only the exact-match subject query. The staff regex search scans regardless.
+- Two racing system events open one task: the loser of the unique `openKey` gets E11000 and touches the existing task instead.
+- The "already reminded" state is the `overdueNotifiedAt` or `dueSoonNotifiedAt` stamp itself. Both are internal and kept off the wire.

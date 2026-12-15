@@ -1,41 +1,37 @@
 ---
 source: src/modules/users/tests/integration/image-clear.test.ts
-sha256: 04f28ecce91b604801324e8d0a8ed8dc28e2edb56bfc62ae2cf80bfb0fd599dc
-generated_at: 2026-11-08T08:54:48.083674+00:00
-model: ollama:qwen3.8:27b
+source_sha256: fd1c15e37c5eae92ddd9ae086bf216e80d0d46617ce75e48883e85a9d0dcf172
+context_sha256: 500466d5156409a3b631d6ce4083e28e5f28e541f3904282064b23b101165d4c
+generated_at: 2026-12-14T14:44:37.010106+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/image-clear.test.ts
 
 ## Purpose
-
-Integration tests for `userService.updateById` when called with `{ imageUrl: null }`. They verify that clearing a user's avatar unsets both `imageUrl` and `thumbnailUrl` in the stored document **and** deletes the old avatar file and its thumbnail from disk — using real files in a temp directory and a real store, because a mocked store cannot confirm *which* files are removed.
+Integration tests for clearing a user's image by updating the user with `imageUrl: null`. They check that the fields are actually unset in MongoDB and that the old avatar and its thumbnail are deleted from disk only after the save succeeds. They use real files in a temp directory and a real store, because a mocked store cannot show which files are removed.
 
 ## Key elements
-
-- **`AVATAR` / `THUMBNAIL`** — constant paths (`/images/avatar-abc.png`, `/images/thumbs/v1/avatar-abc.webp`) representing the files a finished upload would have produced.
-- **`storedRow(id)`** — helper that returns the raw Mongoose document via `.lean()`, bypassing schema defaults so assertions see exactly what MongoDB holds.
-- **`beforeEach`** — creates a unique temp directory (`mkdtemp`), writes dummy avatar + thumbnail files into it, and points `NODE_PUBLIC_PATH` at that root.
-- **`afterEach`** — recursively removes the temp directory.
-- **Four test cases** under `userService.updateById — imageUrl: null`:
-  1. Unsets `imageUrl` and `thumbnailUrl` (property absent, not empty string).
-  2. Both files are gone from disk after the save.
-  3. An unrelated update (e.g. `username`) leaves the files and document untouched.
-  4. Clearing on a user who never had an image is a successful no-op.
+- `setupTestDb()`: called at module level to set up the test database.
+- `root`: per-test temp directory (`mkdtemp`), removed in `afterEach`.
+- `AVATAR` and `THUMBNAIL`: constants holding the avatar URL path and the thumbnail URL path stored on the record. `beforeEach` creates the corresponding files under `root`.
+- `beforeEach`: creates the `images/thumbs/v1` tree, writes both files, and points `NODE_PUBLIC_PATH` at `root` via `setEnvironment`.
+- `storedRow(id)`: reads the user with `userModel.findById(id).lean()`, so the result is the raw stored document with no Mongoose defaults.
+- Test cases:
+  - Clearing the image unsets `imageUrl` and `thumbnailUrl` on disk, and no placeholder is written.
+  - Clearing the image deletes both the avatar file and the thumbnail file.
+  - An update that doesn't mention the image (`{ username: 'renamed' }`) leaves the file and `imageUrl` unchanged.
+  - Clearing on an account with no image returns `success: true` and leaves no `imageUrl`.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/modules/users/services/index.ts` | Imports `userService` — the unit under test (`updateById`). |
-| `src/modules/users/model.ts` | Imports `userModel` to read the raw stored document via `.findById().lean()`. |
-| `src/modules/users/tests/factories.ts` | Imports `createUser` to seed users with or without image fields. |
-| `tests/support/callers.ts` | Imports `callerContextAs('admin')` to supply the caller context required by `updateById`. |
-| `tests/support/environment.ts` | Imports `setEnvironment` to redirect `NODE_PUBLIC_PATH` to the temp root. |
-| `tests/support/setup-test-db.ts` | Calls `setupTestDb()` once at module level to initialise the test database. |
+- `src/modules/users/services/index.ts`: supplies `userService`, whose `updateById` is the code under test.
+- `src/modules/users/model.ts`: supplies `userModel`, used to read back the stored document.
+- `src/modules/users/tests/factories.ts`: `createUser` builds users, with or without `imageUrl` and `thumbnailUrl`.
+- `tests/support/callers.ts`: `callerContextAs('admin')` supplies the caller context for each update.
+- `tests/support/environment.ts`: `setEnvironment` sets `NODE_PUBLIC_PATH` so the service resolves image paths inside the temp directory.
+- `tests/support/setup-test-db.ts`: `setupTestDb` provides the database lifecycle for the suite.
 
 ## Notes
-
-- Tests use **real filesystem I/O** (`mkdtemp`, `writeFile`, `existsSync`) rather than mocked `fs` — the module docstring explicitly states this is to verify *which* files are deleted, something a mock cannot assert.
-- `.lean()` on the model query is deliberate: it skips Mongoose virtuals and defaults so the assertion `not.toHaveProperty('imageUrl')` proves the field is truly absent from the BSON document, not merely defaulted to `undefined` by the schema.
-- The temp directory is created per-test (`beforeEach`) and removed per-test (`afterEach`); there is no shared state between test cases.
+- The assertions use `not.toHaveProperty` on lean rows, so they check that the fields are absent, not just falsy.
+- File deletion is checked with `existsSync` after the service call, which matches the module doc's rule that files go only once the save has landed.
+- Failed saves are not tested here, so the "after the save" ordering is only checked on the success path.

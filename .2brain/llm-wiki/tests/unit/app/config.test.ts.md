@@ -1,35 +1,38 @@
 ---
 source: tests/unit/app/config.test.ts
-sha256: 6a7847f05d6e2fde3d0096210b96db38369348aced52f6fae058e1c873aefa2a
-generated_at: 2026-11-08T10:02:27.525561+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 905662db005c8a192ec1a82903ceb16f026786b40ce9e657af05900775d3c368
+context_sha256: 456844c03e0f32c8c0e39a8b87a455a41a998aa7b7daef1f78a63c36f6f31560
+generated_at: 2026-12-14T16:08:27.869321+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/config.test.ts
 
 ## Purpose
-
-Validates the app-tier boot-time environment checks defined in `APP_CONFIG_SLICES`. Each test asserts *which* variables must be present, under which `NODE_ENV`, and with what values — not the mechanism of `assertModuleConfig` itself (covered in `tests/unit/kernel/module-config.test.ts`). The file exists so that a misconfigured slice in `src/app/config.ts` is caught before deployment rather than at the first request.
+Unit tests for `APP_CONFIG_SLICES`, the app tier's boot-time configuration slices that `src/app.ts` folds into `assertModuleConfig`. The gate's own mechanics (collecting errors, reporting once, skipping presence rules under test) are tested in `tests/unit/kernel/module-config.test.ts`. This file only asserts what the app's slices require and reject.
 
 ## Key elements
-
-- **`configure()`** – Sets a minimal valid environment (`NODE_ENV=development`, `NODE_URL`, `NODE_SUPPORT_EMAIL`) so every other variable starts cleared.
-- **`assertApp()`** – Wraps `assertModuleConfig([], APP_CONFIG_SLICES)` exactly as `src/app.ts` calls it; the single entry point every test exercises.
-- **`e2eSmtp(host)`** – Configures a full SMTP + `NODE_E2E_RUN=1` scenario for the local-sink guard tests.
-- **`withoutEnvironmentInThisFile([...])`** (from `tests/support/environment`) – Clears all listed `NODE_*` variables before each test case.
-- **`afterEach` → `resetAnalyticsProvider()`** – Resets the memoised analytics provider so a previous case's resolved instance does not leak into the next.
-- **`describe` blocks** – Organised by concern: application-wide variables, bare environment, support address, SMTP group, mail guards (e2e local-sink), provider-selector group, antibot provider group.
+- `withoutEnvironmentInThisFile([...])`: clears every `NODE_*` variable the file touches (URL, CORS, frontend URL, pseudonym key, SMTP, support email, analytics, mail transport, e2e flag, personal-field logging, antibot, analytics consent) before each test.
+- `configure()`: sets a baseline that passes every unconditional check (`NODE_ENV=development`, `NODE_URL`, `NODE_SUPPORT_EMAIL`).
+- `assertApp()`: calls `assertModuleConfig([], APP_CONFIG_SLICES)`, wired the way `src/app.ts` wires it.
+- `e2eSmtp(host)`: sets up an e2e run (`NODE_E2E_RUN=1`) with an SMTP transport and full credentials pointed at `host`.
+- `afterEach` calls `resetAnalyticsProvider()`, because the provider is memoised on first resolve.
+- Test groups:
+  - **Application-wide variables**: `NODE_URL` is always required. `NODE_CORS_ORIGIN`, `NODE_FRONTEND_URL` and `NODE_PSEUDONYM_KEY` are required only in production. An unset or non-`development` `NODE_ENV` (e.g. `staging`) counts as a deployment for CORS and frontend URL.
+  - **Bare environment**: boots with mail, antibot and the email policy all off.
+  - **Support address**: `NODE_SUPPORT_EMAIL` is required and must look like an address.
+  - **SMTP group**: a host without `NODE_SMTP_USER`, `NODE_SMTP_PASS` and `NODE_SMTP_SENDER` is refused. A fully configured host is accepted.
+  - **Mail guards**: an unset `NODE_MAIL_TRANSPORT` is accepted in production. In an e2e run, a real SMTP host or a missing host is refused. `localhost`, `127.0.0.1`, `::1` and `mailpit` are allowed. The `log` and `outbox` transports are allowed with any host. Outside an e2e run, a real host is left alone.
+  - **Provider-selector group**: unrecognised `NODE_ANALYTICS_PROVIDER`, `NODE_MAIL_TRANSPORT`, `NODE_LOG_PERSONAL_FIELDS` and `NODE_ANTIBOT_PROVIDER` values are refused at boot. The accepted values checked are `umami`/`posthog`/`none`, `smtp`/`log`/`outbox` and `hash`/`redact`/`plain`.
+  - **Antibot provider group**: `altcha` needs `NODE_ANTIBOT_ALTCHA_SECRET`. `turnstile` needs both its site key and its secret. The visible part of the file ends partway through this group.
 
 ## Relationships
-
-- **`src/app/config.ts`** – Source of `APP_CONFIG_SLICES`, the array of checks under test.
-- **`src/kernel/module-config.ts`** – Source of `assertModuleConfig`, the validation gate that collects and reports slice failures.
-- **`src/infrastructure/observability/analytics/index.ts`** – Provides `resetAnalyticsProvider`, called in `afterEach` to clear memoised state between cases.
-- **`tests/support/environment.ts`** – Provides `withoutEnvironmentInThisFile` and `setEnvironment` helpers used throughout.
+- `src/app/config.ts`: exports `APP_CONFIG_SLICES`, the subject under test.
+- `src/kernel/module-config.ts`: provides `assertModuleConfig`, the gate that runs the slices. It short-circuits under `NODE_ENV=test`.
+- `src/infrastructure/observability/analytics/index.ts`: provides `resetAnalyticsProvider`, called after each test to clear the memoised provider.
+- `tests/support/environment.ts`: provides `withoutEnvironmentInThisFile` and `setEnvironment` for isolating and setting env vars. It is imported as `@tests/environment`.
 
 ## Notes
-
-- **Every test must set `NODE_ENV` away from `test`.** The gate short-circuits entirely when `NODE_ENV === 'test'`; forgetting this makes the suite pass vacuously.
-- **`productionOnly` slices** (`NODE_CORS_ORIGIN`, `NODE_FRONTEND_URL`, `NODE_PSEUDONYM_KEY`): unset is valid outside production but required in `production` and `staging`. `development` and `undefined` are the two "lenient" values.
-- **Antibot checks live here, not in the antibot module manifest**, because the human-challenge middleware is cross-cutting — it runs even if antibot's HTTP routes are unmounted, so its validation cannot be owned by a manifest that module deletion would remove.
-- **`resetAnalyticsProvider()` is load-bearing.** The provider is memoised on first resolve; without the reset, a prior test's resolved instance decides the outcome of the next test that touches it.
+- Every case must set `NODE_ENV` away from `test`, because the gate does nothing under the test environment and the assertions would otherwise prove nothing. `configure()` does this.
+- The antibot checks live in the app tier rather than in the antibot module's manifest. The human-challenge gate is cross-cutting middleware that keeps running even if the module's HTTP routes are not mounted.
+- The "boots in production with `NODE_FRONTEND_URL` set" case asserts `.not.toThrow(/NODE_FRONTEND_URL/)`, which only rules out an error mentioning that variable. Other errors would not fail it.

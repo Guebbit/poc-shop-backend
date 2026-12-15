@@ -1,53 +1,48 @@
 ---
 source: src/modules/webhooks/tests/integration/subscription-lifecycle.test.ts
-sha256: 6ee0d6bb2deebe91b1348c7c0931533f44696c8e405793c7db833f0af51554c6
-generated_at: 2026-11-14T22:51:06.141324+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 97486462250d64b9af13f18fec90dc971ad93b164a7840d78ea8a0e721e52d00
+context_sha256: 3cc42a8046a9d9c264e62956c862c5e485c89bea9a1393a7f4a6c80114e3953e
+generated_at: 2026-12-14T15:00:21.575956+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/integration/subscription-lifecycle.test.ts
 
 ## Purpose
-
-Integration test suite for the webhook subscription service, exercised against a real database via `setupTestDb`. It pins the same outcomes as the HTTP-level contract suite but at the service boundary: listing, single-read, create refusal (bad event types, SSRF, tenant cap), and (per the module doc) update, secret ring, and removal. The SSRF guard is replaced with a deterministic stub so no network lookup occurs.
+Integration test suite that exercises the webhook subscription service (`services/subscriptions`) end to end against a real test database. It covers listing, create refusals, update rules, secret ring operations, and removal. It pins these outcomes at the service layer because the HTTP-level contract suite is not part of the mutation ruler. The SSRF guard is replaced here, since its own test table lives in `tests/fuzz/`.
 
 ## Key elements
-
-- **`REFUSED_HOST`** – Hostname (`internal.example.test`) the stubbed SSRF guard rejects, standing in for a private/unresolvable address.
-- **`mockChecked`** – Array (prefixed `mock` so the hoisted `jest.mock` can close over it) recording every URL passed to the replaced guard.
-- **`jest.mock('@infrastructure/adapters/ssrf-guard')`** – Replaces `resolveSafeOutboundTarget`: rejects `REFUSED_HOST` with `SsrfRefusedError`, resolves all others to `203.0.113.9`.
-- **`jest.mock('@infrastructure/observability/audit')`** – Replaces the audit port entirely (not spied) so `emitAuditEvent` becomes a `jest.MockedFunction` the tests can assert on.
-- **`context`** – A manager-role caller with `analyticsConsent: false`, the default identity for most tests.
-- **`auditedAs(action)`** – Filters `emitAuditEvent` mock calls by `event.action`.
-- **`outsideTheEnum(...names)`** – Casts arbitrary strings to `WebhookEventFilter[]` so invalid names can be fed to the service to exercise its validation path.
-- **`subscribe(url?, eventTypes?)`** – Calls `create` via the service and throws on failure; the standard way to seed a row.
-- **`stored(id)` / `read(id, key)` / `ringIds(id)`** – Read the persisted document (or a single field / secret-entry ids) directly from the repository.
-- **`describe('listing')`** – Tenant isolation, enabled/disabled filter, `autoDisabled` distinction, sort order, and per-caller action flags.
-- **`describe('reading one')`** – `getById` returns the row, `undefined` for unknown or foreign-tenant ids.
-- **`describe('what a create refuses')`** – 422 for unknown event types, 422 for SSRF-refused URL (verifies generic message, no leak of internal detail, `logger.warn` called), 409 `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED` when cap is hit (verifies guard was never consulted).
+- **`jest.mock('@infrastructure/adapters/ssrf-guard')`**: keeps the real module but overrides `resolveSafeOutboundTarget`. It records every URL in `mockChecked`, rejects hostname `internal.example.test` (`REFUSED_HOST`) with `SsrfRefusedError('unsafe-address', ...)`, and resolves any other host to `203.0.113.9`.
+- **`jest.mock('@infrastructure/observability/audit')`**: replaced wholesale with `auditPortMock()` from `@tests/ports`, because `recordAudit` closes over its own module's `emitAuditEvent` and a spy would miss it. `mockEmitAuditEvent` is the typed handle on that emitter.
+- **Lifecycle hooks**: `setupTestDb()` provides the DB. `beforeEach` clears `mockChecked` and the audit mock, registers the catalogue with `['users']`, and silences the logger's `warn`. `afterEach` resets the catalogue to `[]` and restores mocks.
+- **Helpers**:
+  - `context`: an admin tenant caller with `analyticsConsent: false`.
+  - `auditedAs(action)`: filters emitted audit events by action.
+  - `outsideTheEnum(...names)`: casts strings to `WebhookEventFilter[]` so tests can reach the service's own validation.
+  - `subscribe(url?, eventTypes?)`: creates a subscription through the service, or throws if it was refused.
+  - `stored(id)`, `ringIds(id)`, `read(id, key)`: read the stored row, its secret ring ids (oldest first), or one field back from the repository.
+- **Visible `describe` blocks**:
+  - `listing`: covers tenant isolation, newest-first order, the `enabled` filter, the `autoDisabled` filter (manual pause vs. failure guard), the `sort` option, and per-row `actions` flags (a read-only caller gets all `false`).
+  - `reading one`: `getById` returns the subscription for the caller's own tenant. It returns `undefined` for an unknown id or another tenant's.
+  - `what a create refuses`:
+    - Event names outside the catalogue give a 422 `VALIDATION_ERROR` naming the offending names, with `details.field` set to `eventTypes`.
+    - A URL the guard refuses gives a 422 with a generic message that does not leak the address. Nothing is stored, and the logger's `warn` is called with the reason.
+    - Hitting the tenant cap (`NODE_WEBHOOK_SUBSCRIPTION_CAP`) gives a 409 `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED`, and the URL is not checked in that case.
+  - The remaining tests (update, secret ring, removal) are described in the module header but are not visible in the provided excerpt.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/modules/webhooks/services/subscriptions.ts` | All service functions (`create`, `list`, `getById`, `disable`, `enable`, `remove`, `update`, `createSecret`, `removeSecret`) are the unit under test. |
-| `src/modules/webhooks/services/catalog.ts` | `registerWebhookCatalog(['orders'])` in `beforeEach` controls which event types are valid; cleared to `[]` in `afterEach`. |
-| `src/modules/webhooks/repository.ts` | `webhookSubscriptionRepository` used directly to seed foreign-tenant rows, read stored documents, and apply `disable` to simulate the failure guard. `webhookDeliveryRepository` imported (used in truncated portion). |
-| `src/modules/webhooks/model.ts` | `WebhookSubscriptionDocument` type constrains the generic `read` helper. |
-| `src/modules/webhooks/secrets.ts` | `mintRingSecret` generates a valid secret entry when seeding foreign-tenant documents. |
-| `src/modules/webhooks/audit.ts` | `webhooksAuditActions` imported (referenced in truncated portion, likely for audit-action assertions). |
-| `src/infrastructure/observability/audit.ts` | Fully mocked; `emitAuditEvent` becomes the assertable audit spy. |
-| `src/infrastructure/adapters/logger.ts` | The `logger` export is spied on (`logger.warn`) to verify SSRF-refusal is logged without real output. |
-| `src/types/index.ts` | `WebhookEventFilter` type for filter arrays. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` provisions and tears down a real database per run. |
-| `tests/support/callers.ts` | `callerAs('manager')` builds the role-based caller identity. |
-| `tests/support/environment.ts` | `setEnvironment` sets `NODE_WEBHOOK_SUBSCRIPTION_CAP` for the limit test. |
+- **`services/subscriptions`**: the unit under test. It provides `create`, `update`, `list`, `getById`, `enable`, `disable`, `remove`, `createSecret` and `removeSecret`.
+- **`services/catalog`**: `registerWebhookCatalog` sets which event names are valid.
+- **`repository`**: `webhookSubscriptionRepository` and `webhookDeliveryRepository`. Tests use them to seed foreign-tenant rows, force an auto-disable via `.disable()`, and read stored state.
+- **`model`**: supplies the `WebhookSubscriptionDocument` type for `read`.
+- **`secrets`**: `mintRingSecret().entry` builds secret entries for seeded rows.
+- **`audit` (webhooks)**: `webhooksAuditActions` names the actions that are asserted on.
+- **`infrastructure/observability/audit`**: mocked so emitted events can be inspected.
+- **`infrastructure/adapters/logger`**: the `logger` is stubbed and asserted on.
+- **`types/index`**: `WebhookEventFilter`.
+- **`tests/support/*`**: `setup-test-db` (DB lifecycle), `callers` (`callerAs`), `environment` (`setEnvironment`, used to set the subscription cap).
 
 ## Notes
-
-- The SSRF guard is **replaced**, not spied: the service calls `resolveSafeOutboundTarget` directly, so a partial spy would still perform a real DNS lookup.
-- The audit port is **replaced**, not spied, because `recordAudit` inside the service closes over its own module-scoped `emitAuditEvent`; a `jest.spyOn` on the imported binding would miss internal call sites.
-- `mockChecked` must carry the `mock` prefix so that Jest's `jest.mock` hoisting can reference it inside the factory function (otherwise it is `undefined` at mock-evaluation time).
-- `outsideTheEnum` is an intentional `as` cast; the strings are *not* valid `WebhookEventFilter` values, and the test relies on the service's runtime check to reject them.
-- The suite asserts that the SSRF-refusal error message contains **no** internal detail (e.g. the words "private address"), protecting against information leakage.
-- The cap-reached test asserts `mockChecked` is empty after the 409, proving the guard was never consulted once the limit short-circuits.
+- Mock variable names must start with `mock` so the hoisted `jest.mock` factories can reference them.
+- The audit module must be replaced rather than spied on (see the in-file comment).
+- Tests that need a clean checked-URL list reset `mockChecked.length = 0` mid-test, for example after setup in the cap test.

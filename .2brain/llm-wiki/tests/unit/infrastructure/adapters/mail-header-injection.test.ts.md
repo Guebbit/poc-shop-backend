@@ -1,29 +1,32 @@
 ---
 source: tests/unit/infrastructure/adapters/mail-header-injection.test.ts
-sha256: b2e39aa812d34d28d6c807523065abfd61bc9565239daeb0e8b54607deb189a9
-generated_at: 2026-11-15T00:24:36.110701+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 1d7d20eec27e0adc6dbbf4991d35f8bf1ea774484088282d7614614141b7fdc9
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T16:15:08.613788+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/mail-header-injection.test.ts
 
 ## Purpose
 
-A guard test that verifies nodemailer (the mail-sending dependency) neutralises a classic header-injection payload in the `Subject` field. It exists so that a nodemailer version bump that regresses this behaviour fails CI before it reaches production, rather than relying on the application layer to strip dangerous characters.
+A unit "learning test" that verifies the real `nodemailer` library neutralises header injection through a subject line. The contact form passes a visitor's subject as a plain string and does no stripping of its own, so nodemailer is the only defence. If a dependency bump changes that behaviour, this test fails. It references `docs/understand/defences/email.md#mail-this-app-sends`.
 
 ## Key elements
 
-- **`transport()`** – Creates a nodemailer transport configured with `streamTransport: true`, `buffer: true`, and `newline: 'unix'`, producing raw RFC 5322 text in memory instead of sending a message.
-- **`headerLinesOf(raw)`** – Splits a rendered message at the first blank line and returns the header lines as an array. Used to assert on header structure.
-- **`describe('a subject carrying a line break, through the real nodemailer')`** – The single test: sends a message whose subject is `'hi\r\nBcc: x@evil.test'` and asserts (a) exactly one `Subject:` header line exists, and (b) no `Bcc:` header line was injected.
+- `transport()`: builds a real nodemailer transport with `streamTransport: true`, `buffer: true` and `newline: 'unix'`. It renders the raw RFC 5322 message in memory and sends nothing.
+- `headerLinesOf(raw)`: returns the header block as an array of lines, taking everything before the first blank line (`\n\n`).
+- Test `a subject carrying a line break, through the real nodemailer`: sends a message with the subject `'hi\r\nBcc: x@evil.test'`. It then asserts that:
+  - exactly one `Subject:` header line exists (case-insensitive match);
+  - no `Bcc:` header line exists.
 
 ## Relationships
 
-No graph neighbours. This file is a leaf test with no imports from the project's source tree; its only external dependency is `nodemailer`.
+None. The file has no graph neighbours. It imports only `createTransport` from the third-party `nodemailer` package and does not import any application code.
 
 ## Notes
 
-- This is explicitly a **learning test of a dependency**, not of application code. It is expected to go red if nodemailer changes how it escapes or folds the `Subject` header.
-- The contact form upstream accepts the subject as a plain string with no stripping (see `docs/theory/defences/email.md`); nodemailer is the sole line of defence, which is what this test locks in.
-- `buffer: true` is essential: without it, `sent.message` would not be a `Buffer` and the header extraction would silently produce an empty string, masking a failure.
-- The payload uses `\r\n` (CRLF), the byte sequence that actually splits headers in the wire format, rather than a bare `\n`.
+- Nothing in the app is mocked. The test exercises the real nodemailer.
+- `sent.message` is only treated as a `Buffer` when `buffer: true` is set. If it isn't a `Buffer`, the headers become an empty string, no Subject line is found, and the test fails.
+- The test uses `newline: 'unix'` so the header block can be split on `\n\n`.
+- The `describe`/`it`/`expect` globals are not imported, so they come from the test runner's global setup.

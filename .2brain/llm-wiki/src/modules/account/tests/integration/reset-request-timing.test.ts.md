@@ -1,39 +1,42 @@
 ---
 source: src/modules/account/tests/integration/reset-request-timing.test.ts
 source_sha256: 4b4af5a590517c0db1694b52c879799dc52722a818822b3ba5b070be224676b4
-context_sha256: a7e8f97b4f38fd379de493a20759fdafaf7ffb2737b169bbf79627f380be309d
-generated_at: 2026-11-22T03:59:34.280575+00:00
+context_sha256: 725787c56cd52d0b67ee393d64fa77be8355c06b14dfa66cdd6af98d85bf9f1e
+generated_at: 2026-12-14T11:52:25.339581+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/reset-request-timing.test.ts
 
 ## Purpose
-Integration test for `POST /account/password/reset`. It verifies that the endpoint responds with 204 immediately, regardless of how slow the user lookup behind it is. This keeps the response time from revealing whether an address is registered. It also verifies that a failure in the background work is logged rather than swallowed.
+Integration test for `POST /account/password/reset`. It checks that the endpoint answers 204 right away, however slow the user lookup is. A response that waited on a token write or mail enqueue, which only a registered address triggers, would reveal which addresses are registered. The test also checks that a failure behind the response is logged rather than swallowed.
 
 ## Key elements
-- `mockOutbox`: array that records the template name of every mail queued through the mocked `enqueueEmail`.
-- `jest.mock('@infrastructure/adapters/mailer', ...)`: keeps the real module exports but replaces `enqueueEmail` with a mock that pushes `{ template }` into `mockOutbox`.
+- `mockOutbox`: array that records the template name of every email the mocked `enqueueEmail` receives.
+- `jest.mock('@infrastructure/adapters/mailer', ...)`: keeps the real mailer exports and replaces `enqueueEmail` with a stub that pushes `{ template }` to `mockOutbox`.
 - `setupTestDb()`: sets up the test database.
 - `beforeEach`: sets `NODE_MAIL_TRANSPORT` to `'outbox'` and clears `mockOutbox`.
 - `afterEach`: calls `jest.restoreAllMocks()`.
-- Test 1, slow repository, registered user:
-  - `accountUserService.findByEmail` is spied on and delayed by 600 ms, then delegates to the real lookup.
-  - Asserts a 204 response and that the delay has not yet elapsed (`released === false`).
-  - Then uses `eventually` to wait for an `account.reset-request` mail in the outbox.
-- Test 2, slow repository, unknown address: `findByEmail` resolves `undefined` after 600 ms. Asserts a 204 response arrives before the delay elapses.
-- Test 3, failing repository: `findByEmail` rejects with `'database is gone'` and `logger.error` is spied on. Asserts a 204 response and that `logger.error` was called with a message of `'A password reset request failed.'`.
+- Test 1, slow repository, known user:
+  - Creates a user and delays `accountUserService.findByEmail` by 600 ms, then delegates to the real lookup.
+  - Expects 204 before the delay has elapsed (`released` is still `false`).
+  - Uses `eventually` to wait until an `account.reset-request` mail is queued.
+- Test 2, slow repository, unknown address:
+  - Delays `findByEmail` by 600 ms, then resolves `undefined`.
+  - Expects 204 before the delay elapses.
+- Test 3, repository failure:
+  - Makes `findByEmail` reject with `Error('database is gone')` and stubs `logger.error`.
+  - Expects 204, then expects `logger.error` to be called with an object containing `message: 'A password reset request failed.'`.
 
 ## Relationships
-- `@tests/http` (`api()`): sends the HTTP requests to the app.
-- `@tests/setup-test-db` (`setupTestDb`): provides the database lifecycle.
-- `@tests/environment` (`setEnvironment`): sets the mail transport env var.
-- `@tests/eventually` (`eventually`): polls until the background mail or log call has happened.
-- `@modules/users/tests/factories` (`createUser`): creates the registered user for test 1.
-- `@modules/users/friends/account` (`accountUserService`): the lookup service whose `findByEmail` is spied on and delayed or failed.
-- `@infrastructure/adapters/logger` (`logger`): its `error` method is spied on to check that failures are logged.
+- `tests/support/http.ts` provides `api()`, used to send the requests.
+- `tests/support/setup-test-db.ts` provides `setupTestDb`.
+- `tests/support/environment.ts` provides `setEnvironment`.
+- `tests/support/eventually.ts` provides `eventually`, which polls for the asynchronous side effects: the queued mail and the logged error.
+- `src/modules/users/tests/factories.ts` provides `createUser` for the registered-user case.
+- `src/modules/users/friends/account.ts` provides `accountUserService`. Its `findByEmail` is spied on to inject delays and failures.
+- `src/infrastructure/adapters/logger.ts` provides `logger`. Its `error` method is spied on to assert the failure is logged.
 
 ## Notes
-- The tests rely on a real 600 ms delay and on `released` staying `false` when the response arrives. They check that the handler does not await the lookup.
-- The mailer mock is hoisted by `jest.mock`, so it applies to the whole file and the outbox is shared. It is cleared before each test.
-- In test 3 the `logger.error` mock returns `logger` so it can be chained.
+- The timing checks depend on the 600 ms delay: a `released` flag that is still `false` when the response arrives shows the handler did not await the lookup.
+- Only `enqueueEmail` is mocked in the mailer. The rest of the module is real.

@@ -1,46 +1,35 @@
 ---
 source: src/modules/inventory/tests/contract/api.contract.test.ts
 source_sha256: 81d55275bd9002034cf47a4b59bd93bb2aa09fb874308b26ad3f6248ae9403a3
-context_sha256: 5b2426b09e5f1899bb4f10e340dd7217bf488c37f020cf3a6e73f054443820bd
-generated_at: 2026-11-22T05:24:45.916822+00:00
+context_sha256: 09e679264923b345108fae4970310cda0d5c9f7bd8f1563f405b0dcf859b1f9b
+generated_at: 2026-12-14T12:41:40.272640+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/contract/api.contract.test.ts
 
 ## Purpose
-HTTP-level contract tests for the `/inventory` API. They pin each contract branch reachable over HTTP: the two reads (levels, movements), the two write transitions (receive, adjust) with their 200/404/409/422 responses, the reservation sweep, and the 401/403 checks that keep stock counters away from customers. The rules of the transitions themselves are covered in the unit suite, not here.
+HTTP-level contract tests for the `/inventory` API. Each test pins one contract branch reached over HTTP: the two reads (levels, movements), the two write transitions (receive, adjust) with their 200/404/409/422 outcomes, the reservation sweep, and the 401/403 checks that keep stock counters away from customers. The transitions' own business rules are covered in the unit suite, not here.
 
 ## Key elements
-- `setupTestDb()` is called at module level to provision the test database.
-- `GET /inventory/levels` tests:
-  - Reports `onHand`, `reserved` and `available`, plus `meta` (`totalItems`, `totalPages`).
-  - A level with no stored `backorderLimit` is shown as `0` (closed), not as "no cap".
-  - `lowOnly=true` narrows the list to items needing reorder.
-  - `page`/`pageSize` paginate the list.
-- `GET /inventory/levels/{productId}` tests: a single product's counters, and `404` for both an unknown id and a malformed id.
-- `GET /inventory/movements` tests:
-  - Empty ledger.
-  - Pagination, where `totalItems` counts all matches rather than the current page.
-  - Filtering by `reason` (e.g. `adjust`) and by `productId`.
-  - Rows carry `reason`, `onHandDelta` and `reservedDelta`.
-- `POST /inventory/levels/{productId}/receive` tests: `200` with the updated counters, `404` for an unknown product, `422` for `quantity: 0`.
-- `POST /inventory/levels/{productId}/adjust` tests:
-  - `200` for a negative delta.
-  - `409` with code `INVENTORY_BELOW_RESERVED` when the correction would drop on-hand below reserved.
-  - `422` with `VALIDATION_ERROR` and `details.field: 'delta'` for a zero delta.
-- `POST /inventory/reservations/sweep` test: with nothing to expire, returns `200` and `{ expired: 0 }`.
-- `GET /inventory/preorders` test: for a product with a future `releaseDate` and a `backorderLimit` set through `PATCH /inventory/levels/{productId}`. The visible part of the file ends partway through this test.
+- `setupTestDb()` — called at module level to prepare the test database.
+- `describe('GET /inventory/levels')` — checks the three counters (`onHand`, `reserved`, `available`) and pagination `meta`. Also covers `lowOnly=true` filtering and `page`/`pageSize` paging. One test checks that a level whose `backorderLimit` was never written is reported as `0` (closed), not as "no cap".
+- `describe('GET /inventory/levels/{productId}')` — reads one product's counters. An unknown id and a malformed id both return 404.
+- `describe('GET /inventory/movements')` — covers an empty ledger, paging, and filtering by `productId` and `reason`. The paging test asserts that `totalItems` counts all matches rather than just the page. It also checks that rows carry `onHandDelta` and `reservedDelta`.
+- `describe('POST /inventory/levels/{productId}/receive')` — covers the 200 response with post-delivery counters, 404 for an unknown product, and 422 for `quantity: 0`.
+- `describe('POST /inventory/levels/{productId}/adjust')` — covers a negative correction (200). It also covers 409 with `INVENTORY_BELOW_RESERVED` when the correction goes below what is reserved. A `delta: 0` returns 422 `VALIDATION_ERROR` with `details.field` set to `delta`.
+- `describe('POST /inventory/reservations/sweep')` — with nothing to expire, returns 200 and `{ expired: 0 }`.
+- `describe('GET /inventory/preorders')` — creates a product with a future `releaseDate`, sets `backorderLimit: 6` through `PATCH /inventory/levels/{productId}`, then checks the listing. The visible content stops partway through this test.
 
 ## Relationships
-- `src/modules/inventory/model.ts`: imports `stockLevelModel`, whose underlying collection is used with the raw driver to `$unset` `backorderLimit`, because the schema would restore its default.
-- `src/modules/products/tests/factories.ts`: `createProduct({ onHand, reserved, title, releaseDate })` seeds the products and stock levels the tests read and mutate.
-- `tests/support/http.ts`: provides `api()` (the request client) and `authenticateAs` / `authenticateAsRole`, which return a `bearer` token. The visible tests all use `authenticateAs('admin')`.
-- `tests/support/contract.ts`: imported for its side effects only. It presumably sets up the contract checks behind "matches the contract". That is inferred from the import and the test names, not visible in this file.
-- `tests/support/ids.ts`: supplies `MISSING_ID` for the unknown-product `404` cases.
-- `tests/support/setup-test-db.ts`: supplies `setupTestDb`.
+- `../../model` (`stockLevelModel`) — used to `$unset` `backorderLimit` through the raw collection driver, because the schema would otherwise restore its default.
+- `@modules/products/tests/factories` (`createProduct`) — seeds products with options such as `onHand`, `reserved`, `title` and `releaseDate`.
+- `@tests/http` — supplies `api()`, `authenticateAs` and `authenticateAsRole`. Only `api()` and `authenticateAs('admin')` are used in the visible portion.
+- `@tests/setup-test-db` — provides `setupTestDb`.
+- `@tests/ids` — provides `MISSING_ID`, a well-formed id that matches no product.
+- `@tests/contract` — imported for its side effects only. The tests' "matches the contract" wording suggests it registers contract validation for responses. The visible code doesn't confirm this.
 
 ## Notes
-- Every `receive` and `adjust` request sends a fresh `Idempotency-Key` header from `randomUUID()`. The sweep call sends none.
-- The movements tests seed the ledger by calling the receive and adjust endpoints, not by inserting rows directly.
-- Malformed ids and unknown ids both produce `404`, not `422`.
+- Every write request sets a fresh `Idempotency-Key` header (`randomUUID()`). The sweep and `PATCH` calls in the visible portion don't set one.
+- Requests authenticate with an admin bearer token passed in the `Authorization` header.
+- Movements are created through the real `receive` and `adjust` endpoints, not by inserting rows directly.

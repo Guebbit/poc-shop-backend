@@ -1,28 +1,31 @@
 ---
 source: src/modules/account/index.ts
-generated_at: 2026-11-22T03:29:49.649773+00:00
+source_sha256: 721ae58be133c17c00812b66e03ba1673e93076d4b8444d97002344e94d1cc3f
+context_sha256: 62031af8c581dbd4a5cf3e8ec818ec119d6c9efcc7fe63ee69e830d9293b5946
+generated_at: 2026-12-14T11:30:54.745539+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/index.ts
 
 ## Purpose
-Public barrel for the `account` module. It is the only surface sibling modules may import from, and it re-exports the module's services, domain, emails, events and model types. Internal parts are deliberately left out.
+Public barrel for the account module. It is the only surface a sibling module may import from account, which enforces the module boundary described in the linked DDD docs.
 
 ## Key elements
-- `export * from './services'` — public services (the header names `accountService` and `twoFactorService`).
-- `export * from './domain'` — domain exports.
-- `export * from './emails'` — account email exports.
-- `export * from './events'` — account event exports.
-- `export type * from './model'` — model types only, with no runtime values.
+- `export * from './services'`: re-exports the service layer.
+- `export * from './domain'`: re-exports the domain layer.
+- `export * from './emails'`: re-exports the account emails.
+- `export * from './events'`: re-exports the account events.
+- `export type * from './model'`: re-exports the model as types only, so no runtime values are published.
 
 ## Relationships
-- Re-exports from `src/modules/account/domain/index.ts`, `src/modules/account/emails.ts`, `src/modules/account/events.ts`, `src/modules/account/model.ts` and `src/modules/account/services/index.ts` in the same module.
-- Neighbors outside the module (`src/modules/api-keys`, `src/modules/invoicing`, `src/modules/orders`, `src/modules/shop`, `src/app/config-routes.ts`) appear in the dependency graph as related files. Consumers are expected to go through this barrel rather than reach into account internals.
+- Re-exports `src/modules/account/domain/index.ts`, `src/modules/account/emails.ts`, `src/modules/account/events.ts`, `src/modules/account/model.ts` (types only) and `src/modules/account/services/index.ts`.
+- Other modules (`api-keys`, `orders`, `tasks`, `zammad`, per the neighbor list) are the consumers, and they should reach account through this barrel. The file doesn't show which symbols each one uses.
 
 ## Notes
-- Deliberately not published:
-  - `session/`'s token surface, because every request goes through `src/kernel/authentication.ts`.
-  - `oauth/` and `two-factor/`, which are reached only through `accountService`/`twoFactorService`.
+- Some things are deliberately not published:
+  - The token surface of `session/`. Every request goes through `src/kernel/authentication.ts` instead.
+  - `oauth/` and `two-factor/`. These are reached only through `accountService` and `twoFactorService`.
   - The export build (`services/export*.ts`), because it reaches every sibling's data.
-- Adding an export here widens the cross-module API. The file header links to two docs for the rules: `docs/understand/strategic-ddd.md#_5-published-language-—-the-barrel` and `docs/modules/account.md#its-neighbourhood`. Neither could be confirmed as a file in this repository.
+- Adding a new export here widens the public API for every sibling module, so do it deliberately.
+- See `docs/understand/strategic-ddd.md#_5-published-language-—-the-barrel` and `docs/modules/account.md#its-neighbourhood`.

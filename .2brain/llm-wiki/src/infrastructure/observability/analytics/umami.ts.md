@@ -1,42 +1,38 @@
 ---
 source: src/infrastructure/observability/analytics/umami.ts
-source_sha256: 1e6c71ad1eba072f8dce07af7e8af54f2f7d8155fd63bce53b25fe08ad566e51
+source_sha256: 5b1ebbb3a0061829fe4d81a1d9b44dec75b456101705a411adcefaa70255fc78
 context_sha256: 8669642fc28e0e8d9d7aa1504ba888269f5441e3e601a3167f838f7b46412be5
-generated_at: 2026-11-22T02:57:45.626833+00:00
+generated_at: 2026-12-14T11:08:17.488810+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/observability/analytics/umami.ts
 
 ## Purpose
-Default analytics provider that sends server-side events to a self-hosted Umami instance. It posts the same payload the browser tracking script sends to `/api/send`, so backend events land in the same database as the frontend's funnels. No server SDK is needed.
+Default analytics provider that forwards server-side events to a self-hosted Umami instance. It posts the same payload the browser tracking script sends to `/api/send`, so backend steps of a funnel land in the same Umami database as frontend ones, with no server SDK.
 
 ## Key elements
-- **`umamiAnalyticsProvider`**: the exported `AnalyticsProvider` implementation (`name: 'umami'`).
-  - `configured()`: returns true only if both a host and a website id are present. Health reporting and `capture` use the same check.
-  - `capture(event)`: fire-and-forget `fetch` POST to `<host>/api/send` with a 2000 ms timeout (`SEND_TIMEOUT_MS`). It is not awaited.
-    - The payload has `type: 'event'`, `website`, an optional `hostname` (port stripped), `url: /server/<event>`, `name`, and `data`.
-    - A non-OK response logs a `warn`. A network failure logs only at `debug`.
-  - `forget()`: no-op that resolves, because the account id is never sent to Umami.
-  - `shutdown()`: no-op that resolves. Nothing is buffered, and in-flight requests are deliberately not awaited so they can't hold up shutdown.
-- **`readConfig()`**: reads `analyticsConfig()` on every call, with no caching.
-  - It uses `NODE_UMAMI_INGEST_HOST` and falls back to `NODE_UMAMI_HOST`.
-  - It requires `NODE_UMAMI_WEBSITE_ID`.
-  - It strips trailing slashes from the host.
-  - It returns `undefined` if either value is missing.
-- **`buildEventData(event)`**: spreads `event.properties`, then adds `trace_id` from `traceId` if set. `distinctId` is intentionally omitted.
-- **`stripPort(host)`**: removes the port from a `Host` header, since Umami rejects a `hostname` that includes one. It handles IPv6 literals.
-- **`SERVER_USER_AGENT`**: fallback `User-Agent` used when the event has no `userAgent`.
+- `umamiAnalyticsProvider` (exported): the `AnalyticsProvider` implementation, with `name: 'umami'`.
+  - `configured()`: true only when both a host and a website id are present (the same check `capture` uses).
+  - `capture(event)`: fire-and-forget `fetch` POST to `<host>/api/send` with `type: 'event'`. The payload carries `website`, optional `hostname` (port stripped), `url` (`/server/<event>`), `name`, and `data`. It is not awaited and has a 2000 ms timeout (`SEND_TIMEOUT_MS`).
+  - `forget()`: no-op that resolves immediately. Umami never receives the account id.
+  - `shutdown()`: no-op that resolves immediately. Nothing is buffered, and in-flight requests are deliberately not awaited.
+- `readConfig()`: reads `analyticsConfig()` on every call (not cached). It uses `NODE_UMAMI_INGEST_HOST`, falling back to `NODE_UMAMI_HOST`, plus `NODE_UMAMI_WEBSITE_ID`. Trailing slashes are trimmed. It returns `undefined` if either value is missing.
+- `buildEventData(event)`: spreads `event.properties`, then adds `trace_id` from `event.traceId` when present. `distinctId` is deliberately not sent.
+- `stripPort(host)`: removes the port from a `Host` header, with IPv6 literal handling, because Umami rejects hostnames that carry a port.
+- `SERVER_USER_AGENT`: `Mozilla/5.0 Umami/<node version>`, used when the event has no `userAgent`.
 
 ## Relationships
-- Reads provider settings through `analyticsConfig()` from `@infrastructure/observability/config`.
-- Uses `logger` from `@infrastructure/adapters/logger` for the misconfiguration warning, the rejection warning and the delivery-failure debug message.
+- `./index`: supplies the `AnalyticsEvent` and `AnalyticsProvider` types this file implements. Provider selection and memoisation happen in the registry there, which is why this file does not cache config.
+- `@infrastructure/observability/config`: `analyticsConfig()` is the source of the `NODE_UMAMI_*` settings.
+- `@infrastructure/adapters/logger`: used for a one-time `warn` on missing configuration, a `warn` when Umami returns a non-OK status, and a `debug` when delivery fails.
 
 ## Notes
-- **Missing `User-Agent`:** Umami silently discards an event with no `User-Agent` while still returning `200` (verified against umami 2.14), so the header is always set.
-- **Ingest vs public host:** `NODE_UMAMI_INGEST_HOST` is the address the API dials. `NODE_UMAMI_HOST` is the public origin the browser loads the script from, and it is often unreachable from inside the network.
-- **Account id not sent:** Umami can't join on a user id and keeps events until they are deleted by hand, so the account id would outlive the account. This is why `forget()` is a no-op. PostHog keeps `distinctId`.
-- **No timestamp:** `/api/send` has no timestamp field, so Umami stamps the time of ingest.
-- **Misconfiguration warning:** when config is missing, a warning is logged once per process (`warnedAboutConfiguration`) and events are dropped. The message suggests setting `NODE_ANALYTICS_PROVIDER=none`.
-- **`X-Forwarded-For`:** set from `clientIp` when present, so the event is attributed to the same visitor as the browser events.
-- **Mutation testing:** `// Stryker disable` comments surround the logging calls.
+- Umami silently drops events (while still returning `200`) when the user-agent trips its bot check, for example `node`, `curl`, or anything containing `api` or `server`. The stand-in user-agent avoids this, and the header is always sent.
+- `NODE_UMAMI_INGEST_HOST` is the address the API can reach internally. `NODE_UMAMI_HOST` is the public origin the browser uses, which may not be reachable from inside the network.
+- When `event.clientIp` is set, it is sent as `X-Forwarded-For` so the event is attributed to the same visitor as the browser events.
+- No timestamp is sent, so Umami stamps ingest time.
+- Missing configuration produces one warning for the process (module-level flag), and events are then discarded.
+- Delivery failures are logged at `debug` rather than `warn`, so developers running without the Umami container don't get a warning per request.
+- Non-OK responses are logged at `warn` for every event. The comment notes that a `400` means the website id doesn't exist on that instance.
+- The `// Stryker disable` comments around the logger calls exclude them from mutation testing.

@@ -1,30 +1,32 @@
 ---
 source: src/modules/shop/module.ts
-source_sha256: f43a7af28b506f3cd78b2d2745e57eabea3fa08c330d8aa0efc001f12c85e562
-context_sha256: 0a8ac829673681d27b4bbadb35d8e46c47abca009e642c6f9c4bdc10427c31b3
-generated_at: 2026-11-22T07:47:06.183858+00:00
+source_sha256: d5a9652397fd15b4ec40915a8c3124d2c6eb8acba171365be668071279f46692
+context_sha256: c85f162b34a33c4947a7cc0ec4e0a5b8d06fa1b81d432cc7f7b469f771991d4d
+generated_at: 2026-12-14T14:14:21.498874+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop/module.ts
 
 ## Purpose
-Declares the `shop` module's manifest entry for the kernel registry. The module publishes the shop's own settings once, mounts one public route, and contributes the config slice that is checked at the boot gate: the time zone is required, and so is the operator's phone, which `account` leaves optional (the withdrawal notice prints it).
+Declares the `shop` module's manifest entry for the kernel registry. The module publishes the shop's own settings (once) and exposes a single public route. Its config slice acts as the boot gate: the time zone is required, and so is the operator's phone, which the `site` module leaves optional (the withdrawal notice prints it).
 
 ## Key elements
-- **Default export**: an object checked with `satisfies AppModule`, with these fields:
+- **Default export**: an object that `satisfies AppModule` with:
   - `name: 'shop'`
-  - `mounts`: a single entry, `{ basePath: '/shop', routes: router }`
-  - `config`: `[shopConfig.slice]`, the module's config gate
-  - `personalData: 'none'`, because the module has no collection and holds only the deployer's own configuration
-- **`router`** (from `./routes`): the route set mounted at `/shop`.
-- **`shopConfig`** (from `./config`): its `slice` is registered as the module's config.
+  - `mounts: [{ basePath: '/shop', routes: router }]`: mounts the router from `./routes` at `/shop`.
+  - `languageNeutralReads: ['/shop']`: marks `/shop` as a language-neutral read path.
+  - `config: [shopConfig.slice]`: contributes the config slice from `./config` to the boot gate.
+  - `personalData: 'none'`: the module collects no personal data; everything in it is the deployer's own configuration.
 
 ## Relationships
-- `src/kernel/registry.ts`: provides the `AppModule` type that the manifest must satisfy.
-- `src/modules/shop/routes.ts`: supplies the `router` mounted at `/shop`.
-- `src/modules/shop/config.ts`: supplies `shopConfig`, whose `slice` becomes the module's `config`. `src/modules/shop/tests/unit/config.test.ts` tests this config.
-- `src/modules.ts` and the other module manifests (`inventory`, `invoicing`, `orders`, `payments`, `products`, `returns`, `shop-tasks`, `stats`) are graph neighbors. This file does not import them. They sit alongside it in the module set, which is presumably collected in `src/modules.ts`.
+- **`src/kernel/registry.ts`**: provides the `AppModule` type that the manifest must satisfy.
+- **`src/modules/shop/routes.ts`**: supplies the `router` mounted at `/shop`.
+- **`src/modules/shop/config.ts`**: supplies `shopConfig`; its `.slice` is registered as this module's config.
+- **`src/modules/shop/tests/unit/config.test.ts`**: unit tests for the config (does not import this file directly in the visible content).
+- **`src/modules/site/module.ts`**: the phone setting is optional there and required here.
+- Other neighbors (`payments`, `products`, `returns`, `shop-tasks`, `stats` modules): no direct imports are visible in this file.
 
 ## Notes
-- The module is declarative only. It has no logic and no persistence.
+- No persistence: the module has no collection, per the `personalData: 'none'` comment.
+- Further context is referenced in `docs/modules/shop.md#its-neighbourhood`.

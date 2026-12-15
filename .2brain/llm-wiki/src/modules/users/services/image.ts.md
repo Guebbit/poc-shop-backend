@@ -1,30 +1,27 @@
 ---
 source: src/modules/users/services/image.ts
-sha256: 67835f8433854ea66daf9bc5bd6027aa7186a97b567f1afeef17f40e1eb7b065
-generated_at: 2026-11-08T08:49:28.327980+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 67835f8433854ea66daf9bc5bd6027aa7186a97b567f1afeef17f40e1eb7b065
+context_sha256: a831880813205ee42eac947037720f5f28c62102c6aa18f952107466dad1239a
+generated_at: 2026-12-14T14:39:39.667330+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/services/image.ts
 
 ## Purpose
-
-Single-purpose service that enqueues the image-digest job for a user document immediately after its persisting write commits. It decouples "the user is saved" from "the uploaded image is processed," so a digest failure never blocks account creation or update.
+Implements the pending-image hand-off for users. After a user is persisted, it queues the image digest job if that write carried a pending upload. It is a thin wrapper that runs the enqueue step after the commit.
 
 ## Key elements
-
-- **`enqueueIfPending(user: UserDocument): Promise<UserDocument>`** — The sole export. Schedules `enqueueIfImagePending` (from the image worker) to run **after the surrounding transaction commits**. Passes the user, the collection name `'users'`, and `userRepository.writebackImage` as the callback the worker uses to stamp the final image back onto the document. Always resolves to the original `user`; enqueue errors are logged, not thrown.
+- `enqueueIfPending(user: UserDocument): Promise<UserDocument>`: the only export. It wraps `enqueueIfImagePending(user, 'users', userRepository.writebackImage)` in `afterCommit('image enqueue', ...)`. It passes the saved `user` as the fallback result and `{ userId: String(user._id) }` as log context.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/image.worker.ts`** — Provides `enqueueIfImagePending`, the actual job-queueing call this file delegates to.
-- **`src/infrastructure/runtime/after-commit.ts`** — Provides the `afterCommit` guard that defers the enqueue until the transaction is durable.
-- **`src/modules/users/model.ts`** — Source of the `UserDocument` type used in the signature.
-- **`src/modules/users/repository.ts`** — Supplies `userRepository.writebackImage`, the persistence callback handed to the worker.
-- **`src/modules/users/services/create.ts` / `update.ts`** — Upstream callers that invoke `enqueueIfPending` after persisting a user.
-- **`src/modules/users/services/index.ts`** — Barrel re-export making this service importable as part of the users service API.
+- `src/infrastructure/adapters/image.worker.ts`: provides `enqueueIfImagePending`, which holds the real enqueue logic and decides what to do with `pendingImageKey`.
+- `src/infrastructure/runtime/after-commit.ts`: provides `afterCommit`, which defers the enqueue until the commit has happened.
+- `src/modules/users/repository.ts`: supplies `userRepository`, whose `writebackImage` is passed to the worker as the callback for writing the image result back.
+- `src/modules/users/model.ts`: supplies the `UserDocument` type.
+- `src/modules/users/services/create.ts` and `src/modules/users/services/update.ts`: neighbors in the graph. The file doesn't show their code, but the doc comment says it is for "just-persisted" users, so they presumably call it after saving.
+- `src/modules/users/friends/account.ts`: also a graph neighbor. The file shows no direct interaction with it.
 
 ## Notes
-
-- `pendingImageKey` on the document is only ever present when the upload queue looked ready at write time (see `quarantineUploadedImages`). If it is absent, `enqueueIfImagePending` is a no-op and the placeholder image is left for the quarantine reaper to pick up later.
-- Because the call runs inside `afterCommit`, the function **cannot** roll back the user write; the account exists regardless of whether the digest job lands. Treat the returned `Promise<UserDocument>` as guaranteed-fulfilled from the caller's perspective.
+- Failures are logged and the saved user is still returned. The account exists either way, and the placeholder image waits for the quarantine reaper.
+- `pendingImageKey` is only set when the queue looked ready at upload time (see `quarantineUploadedImages`, which lives elsewhere), so the enqueue only applies to those writes.

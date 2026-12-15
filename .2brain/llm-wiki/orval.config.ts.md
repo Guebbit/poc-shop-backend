@@ -1,29 +1,30 @@
 ---
 source: orval.config.ts
-source_sha256: bdceae38555706e0b0567f48655b430df30f5e28b2fef7ccca507145c01f129d
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:40:28.910274+00:00
+generated_at: 2026-12-14T10:01:59.303070+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # orval.config.ts
 
 ## Purpose
-Orval configuration that generates TypeScript model types and Zod validators from `openapi.yaml`. The project only consumes generated types and Zod schemas (no in-repo HTTP client), so a single `zod` client block covers everything.
+Orval configuration that generates TypeScript models and Zod validators from `./openapi.yaml`. The project only consumes generated types and validators, with no in-repo HTTP client, so `zod` is the only client generated.
 
 ## Key elements
-- **Default export (`defineConfig`)**: declares one target, `zodSchemas`, with input `./openapi.yaml`.
-- **`mode: 'single'`**: all generated Zod code goes into a single output file, set by `target`.
-- **`target`**: the output path of the generated Zod schemas, under `./api.generated/` (a generated artifact, not a source file in the repo).
-- **`schemas: './api.generated/models'`**: raw model interfaces are emitted here, regardless of client choice.
-- **`client: 'zod'`**: generates schemas and types only, with no call functions. Other clients (fetch, axios, react-query, hono, mcp, etc.) are documented in comments as not applicable.
-- **`override.zod.strict`**: `{ query: true, body: true, response: true }`. Unknown keys are rejected rather than silently stripped by Zod. Strict response makes the contract test an over-serialization guard, and strict query turns undeclared parameters into a 422.
-- **`override.zod.generateEachHttpStatus: true`**: emits one schema per documented status (e.g. `Login200Response`, `Login422Response`), so error responses can be validated too.
+- **Default export (`defineConfig`)**: defines a single config entry, `zodSchemas`.
+- **`input`**: `./openapi.yaml`.
+- **`output.mode: 'single'`**: all generated operation and validator code goes in one file.
+- **`output.target`**: `./api.generated/schemas.zod.ts`, the output path for the Zod validators.
+- **`output.schemas`**: `./api.generated/models`, the output directory for raw TS model interfaces. These are produced regardless of the client choice.
+- **`output.client: 'zod'`**: generates schemas and types only, with no call functions.
+- **`override.zod.strict`**: `{ query: true, body: true, response: true }`. The generated objects reject unknown keys instead of silently stripping them.
+- **`override.zod.generateEachHttpStatus: true`**: emits one schema per documented status code (e.g. `Login200Response`, `Login422Response`), not one per operation.
 
 ## Relationships
-No graph neighbors; the file imports only `defineConfig` from the `orval` package. Its comments mention consumers of the generated output (type and validator import aliases, a contract test helper, and a fuzz test suite), but the config does not reference or depend on them directly.
+None. This file has no graph neighbors.
 
 ## Notes
-- The strict settings rely on the spec's fragments declaring `additionalProperties: false`. Without `strict`, orval emits a plain `zod.object`, which would be weaker than the contract.
-- Changing `client` away from `'zod'` would only make sense if something in-repo consumed the generated callers.
-- The `hono` client requires Hono, not Express, according to the comments.
+- Strictness exists because every fragment in the spec declares `additionalProperties: false`. Without `strict`, Zod would strip unknown keys, making the validators weaker than the contract.
+- `strict.response` makes the generated validators usable as an over-serialization guard.
+- `strict.query` makes an undeclared query parameter return a 422 instead of being dropped. Dropping it would return unfiltered results as if the filter had been applied.
+- `generateEachHttpStatus` is needed so error responses (401, 422) can be checked against their declared shapes.
+- The inline comments list the other `client` options: fetch/axios, the query/swr/angular hooks, `hono` (requires Hono), and `mcp`. They are not used here.

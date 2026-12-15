@@ -1,30 +1,25 @@
 ---
 source: tests/unit/infrastructure/adapters/mail-transport-flags.test.ts
-sha256: 5d67fb643fb5007f2f2d10e6320e1fc8ed99199f2d12c9a625e17d7ec11ea0f4
-generated_at: 2026-11-08T10:08:12.347581+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5d67fb643fb5007f2f2d10e6320e1fc8ed99199f2d12c9a625e17d7ec11ea0f4
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T16:15:16.866411+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/mail-transport-flags.test.ts
 
 ## Purpose
-
-Verifies that a nodemailer transport configured with `disableFileAccess: true` and `disableUrlAccess: true` (as done in `smtp-transport.ts`) correctly rejects path-based and URL-based attachments while still accepting in-memory (Buffer) attachments. Exists to guard the security property that message data cannot read local files or fetch URLs once those flags are on.
+Unit tests that check, against the real `nodemailer`, that a transport created with `disableFileAccess` and `disableUrlAccess` set cannot be made to read a local file or fetch a URL through message data. A comment in the file says the real transport code and the log double set these two switches. The tests build a transport the same way and send it messages that try both.
 
 ## Key elements
-
-- **`transport()`** — factory that calls `nodemailer.createTransport` with `jsonTransport: true`, `disableFileAccess: true`, and `disableUrlAccess: true`. Mirrors the production wiring in `smtp-transport.ts`.
-- **`describe('a transport with file and URL access disabled', …)`** — single suite containing three cases:
-  - *refuses a file-path attachment* — sends an attachment with `path: '/etc/passwd'` and asserts rejection matching `/access rejected/i`.
-  - *refuses a URL attachment* — sends an attachment with `path` pointing at the AWS IMDS endpoint (`169.254.169.254`) and asserts the same rejection.
-  - *still sends a byte-carried attachment* — sends an attachment with `content: Buffer.from('hello')` and asserts successful delivery.
+- `transport()`: local helper that returns `createTransport({ jsonTransport: true, disableFileAccess: true, disableUrlAccess: true })`. `jsonTransport` means no SMTP connection is made.
+- Test: attachment with `path: '/etc/passwd'`. `sendMail` must reject with an error matching `/access rejected/i`.
+- Test: attachment with `path: 'https://169.254.169.254/latest/meta-data/'` (a cloud metadata endpoint). `sendMail` must reject with `/access rejected/i`.
+- Test: attachment with `content: Buffer.from('hello')`. `sendMail` must resolve, which shows that byte-carried attachments still work with the switches on.
 
 ## Relationships
-
-No graph neighbors are recorded for this file. It imports only `createTransport` from the `nodemailer` package and is self-contained.
+No graph neighbors. The file imports only `createTransport` from `nodemailer`. It imports none of the code it describes and reproduces the option set by hand, so it will not notice if that code drifts from it.
 
 ## Notes
-
-- The test uses `jsonTransport: true` (in-memory SMTP) rather than a real mail server, so "sends" means the nodemailer internal pipeline completes; no network call is made.
-- The `disableFileAccess` / `disableUrlAccess` flags are the mechanism under test; the assertions depend on nodemailer throwing with the string "access rejected." If nodemailer changes that error message, the regex match will break.
-- The IMDS URL in the second test is an explicit SSRF guard case, not a generic "some URL" check.
+- The tests cover nodemailer's behavior with these options, not the adapter code. They guard against a regression in the library or a misunderstanding of the flags.
+- The file path and URL in the tests are never actually read or fetched. The point is that they are rejected.

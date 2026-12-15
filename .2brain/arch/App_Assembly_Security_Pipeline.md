@@ -1,0 +1,780 @@
+---
+tags:
+  - 2brain
+  - 2brain/arch
+  - project/target-repo
+type: architecture
+component: App_Assembly_Security_Pipeline
+---
+
+```mermaid
+graph LR
+    Kernel_Resolution_Core_Infrastructure_Adapters["Kernel Resolution & Core Infrastructure Adapters"]
+    Antibot_Configuration_Policy_Layer["Antibot & Configuration Policy Layer"]
+    Route_Mounting_Security_Middleware_Pipeline["Route Mounting & Security Middleware Pipeline"]
+    Async_Transport_Network_Guard_Adapters["Async Transport & Network Guard Adapters"]
+    Kernel_Resolution_Core_Infrastructure_Adapters -- "Validates and provides typed configuration slices that define security policy parameters" --> Antibot_Configuration_Policy_Layer
+    Kernel_Resolution_Core_Infrastructure_Adapters -- "Relays outbox domain events to the message broker and feeds metrics gauges to the OTel pusher" --> Async_Transport_Network_Guard_Adapters
+    Antibot_Configuration_Policy_Layer -- "calls" --> Kernel_Resolution_Core_Infrastructure_Adapters
+    Route_Mounting_Security_Middleware_Pipeline -- "Consumes resolved module registry and cache adapters for request dispatch" --> Kernel_Resolution_Core_Infrastructure_Adapters
+    Route_Mounting_Security_Middleware_Pipeline -- "Enforces rate-limit budget and antibot policy gates on every inbound request" --> Antibot_Configuration_Policy_Layer
+    Async_Transport_Network_Guard_Adapters -- "calls" --> Kernel_Resolution_Core_Infrastructure_Adapters
+```
+
+## Details
+
+The application assembly layer that the entry points invoke when they call createApp(). It contains the route-mounting pipeline (installRoutes — walks enabledModules, mounts each module's router at its declared basePath, registers the 405/404 catch-alls), the security middleware stack (installSecurity, installRequestParsing, isRawBodyPath), the antibot challenge providers (Altcha, Turnstile, none), the kernel registry resolution (resolvePublicEvents, moduleConfigSlices), and the outbox accounting (outboxCounts). In the context of the Scenario Runner subsystem, this is the target that gets booted: the entries in Group 1 call createApp(), which runs this pipeline, and the resulting Express instance is what the loopback server and the /__test/* routes attach to. It is the bridge between the scenario layer and the domain modules.
+
+### Kernel Resolution & Core Infrastructure Adapters
+The kernel-level resolution functions that flatten the enabled module list into typed lookups (public events, module config slices, outbox counts) plus the core infrastructure adapters (cache, mailer, image-store) and observability metrics gauges that the assembled app depends on at runtime. This is the wiring layer that takes the module registry as input and produces the flat, typed structures that routes and services consume.
+
+**Related Classes/Methods**:
+
+- `src.kernel.registry.resolvePublicEvents`:715-725
+- `src.kernel.module-config.moduleConfigSlices`:37-38
+- `src.kernel.outbox.outboxCounts`:547-551
+- `src.infrastructure.observability.metrics-outbox._outboxPendingGauge`:58-79
+
+**Source Files:**
+
+- `src/infrastructure/adapters/cache.ts`
+  - `src.infrastructure.adapters.cache.deleteCacheValues` (L174-L194) - Class
+  - `src.infrastructure.adapters.cache.deleteCacheValues.then() callback` (L179-L184) - Function
+  - `src.infrastructure.adapters.cache.deleteCacheValues.then() callback.keys.map() callback` (L183-L183) - Function
+  - `src.infrastructure.adapters.cache.deleteCacheValues.then() callback.then() callback` (L183-L183) - Function
+  - `src.infrastructure.adapters.cache.deleteCacheValues.catch() callback` (L185-L193) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags` (L353-L406) - Class
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.then() callback` (L359-L395) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.then() callback.cacheTags.map() callback` (L368-L390) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.then() callback.cacheTags.map() callback.then() callback.then() callback` (L388-L388) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.then() callback.then() callback` (L391-L394) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.then() callback.then() callback.deleted.perTag.reduce() callback` (L392-L392) - Function
+  - `src.infrastructure.adapters.cache.invalidateCacheTags.catch() callback` (L396-L405) - Function
+- `src/infrastructure/adapters/image-store.ts`
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.failed` (L425-L449) - Class
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.failed.Delete.Objects.doomed.map() callback` (L435-L435) - Function
+  - `src.infrastructure.adapters.image-store.createS3ImageStore.sweep.then() callback.failed.then() callback` (L450-L455) - Function
+- `src/infrastructure/adapters/job-drain.ts`
+  - `src.infrastructure.adapters.job-drain.renewWhile.timer` (L96-L104) - Class
+  - `src.infrastructure.adapters.job-drain.renewWhile.timer.setInterval() callback` (L96-L104) - Function
+  - `src.infrastructure.adapters.job-drain.renewWhile.timer.setInterval() callback.catch() callback` (L97-L103) - Function
+- `src/infrastructure/adapters/logger.ts`
+  - `src.infrastructure.adapters.logger.Logger` (L45-L60) - Interface
+  - `src.infrastructure.adapters.logger.Logger.debug` (L47-L47) - Method
+  - `src.infrastructure.adapters.logger.Logger.warn` (L53-L53) - Method
+  - `src.infrastructure.adapters.logger.Logger.log` (L59-L59) - Method
+- `src/infrastructure/adapters/mailer.ts`
+  - `src.infrastructure.adapters.mailer.enqueueEmail.dispatch` (L233-L254) - Class
+  - `src.infrastructure.adapters.mailer.enqueueEmail.dispatch.then() callback` (L240-L254) - Function
+  - `src.infrastructure.adapters.mailer.enqueueEmail.dispatch.catch() callback` (L262-L270) - Function
+- `src/infrastructure/http/middlewares/request-logger.ts`
+  - `src.infrastructure.http.middlewares.request-logger.requestLogger` (L16-L43) - Class
+  - `src.infrastructure.http.middlewares.request-logger.requestLogger.response.once('finish') callback` (L20-L40) - Function
+- `src/infrastructure/observability/analytics/index.ts`
+  - `src.infrastructure.observability.analytics.index.AnalyticsEventMap` (L27-L27) - Interface
+  - `src.infrastructure.observability.analytics.index.AnalyticsEvent` (L44-L65) - Interface
+  - `src.infrastructure.observability.analytics.index.AnalyticsProvider` (L87-L123) - Interface
+  - `src.infrastructure.observability.analytics.index.AnalyticsProvider.capture` (L95-L95) - Method
+  - `src.infrastructure.observability.analytics.index.AnalyticsProvider.configured` (L103-L103) - Method
+  - `src.infrastructure.observability.analytics.index.AnalyticsProvider.forget` (L114-L114) - Method
+  - `src.infrastructure.observability.analytics.index.AnalyticsProvider.shutdown` (L122-L122) - Method
+  - `src.infrastructure.observability.analytics.index.shutdownAnalytics` (L238-L247) - Class
+  - `src.infrastructure.observability.analytics.index.shutdownAnalytics.then() callback` (L240-L246) - Function
+- `src/infrastructure/observability/analytics/none.ts`
+  - `src.infrastructure.observability.analytics.none.noneAnalyticsProvider` (L14-L34) - Class
+  - `src.infrastructure.observability.analytics.none.noneAnalyticsProvider.capture` (L17-L19) - Method
+  - `src.infrastructure.observability.analytics.none.noneAnalyticsProvider.forget` (L22-L24) - Method
+  - `src.infrastructure.observability.analytics.none.noneAnalyticsProvider.configured` (L27-L29) - Method
+  - `src.infrastructure.observability.analytics.none.noneAnalyticsProvider.shutdown` (L31-L33) - Method
+- `src/infrastructure/observability/analytics/posthog.ts`
+  - `src.infrastructure.observability.analytics.posthog.BulkDeleteResponse` (L58-L61) - Interface
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider` (L82-L180) - Class
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.configured` (L85-L87) - Method
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.capture` (L89-L117) - Method
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.forget` (L127-L159) - Method
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.forget.then() callback` (L147-L158) - Function
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.forget.then() callback.then() callback` (L154-L157) - Function
+  - `src.infrastructure.observability.analytics.posthog.posthogAnalyticsProvider.shutdown` (L165-L179) - Method
+- `src/infrastructure/observability/analytics/umami.ts`
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider` (L84-L189) - Class
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.configured` (L91-L93) - Method
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.capture` (L95-L174) - Method
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.capture.then() callback` (L150-L164) - Function
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.capture.catch() callback` (L165-L173) - Function
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.forget` (L177-L179) - Method
+  - `src.infrastructure.observability.analytics.umami.umamiAnalyticsProvider.shutdown` (L186-L188) - Method
+- `src/infrastructure/observability/metrics-outbox.ts`
+  - `src.infrastructure.observability.metrics-outbox._outboxPendingGauge` (L58-L79) - Class
+  - `src.infrastructure.observability.metrics-outbox._outboxPendingGauge.collect` (L61-L78) - Method
+  - `src.infrastructure.observability.metrics-outbox._outboxPendingGauge.collect.then() callback` (L68-L70) - Function
+  - `src.infrastructure.observability.metrics-outbox._outboxPendingGauge.collect.catch() callback` (L71-L77) - Function
+- `src/infrastructure/observability/metrics-queue.ts`
+  - `src.infrastructure.observability.metrics-queue.HeldJobsSummary` (L33-L37) - Interface
+  - `src.infrastructure.observability.metrics-queue.withHeldJobs` (L62-L77) - Class
+  - `src.infrastructure.observability.metrics-queue.withHeldJobs.catch() callback` (L73-L76) - Function
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsGauge` (L80-L89) - Class
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsGauge.collect` (L83-L88) - Method
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsGauge.collect.withHeldJobs() callback` (L84-L87) - Function
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsOldestAgeGauge` (L95-L105) - Class
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsOldestAgeGauge.collect` (L98-L104) - Method
+  - `src.infrastructure.observability.metrics-queue.queueHeldJobsOldestAgeGauge.collect.withHeldJobs() callback` (L99-L103) - Function
+- `src/infrastructure/observability/metrics-registry.ts`
+  - `src.infrastructure.observability.metrics-registry._processUptimeGauge` (L45-L51) - Class
+  - `src.infrastructure.observability.metrics-registry._processUptimeGauge.collect` (L48-L50) - Method
+  - `src.infrastructure.observability.metrics-registry._heapSizeLimitGauge` (L61-L67) - Class
+  - `src.infrastructure.observability.metrics-registry._heapSizeLimitGauge.collect` (L64-L66) - Method
+  - `src.infrastructure.observability.metrics-registry.collectJobGauge` (L87-L105) - Class
+  - `src.infrastructure.observability.metrics-registry.collectJobGauge.then() callback` (L95-L100) - Function
+  - `src.infrastructure.observability.metrics-registry.collectJobGauge.catch() callback` (L101-L104) - Function
+  - `src.infrastructure.observability.metrics-registry._jobLastSuccessGauge` (L115-L125) - Class
+  - `src.infrastructure.observability.metrics-registry._jobLastSuccessGauge.collect` (L118-L124) - Method
+  - `src.infrastructure.observability.metrics-registry._jobLastSuccessGauge.collect.collectJobGauge() callback` (L122-L122) - Function
+  - `src.infrastructure.observability.metrics-registry._jobLastRunGauge` (L133-L143) - Class
+  - `src.infrastructure.observability.metrics-registry._jobLastRunGauge.collect` (L136-L142) - Method
+  - `src.infrastructure.observability.metrics-registry._jobLastRunGauge.collect.collectJobGauge() callback` (L140-L140) - Function
+- `src/infrastructure/persistence/command-metrics.ts`
+  - `src.infrastructure.persistence.command-metrics.PendingCommand` (L31-L34) - Interface
+  - `src.infrastructure.persistence.command-metrics.observeDatabaseCommands` (L58-L88) - Class
+  - `src.infrastructure.persistence.command-metrics.observeDatabaseCommands.client.on('commandStarted') callback` (L80-L85) - Function
+  - `src.infrastructure.persistence.command-metrics.observeDatabaseCommands.client.on('commandSucceeded') callback` (L86-L86) - Function
+  - `src.infrastructure.persistence.command-metrics.observeDatabaseCommands.client.on('commandFailed') callback` (L87-L87) - Function
+- `src/infrastructure/persistence/job-store.ts`
+  - `src.infrastructure.persistence.job-store.renewJobLease` (L156-L162) - Class
+  - `src.infrastructure.persistence.job-store.renewJobLease.then() callback` (L162-L162) - Function
+- `src/infrastructure/persistence/lease.ts`
+  - `src.infrastructure.persistence.lease.listLeaseSummaries` (L110-L123) - Class
+  - `src.infrastructure.persistence.lease.listLeaseSummaries.then() callback` (L116-L122) - Function
+  - `src.infrastructure.persistence.lease.listLeaseSummaries.then() callback.rows.map() callback` (L117-L122) - Function
+  - `src.infrastructure.persistence.lease.recordJobOutcome` (L218-L249) - Class
+  - `src.infrastructure.persistence.lease.recordJobOutcome.catch() callback` (L238-L249) - Function
+- `src/infrastructure/runtime/database.ts`
+  - `src.infrastructure.runtime.database.start.attemptConnect` (L164-L200) - Class
+  - `src.infrastructure.runtime.database.start.attemptConnect.then() callback` (L172-L199) - Function
+  - `src.infrastructure.runtime.database.start.attemptConnect.then() callback.then() callback` (L198-L198) - Function
+  - `src.infrastructure.runtime.database.watchConnection` (L223-L232) - Class
+  - `src.infrastructure.runtime.database.watchConnection.mongoose.connection.on('disconnected') callback` (L227-L229) - Function
+  - `src.infrastructure.runtime.database.watchConnection.mongoose.connection.on('reconnected') callback` (L230-L230) - Function
+- `src/infrastructure/runtime/otel-sdk.ts`
+  - `src.infrastructure.runtime.otel-sdk.publicEndpointPropagator` (L222-L232) - Class
+  - `src.infrastructure.runtime.otel-sdk.publicEndpointPropagator.inject` (L225-L227) - Method
+  - `src.infrastructure.runtime.otel-sdk.publicEndpointPropagator.extract` (L229-L229) - Method
+  - `src.infrastructure.runtime.otel-sdk.publicEndpointPropagator.fields` (L230-L230) - Method
+- `src/infrastructure/runtime/span-scrub.ts`
+  - `src.infrastructure.runtime.span-scrub.scrubSpan` (L27-L58) - Class
+  - `src.infrastructure.runtime.span-scrub.scrubSpan.get` (L48-L56) - Method
+  - `src.infrastructure.runtime.span-scrub.scrubbingExporter` (L65-L74) - Class
+  - `src.infrastructure.runtime.span-scrub.scrubbingExporter.export` (L66-L71) - Method
+  - `src.infrastructure.runtime.span-scrub.scrubbingExporter.export.spans.map() callback` (L68-L68) - Function
+  - `src.infrastructure.runtime.span-scrub.scrubbingExporter.shutdown` (L72-L72) - Method
+  - `src.infrastructure.runtime.span-scrub.scrubbingExporter.forceFlush` (L73-L73) - Method
+- `src/kernel/module-config.ts`
+  - `src.kernel.module-config.moduleConfigSlices` (L37-L38) - Class
+  - `src.kernel.module-config.moduleConfigSlices.appModules.flatMap() callback` (L38-L38) - Function
+- `src/kernel/outbox.ts`
+  - `src.kernel.outbox.outboxCounts` (L547-L551) - Class
+  - `src.kernel.outbox.outboxCounts.then() callback` (L551-L551) - Function
+- `src/kernel/registry.ts`
+  - `src.kernel.registry.resolvePublicEvents` (L715-L725) - Class
+  - `src.kernel.registry.resolvePublicEvents.appModules.flatMap() callback` (L723-L723) - Function
+- `src/modules/account/emails.ts`
+  - `src.modules.account.emails.twoFactorChangedEmail` (L266-L282) - Class
+  - `src.modules.account.emails.twoFactorChangedEmail.body` (L276-L279) - Method
+  - `src.modules.account.emails.twoFactorBackupCodeUsedEmail` (L296-L312) - Class
+  - `src.modules.account.emails.twoFactorBackupCodeUsedEmail.body` (L306-L309) - Method
+  - `src.modules.account.emails.signInMethodChangedEmail` (L327-L343) - Class
+  - `src.modules.account.emails.signInMethodChangedEmail.body` (L337-L340) - Method
+  - `src.modules.account.emails.twoFactorLockedEmail` (L354-L373) - Class
+  - `src.modules.account.emails.twoFactorLockedEmail.body` (L364-L370) - Method
+  - `src.modules.account.emails.passwordChangedEmail` (L417-L428) - Class
+  - `src.modules.account.emails.passwordChangedEmail.body` (L422-L425) - Method
+- `src/modules/account/services/oauth.ts`
+  - `src.modules.account.services.oauth.notifySignInMethod` (L132-L149) - Class
+  - `src.modules.account.services.oauth.notifySignInMethod.catch() callback` (L146-L148) - Function
+  - `src.modules.account.services.oauth.unlinkOAuthProvider` (L472-L491) - Class
+  - `src.modules.account.services.oauth.unlinkOAuthProvider.then() callback` (L477-L491) - Function
+  - `src.modules.account.services.oauth.unlinkOAuthProvider.then() callback.then() callback` (L487-L490) - Function
+- `src/modules/account/services/password.ts`
+  - `src.modules.account.services.password.notifyPasswordChanged` (L164-L171) - Class
+  - `src.modules.account.services.password.notifyPasswordChanged.catch() callback` (L168-L170) - Function
+- `src/modules/account/services/revocation.ts`
+  - `src.modules.account.services.revocation.settle` (L91-L104) - Class
+  - `src.modules.account.services.revocation.settle.then() callback` (L96-L96) - Function
+  - `src.modules.account.services.revocation.settle.catch() callback` (L97-L104) - Function
+- `src/modules/account/services/two-factor-outcomes.ts`
+  - `src.modules.account.services.two-factor-outcomes.notifyChange` (L62-L79) - Class
+  - `src.modules.account.services.two-factor-outcomes.notifyChange.catch() callback` (L76-L78) - Function
+  - `src.modules.account.services.two-factor-outcomes.notifyBackupCodeUsed` (L98-L114) - Class
+  - `src.modules.account.services.two-factor-outcomes.notifyBackupCodeUsed.catch() callback` (L111-L113) - Function
+  - `src.modules.account.services.two-factor-outcomes.notifyLocked` (L200-L212) - Class
+  - `src.modules.account.services.two-factor-outcomes.notifyLocked.catch() callback` (L209-L211) - Function
+- `src/modules/audit-logs/service.ts`
+  - `src.modules.audit-logs.service.record` (L38-L50) - Class
+  - `src.modules.audit-logs.service.record.catch() callback` (L39-L49) - Function
+  - `src.modules.audit-logs.service.Consultation` (L154-L159) - Interface
+  - `src.modules.audit-logs.service.Consultations` (L162-L165) - Interface
+- `src/modules/invoicing/providers/document-store.ts`
+  - `src.modules.invoicing.providers.document-store.readDocument` (L52-L64) - Class
+  - `src.modules.invoicing.providers.document-store.then() callback` (L57-L57) - Function
+  - `src.modules.invoicing.providers.document-store.readDocument.then() callback` (L58-L62) - Function
+  - `src.modules.invoicing.providers.document-store.writeDocument` (L74-L81) - Class
+  - `src.modules.invoicing.providers.document-store.writeDocument.then() callback` (L78-L79) - Function
+  - `src.modules.invoicing.providers.document-store.writeDocument.then() callback.writeFileAtomically() callback` (L79-L79) - Function
+- `src/modules/invoicing/providers/index.ts`
+  - `src.modules.invoicing.providers.index.EInvoicingProvider` (L36-L47) - Interface
+  - `src.modules.invoicing.providers.index.EInvoicingProvider.render` (L46-L46) - Method
+- `src/modules/invoicing/providers/pdf.ts`
+  - `src.modules.invoicing.providers.pdf.readLogo` (L43-L51) - Class
+  - `src.modules.invoicing.providers.pdf.readLogo.then() callback` (L45-L45) - Function
+  - `src.modules.invoicing.providers.pdf.readLogo.catch() callback` (L46-L49) - Function
+  - `src.modules.invoicing.providers.pdf.pdfEInvoicingProvider` (L79-L97) - Class
+  - `src.modules.invoicing.providers.pdf.pdfEInvoicingProvider.render` (L82-L96) - Method
+  - `src.modules.invoicing.providers.pdf.render.then() callback` (L84-L91) - Function
+  - `src.modules.invoicing.providers.pdf.pdfEInvoicingProvider.render.then() callback` (L96-L96) - Function
+- `src/modules/invoicing/services/render.ts`
+  - `src.modules.invoicing.services.render.readStored` (L56-L65) - Class
+  - `src.modules.invoicing.services.render.readStored.catch() callback` (L57-L65) - Function
+  - `src.modules.invoicing.services.render.storeBestEffort` (L73-L81) - Class
+  - `src.modules.invoicing.services.render.storeBestEffort.then() callback` (L76-L80) - Function
+  - `src.modules.invoicing.services.render.storedOrRendered` (L91-L97) - Class
+  - `src.modules.invoicing.services.render.storedOrRendered.then() callback.then() callback` (L95-L95) - Function
+  - `src.modules.invoicing.services.render.renderInvoicePdf` (L115-L118) - Class
+  - `src.modules.invoicing.services.render.renderInvoicePdf.storedOrRendered() callback` (L116-L117) - Function
+  - `src.modules.invoicing.services.render.renderCreditNotePdf` (L125-L132) - Class
+  - `src.modules.invoicing.services.render.renderCreditNotePdf.storedOrRendered() callback` (L126-L131) - Function
+- `src/modules/observability/services/dependency-health.ts`
+  - `src.modules.observability.services.dependency-health.DependencyHealth` (L18-L22) - Interface
+  - `src.modules.observability.services.dependency-health.overallStatus` (L52-L55) - Class
+  - `src.modules.observability.services.dependency-health.overallStatus.every() callback` (L53-L53) - Function
+- `src/modules/observability/services/health.ts`
+  - `src.modules.observability.services.health.buildObservabilityHealth` (L29-L102) - Class
+  - `src.modules.observability.services.health.buildObservabilityHealth.then() callback` (L30-L102) - Function
+- `src/modules/observability/services/job-health.ts`
+  - `src.modules.observability.services.job-health.jobHealth` (L19-L26) - Class
+  - `src.modules.observability.services.job-health.jobHealth.then() callback` (L20-L25) - Function
+  - `src.modules.observability.services.job-health.jobHealth.then() callback.summaries.map() callback` (L21-L25) - Function
+- `src/modules/payments/repository.ts`
+  - `src.modules.payments.repository.paymentRepository.findByProviderRef` (L488-L489) - Method
+- `src/modules/payments/services/settlement.ts`
+  - `src.modules.payments.services.settlement.applyDisputeEvent` (L866-L884) - Class
+  - `src.modules.payments.services.settlement.applyDisputeEvent.then() callback` (L871-L884) - Function
+  - `src.modules.payments.services.settlement.applyRefundDelivery` (L895-L913) - Class
+  - `src.modules.payments.services.settlement.applyRefundDelivery.then() callback` (L900-L913) - Function
+  - `src.modules.payments.services.settlement.applyWebhookSettlement` (L956-L980) - Class
+  - `src.modules.payments.services.settlement.applyWebhookSettlement.then() callback` (L957-L980) - Function
+  - `src.modules.payments.services.settlement.applyWebhookSettlement.then() callback.then() callback` (L969-L979) - Function
+- `src/modules/webhooks/module.ts`
+  - `src.modules.webhooks.module.onRegistered` (L30-L39) - Class
+  - `src.modules.webhooks.module.onRegistered.modules.map() callback` (L32-L32) - Function
+- `src/modules/webhooks/transport/webhook-signing.ts`
+  - `src.modules.webhooks.transport.webhook-signing.WebhookSignatureHeaders` (L30-L37) - Interface
+  - `src.modules.webhooks.transport.webhook-signing.SignWebhookPayloadInput` (L40-L52) - Interface
+  - `src.modules.webhooks.transport.webhook-signing.signWebhookPayload.signatures` (L118-L122) - Class
+  - `src.modules.webhooks.transport.webhook-signing.signWebhookPayload.signatures.input.secrets.map() callback` (L119-L120) - Function
+- `src/modules/zammad/repository.ts`
+  - `src.modules.zammad.repository.reopenEraseJobsSince` (L541-L567) - Class
+  - `src.modules.zammad.repository.reopenEraseJobsSince.then() callback` (L567-L567) - Function
+- `src/modules/zammad/services/erase-job.ts`
+  - `src.modules.zammad.services.erase-job.withAddressCustomers.known` (L137-L142) - Class
+  - `src.modules.zammad.services.erase-job.withAddressCustomers.known.job.targets.map() callback` (L137-L142) - Function
+  - `src.modules.zammad.services.erase-job.queueErasure` (L261-L285) - Class
+  - `src.modules.zammad.services.erase-job.queueErasure.then() callback` (L274-L284) - Function
+  - `src.modules.zammad.services.erase-job.queueErasure.then() callback.then() callback` (L283-L283) - Function
+  - `src.modules.zammad.services.erase-job.replayErasures` (L308-L325) - Class
+  - `src.modules.zammad.services.erase-job.replayErasures.then() callback` (L313-L325) - Function
+- `src/modules/zammad/services/export-section.ts`
+  - `src.modules.zammad.services.export-section.AttachmentBudget` (L34-L36) - Interface
+  - `src.modules.zammad.services.export-section.ExportAttachment` (L39-L44) - Interface
+  - `src.modules.zammad.services.export-section.ExportArticle` (L47-L61) - Interface
+  - `src.modules.zammad.services.export-section.ExportTicket` (L64-L71) - Interface
+  - `src.modules.zammad.services.export-section.ExportCustomer` (L74-L81) - Interface
+  - `src.modules.zammad.services.export-section.ticketsOf` (L176-L179) - Class
+  - `src.modules.zammad.services.export-section.ticketsOf.then() callback` (L179-L179) - Function
+  - `src.modules.zammad.services.export-section.ticketsOf.then() callback.rows.filter() callback` (L179-L179) - Function
+- `src/modules/zammad/services/handover.ts`
+  - `src.modules.zammad.services.handover.Sender` (L55-L60) - Interface
+  - `src.modules.zammad.services.handover.deleteTicket.then() callback` (L234-L235) - Function
+  - `src.modules.zammad.services.handover.then() callback.gone.then() callback.then() callback` (L304-L304) - Function
+  - `src.modules.zammad.services.handover.then() callback.then() callback` (L376-L376) - Function
+  - `src.modules.zammad.services.handover.nudge.pass` (L397-L399) - Class
+  - `src.modules.zammad.services.handover.nudge.pass.catch() callback` (L397-L399) - Function
+  - `src.modules.zammad.services.handover.acceptContact` (L418-L424) - Class
+  - `src.modules.zammad.services.handover.acceptContact.then() callback` (L420-L423) - Function
+- `src/modules/zammad/services/personal-data.ts`
+  - `src.modules.zammad.services.personal-data.collectPersonalData` (L31-L49) - Class
+  - `src.modules.zammad.services.personal-data.collectPersonalData.then() callback` (L36-L49) - Function
+  - `src.modules.zammad.services.personal-data.collectPersonalData.then() callback.pendingContacts.contacts.map() callback` (L37-L46) - Function
+- `src/modules/zammad/services/profile-sync.ts`
+  - `src.modules.zammad.services.profile-sync.onProfileChanged` (L38-L43) - Class
+  - `src.modules.zammad.services.profile-sync.onProfileChanged.then() callback` (L40-L41) - Function
+  - `src.modules.zammad.services.profile-sync.onProfileChanged.then() callback.then() callback` (L41-L41) - Function
+  - `src.modules.zammad.services.profile-sync.then() callback.then() callback` (L109-L109) - Function
+- `src/modules/zammad/services/retention.ts`
+  - `src.modules.zammad.services.retention.reapCustomers.candidates` (L102-L108) - Class
+  - `src.modules.zammad.services.retention.reapCustomers.candidates.fresh.filter() callback` (L103-L107) - Function
+- `src/modules/zammad/services/setup.ts`
+  - `src.modules.zammad.services.setup.FieldSpec` (L26-L31) - Interface
+  - `src.modules.zammad.services.setup.fieldSpecs.data_option.options.map() callback` (L43-L43) - Function
+  - `src.modules.zammad.services.setup.SetupReport` (L112-L121) - Interface
+  - `src.modules.zammad.services.setup.ensureLastContactSetting.row` (L133-L133) - Class
+  - `src.modules.zammad.services.setup.ensureLastContactSetting.row.rows.find() callback` (L133-L133) - Function
+  - `src.modules.zammad.services.setup.ensureIntegrationRole.intake` (L191-L191) - Class
+  - `src.modules.zammad.services.setup.ensureIntegrationRole.intake.groups.find() callback` (L191-L191) - Function
+  - `src.modules.zammad.services.setup.ensureIntegrationRole.unreadable` (L223-L225) - Class
+  - `src.modules.zammad.services.setup.ensureIntegrationRole.unreadable.groups.filter() callback` (L224-L224) - Function
+  - `src.modules.zammad.services.setup.ensureIntegrationRole.unreadable.map() callback` (L228-L228) - Function
+  - `src.modules.zammad.services.setup.setupTicketFields` (L304-L315) - Class
+  - `src.modules.zammad.services.setup.then() callback` (L310-L310) - Function
+  - `src.modules.zammad.services.setup.setupTicketFields.then() callback` (L311-L313) - Function
+  - `src.modules.zammad.services.setup.setupTicketFields.then() callback.then() callback` (L313-L313) - Function
+
+### Antibot & Configuration Policy Layer
+The security-policy decision layer: antibot challenge providers (Altcha, Turnstile, none) that gate signup and sensitive endpoints, the email-domain policy engine (disposable-domain denylist, MX verification, allowlist), the typed configuration framework (defineConfig slices with Zod validation, presence rules, cross-field checks), and the Redis-backed rate-limit store. This sub-component answers whether a caller is allowed to proceed and what the deployment's security parameters are.
+
+**Related Classes/Methods**:
+
+- `src.infrastructure.adapters.antibot.checkEmailPolicy`:107-140
+- `src.infrastructure.config.define.ConfigSlice`:46-58
+- `src.infrastructure.adapters.config.antibotConfig`:173-203
+- `src.infrastructure.adapters.limits-redis.claimLimitsKey`:166-180
+
+**Source Files:**
+
+- `src/infrastructure/adapters/antibot-providers/altcha-store.ts`
+  - `src.infrastructure.adapters.antibot-providers.altcha-store.claim` (L94-L102) - Class
+  - `src.infrastructure.adapters.antibot-providers.altcha-store.claim.then() callback` (L101-L101) - Function
+- `src/infrastructure/adapters/antibot-providers/altcha.ts`
+  - `src.infrastructure.adapters.antibot-providers.altcha.issue` (L48-L62) - Class
+  - `src.infrastructure.adapters.antibot-providers.altcha.issue.then() callback` (L59-L62) - Function
+  - `src.infrastructure.adapters.antibot-providers.altcha.check` (L111-L132) - Class
+  - `src.infrastructure.adapters.antibot-providers.altcha.then() callback` (L122-L127) - Function
+  - `src.infrastructure.adapters.antibot-providers.altcha.check.then() callback.then() callback` (L126-L126) - Function
+  - `src.infrastructure.adapters.antibot-providers.altcha.check.then() callback` (L130-L130) - Function
+  - `src.infrastructure.adapters.antibot-providers.altcha.altchaProvider` (L135-L151) - Class
+  - `src.infrastructure.adapters.antibot-providers.altcha.altchaProvider.publicParameters` (L141-L141) - Method
+  - `src.infrastructure.adapters.antibot-providers.altcha.altchaProvider.verify` (L143-L150) - Method
+  - `src.infrastructure.adapters.antibot-providers.altcha.altchaProvider.verify.catch() callback` (L144-L150) - Function
+- `src/infrastructure/adapters/antibot-providers/index.ts`
+  - `src.infrastructure.adapters.antibot-providers.index.IssuedChallenge` (L23-L27) - Interface
+  - `src.infrastructure.adapters.antibot-providers.index.ChallengeParameters` (L30-L44) - Interface
+  - `src.infrastructure.adapters.antibot-providers.index.HumanChallengeProvider` (L55-L87) - Interface
+  - `src.infrastructure.adapters.antibot-providers.index.HumanChallengeProvider.publicParameters` (L68-L68) - Method
+  - `src.infrastructure.adapters.antibot-providers.index.HumanChallengeProvider.issueChallenge` (L77-L77) - Method
+  - `src.infrastructure.adapters.antibot-providers.index.HumanChallengeProvider.verify` (L86-L86) - Method
+- `src/infrastructure/adapters/antibot-providers/none.ts`
+  - `src.infrastructure.adapters.antibot-providers.none.noneProvider` (L11-L15) - Class
+  - `src.infrastructure.adapters.antibot-providers.none.noneProvider.publicParameters` (L13-L13) - Method
+  - `src.infrastructure.adapters.antibot-providers.none.noneProvider.verify` (L14-L14) - Method
+- `src/infrastructure/adapters/antibot-providers/turnstile.ts`
+  - `src.infrastructure.adapters.antibot-providers.turnstile.logRefusal` (L52-L63) - Class
+  - `src.infrastructure.adapters.antibot-providers.turnstile.errorCodes.some() callback` (L54-L54) - Function
+  - `src.infrastructure.adapters.antibot-providers.turnstile.logRefusal.errorCodes.some() callback` (L59-L59) - Function
+  - `src.infrastructure.adapters.antibot-providers.turnstile.siteverify` (L71-L109) - Class
+  - `src.infrastructure.adapters.antibot-providers.turnstile.then() callback` (L85-L94) - Function
+  - `src.infrastructure.adapters.antibot-providers.turnstile.siteverify.then() callback` (L95-L109) - Function
+  - `src.infrastructure.adapters.antibot-providers.turnstile.siteverify.then() callback.codes.filter() callback` (L106-L106) - Function
+  - `src.infrastructure.adapters.antibot-providers.turnstile.turnstileProvider` (L112-L126) - Class
+  - `src.infrastructure.adapters.antibot-providers.turnstile.turnstileProvider.publicParameters` (L114-L117) - Method
+  - `src.infrastructure.adapters.antibot-providers.turnstile.turnstileProvider.verify` (L118-L125) - Method
+  - `src.infrastructure.adapters.antibot-providers.turnstile.turnstileProvider.verify.catch() callback` (L119-L125) - Function
+- `src/infrastructure/adapters/antibot.ts`
+  - `src.infrastructure.adapters.antibot.addressesOf` (L48-L52) - Class
+  - `src.infrastructure.adapters.antibot.addressesOf.lookup.catch() callback` (L49-L52) - Function
+  - `src.infrastructure.adapters.antibot.hasAddressRecord` (L60-L70) - Class
+  - `src.infrastructure.adapters.antibot.hasAddressRecord.then() callback` (L66-L69) - Function
+  - `src.infrastructure.adapters.antibot.hasMxRecord` (L80-L95) - Class
+  - `src.infrastructure.adapters.antibot.hasMxRecord.then() callback` (L83-L87) - Function
+  - `src.infrastructure.adapters.antibot.hasMxRecord.then() callback.records.some() callback` (L86-L86) - Function
+  - `src.infrastructure.adapters.antibot.hasMxRecord.catch() callback` (L88-L95) - Function
+  - `src.infrastructure.adapters.antibot.checkEmailPolicy` (L107-L140) - Class
+  - `src.infrastructure.adapters.antibot.checkEmailPolicy.then() callback` (L108-L140) - Function
+  - `src.infrastructure.adapters.antibot.checkEmailPolicy.then() callback.then() callback` (L139-L139) - Function
+- `src/infrastructure/adapters/config.ts`
+  - `src.infrastructure.adapters.config.mailConfig` (L29-L67) - Class
+  - `src.infrastructure.adapters.config.mailConfig.check` (L53-L66) - Method
+  - `src.infrastructure.adapters.config.mailConfig.check.SMTP_COMPANIONS.filter() callback` (L58-L58) - Function
+  - `src.infrastructure.adapters.config.outboundConfig` (L158-L167) - Class
+  - `src.infrastructure.adapters.config.outboundConfig.check` (L163-L166) - Method
+  - `src.infrastructure.adapters.config.outboundConfig.check.config.NODE_OUTBOUND_ALLOWED_PORTS.filter() callback` (L165-L165) - Function
+  - `src.infrastructure.adapters.config.outboundConfig.check.map() callback` (L166-L166) - Function
+  - `src.infrastructure.adapters.config.antibotConfig` (L173-L203) - Class
+  - `src.infrastructure.adapters.config.antibotConfig.check` (L185-L202) - Method
+- `src/infrastructure/adapters/limits-redis.ts`
+  - `src.infrastructure.adapters.limits-redis.claimLimitsKey` (L166-L180) - Class
+  - `src.infrastructure.adapters.limits-redis.claimLimitsKey.then() callback` (L174-L174) - Function
+  - `src.infrastructure.adapters.limits-redis.claimLimitsKey.catch() callback` (L175-L179) - Function
+- `src/infrastructure/config/define.ts`
+  - `src.infrastructure.config.define.FieldInfo` (L26-L33) - Interface
+  - `src.infrastructure.config.define.SliceProblems` (L36-L43) - Interface
+  - `src.infrastructure.config.define.ConfigSlice` (L46-L58) - Interface
+  - `src.infrastructure.config.define.ConfigSlice.inspect` (L57-L57) - Method
+  - `src.infrastructure.config.define.ConfigError` (L77-L83) - Class
+  - `src.infrastructure.config.define.ConfigError.constructor` (L79-L82) - Constructor
+  - `src.infrastructure.config.define.ConfigDefinition` (L194-L204) - Interface
+  - `src.infrastructure.config.define.ConfigDefinition.check` (L203-L203) - Method
+  - `src.infrastructure.config.define.presenceProblems.presence.map() callback` (L225-L225) - Function
+  - `src.infrastructure.config.define.slice` (L241-L254) - Class
+  - `src.infrastructure.config.define.defineConfig.slice.inspect` (L244-L253) - Method
+  - `src.infrastructure.config.define.configProblems.all` (L295-L295) - Class
+  - `src.infrastructure.config.define.configProblems.all.slices.map() callback` (L295-L295) - Function
+  - `src.infrastructure.config.define.configProblems.invalid.merged() callback` (L304-L304) - Function
+  - `src.infrastructure.config.define.configProblems.presence.merged() callback` (L305-L305) - Function
+  - `src.infrastructure.config.define.configProblems.checks.merged() callback` (L306-L306) - Function
+  - `src.infrastructure.config.define.defineProbe` (L369-L370) - Class
+  - `src.infrastructure.config.define.defineProbe.check` (L370-L370) - Method
+- `src/infrastructure/config/fields.ts`
+  - `src.infrastructure.config.fields.build` (L138-L151) - Function
+  - `src.infrastructure.config.fields.int` (L200-L211) - Function
+  - `src.infrastructure.config.fields.decimal` (L220-L236) - Function
+  - `src.infrastructure.config.fields.flag` (L245-L259) - Function
+  - `src.infrastructure.config.fields.choice` (L276-L300) - Function
+  - `src.infrastructure.config.fields.text` (L329-L335) - Function
+  - `src.infrastructure.config.fields.email` (L344-L349) - Function
+  - `src.infrastructure.config.fields.timeZone` (L384-L396) - Function
+  - `src.infrastructure.config.fields.currency` (L406-L418) - Function
+  - `src.infrastructure.config.fields.country` (L432-L441) - Class
+  - `src.infrastructure.config.fields.country.transform() callback` (L434-L439) - Function
+  - `src.infrastructure.config.fields.locales` (L473-L480) - Class
+  - `src.infrastructure.config.fields.locales.superRefine() callback` (L475-L478) - Function
+  - `src.infrastructure.config.fields.locales.superRefine() callback.members.every() callback` (L476-L476) - Function
+  - `src.infrastructure.config.fields.listRule` (L518-L524) - Class
+  - `src.infrastructure.config.fields.listRule.transform() callback` (L519-L523) - Function
+  - `src.infrastructure.config.fields.listRule.transform() callback.map() callback` (L522-L522) - Function
+  - `src.infrastructure.config.fields.listRule.transform() callback.filter() callback` (L523-L523) - Function
+  - `src.infrastructure.config.fields.csv` (L531-L535) - Class
+  - `src.infrastructure.config.fields.csv.listRule() callback` (L533-L533) - Function
+  - `src.infrastructure.config.fields.countries` (L543-L550) - Class
+  - `src.infrastructure.config.fields.countries.listRule() callback` (L545-L545) - Function
+  - `src.infrastructure.config.fields.countries.superRefine() callback` (L545-L548) - Function
+  - `src.infrastructure.config.fields.countries.superRefine() callback.members.every() callback` (L546-L546) - Function
+  - `src.infrastructure.config.fields.keyRing` (L558-L562) - Class
+  - `src.infrastructure.config.fields.keyRing.listRule() callback` (L560-L560) - Function
+  - `src.infrastructure.config.fields.versionedKeyRing` (L570-L574) - Class
+  - `src.infrastructure.config.fields.versionedKeyRing.transform() callback` (L572-L572) - Function
+- `src/infrastructure/config/store.ts`
+  - `src.infrastructure.config.store.overrideEnvironment` (L115-L131) - Class
+  - `src.infrastructure.config.store.overrideEnvironment.<function>` (L124-L130) - Function
+- `src/infrastructure/http/config.ts`
+  - `src.infrastructure.http.config.rateLimitBudgetConfig.shape.budgets.map() callback` (L117-L120) - Function
+- `src/infrastructure/http/middlewares/human-challenge.ts`
+  - `src.infrastructure.http.middlewares.human-challenge.humanChallengeGate` (L36-L64) - Class
+  - `src.infrastructure.http.middlewares.human-challenge.humanChallengeGate.then() callback` (L55-L61) - Function
+  - `src.infrastructure.http.middlewares.human-challenge.humanChallengeGate.catch() callback` (L63-L63) - Function
+- `src/infrastructure/http/read-capped-body.ts`
+  - `src.infrastructure.http.read-capped-body.readCappedText` (L51-L57) - Class
+  - `src.infrastructure.http.read-capped-body.readCappedText.then() callback` (L54-L55) - Function
+  - `src.infrastructure.http.read-capped-body.readCappedJson` (L67-L68) - Class
+  - `src.infrastructure.http.read-capped-body.readCappedJson.then() callback` (L68-L68) - Function
+- `src/infrastructure/security/versioned-secret.ts`
+  - `src.infrastructure.security.versioned-secret.parseVersionedKeyRing` (L44-L51) - Class
+  - `src.infrastructure.security.versioned-secret.parseVersionedKeyRing.filter() callback` (L47-L47) - Function
+  - `src.infrastructure.security.versioned-secret.parseVersionedKeyRing.map() callback` (L48-L51) - Function
+- `src/modules/account/emails.ts`
+  - `src.modules.account.emails.verifyRequestEmail` (L109-L126) - Class
+  - `src.modules.account.emails.verifyRequestEmail.body` (L119-L124) - Method
+  - `src.modules.account.emails.emailChangeNoticeEmail` (L137-L154) - Class
+  - `src.modules.account.emails.emailChangeNoticeEmail.body` (L147-L151) - Method
+  - `src.modules.account.emails.resetRequestEmail` (L157-L169) - Class
+  - `src.modules.account.emails.resetRequestEmail.body` (L162-L167) - Method
+  - `src.modules.account.emails.reauthCodeEmail` (L236-L253) - Class
+  - `src.modules.account.emails.reauthCodeEmail.body` (L246-L251) - Method
+  - `src.modules.account.emails.resetConfirmEmail` (L382-L408) - Class
+  - `src.modules.account.emails.resetConfirmEmail.body` (L391-L405) - Method
+  - `src.modules.account.emails.resetConfirmEmail.body.providers.providers.providers.map() callback` (L399-L399) - Function
+  - `src.modules.account.emails.deletionScheduledEmail` (L461-L481) - Class
+  - `src.modules.account.emails.deletionScheduledEmail.body` (L471-L478) - Method
+- `src/modules/account/oauth/providers/client.ts`
+  - `src.modules.account.oauth.providers.client.providerFetch` (L26-L45) - Class
+  - `src.modules.account.oauth.providers.client.providerFetch.signal.filter() callback` (L32-L32) - Function
+  - `src.modules.account.oauth.providers.client.providerFetch.then() callback` (L36-L44) - Function
+  - `src.modules.account.oauth.providers.client.providerFetch.then() callback.then() callback` (L38-L43) - Function
+- `src/modules/account/services/account-deletion.ts`
+  - `src.modules.account.services.account-deletion.scheduleAccountDeletion` (L61-L112) - Class
+  - `src.modules.account.services.account-deletion.scheduleAccountDeletion.accountUserService.scheduleOwnDeletion() callback` (L71-L72) - Function
+  - `src.modules.account.services.account-deletion.scheduleAccountDeletion.then() callback` (L82-L110) - Function
+  - `src.modules.account.services.account-deletion.finishRestore` (L144-L151) - Class
+  - `src.modules.account.services.account-deletion.finishRestore.then() callback` (L149-L151) - Function
+- `src/modules/account/services/breached-passwords/index.ts`
+  - `src.modules.account.services.breached-passwords.index.checkHibpRange` (L57-L100) - Class
+  - `src.modules.account.services.breached-passwords.index.checkHibpRange.then() callback` (L80-L90) - Function
+  - `src.modules.account.services.breached-passwords.index.checkHibpRange.catch() callback` (L91-L99) - Function
+- `src/modules/account/services/email-change.ts`
+  - `src.modules.account.services.email-change.sendEmailChangeMail` (L184-L197) - Class
+  - `src.modules.account.services.email-change.sendEmailChangeMail.then() callback` (L197-L197) - Function
+- `src/modules/account/services/erasure-ledger.ts`
+  - `src.modules.account.services.erasure-ledger.ReapplyOptions` (L102-L109) - Interface
+  - `src.modules.account.services.erasure-ledger.ReapplyReport` (L131-L133) - Interface
+  - `src.modules.account.services.erasure-ledger.ReapplyOutcome` (L153-L156) - Interface
+  - `src.modules.account.services.erasure-ledger.reapplyOne` (L166-L190) - Class
+  - `src.modules.account.services.erasure-ledger.then() callback` (L174-L177) - Function
+  - `src.modules.account.services.erasure-ledger.reapplyOne.then() callback` (L185-L189) - Function
+- `src/modules/account/services/export-store.ts`
+  - `src.modules.account.services.export-store.openExport` (L103-L115) - Class
+  - `src.modules.account.services.export-store.openExport.then() callback` (L109-L113) - Function
+- `src/modules/account/services/export.ts`
+  - `src.modules.account.services.export.openOwnExport` (L249-L267) - Class
+  - `src.modules.account.services.export.openOwnExport.then() callback` (L253-L267) - Function
+  - `src.modules.account.services.export.openOwnExport.then() callback.then() callback` (L256-L266) - Function
+  - `src.modules.account.services.export.eraseExports` (L277-L283) - Class
+  - `src.modules.account.services.export.eraseExports.then() callback` (L281-L282) - Function
+  - `src.modules.account.services.export.eraseExports.then() callback.<function>` (L281-L282) - Function
+  - `src.modules.account.services.export.eraseExports.then() callback.<function>.files.map() callback` (L282-L282) - Function
+  - `src.modules.account.services.export.eraseExports.then() callback.<function>.then() callback` (L282-L282) - Function
+- `src/modules/account/services/password-reset-request.ts`
+  - `src.modules.account.services.password-reset-request.mailResetLink` (L66-L86) - Class
+  - `src.modules.account.services.password-reset-request.mailResetLink.then() callback` (L67-L86) - Function
+  - `src.modules.account.services.password-reset-request.mailResetLink.then() callback.then() callback` (L70-L85) - Function
+  - `src.modules.account.services.password-reset-request.requestPasswordReset.attempt` (L110-L114) - Class
+  - `src.modules.account.services.password-reset-request.requestPasswordReset.attempt.then() callback` (L113-L113) - Function
+  - `src.modules.account.services.password-reset-request.requestPasswordReset.attempt.catch() callback` (L122-L129) - Function
+- `src/modules/account/services/password-reset.ts`
+  - `src.modules.account.services.password-reset.afterReset.mail` (L90-L99) - Class
+  - `src.modules.account.services.password-reset.afterReset.mail.map() callback` (L98-L98) - Function
+- `src/modules/account/services/sessions.ts`
+  - `src.modules.account.services.sessions.exportSessions` (L50-L53) - Class
+  - `src.modules.account.services.sessions.exportSessions.then() callback` (L53-L53) - Function
+  - `src.modules.account.services.sessions.exportSessions.then() callback.map() callback` (L53-L53) - Function
+  - `src.modules.account.services.sessions.eraseSessionsAndTokens` (L62-L65) - Class
+  - `src.modules.account.services.sessions.eraseSessionsAndTokens.then() callback` (L65-L65) - Function
+- `src/modules/account/services/tokens.ts`
+  - `src.modules.account.services.tokens.issueToken` (L39-L58) - Class
+  - `src.modules.account.services.tokens.issueToken.then() callback` (L57-L57) - Function
+- `src/modules/account/services/verification.ts`
+  - `src.modules.account.services.verification.VERIFICATION_TARGETS.[EMAIL_VERIFY_TOKEN_TYPE].addressOf` (L67-L67) - Method
+  - `src.modules.account.services.verification.VERIFICATION_TARGETS.[EMAIL_CHANGE_TOKEN_TYPE].addressOf` (L68-L68) - Method
+  - `src.modules.account.services.verification.sendVerificationEmail` (L79-L113) - Class
+  - `src.modules.account.services.verification.sendVerificationEmail.then() callback` (L98-L112) - Function
+- `src/modules/account/session/config.ts`
+  - `src.modules.account.session.config.sessionConfig.check` (L115-L122) - Method
+- `src/modules/account/session/listing.ts`
+  - `src.modules.account.session.listing.newestPerFamily` (L26-L35) - Class
+  - `src.modules.account.session.listing.newestPerFamily.rows.filter() callback` (L34-L34) - Function
+- `src/modules/antibot/service.ts`
+  - `src.modules.antibot.service.antibotService` (L26-L38) - Class
+  - `src.modules.antibot.service.antibotService.config` (L27-L37) - Method
+  - `src.modules.antibot.service.antibotService.config.then() callback` (L30-L37) - Function
+- `src/modules/payments/config.ts`
+  - `src.modules.payments.config.PaymentMethodInfo` (L70-L74) - Interface
+  - `src.modules.payments.config.webhookSecretRing` (L129-L130) - Class
+  - `src.modules.payments.config.webhookSecretRing.map() callback` (L130-L130) - Function
+  - `src.modules.payments.config.paymentsConfig.check` (L163-L171) - Method
+- `src/modules/shop/config.ts`
+  - `src.modules.shop.config.shopConfig` (L45-L64) - Class
+  - `src.modules.shop.config.shopConfig.check` (L47-L50) - Method
+- `src/modules/site/services/operator-identity.ts`
+  - `src.modules.site.services.operator-identity.requireOperator` (L79-L88) - Class
+  - `src.modules.site.services.operator-identity.requireOperator.<function>` (L81-L88) - Function
+  - `src.modules.site.services.operator-identity.requireOperator.<function>.REQUIRED.filter() callback` (L85-L85) - Function
+  - `src.modules.site.services.operator-identity.requireOperator.<function>.map() callback` (L86-L86) - Function
+- `src/modules/tasks/services/contact.ts`
+  - `src.modules.tasks.services.contact.spamSignal` (L54-L61) - Class
+  - `src.modules.tasks.services.contact.spamSignal.then() callback` (L58-L61) - Function
+  - `src.modules.tasks.services.contact.storeContactTask` (L77-L120) - Class
+  - `src.modules.tasks.services.contact.announceInTransaction() callback` (L90-L110) - Function
+  - `src.modules.tasks.services.contact.storeContactTask.announceInTransaction() callback` (L111-L118) - Function
+  - `src.modules.tasks.services.contact.create` (L130-L138) - Class
+  - `src.modules.tasks.services.contact.create.then() callback` (L135-L136) - Function
+  - `src.modules.tasks.services.contact.submit` (L149-L173) - Class
+  - `src.modules.tasks.services.contact.submit.then() callback` (L151-L172) - Function
+  - `src.modules.tasks.services.contact.submit.then() callback.taken.then() callback` (L167-L170) - Function
+  - `src.modules.tasks.services.contact.submit.then() callback.taken.then() callback.then() callback` (L170-L170) - Function
+- `src/modules/zammad/config.ts`
+  - `src.modules.zammad.config.zammadConfig` (L13-L37) - Class
+  - `src.modules.zammad.config.zammadConfig.check` (L25-L36) - Method
+  - `src.modules.zammad.config.ZammadSettings` (L40-L47) - Interface
+
+### Route Mounting & Security Middleware Pipeline
+The core assembly pipeline: installRoutes walks enabledModules, mounts each module's router at its declared basePath, registers the 405/404 catch-alls, and sets the default Cache-Control header. installSecurity configures trust-proxy hops, helmet, strict CORS with Vary: Origin, and the rate limiter. installRequestParsing installs the JSON body parser with isRawBodyPath exemptions for binary/SSE routes. This is the sequential middleware chain that every request traverses before reaching a domain handler.
+
+**Related Classes/Methods**:
+
+- `src.app.routes.installRoutes`:27-83
+- `src.app.security.installSecurity`:103-248
+- `src.app.security.installRequestParsing`:256-332
+- `src.app.security.isRawBodyPath`:51-57
+
+**Source Files:**
+
+- `src/app/routes.ts`
+  - `src.app.routes.installRoutes` (L27-L83) - Class
+  - `src.app.routes.app.use() callback` (L39-L42) - Function
+  - `src.app.routes.installRoutes.app.use() callback` (L80-L82) - Function
+- `src/app/security.ts`
+  - `src.app.security.isRawBodyPath` (L51-L57) - Class
+  - `src.app.security.isRawBodyPath.RAW_BODY_PATHS.some() callback` (L54-L55) - Function
+  - `src.app.security.installSecurity` (L103-L248) - Class
+  - `src.app.security.installSecurity.app.use() callback` (L149-L152) - Function
+  - `src.app.security.installRequestParsing` (L256-L332) - Class
+  - `src.app.security.installRequestParsing.jsonParser` (L275-L297) - Class
+  - `src.app.security.installRequestParsing.jsonParser.verify` (L288-L296) - Method
+  - `src.app.security.installRequestParsing.app.use() callback` (L323-L324) - Function
+- `src/infrastructure/adapters/cache.ts`
+  - `src.infrastructure.adapters.cache.getCacheValue` (L110-L131) - Class
+  - `src.infrastructure.adapters.cache.getCacheValue.then() callback` (L113-L121) - Function
+  - `src.infrastructure.adapters.cache.getCacheValue.then() callback.then() callback` (L120-L120) - Function
+  - `src.infrastructure.adapters.cache.getCacheValue.catch() callback` (L122-L131) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues` (L140-L166) - Class
+  - `src.infrastructure.adapters.cache.getCacheValues.then() callback` (L145-L155) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues.then() callback.keys.map() callback` (L153-L153) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues.then() callback.then() callback` (L154-L154) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues.then() callback.then() callback.raws.map() callback` (L154-L154) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues.catch() callback` (L156-L165) - Function
+  - `src.infrastructure.adapters.cache.getCacheValues.catch() callback.keys.map() callback` (L164-L164) - Function
+  - `src.infrastructure.adapters.cache.setCacheValue` (L206-L268) - Class
+  - `src.infrastructure.adapters.cache.setCacheValue.then() callback` (L224-L258) - Function
+  - `src.infrastructure.adapters.cache.setCacheValue.then() callback.then() callback.cacheTags.map() callback` (L245-L251) - Function
+  - `src.infrastructure.adapters.cache.setCacheValue.then() callback.then() callback` (L256-L256) - Function
+  - `src.infrastructure.adapters.cache.setCacheValue.catch() callback` (L259-L267) - Function
+  - `src.infrastructure.adapters.cache.indexUnderTag` (L286-L303) - Class
+  - `src.infrastructure.adapters.cache.indexUnderTag.then() callback` (L301-L301) - Function
+  - `src.infrastructure.adapters.cache.claimCacheRefresh` (L319-L341) - Class
+  - `src.infrastructure.adapters.cache.claimCacheRefresh.then() callback` (L322-L331) - Function
+  - `src.infrastructure.adapters.cache.claimCacheRefresh.then() callback.then() callback` (L329-L329) - Function
+  - `src.infrastructure.adapters.cache.claimCacheRefresh.catch() callback` (L332-L341) - Function
+- `src/infrastructure/adapters/logger.ts`
+  - `src.infrastructure.adapters.logger.redactWalk.result` (L174-L176) - Class
+  - `src.infrastructure.adapters.logger.redactWalk.result.input.map() callback` (L175-L175) - Function
+  - `src.infrastructure.adapters.logger.traceContextFormat` (L296-L301) - Class
+  - `src.infrastructure.adapters.logger.traceContextFormat.winston.format() callback` (L296-L301) - Function
+  - `src.infrastructure.adapters.logger.redactFormat` (L341-L379) - Class
+  - `src.infrastructure.adapters.logger.redactFormat.winston.format() callback` (L341-L379) - Function
+  - `src.infrastructure.adapters.logger.semanticNamesFormat` (L389-L393) - Class
+  - `src.infrastructure.adapters.logger.semanticNamesFormat.winston.format() callback` (L389-L393) - Function
+  - `src.infrastructure.adapters.logger.prettyFormat` (L429-L446) - Class
+  - `src.infrastructure.adapters.logger.prettyFormat.winston.format.printf() callback` (L437-L445) - Function
+- `src/infrastructure/http/middlewares/cache.ts`
+  - `src.infrastructure.http.middlewares.cache.CachedResponse` (L43-L50) - Interface
+  - `src.infrastructure.http.middlewares.cache.armCacheWrite` (L416-L459) - Class
+  - `src.infrastructure.http.middlewares.cache.armCacheWrite.<function>` (L425-L458) - Function
+  - `src.infrastructure.http.middlewares.cache.serveOrArm` (L553-L655) - Class
+  - `src.infrastructure.http.middlewares.cache.serveOrArm.then() callback` (L585-L646) - Function
+  - `src.infrastructure.http.middlewares.cache.serveOrArm.then() callback.then() callback` (L623-L645) - Function
+- `src/infrastructure/http/middlewares/content-type.ts`
+  - `src.infrastructure.http.middlewares.content-type.declaredOperation` (L49-L54) - Class
+  - `src.infrastructure.http.middlewares.content-type.declaredOperation.operations.find() callback` (L54-L54) - Function
+  - `src.infrastructure.http.middlewares.content-type.requireDeclaredContentType` (L68-L101) - Class
+  - `src.infrastructure.http.middlewares.content-type.requireDeclaredContentType.<function>` (L71-L100) - Function
+- `src/infrastructure/http/middlewares/method-not-allowed.ts`
+  - `src.infrastructure.http.middlewares.method-not-allowed.methodNotAllowed` (L69-L90) - Class
+  - `src.infrastructure.http.middlewares.method-not-allowed.methodNotAllowed.<function>` (L74-L89) - Function
+  - `src.infrastructure.http.middlewares.method-not-allowed.answerOptions` (L130-L160) - Class
+  - `src.infrastructure.http.middlewares.method-not-allowed.answerOptions.<function>` (L135-L159) - Function
+- `src/infrastructure/http/middlewares/rate-limit-store.ts`
+  - `src.infrastructure.http.middlewares.rate-limit-store.escalatingStore.levels.Array.from() callback` (L249-L250) - Function
+  - `src.infrastructure.http.middlewares.rate-limit-store.escalatingStore.levels` (L249-L251) - Class
+- `src/modules/browser/services/pdf.ts`
+  - `src.modules.browser.services.pdf.RenderTimeoutError` (L96-L102) - Class
+  - `src.modules.browser.services.pdf.RenderTimeoutError.constructor` (L98-L101) - Constructor
+  - `src.modules.browser.services.pdf.withDeadline.deadline` (L243-L250) - Class
+  - `src.modules.browser.services.pdf.withDeadline.deadline.<function>` (L243-L250) - Function
+  - `src.modules.browser.services.pdf.withDeadline.deadline.<function>.setTimeout() callback` (L244-L249) - Function
+  - `src.modules.browser.services.pdf.withDeadline.deadline.<function>.setTimeout() callback.catch() callback` (L247-L247) - Function
+  - `src.modules.browser.services.pdf.then() callback.then() callback` (L306-L306) - Function
+- `src/modules/inventory/services/availability.ts`
+  - `src.modules.inventory.services.availability.build` (L121-L133) - Class
+  - `src.modules.inventory.services.availability.build.then() callback` (L122-L133) - Function
+  - `src.modules.inventory.services.availability.build.then() callback.then() callback` (L132-L132) - Function
+  - `src.modules.inventory.services.availability.entriesOf` (L141-L155) - Class
+  - `src.modules.inventory.services.availability.entriesOf.unique.map() callback` (L142-L142) - Function
+  - `src.modules.inventory.services.availability.entriesOf.then() callback` (L142-L155) - Function
+  - `src.modules.inventory.services.availability.entriesOf.then() callback.then() callback` (L151-L154) - Function
+  - `src.modules.inventory.services.availability.availabilityOfProducts` (L200-L206) - Class
+  - `src.modules.inventory.services.availability.availabilityOfProducts.then() callback` (L204-L205) - Function
+  - `src.modules.inventory.services.availability.availabilityOfProducts.then() callback.map() callback` (L205-L205) - Function
+
+### Async Transport & Network Guard Adapters
+The asynchronous I/O and network-safety adapters that the assembled app uses for outbound communication and background work: the RabbitMQ queue adapter (publish/consume with confirm channels and auto-recovery), the Redis pub/sub channel adapter, the SSE stream opener for server-push, the SSRF guard that blocks outbound requests to internal addresses, the job-drain mechanism for graceful shutdown, and the OTel SDK bootstrap. These adapters are plugged in during assembly but operate asynchronously as egress paths for events, emails, and real-time updates.
+
+**Related Classes/Methods**:
+
+- `src.infrastructure.adapters.pubsub.subscribeToChannel`:151-161
+- `src.infrastructure.http.sse.openSseStream`:107-173
+- `src.infrastructure.adapters.ssrf-guard.rejectOnAbort`:217-225
+
+**Source Files:**
+
+- `src/infrastructure/adapters/job-drain.ts`
+  - `src.infrastructure.adapters.job-drain.startJobDrain.served` (L217-L217) - Class
+  - `src.infrastructure.adapters.job-drain.startJobDrain.served.consumers.filter() callback` (L217-L217) - Function
+- `src/infrastructure/adapters/log-scrub.ts`
+  - `src.infrastructure.adapters.log-scrub.SENSITIVE_KEYS` (L71-L71) - Class
+  - `src.infrastructure.adapters.log-scrub.SENSITIVE_KEYS.map() callback` (L71-L71) - Function
+  - `src.infrastructure.adapters.log-scrub.isSensitiveKey` (L78-L80) - Class
+  - `src.infrastructure.adapters.log-scrub.isSensitiveKey.SENSITIVE_KEY_FRAGMENTS.some() callback` (L80-L80) - Function
+  - `src.infrastructure.adapters.log-scrub.maskMessage` (L176-L177) - Class
+  - `src.infrastructure.adapters.log-scrub.maskMessage.text.replaceAll() callback` (L177-L177) - Function
+  - `src.infrastructure.adapters.log-scrub.maskCredentialShapes` (L199-L200) - Class
+  - `src.infrastructure.adapters.log-scrub.maskCredentialShapes.text.replaceAll() callback` (L200-L200) - Function
+- `src/infrastructure/adapters/pubsub.ts`
+  - `src.infrastructure.adapters.pubsub.publishMessage.sent` (L79-L86) - Class
+  - `src.infrastructure.adapters.pubsub.publishMessage.sent.then() callback` (L84-L84) - Function
+  - `src.infrastructure.adapters.pubsub.publishMessage.sent.finally() callback` (L86-L86) - Function
+  - `src.infrastructure.adapters.pubsub.subscribeToChannel` (L151-L161) - Class
+  - `src.infrastructure.adapters.pubsub.subscribeToChannel.then() callback` (L160-L160) - Function
+- `src/infrastructure/adapters/queue.ts`
+  - `src.infrastructure.adapters.queue.parkedCounts` (L535-L559) - Class
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback` (L541-L556) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.map() callback` (L543-L546) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.map() callback.then() callback` (L546-L546) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.then() callback` (L549-L552) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.then() callback.results.flatMap() callback` (L550-L551) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.finally() callback` (L554-L556) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.then() callback.finally() callback.catch() callback` (L555-L555) - Function
+  - `src.infrastructure.adapters.queue.parkedCounts.catch() callback` (L558-L558) - Function
+- `src/infrastructure/adapters/ssrf-guard.ts`
+  - `src.infrastructure.adapters.ssrf-guard.rejectOnAbort` (L217-L225) - Class
+  - `src.infrastructure.adapters.ssrf-guard.rejectOnAbort.<function>` (L218-L225) - Function
+  - `src.infrastructure.adapters.ssrf-guard.rejectOnAbort.<function>.signal.addEventListener('abort') callback` (L224-L224) - Function
+- `src/infrastructure/http/sse.ts`
+  - `src.infrastructure.http.sse.SseStream` (L81-L94) - Interface
+  - `src.infrastructure.http.sse.openSseStream` (L107-L173) - Class
+  - `src.infrastructure.http.sse.openSseStream.onClose` (L168-L170) - Method
+- `src/infrastructure/runtime/otel-sdk.ts`
+  - `src.infrastructure.runtime.otel-sdk.redactQueryPair.masked.maskMessage() callback` (L141-L142) - Function
+  - `src.infrastructure.runtime.otel-sdk.redactQueryPair.masked` (L141-L143) - Class
+- `src/modules/browser/services/pdf.ts`
+  - `src.modules.browser.services.pdf.renderHtmlToPdf.render` (L163-L163) - Class
+  - `src.modules.browser.services.pdf.renderHtmlToPdf.render.withRenderSlot() callback` (L163-L163) - Function
+  - `src.modules.browser.services.pdf.renderOnce` (L194-L205) - Class
+  - `src.modules.browser.services.pdf.renderOnce.then() callback` (L203-L203) - Function
+  - `src.modules.browser.services.pdf.renderOnce.finally() callback` (L204-L204) - Function
+  - `src.modules.browser.services.pdf.withDeadline` (L240-L264) - Class
+  - `src.modules.browser.services.pdf.withDeadline.finally() callback` (L259-L262) - Function
+  - `src.modules.browser.services.pdf.printIn` (L289-L334) - Class
+  - `src.modules.browser.services.pdf.printIn.then() callback` (L294-L332) - Function
+  - `src.modules.browser.services.pdf.printIn.then() callback.then() callback` (L332-L332) - Function
+- `src/modules/notifications/services/stream.ts`
+  - `src.modules.notifications.services.stream.streamNotifications` (L137-L171) - Class
+  - `src.modules.notifications.services.stream.streamNotifications.catch() callback` (L152-L152) - Function
+  - `src.modules.notifications.services.stream.streamNotifications.stream.onClose() callback` (L166-L170) - Function
+- `src/modules/observability/controllers/get-observability-metrics-overview.ts`
+  - `src.modules.observability.controllers.get-observability-metrics-overview.MetricSample` (L20-L23) - Interface
+  - `src.modules.observability.controllers.get-observability-metrics-overview.readCounter` (L35-L47) - Class
+  - `src.modules.observability.controllers.get-observability-metrics-overview.readCounter.then() callback` (L40-L45) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.histogramCounts` (L53-L54) - Class
+  - `src.modules.observability.controllers.get-observability-metrics-overview.histogramCounts.values.filter() callback` (L54-L54) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.sumByLabels` (L59-L62) - Class
+  - `src.modules.observability.controllers.get-observability-metrics-overview.sumByLabels.values.filter() callback` (L61-L61) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.sumByLabels.values.filter() callback.every() callback` (L61-L61) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.sumByLabels.reduce() callback` (L62-L62) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.getObservabilityMetricsOverview` (L69-L124) - Class
+  - `src.modules.observability.controllers.get-observability-metrics-overview.getObservabilityMetricsOverview.then() callback` (L80-L122) - Function
+  - `src.modules.observability.controllers.get-observability-metrics-overview.getObservabilityMetricsOverview.then() callback.data.database.errorsTotal.databaseCommands.filter() callback` (L111-L111) - Function
+- `src/modules/observability/http-readback.ts`
+  - `src.modules.observability.http-readback.sumMetricValues` (L23-L24) - Class
+  - `src.modules.observability.http-readback.sumMetricValues.values.reduce() callback` (L24-L24) - Function
+  - `src.modules.observability.http-readback.LatencyBucket` (L27-L31) - Interface
+  - `src.modules.observability.http-readback.aggregateLatencyBuckets.buckets.toSorted() callback` (L77-L77) - Function
+  - `src.modules.observability.http-readback.aggregateLatencyBuckets.buckets.map() callback` (L78-L78) - Function
+  - `src.modules.observability.http-readback.getHttpRequestCounters` (L119-L125) - Class
+  - `src.modules.observability.http-readback.getHttpRequestCounters.then() callback` (L121-L124) - Function
+  - `src.modules.observability.http-readback.getLatencyPercentiles` (L135-L144) - Class
+  - `src.modules.observability.http-readback.getLatencyPercentiles.then() callback` (L136-L144) - Function
+- `src/modules/observability/services/stream.ts`
+  - `src.modules.observability.services.stream.buildObservabilityPayload` (L60-L91) - Class
+  - `src.modules.observability.services.stream.buildObservabilityPayload.then() callback` (L66-L90) - Function
+  - `src.modules.observability.services.stream.metricsPusher` (L102-L127) - Class
+  - `src.modules.observability.services.stream.metricsPusher.<function>` (L105-L126) - Function
+  - `src.modules.observability.services.stream.metricsPusher.<function>.then() callback` (L113-L121) - Function
+  - `src.modules.observability.services.stream.metricsPusher.<function>.catch() callback` (L125-L125) - Function
+  - `src.modules.observability.services.stream.streamObservabilityMetrics` (L140-L181) - Class
+  - `src.modules.observability.services.stream.streamObservabilityMetrics.stream.onClose() callback` (L176-L180) - Function

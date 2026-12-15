@@ -1,52 +1,55 @@
 ---
 source: src/modules/payments/services/refunds.ts
-source_sha256: 3131337a3d1c03d69d556d495e8b2879c48671c5fc9ddb6c591442abd73a3c0e
-context_sha256: 50b9d4ec0251013ff7c3a6f98cd7d9ac7fe677e7ede8861a727013b847288ad6
-generated_at: 2026-11-22T06:52:47.106771+00:00
+source_sha256: e589031fae7c4fb4ee94da9234735500e1252ace436ed15f856079b33cf6023f
+context_sha256: ab29c22e8303fc5e6a0d0fa93b0ab1e126f467530d4ec18349832ec0e2f8865a
+generated_at: 2026-12-14T13:43:02.881832+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/refunds.ts
 
 ## Purpose
-The single place in the payments module that moves money back to customers. It serves the operator action (`refundPayment`) and the `order.canceled` listener's compensation (`refundForOrder`), both through `performRefund`. A refund is recorded as a row on the payment before the provider is asked, and settles only once the provider confirms.
+This is the only place in the payments module that moves money out. It exposes the operator action (`refundPayment`) and the `order.canceled` listener's compensation (`refundForOrder`). Both go through `performRefund`. A refund is a record on the payment, opened before the provider is asked. It settles only after the provider confirms.
 
 ## Key elements
-- `RefundRequest`: input shape. Fields: optional `amount` (absent means everything still refundable), `reason`, `returnId`, `lines`, `shipping`, `capAtRemaining`, `due`, `cancelEventId` and `paidOutside`.
-- `CANCELLATION_REQUEST`: frozen request with reason `cancellation`, used by automatic callers.
-- `LATE_PAYMENT_REQUEST`: frozen request with reason `late_payment`, for money that arrives after the order can no longer be paid.
-- `OpenedRefund`: a newly opened refund record together with the payment as it stood right after.
-- `RefundOutcome`: result of a refund call, with `payment`, `leftOpen` and `refundId`. `leftOpen` means money is waiting on a provider answer or an operator.
-- `recordOwedByHand(payment, refund, context?)`: writes an audit row (`PAYMENT_REFUND_OWED_BY_HAND`, target type `order`) so a person sees that cash or a transfer is owed outside the app. It falls back to `systemCallerContext('Payment')` when no caller is given.
-- `leaveForOperator` (internal): opens a refund on a hand-paid payment and leaves it `pending`. It logs a warning, audits the request and records the owed-by-hand row, then returns `leftOpen: true`. It returns `null` if nothing was left to open.
-- `announceOwedByHand` (internal): enqueues a `PAYMENT_REFUND_OWED_BY_HAND` outbox event inside the opening transaction, only for hand-recorded payments.
-- `failureReasonOf` (internal): maps a provider error to a closed `RefundFailureReason`. A `PaymentProviderError` supplies its own code and anything else becomes `unknown`. It logs the provider's wording, truncated to 500 characters (`MAX_ERROR_LENGTH`), and does not store it.
+- `RefundRequest`: the input shape. Its fields are:
+  - `amount`: optional. When absent, it means everything still refundable.
+  - `reason`
+  - `returnId`
+  - `lines`
+  - `shipping`
+  - `capAtRemaining`: take at most what is left instead of refusing.
+  - `due`: a legal deadline stamped on the record.
+  - `cancelEventId`: the `order.canceled` event being answered.
+  - `paidOutside`: staff say the money already went back outside the app.
+- `CANCELLATION_REQUEST` and `LATE_PAYMENT_REQUEST`: frozen preset requests that refund everything left, with reason `cancellation` or `late_payment`.
+- `OpenedRefund`: a newly opened refund record plus the payment as it stood right after.
+- `RefundOutcome`: the result of one refund call, with `payment`, `leftOpen` and `refundId`.
+- `failureReasonOf`: maps a provider error to a closed `RefundFailureReason`. A `PaymentProviderError` supplies its own code, and anything else is `unknown`. It logs the provider's wording, truncated to 500 characters, and never stores it. It words "no answer" differently from "refused" for `unknown` and `provider_unavailable`.
+- `recordOwedByHand`: writes an audit row (`PAYMENT_REFUND_OWED_BY_HAND`) for a hand-paid refund. The actor is the caller, or the system when there is none.
+- `leaveForOperator` (internal): opens a refund on a hand-paid payment and leaves it `pending`. It then writes the audit rows and returns `leftOpen: true`. It returns `null` when nothing was left to open.
+- `announceOwedByHand` (internal): enqueues the `PAYMENT_REFUND_OWED_BY_HAND` outbox event in the opening transaction. It does this only for hand-recorded payments.
 - `CANCEL_EVENT_WRITE_RETRIES` (5): how many times a stamped refund write may miss and be retried before the call throws.
 
-The prompt ends partway through the file, so `performRefund`, `refundPayment`, `refundForOrder`, `refundOutside` and the other helpers named in the header are not detailed here.
+The functions named in the header (`refundPayment`, `refundForOrder`, `performRefund`, `openRefund`, `refundOutside`, `auditRefundRequested`) are referenced in the visible part of the file. Their definitions are not shown here.
 
 ## Relationships
-- **`../repository`, `../model`, `../domain`**: persistence and domain rules, including `exceedsRemaining`, `isHandRecorded`, `isOpenRefund` and `mayBeCanceled`.
-- **`./refund-settlement`**: helpers for settling and announcing refunds (`settleRefund`, `recordRefundFailure`, `announceRefund`, `remainingOf`, `isFullyRefunded`, `stampOrder`).
-- **`./refund-sync`**: provides `rereadRefund`.
-- **`../providers` and `../providers/registry`**: provider dispatch and the `PaymentProviderError` type.
-- **`@kernel/outbox`**: `enqueueOutboxEvent`, `announceInTransaction` and `nudgeOutbox` publish events (such as `PAYMENT_REFUND_OWED_BY_HAND`) from within transactions.
-- **`@kernel/events`**: the `DomainEventMap` type.
-- **`@kernel/permissions`**: `systemCallerContext` supplies the actor when no caller exists.
-- **`@infrastructure/runtime/database`**: `withTransaction`.
-- **`@infrastructure/observability/audit`**: `recordAudit` writes audit rows, using action names from `../audit`.
-- **`@infrastructure/adapters/logger`**: used for warnings.
-- **`@infrastructure/http/response`**: `generateSuccess`, `generateReject` and `fieldError`.
-- **`@infrastructure/i18n`**: `t`.
-- **`@domain-primitives/money` and `@domain-primitives/time`**: money arithmetic and formatting, plus `MINUTE_MS`.
-- **`@modules/access`**: `ownOrderFlag`.
-- **`@modules/orders` and `@modules/shop`**: `orderService`, `withdrawalRefundDueBy` and `shopTimezone`.
+- **Settlement and sync:** it imports the settlement helpers from `./refund-settlement` (`announceRefund`, `settleRefund`, `settleWithin`, `recordRefundFailure`, `isFullyRefunded`, and others). It also imports `rereadRefund` from `./refund-sync`.
+- **Domain rules:** it imports the predicates and constants (`exceedsRemaining`, `remainingOf`, `isHandRecorded`, `mayBeCanceled`, `refundRefusalOf`, and others) from `../domain`.
+- **Providers:** it imports `paymentProviderRegistry` and `PaymentProviderError` from `../providers`.
+- **Data access:** it uses `../repository` and `../model` types.
+- **Config, events and audit:** it uses `../config` for the retry interval. It uses `../events` for `PAYMENT_REFUND_CANCELED` and `PAYMENT_REFUND_OWED_BY_HAND`. It uses `../audit` for the action names.
+- **Money and time:** it uses `@domain-primitives/money` for arithmetic and formatting. It uses `@domain-primitives/time` for `MINUTE_MS`.
+- **Outbox and events:** it uses `@kernel/outbox` (`enqueueOutboxEvent`, `announceInTransaction`, `nudgeOutbox`) and the `DomainEventMap` type from `@kernel/events`.
+- **Transactions:** it uses `withTransaction` from `@infrastructure/runtime/database`.
+- **Audit and permissions:** it uses `recordAudit` from `@infrastructure/observability/audit`. It uses `systemCallerContext` from `@kernel/permissions`.
+- **Other infrastructure:** it uses the logger, the HTTP response helpers, and i18n (`t`).
+- **Orders and shop:** it uses `orderService`, `ownOrderFlag` and `withdrawalRefundDueBy` from `@modules/orders`. It uses `shopTimezone` from `@modules/shop`.
 
 ## Notes
-- **Record before provider:** opening a refund is one conditional write that also raises `amountRefunded`, so racing refunds cannot return more than was paid.
-- **Failed refunds:** a refusal leaves the record `failed`. It stays open and the sweep retries it with the same idempotency key.
-- **Full refunds:** a fully refunded payment stays `succeeded`. `displayStatus` reads `refunded` once the records add up to `amount`, and `addRefund`'s condition on `amountRefunded` prevents a double refund.
-- **Provider dispatch:** it uses the payment's own `provider`, not the deployment's configured one. A `manual` payment has no provider to ask, and a real refund must go to the provider that took the money.
-- **Hand-paid payments:** refunds stay `pending` for an operator (`settleRefundByHand`). Only `paidOutside` (via `refundOutside`) settles one on the spot, with no owed-by-hand announcement.
-- **Idempotency:** a redelivered cancel event does not open a second record, because `cancelEventId` is stamped on the payment in the same write.
-- **`capAtRemaining`:** takes at most what is left instead of refusing, so a return's amount clamped on a stale read does not fail after a racing refund.
+- **Race safety:** opening a record is one conditional write that also raises `amountRefunded`. Two racing refunds therefore cannot return more than was paid.
+- **Failed refunds stay open:** a provider refusal leaves the record `failed`, not settled. The sweep retries it with the same idempotency key.
+- **Payment status:** the payment stays `succeeded` however much goes back. `displayStatus` reads `refunded` once the records add up to `amount`. `addRefund`'s condition on `amountRefunded` is what prevents a double refund.
+- **Provider dispatch:** the refund goes to the payment's own `provider`, not the deployment's configured one. A `manual` payment has no provider to ask. A real PSP refund goes back to the provider that took the money, even if the deployment has since switched.
+- **Hand-paid payments:** their refunds stay `pending` for an operator. The only exception is `paidOutside`, where the record is born settled by hand. Receiving a parcel or withdrawing a basket does not settle one.
+- **Redelivery:** a redelivered `order.canceled` event opens no second record, because the cancel event id is stamped on the payment in the same write.

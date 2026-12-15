@@ -1,39 +1,36 @@
 ---
 source: src/modules/api-keys/tests/integration/revoked-by-account.test.ts
-source_sha256: c38fada96308a79ae18886831134017db3beb2be193193a5c6857597ab47553f
-context_sha256: 491b75ac0c65634ca7fecc2f2a288a14505e66af3842b963e36597cb2cfb2133
-generated_at: 2026-11-22T04:25:12.787583+00:00
+source_sha256: 7e1b7e23d428a774cc5fe94087de8631adae758047c59655c0d613f6636d7c36
+context_sha256: 267ccc39f9a1e526be4f933e8475f4f14f3dd0a86661f672c197c08d40ae952f
+generated_at: 2026-12-14T12:11:48.576160+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/api-keys/tests/integration/revoked-by-account.test.ts
 
 ## Purpose
-Integration test proving that the `account` module actually emits `account.sessions_revoked` at the points where the session epoch moves, and that the `api-keys` module reacts by revoking the keys the person minted. Flows are driven over HTTP. Event-handling logic itself is covered elsewhere (`api-keys.contract.test.ts`). The file also checks the cases where keys must survive.
+HTTP-level integration tests showing that the `account` module emits `account.sessions_revoked` where the session epoch actually moves, and that the `api-keys` module reacts by revoking the keys a person minted. The event-handling logic itself is covered in `api-keys.contract.test.ts`. This file checks the emitting side end to end. It also checks that keys are only suspended, not revoked, while an account is scheduled for deletion.
 
 ## Key elements
-- `setupTestDb()` and `apiKeysModule.onRegistered?.()` — prepare the test DB and install the credential resolver, as a real boot does once the module is enabled.
-- `beforeEach` — sets `NODE_MAIL_TRANSPORT: 'log'` and `NODE_CORS_ORIGIN` to `FRONTEND`.
-- `FRONTEND` — the single allowed origin (`https://shop.example`).
-- `adminWithKey()` — helper that creates a verified admin user, builds a `TenantCallerContext` with the admin's permissions in `DEPLOYMENT_TENANT_ID`, and calls `mint` for a 7-day key with `read:WebhookSubscription`. It then logs in over HTTP. Returns `{ user, bearer, secret }`.
-- Suite "keys end with the sessions that may be compromised":
-  - `DELETE /account/sessions` (log out everywhere) revokes keys.
-  - A completed password reset (`/account/password/reset/confirm`) revokes keys.
-  - An email-change undo (`/account/email-change/undo`) revokes keys.
-  - A replayed refresh token returns 401 and clears all session rows, but keys stay alive.
-  - An ordinary password change (`POST /account/password`) leaves keys alive.
-- Suite "keys wait out a scheduled account deletion": `DELETE /account` (202) makes the key unresolvable, and `/account/restore` makes it work again. The key is suspended, not revoked, and nothing is announced.
+- `setupTestDb()`: sets up the test database.
+- `apiKeysModule.onRegistered?.()`: installs the credential resolver, as a real boot does once the module is enabled.
+- `beforeEach`: sets `NODE_MAIL_TRANSPORT: 'log'` and `NODE_CORS_ORIGIN` to the `FRONTEND` origin (`https://app.example`).
+- `adminWithKey()`: helper that creates a verified admin user. It mints a key through `mint` (`read:WebhookSubscription`, 7-day expiry) using a hand-built `TenantCallerContext`. It also logs in over HTTP. It returns `{ user, bearer, secret }`.
+- `describe('keys end with the sessions that may be compromised')`:
+  - Revoked: `DELETE /account/sessions` (log out everywhere), a completed password reset (`/account/password/reset/confirm`), and an email-change undo (`/account/email-change/undo`).
+  - Not revoked: a replayed refresh token, which signs out all devices (the session rows are empty and the response is 401) but leaves the key alive. An ordinary password change (`POST /account/password`) also leaves it alive, because the owner proved the current password.
+- `describe('keys wait out a scheduled account deletion')`: after `DELETE /account` (202), `credentialOf(secret)` is undefined and `resolveCredential` returns `{ miss: 'suspended' }`. After `/account/restore` with a planted token, the key works again.
 
 ## Relationships
-- `@tests/http` (`api`), `@tests/cookies` (`cookieHeader`), `@tests/setup-test-db`, `@tests/environment` (`setEnvironment`), `@tests/credentials` (`credentialOf`) — HTTP, cookie, DB, env and credential-lookup support. `credentialOf(secret)` is the assertion probe: defined means live, undefined means revoked or refused.
-- `@modules/api-keys/module` — `onRegistered` installs the credential resolver.
-- `@modules/api-keys/services/api-keys` — `mint` creates the key under test.
-- `@modules/users/tests/factories` — `createUser`, `PLAIN_PASSWORD`, `REPLACEMENT_PASSWORD`, plus `userRepository`, which the undo test uses to set `previousEmail`.
-- `@modules/account/tests/factories` — `plantToken` (seeds password-reset, email-change-undo and account-restore tokens) and `sessionRowsOf`.
-- `@kernel/outbox` — `settleOutboxNudges` waits for the relay to deliver the event after commit.
-- `@kernel/access/tenant` (`DEPLOYMENT_TENANT_ID`), `@kernel/permissions` (`permissionsOfRole`), `@types` (`TenantCallerContext`) — build the caller context passed to `mint`.
+- `tests/support/api.ts`, `cookies.ts`, `credentials.ts`, `environment.ts`: provide the HTTP client (`api`), `cookieHeader`, `credentialOf` (used to check whether a key still resolves) and `setEnvironment`.
+- `@kernel/authentication` (`resolveCredential`): used directly to assert the `suspended` miss.
+- `@kernel/outbox` (`settleOutboxNudges`): awaited after each action so the outbox relay delivers the event before the assertions run.
+- `@modules/api-keys/module` and `services/api-keys`: the module's `onRegistered` hook and the `mint` service.
+- `@modules/users/tests/factories` and `@modules/users/repository`: `createUser`, `userRepository`, and the password constants. `userRepository` is used to set `previousEmail` before the email-change undo test.
+- `@modules/account/tests/factories`: `plantToken` (seeds reset, undo and restore tokens) and `sessionRowsOf`.
+- `@kernel/access/tenant`, `@kernel/permissions`, `@types`: `DEPLOYMENT_TENANT_ID`, `permissionsOfRole('admin')` and `TenantCallerContext`, used to build the caller context for minting.
 
 ## Notes
-- Revocation is asynchronous via the outbox, so tests call `settleOutboxNudges()` before asserting.
-- The replay test sets `NODE_TOKEN_ROTATION_GRACE_MS` to `'0'` so the stale refresh token is treated as theft rather than a second tab.
-- Design rule encoded in the tests: keys belong to a deliberate act, not to a browser. Only logout-everywhere, a password reset or an email-change undo ends them. Refresh-token theft and an ordinary password change (where the owner proved the current password) do not.
+- Events travel through the outbox, so each test calls `settleOutboxNudges()` before asserting.
+- The replay test sets `NODE_TOKEN_ROTATION_GRACE_MS` to `'0'` after the first refresh. This makes the old token read as theft instead of a second tab.
+- Key lifetime follows deliberate acts by the owner (log out everywhere, reset, undo). It does not follow browser sessions, because a stolen refresh token doesn't prove the key was seen.

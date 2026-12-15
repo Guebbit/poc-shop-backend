@@ -1,31 +1,30 @@
 ---
 source: tests/unit/scripts/docs/module-descriptor.test.ts
-sha256: f7ce7b0c8f5fc5d7d44f86b04e41294d38e7dd3e6329c6b1b89756877de8de07
-generated_at: 2026-11-08T10:36:03.649895+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 890da0d477fd8c6e11171e92380adcd9f09398f2694bc7e23f8c0ef0d7165a13
+context_sha256: fe85df010c54de3c601ef3aa494dac681ac7a2e77400ca05d06f1ff600de212d
+generated_at: 2026-12-14T16:43:31.826615+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/docs/module-descriptor.test.ts
 
 ## Purpose
-
-Unit tests for `moduleDescriptorSchema`, verifying that the validation rules for module descriptor objects behave correctly — specifically that required fields are enforced, optional fields are permitted when absent, empty `noAudit` values are rejected, and unknown keys (typos) cause a parse failure rather than being silently dropped.
+Unit tests for the module descriptor schema in `scripts/docs/module-descriptor.ts`. They pin down which descriptor shapes are accepted and rejected, in particular the rule that every module declares exactly one tier tag.
 
 ## Key elements
-
-- **`MINIMAL`** — A constant holding the smallest descriptor object the schema should accept (`summary`, `subdomain`, `group`, empty `dependsOn`). Serves as the baseline for every test case.
-- **`describe('moduleDescriptorSchema')` block** — Four `it` cases:
-  - *accepts the minimal descriptor* — `parse` round-trips `MINIMAL` unchanged.
-  - *requires a summary* — `safeParse` fails when `summary` is stripped out.
-  - *refuses a noAudit with no reason* — `safeParse` fails when `noAudit` is an empty string.
-  - *refuses an unknown key* — `safeParse` fails when a typo'd key (`noAudits`) is present, confirming the schema is non-pass-through.
+- `MINIMAL`: the smallest valid descriptor (`summary`, `subdomain`, `dependsOn: []`, `tags: ['tier:core']`). Most tests build their inputs by spreading it.
+- `moduleDescriptorSchema` tests:
+  - The minimal descriptor parses unchanged, so the optional declarations may be absent.
+  - A missing `summary` is rejected. The test comment gives the reason: the docs list is generated from it.
+  - Free-form tags are allowed beside the tier tag, and a non-string tag is rejected.
+  - `tier:empty`, `tier:core` and `tier:shop` are each accepted as the one tier.
+  - A descriptor is rejected if it has no tier tag, two different tier tags, the same tier tag twice, an unknown tier (`tier:warm`), or an empty tag list. The test title says this keeps the core/shop wall aware of each module's side.
+  - An unknown key such as `noSummary` is rejected, so typos aren't silently ignored.
+- `tierOf` test: `tierOf({ tags: ['money', 'tier:shop'] })` returns `'shop'`.
 
 ## Relationships
-
-- **Imports** `moduleDescriptorSchema` from `scripts/docs/module-descriptor.ts` — the sole production dependency; every assertion exercises that exported schema.
+Imports `moduleDescriptorSchema` and `tierOf` from `scripts/docs/module-descriptor.ts`, the only module under test. The file contains no other dependencies.
 
 ## Notes
-
-- The tests use `safeParse` (not `parse`) for the negative cases so that a failure does not throw and the test can assert `success === false`.
-- The unknown-key test implicitly confirms the schema uses a strict or exact-object mode (e.g. Zod's `.strict()` or equivalent); adding a new optional field to the schema without updating these tests will break this case.
-- `MINIMAL` intentionally omits any optional fields (`noAudit`, `declarations`, etc.) so the "accepts minimal" test guards against accidentally making optional fields required.
+- The top comment marks the `docs/…` strings in this file as checker inputs rather than citations. This presumably keeps the repo's docs citation checker from treating them as real references.
+- Tests use `safeParse(...).success` for rejection cases and `parse` where the parsed output is compared.

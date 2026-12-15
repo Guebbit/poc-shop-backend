@@ -1,46 +1,40 @@
 ---
 source: src/modules/notifications/tests/integration/service.test.ts
-generated_at: 2026-11-22T05:57:39.157918+00:00
+source_sha256: fa397d5d8bc96d514f5d0e4981a6665c8a4cd50af798200c597844ac7d070e13
+context_sha256: aaf9a0d07a56eeaf8c12486a86ff35a6e0844fd9190fba70ef4d959e705d38e3
+generated_at: 2026-12-14T13:10:58.626358+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/tests/integration/service.test.ts
 
 ## Purpose
-Integration tests for `notificationsService`, run against a real test database. They check the rules that make a user's notification inbox safe to rely on: it belongs only to its owner (another user's id yields a 404, never a delete), it is bounded by a per-user cap, changes are pushed to the owner's open streams, and the inbox is removed along with the account.
+Integration tests for `notificationsService`, run against a real test database. They check that an inbox belongs only to its owner (another user's id gets a 404, never a delete), that it stays bounded by a per-user cap, and that changes are pushed to the owner's open streams.
 
 ## Key elements
-- **`jest.mock` of `services/stream`**: keeps the real module but wraps `publishToUser` in `jest.fn(actual.publishToUser)`, so calls are recorded and the real function still runs. A comment explains that `jest.spyOn` can't redefine the non-configurable property a CommonJS namespace import exposes under the swc transform used by the mutation runs.
-- **`setupTestDb()` and `beforeEach`**: set up the test DB, and clear the `publishToUser` mock before each test.
-- **`inboxOf(userId)`**: helper returning the ids from `notificationsService.list`, newest first.
-- **`aged(userId, minutesAgo)`**: helper that creates a notification with a back-dated `createdAt`, so ordering doesn't depend on insert speed.
-- **`rowsOf(userId)`**: helper that reads every row id for a user straight from `notificationModel`, whatever its audience.
-- **`describe('notificationsList')`**: covers owner-only visibility, newest-first ordering, and an empty `{ items: [] }` result rather than an error.
-- **`describe('notificationsCreate')`**:
-  - Writes one row per entry, and does nothing without failing for an empty list.
-  - Pushes `notifications.created` to the owner's streams with the full notification.
-  - Parametrized check that the pushed payload passes `NotificationCreatedPayloadSchema` (the AsyncAPI contract).
-  - No `notifications.deleted` push when the inbox is within the cap.
-  - Nested **per-user cap** block:
-    - `CAP` is read from `NODE_NOTIFICATIONS_MAX_PER_USER` and defaults to 100.
-    - Keeps the newest N and deletes the oldest past the cap.
-    - Publishes `notifications.deleted` with `{ all: false, ids }` for the trimmed rows.
-    - Trims each owner separately.
-- **`describe('notificationDelete')`**: `remove` deletes the owner's row and publishes `notifications.deleted`. For another user's row or a nonexistent id it returns `{ success: false, status: 404 }` with the message "This notification was not found."; for another user's row it also leaves the row in place and publishes nothing.
-- **`describe('notificationsDismissAll')`**: empties only the caller's inbox, succeeds on an already-empty inbox, and publishes `{ all: true, ids: [] }`.
-- **`describe('notificationsDismissAll with an audience')`**: `dismissAll(userId, 'staff' | 'own')` deletes only the rows of that audience. Staff rows are created with a `staff: { tenantId, sets }` field. The visible content ends partway through this block.
+- **`jest.mock` of `stream`**: replaces `publishToUser` with a `jest.fn` that wraps the real implementation. It is a recording wrapper, not a spy, because `jest.spyOn` can't redefine the non-configurable property a CommonJS namespace import exposes under the swc transform. `beforeEach` clears it.
+- **`setupTestDb()`**: sets up the test database.
+- **`inboxOf(userId)`**: lists a user's notification ids via `notificationsService.list`, newest first.
+- **`aged(userId, minutesAgo)`**: creates a notification with a back-dated `createdAt`, so ordering doesn't depend on insert speed.
+- **`rowsOf(userId)`**: reads all of a user's row ids straight from `notificationModel`, whatever the audience.
+- **`describe` blocks**:
+  - `notificationsList`: owner-only rows, newest first. An empty inbox returns `{ items: [] }`.
+  - `notificationsCreate`: one row per entry, and an empty list is a no-op that resolves successfully (`toBeUndefined`). It pushes `notifications.created` with the whole notification. Each pushed payload must pass `NotificationCreatedPayloadSchema` (the AsyncAPI contract). No `notifications.deleted` push is sent when the inbox is within the cap.
+  - `the per-user cap`: keeps the newest N and deletes the oldest. It publishes `notifications.deleted` with `{ all: false, ids }` for the trimmed rows. Each owner is trimmed separately. `CAP` is read from `NODE_NOTIFICATIONS_MAX_PER_USER`, defaulting to 100.
+  - `notificationDelete`: `remove` deletes the owner's row and publishes `notifications.deleted`. It returns 404 with the message "This notification was not found." for someone else's row or a nonexistent id. For a foreign row, the row is left alone and nothing is published.
+  - `notificationsDismissAll`: empties only the owner's inbox. It succeeds on an empty inbox and publishes `{ all: true, ids: [] }`.
+  - `notificationsDismissAll with an audience`: `dismissAll(userId, 'staff' | 'own')` deletes only that audience's rows. The visible cases show `staff` rows being identified by a `staff: { tenantId, sets }` field.
 
 ## Relationships
-- `src/modules/notifications/services/index.ts`: supplies `notificationsService` (`list`, `create`, `remove`, `dismissAll`), the unit under test.
-- `src/modules/notifications/services/stream.ts`: its `publishToUser` is wrapped and asserted on for every push.
-- `src/modules/notifications/repository.ts`: `notificationRepository.count()` is used to assert that nothing is written, and the `NewNotification` type is used for the parametrized rows.
-- `src/modules/notifications/model.ts`: `notificationModel` is queried directly in `rowsOf`.
-- `src/modules/notifications/tests/factories.ts`: `createNotification` seeds rows.
-- `src/modules/users/tests/factories.ts`: `createUser` creates owners and other users.
-- `tests/support/setup-test-db.ts`: `setupTestDb` provides the database lifecycle.
-- `src/types/index.ts`: `NotificationCreatedPayloadSchema` validates the pushed payload.
-- `src/infrastructure/runtime/database.ts`: `withTransaction` is imported; no use of it appears in the visible portion.
+- Calls `notificationsService` from `src/modules/notifications/services/index.ts`, which is the unit under test.
+- Mocks and wraps `publishToUser` from `src/modules/notifications/services/stream.ts`, and asserts on the events it publishes.
+- Uses `notificationRepository` (calling `count()`) and the `NewNotification` type from `src/modules/notifications/repository.ts`.
+- Uses `notificationModel` from `src/modules/notifications/model.ts` for direct reads.
+- Seeds data through `createNotification` (`src/modules/notifications/tests/factories.ts`) and `createUser` (`src/modules/users/tests/factories.ts`).
+- Imports `NotificationCreatedPayloadSchema` from `@types` (`src/types/index.ts`) to validate pushed payloads.
+- Calls `setupTestDb` from `tests/support/setup-test-db.ts`.
+- Imports `withTransaction` from `src/infrastructure/runtime/database.ts`. The visible portion doesn't use it.
 
 ## Notes
-- `makeRow` is called throughout but is not defined or imported in the visible portion of the file.
-- The cap tests build up to the cap by seeding `CAP` aged rows and then creating more through the service. They depend on the environment variable matching the service's configured limit.
+- `makeRow(userId)` is used before any visible definition. It is presumably defined elsewhere in the file, and its definition isn't in the visible part.
+- The cap tests seed `CAP` rows, so they depend on the environment's configured cap.

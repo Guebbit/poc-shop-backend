@@ -1,49 +1,50 @@
 ---
 source: src/modules/wishlist/tests/integration/service.test.ts
-sha256: ac297ce78d7dcf60446c614957ca9c57129cf666bf23db39555d47c6178bdc0a
-generated_at: 2026-11-14T22:55:08.262381+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 9594aa6f1d0096d1b4551edea147d39aa9a61940a7ca1c9e1b05cb5e62731792
+context_sha256: 0c393b4f951b076a42cb1300b584eaee79be5a43a6f2441a2ab08589912fedfa
+generated_at: 2026-12-14T15:05:59.180458+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/tests/integration/service.test.ts
 
 ## Purpose
-
-Integration test suite for `wishlistService` and `wishlistRepository`. Verifies end-to-end service behavior against a real test database: idempotent adds, per-line availability labeling, the product-visibility guard, the configurable wishlist cap (including concurrent-burst safety), removal, export, move-to-cart, and the analytics announcement contract (exactly one `WISHLIST_ITEM_ADDED` per product).
+Integration tests for `wishlistService` against a real test database. They cover the service's rules: saving is idempotent, only publicly visible products can be saved, the list size is capped, and move-to-cart writes the cart before dropping the saved line. A refusal therefore leaves the product "still saved", never "vanished". The module's event subscriptions that clean up after product and user deletions are also described as covered, though the visible part of the file doesn't show those tests.
 
 ## Key elements
-
-- **`setupTestDb()`** – provisions a throwaway database before the suite runs.
-- **`savedIds(userId)`** – helper that reads the wishlist via `wishlistService.get` and extracts product IDs for assertions.
-- **`withCap(body)`** – wraps a test body with `NODE_WISHLIST_MAX=3` via `withEnvironmentOverrides`, avoiding the need to save 250 products.
-- **`saveProducts(userId, count)`** – creates and saves `count` fresh products, returning their IDs in order.
-- **`describe('wishlistRepository.addLine')`** – asserts the `added` flag is `true` on first call and `false` on retry, and that the line count stays at 1.
-- **`describe('get: availability per line')`** – verifies the four availability states (`in_stock`, `out_of_stock`, `unavailable`, `removed`), confirms `insufficient_stock` is never emitted, checks re-visibility after `active` toggle, and confirms an off-sale product still moves to cart.
-- **`describe('exportLines')`** – asserts the export shape carries only `productId`, no availability field.
-- **`describe('add')`** – covers happy path, idempotency, single analytics emission across repeated saves, 404 for soft-deleted (`deletedAt`) products, and 404 for inactive (`active: false`) products.
-- **`describe('the wishlist cap')`** – 409 + `WISHLIST_LIMIT_REACHED` code on overflow, 200 idempotent re-add at cap, add-after-remove, and a concurrent-burst guard (8 parallel saves → exactly 3 lines).
-- **`describe('remove')`** – removes only the named line, leaving others intact.
-- **`describe('moveToCart')`** – (truncated in listing) exercises the service's move-to-cart path.
+- `setupTestDb()`: sets up the database for the suite.
+- `jest.mock('@infrastructure/observability/analytics', …)`: replaces `emitAnalyticsEvent` with a `jest.fn()` and keeps the other real exports. The file says it is replaced rather than spied on, and points to `tests/support/ports.ts` for why.
+- `savedIds(userId)`: helper that returns the product ids from `wishlistService.get`.
+- `withCap(body)`: runs a test with `NODE_WISHLIST_MAX=3` via `withEnvironmentOverrides`.
+- `saveProducts(userId, count)`: creates and saves `count` products and returns their ids in save order.
+- Test groups:
+  - `wishlistRepository.addLine`: `added` is true only the first time.
+  - `get: ids only`: the view holds only `productId`s, whatever the product's state (sold out, off-sale or hidden). An off-sale product can be saved. When `moveToCart` adds nothing, the line stays saved and the result carries a `MERCHANDISE_OUT_OF_STOCK` warning.
+  - `exportLines`: returns product ids only, with no availability.
+  - `add`:
+    - Saving is idempotent.
+    - `WISHLIST_ITEM_ADDED` analytics fires once, however many times the same product is saved.
+    - Soft-deleted and inactive products are refused with 404.
+  - `the wishlist cap`:
+    - A new product past the cap gets a 409 with code `WISHLIST_LIMIT_REACHED`.
+    - A product that is already saved still gets 200 at the cap.
+    - Removing a line frees a slot.
+    - A concurrent burst of 8 saves leaves exactly 3.
+  - `remove`: removes only the named line, and answers 404 for a line the caller doesn't hold.
+  - `moveToCart`: the visible part starts with the case where the product lands in the cart and the saved line is dropped.
 
 ## Relationships
-
-- **`@modules/wishlist/repository`** – imports `wishlistRepository` and `WISHLIST_LIMIT_REACHED` for direct repository-level assertions and cap code checks.
-- **`@modules/wishlist/analytics`** – imports `wishlistAnalyticsEvents` to identify the `WISHLIST_ITEM_ADDED` event in analytics assertions.
-- **`@infrastructure/observability/analytics/index`** – the module's `emitAnalyticsEvent` export is replaced with a stub (see `tests/support/ports.ts` for rationale); assertions filter the stub's call log by event name via `observePort`.
-- **`@kernel/registry`** – calls `registerModules` so the full module graph is active during tests.
-- **`@kernel/events`** – calls `resetDomainEvents` to prevent event leakage between tests.
-- **`@kernel/outbox`** – calls `settleOutboxNudges` to flush deferred outbox work before assertions.
-- **`@modules/products` / `@modules/products/services`** – imports `productService` to toggle `active` / `purchasable` mid-test.
-- **`@modules/products/tests/factories`** – imports `createProduct` to build fixtures with specific stock/purchasability/deletion states.
-- **`@modules/users` / `@modules/users/services`** – imports `userService` for user-scoped operations.
-- **`@modules/users/tests/factories`** – imports `createUser` to build test accounts.
-- **`@modules/cart`** – imports `cartService` to assert cart state after `moveToCart`.
-- **`@modules` (root `src/modules.ts`)** – imports `enabledModules` to register the full set under test.
+- Under test: `wishlistService` (`@modules/wishlist/service`) and `wishlistRepository` / `WISHLIST_LIMIT_REACHED` (`../repository`).
+- `../../analytics`: supplies `wishlistAnalyticsEvents`, used to assert on `WISHLIST_ITEM_ADDED`.
+- `@infrastructure/observability/analytics` (`src/infrastructure/observability/analytics/index.ts`): mocked, and `observePort` from `@tests/ports` watches `emitAnalyticsEvent`.
+- `src/modules/users/tests/factories.ts` (`createUser`) and `src/modules/products/tests/factories.ts` (`createProduct`): build fixtures.
+- `productService` (`src/modules/products`): used to deactivate a product with `updateById`.
+- `cartService` (`src/modules/cart`): `getForBadge` checks the cart after `moveToCart`.
+- `userService` (`src/modules/users`): imported by the test. Its use isn't visible in the shown portion.
+- `src/kernel/registry.ts` (`registerModules`), `src/kernel/events.ts` (`resetDomainEvents`), `src/kernel/outbox.ts` (`settleOutboxNudges`) and `src/modules.ts` (`enabledModules`): imported for module and event wiring. Their use falls in the part of the file not shown.
+- `@tests/*` helpers: `setup-test-db`, `environment`, `response` (`asReject`, `asSuccess`) and `callers` (`testCallerContext`, `callerContextAs`).
 
 ## Notes
-
-- Analytics is **replaced** (not spied). The comment points to `tests/support/ports.ts` for rationale. Use `observePort` from `@tests/ports` to access the stub's call log.
-- The cap is enforced **inside the write's own atomic update** (not a pre-check), so the concurrent-burst test (8 parallel `add` calls against cap 3) is the meaningful guard; a naive "check-then-insert" approach would fail it.
-- `NODE_WISHLIST_MAX` is read at runtime via `withEnvironmentOverrides`; do not hard-code 250 in tests—always use `withCap`.
-- The `addLine` test asserts the repository-level `added` flag directly, which is the *sole* trigger for the `WISHLIST_ITEM_ADDED` analytics event. If the flag semantics change, the analytics test will also break.
-- `testCallerContext` is passed as the caller argument to service methods; `callerContextAs` is imported for elevated-context scenarios (e.g., `productService.updateById`).
+- The cap tests rely on `withCap` so they don't have to save 250 products. The comment above them says the cap is enforced in the write's own update, so it holds under concurrency.
+- `GET /wishlist` is never paginated, which is why the list is bounded at save time.
+- `get` answers ids only. Availability is a separate read, not part of the wishlist view.

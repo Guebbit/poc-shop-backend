@@ -1,56 +1,54 @@
 ---
 source: scenarios/apply.ts
-source_sha256: ba860190c786aed26c6410653a38639079e20514aeab9adc95e60226212631ff
+source_sha256: 3c259bed1def58ab3c98520b3fdad120551c5d40f61b5585cbd479a255f68789
 context_sha256: 7549e07f68303a774d4c9e9504235dac57fed730388702f9e0323311c438d787
-generated_at: 2026-11-22T01:41:44.523665+00:00
+generated_at: 2026-12-14T10:03:25.973016+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/apply.ts
 
 ## Purpose
-CLI runner behind `npm run scenario:apply` (and `scenario:apply:reset`). It owns seeding **data** (`db:sync` owns schema). It boots the real app in-process, applies safety gates, connects to the database, and makes a single call into `buildScenario`. The scenario contents live in the registry in `scenarios/index.ts`, not here.
+The CLI runner behind `npm run scenario:apply` (and `scenario:apply:reset`). It seeds the database with data (`db:sync` owns schema). It boots the real app in-process, applies safety gates, connects, and makes one call into `buildScenario`. It holds no scenario internals. It exists so a fresh dev, test or container database can be populated with a demo scenario (default `shop`), including history created by driving the real API endpoints.
 
 ## Key elements
-- **CLI flags**
-  - `--reset` empties the database first.
-  - A single positional argument names the scenario. It defaults to `DEFAULT_SCENARIO` (`shop`) and is validated with `isScenarioName`.
-  - `--describe-to=<file>` writes JSON `{ scenario, accounts, subjects }` to a file. It creates parent directories first. The file is used by the demo profile's `GET /__test/scenario` and the paired frontend's reset.
-- **`bootAppInProcess()`** — dynamically imports `../src/app`, calls `createApp()` and `boot()` only (never `start()`), stores the instance for cleanup, and returns the Express app.
-- **`seed()`** — the main flow:
-  1. Rejects an unknown scenario name with a warning and returns.
-  2. Boots the app.
-  3. Reads the seed marker.
-  4. Either rebuilds (`--reset`, or the marker is `running`) or skips (marker `done`, or the database is non-empty).
-  5. Calls `buildScenario(name, app)`.
-  6. Clears the cache.
-  7. Optionally writes the description file.
-  8. Writes the `done` marker.
-- **Rebuild path** — writes the `running` marker, calls `emptyDatabase([SEED_MARKER_COLLECTION])` to keep the marker, then calls `clearRateLimitCounters(deploymentRateLimitRedisUrl)` and logs one of three outcomes: `not-configured`, `cleared`, or Redis unreachable.
-- **Top-level gate** — if `isRelaxedEnvironment()` is true, it runs `runScript(undefined, seed, cleanup)`, where cleanup is `app?.stop()`. It then forces `process.exit(process.exitCode ?? 0)`. Otherwise it logs a refusal and exits 1.
+- **`reset`**: set by the `--reset` flag. It empties the database before building instead of refusing a non-empty one.
+- **`scenarioArgument`**: the single positional CLI argument, taken as the scenario name.
+- **`describeTo`**: set by `--describe-to=<file>`. It writes the accounts and subject ids as JSON, which the demo profile's `GET /__test/scenario` serves. It writes to a file because `npm run` pollutes stdout.
+- **`bootAppInProcess()`**: dynamically imports `../src/app`, calls `createApp()`, and runs `boot()` only (never `start()`). It records the instance in the module-level `app` so cleanup can stop it.
+- **`seed()`**: the main flow:
+  1. Reject an unknown scenario name with a warning and return.
+  2. Boot the app.
+  3. Read the seed marker.
+  4. Decide whether to rebuild (`--reset`, or the marker is `running`), skip, or seed fresh.
+  5. Call `buildScenario(name, app)`.
+  6. Clear the cache.
+  7. Optionally write the description file.
+  8. Write the `done` marker.
+- **Top-level gate**: only runs when `isRelaxedEnvironment()` is true (`development` or `test`). Otherwise it logs a warning and exits 1. It then runs `runScript(undefined, seed, cleanup)` and forces `process.exit(process.exitCode ?? 0)`.
 
 ## Relationships
-- `scenarios/index.ts` supplies `DEFAULT_SCENARIO`, `isScenarioName` and `buildScenario`, which does all the scenario work.
-- `scenarios/accounts.ts` supplies `seedCredentials`, written into the description file.
-- `scenarios/support/database-snapshot.ts` supplies the seed marker helpers (`readSeedMarker`, `writeSeedMarker`, `SEED_MARKER_COLLECTION`) and `emptyDatabase` / `isDatabaseEmpty`.
-- `scenarios/support/scripted-environment.ts` is imported for its side effects: it lifts budgets and pins the mail, broker and bank-transfer settings. It also exports `deploymentRateLimitRedisUrl`.
-- `scenarios/support/development-doubles.ts` is imported for its side effects: it registers the fake payment provider and the mail log.
-- `scripts/run-script.ts` supplies `runScript`, the wrapper that handles the environment gate and the exit code.
-- `src/app.ts` supplies `createApp()`, imported lazily.
-- `src/infrastructure/config/dotenv.ts` is imported first to load the environment.
-- `src/infrastructure/runtime/mongoose-boot.ts` is imported before any model loads, because Mongoose defaults are read at schema build.
-- `src/infrastructure/runtime/config.ts` supplies `isRelaxedEnvironment` and `nodeEnvironment`.
-- `src/infrastructure/adapters/cache.ts` supplies `clearCache()`, which returns `{ deleted, reachable }`.
-- `src/infrastructure/adapters/logger.ts` supplies `logger`.
-- `src/infrastructure/http/middlewares/rate-limit-store.ts` supplies `clearRateLimitCounters`.
+- **`scenarios/index.ts`**: provides `DEFAULT_SCENARIO`, `isScenarioName` and `buildScenario`, the registry of what gets built.
+- **`scenarios/accounts.ts`**: `describeSeed` produces the JSON for `--describe-to`.
+- **`scenarios/support/database-snapshot.ts`**: provides the seed marker helpers (`SEED_MARKER_COLLECTION`, `readSeedMarker`, `writeSeedMarker`) plus `emptyDatabase` and `isDatabaseEmpty`.
+- **`scenarios/support/scripted-environment.ts`**: imported early for its side effects (lifts rate-limit budgets, pins mail, broker and bank-transfer settings). It supplies `deploymentRateLimitRedisUrl`.
+- **`scenarios/support/development-doubles.ts`**: a side-effect import that registers the doubles a seed drives, such as the mail log.
+- **`scripts/run-script.ts`**: `runScript` wraps `seed` with the environment gate and cleanup.
+- **`src/app.ts`**: `createApp()` and `boot()`/`stop()` are used to run the app in-process.
+- **`src/infrastructure/adapters/cache.ts`**: `clearCache()` runs after seeding.
+- **`src/infrastructure/adapters/logger.ts`**: all output goes through `logger`.
+- **`src/infrastructure/config/dotenv.ts`**: imported first to load the environment.
+- **`src/infrastructure/http/middlewares/rate-limit-store.ts`**: `clearRateLimitCounters` runs on a rebuild.
+- **`src/infrastructure/runtime/config.ts`**: `isRelaxedEnvironment` and `nodeEnvironment` drive the environment gate.
+- **`src/infrastructure/runtime/mongoose-boot.ts`**: imported before any model loads so Mongoose defaults apply at schema build.
 
 ## Notes
-- **Import order matters.** `dotenv` comes first, then `scripted-environment`, then `mongoose-boot`, then `development-doubles`. Each must run before the modules that read what it sets.
-- **Environment gate.** It runs only when `NODE_ENV` is `development` or `test`. An unset value, `staging` and `production` all refuse with exit code 1. The check runs before `runScript` so its own environment gate does not mask the reason.
-- **Seed marker protocol.** `running` is written before the first write and `done` is the last write. A found `running` means the previous seed died, and the next boot rebuilds. The wipe keeps the marker, so a death mid-wipe is still recognised.
-- **Skip is a success.** When the database already holds data, the script logs and returns without throwing. The compose `app` command is `npm run db:bootstrap && <start the server>`, so a non-zero exit would stop the container from starting.
-- **Fail-open cache clear.** An unreachable Redis only changes the log line, and seeding still succeeds.
-- **Rate-limit reset limits.** Only Redis-held counters are reset (SCAN + DEL under the limiter's prefix, never FLUSHALL). In-memory counters in a running server are out of reach. Both of those cases only warn.
-- **Forced exit.** `process.exit()` is used because importing the app leaves handles that `stop()` cannot vouch for (the OTel SDK, third-party timers). Other `runScript` callers never boot the app and stay on `process.exitCode`.
-- **Plain-text passwords.** Passwords are left in plain text so the model's pre-save hook hashes them.
-- **Two adjacent doc comments.** The cleanup/exit comment is stacked directly above the environment-gate comment, which is a leftover of ordering rather than a separate block.
+- **Import order matters.** dotenv comes first, then scripted-environment, then mongoose-boot, then the development doubles. All come before anything that reads the environment or loads models.
+- **Seed marker lifecycle.** `running` is written before the first write and `done` is the very last write. A boot that finds `running` treats the previous seed as dead and rebuilds. The wipe keeps the marker collection, so a crash mid-wipe is still detected.
+- **Skip is not a failure.** If the database already holds data (marker `done`, or non-empty without a marker), it logs and returns with exit 0. The compose command is `npm run db:bootstrap && <start server>`, so a non-zero exit would stop the container.
+- **Rate-limit reset is Redis-only.** It uses SCAN + DEL under the limiter's prefix, never FLUSHALL. If `NODE_RATE_LIMIT_REDIS_URL` is absent or Redis is unreachable, it only warns. In-memory counters in a running server cannot be reached.
+- **The cache clear fails open.** An unreachable Redis produces a warning, not an error, because the module fixtures wrote straight to Mongo and cached answers may be stale.
+- **Passwords are plaintext on purpose.** The model pre-save hook hashes them.
+- **Forced exit.** `process.exit` is used because `stop()` cannot vouch for every handle left by importing the app (OTel, third-party timers). `stop()` has already flushed analytics and tracing.
+- **Gate before `runScript`.** The `NODE_ENV` check comes first so `runScript`'s own environment gate does not mask the reason for refusal. Seeded accounts carry public passwords, which is why `staging`, `production` and unset all refuse.
+- **Orphaned doc comment.** The long "Cleanup lives in the runner's `finally`…" comment sits above a second comment block and the gate, not directly above the `runScript` call it describes.

@@ -1,41 +1,48 @@
 ---
 source: src/modules/notifications/staff-routing.ts
-source_sha256: 80fd27db72d1ef3f8b95df851bba180928a3f5fb225f10615df53e1c70c2b3d1
-context_sha256: d3bbaf9ddcaeaaa13dd3f02bbc3a1ca032d7ee0cfe166c160025370314ef5ddb
-generated_at: 2026-11-22T05:56:51.185530+00:00
+source_sha256: aa3d41dd45760fe43afeaf79d00a2851fededca31185670245b112c2e4524fca
+context_sha256: 7cf3a94fc8bb0e081617cd1a8d6ba885705009044c063700ae8bc2dbed15589d
+generated_at: 2026-12-14T13:10:08.041222+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/staff-routing.ts
 
 ## Purpose
-Central routing table for "work notices" sent to staff: which permission sets are told, whether the notice is mailed, how severe it is, and which frontend page it links to. It exists so "who is told" for the notices every project has can be audited in one file. Modules with their own notices keep their own table and pass it in per call; this file lists none of theirs.
+Single place to audit "who is told" for the work notices every project ships with. For each core staff notice it declares the audience (permission sets), whether it is mailed, its severity, and where it links in the frontend. Modules that add their own notices keep their own tables and pass them in per call (`StaffNotice.route`, `StaffNotice.link`); this file lists none of them. Mail rule: `now` only where someone must act soon (money, a legal clock, security); everything else is inbox-only.
 
 ## Key elements
-- `StaffRoute`: routing shape: `sets` (permission set names, or `'per-notice'` when the producer names them), `email` (`'now' | 'digest' | 'none'`), and `severity`.
-- `StaffLink`: a frontend page as a path `template` (no locale) plus `parameters` for its placeholders.
-- `StaffNoticeBody`: the `NotificationBody` variants whose code matches `<module>.staff.<name>`.
-- `STAFF_ROUTES`: the six built-in notices, typed `satisfies Record<FoundationStaffCode, StaffRoute>` so a missing code fails compilation:
+- `StaffRoute` (interface): `sets` (a list of `PermissionSetName`, or `'per-notice'` when the producer names them), `email` (`'now' | 'digest' | 'none'`), and `severity` (`NotificationSeverity`).
+- `StaffLink` (interface): a frontend path `template` (no locale) plus its placeholder `parameters`.
+- `StaffNoticeBody` (type): a `NotificationBody` whose code matches `<module>.staff.<name>`.
+- `STAFF_ROUTES` (const): routing for the six core codes. It is typed `satisfies Record<CoreStaffCode, StaffRoute>`, so a missing code fails to compile.
   - `webhook-disabled`: `WebhookManagement` set, no email, warning.
-  - `task-opened`: per-notice, email now, info.
-  - `task-overdue`: per-notice, email now, warning.
-  - `task-due-soon`: per-notice, email now, info.
-  - `task-assigned`: per-notice, no email, info.
-  - `outbox-dead`: empty sets (administrators only), no email, error.
-- `setsOfRoute(route, named)`: returns the route's sets, or the producer's `named` sets for a `per-notice` route. With none named, the result is empty, meaning administrators only, never everyone.
-- `staffLinkOf(body)`: maps a notice body to a `StaffLink`. Webhook-disabled goes to the webhook subscription page. Task-opened, task-overdue and task-due-soon go to the opener's `work` path if given, otherwise to the task page. Task-assigned always goes to the task page. `outbox-dead` is excluded from its type.
-- `callerHoldsAnySet(caller, sets)`: true if the caller is `unrestricted` or holds any of the sets, evaluated at call time.
+  - `task-opened`: per-notice sets, email now, info.
+  - `task-overdue`: per-notice sets, email now, warning.
+  - `task-due-soon`: per-notice sets, email now, info.
+  - `task-assigned`: per-notice sets, no email, info.
+  - `outbox-dead`: empty set (administrators only), no email, error.
+- `setsOfRoute(route, named)`: returns the route's sets, or the producer's `named` sets for a `per-notice` route. With none named, the result is empty, which means administrators only.
+- `staffLinkOf(body)`: maps a notice body to a `StaffLink` with a switch over the codes.
+  - `webhook-disabled` links to the webhook subscription page.
+  - `task-opened`, `task-overdue` and `task-due-soon` go through `taskLink`.
+  - `task-assigned` links to the task page.
+  - `outbox-dead` is excluded by its type.
+- `callerHoldsAnySet(caller, sets)`: true if the caller is `unrestricted` or holds any of the sets (via `holdsSet`).
+- Internal: `PAGES` (link templates from `ownLinkRows('staffPages', { task, webhookSubscription })`) and `taskLink`. `taskLink` uses the opener-supplied `work` path when present, else the task page with `id`.
 
 ## Relationships
-- Reads the staff page templates from `FRONTEND_LINK_RULES` in `src/infrastructure/http/frontend-link.ts`.
-- Uses `holdsSet` from `src/kernel/ability.ts` for permission checks.
-- Takes `NotificationBody` and `NotificationCode` types from `src/modules/notifications/model.ts`, and `Caller` and `NotificationSeverity` from `src/types/index.ts` (the `@types` alias).
-- Per its docs, other modules supply their own routing tables with each call. `src/modules/shop-tasks/staff-routing.ts` is a sibling in the graph, presumably one such table.
-- The notifications services (`src/modules/notifications/services/staff.ts`, `inbox.ts`, `subscribers.ts`, `index.ts`) and `src/modules/notifications/emails.ts` are graph neighbors, and `src/modules/notifications/tests/unit/staff-routing.test.ts` covers this file.
+- `src/kernel/ability.ts`: provides `holdsSet`, used by `callerHoldsAnySet`.
+- `src/infrastructure/http/frontend-link.ts`: provides `linkTemplate` and `ownLinkRows`, used to build `PAGES`.
+- `src/infrastructure/config/shared-rules/frontend-links.ts`: the `staffPages` link rows are registered under this key.
+- `src/modules/notifications/model.ts`: provides the `NotificationBody` and `NotificationCode` types.
+- `src/types/auth-context.ts` and `src/types/index.ts`: provide `Caller` and `NotificationSeverity`.
+- `src/modules/shop-tasks/staff-routing.ts`: the same pattern for another module's own notice table.
+- `src/modules/notifications/services/inbox.ts`, `src/modules/notifications/services/subscribers.ts` and `src/modules/notifications/emails.ts` are neighbors that relate to this routing. The file content does not show how.
+- Tests: `src/modules/notifications/tests/unit/staff-routing.test.ts` and `src/modules/notifications/tests/unit/presenter.test.ts`.
 
 ## Notes
-- Mail rule: `now` only where someone must act soon (money, a legal clock, security). Everything else is inbox-only.
-- For contact messages, the file's comments say `notifyTaskStaff` makes `task-opened` and `task-overdue` bell-only, with the mail going to the main mailbox instead. That logic is not in this file.
-- An empty `sets` list means administrators only.
-- `digest` is part of the `email` type, but no built-in route uses it.
-- Because the check runs when the caller asks, a member who loses a role stops seeing the notice.
+- Contact-message tasks are an exception to the `task-opened` and `task-overdue` mail. `notifyTaskStaff` keeps them to the bell, and the main mailbox gets the mail instead.
+- `outbox-dead` has no link here. The frontend maps it itself.
+- `callerHoldsAnySet` checks permissions when it is called, so a member who lost the role stops seeing the notice. An empty `sets` list matches only unrestricted callers.
+- The `digest` email class is part of the type, but no core route uses it.

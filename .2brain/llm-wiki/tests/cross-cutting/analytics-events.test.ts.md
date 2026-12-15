@@ -1,28 +1,28 @@
 ---
 source: tests/cross-cutting/analytics-events.test.ts
-sha256: 58564d0394f9480aae4c19b8f0b743b5c0682de37131f02dd44774cede6ce64e
-generated_at: 2026-11-08T09:22:49.887201+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 846880ad56073a31e66fac734d16c9e96e395dc5764a5007331a8d74e7734382
+context_sha256: d77041d204eb8b97ac1dd8cedd06475c56150f39d49f1f3541168f88612e0ec0
+generated_at: 2026-12-14T15:21:37.126836+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/analytics-events.test.ts
 
 ## Purpose
-Cross-cutting sweep that verifies analytics event names declared across all `src/modules/*/analytics.ts` files remain globally unique. Because every event is reported to a single Umami website keyed by name, a name claimed by two modules produces indistinguishable rows. The test guards both the constant *keys* and the event *string values* to catch both kinds of collision.
+A cross-module sweep test guarding the analytics event vocabulary. Every server-emitted name lands in a single Umami website, which counts per name, so a name claimed by two modules would produce indistinguishable rows. The file is described as the twin of `audit-actions.test.ts`.
 
 ## Key elements
-- **`listAnalyticsFiles()`** — Discovers every `analytics.ts` under `MODULES_ROOT` via `readdirSync` + `existsSync`, returning `{ module, file }` pairs. No hard-coded module list.
-- **`readEvents(file)`** — Dynamically imports a module's `analytics.ts` and locates the exported events object *by shape* (a non-null object whose values are all strings), since the constant name varies per module (e.g. `accountAnalyticsEvents`, `cartAnalyticsEvents`).
-- **`describe('analytics event names across modules')`** — Three assertions:
-  - Every module that declares analytics exposes at least one event name (with a canary check that `MODULES_ROOT` is non-empty so an empty result isn't misread).
-  - No two modules export the same constant *key*.
-  - No two modules export the same event *string value* (the collision that actually reaches Umami).
+- `listAnalyticsFiles()`: discovers every `src/modules/<name>/analytics.ts` by reading `MODULES_ROOT` and keeping entries where the file exists. Modules are discovered, not listed.
+- `readEvents(file)`: dynamically imports the file and returns the first exported object whose members are all strings. The constant name varies per module (e.g. `accountAnalyticsEvents`, `cartAnalyticsEvents`), so it is found by shape. It returns `{}` if none is found. A module that fails to load fails the test rather than silently contributing nothing.
+- Test suite `analytics event names across modules`, with three tests:
+  - **Finds a vocabulary**: a canary check. It asserts that the modules directory is non-empty, that at least one `analytics.ts` exists, and that each one yields at least one event.
+  - **No duplicate constant names**: collects any key claimed by more than one module and expects no collisions.
+  - **No duplicate event strings**: collects any string value claimed by more than one module and expects no collisions. This is the collision that actually reaches Umami.
 
 ## Relationships
-- **`tests/support/paths.ts`** — Supplies the `MODULES_ROOT` constant (imported as `@tests/paths`), which defines the filesystem root under which the sweep searches for per-module `analytics.ts` files.
+- Imports `MODULES_ROOT` from `@tests/paths` (`tests/support/paths.ts`) to locate the modules directory. This is its only graph neighbor.
 
 ## Notes
-- The file is the declared "twin" of `audit-actions.test.ts`; both are cross-cutting name-uniqueness sweeps.
-- `readEvents` imports the target module at runtime. If a module's `analytics.ts` fails to load, the test fails rather than silently skipping that module.
-- The events object is found structurally (all-string values), not by a fixed export name, so adding a module only requires an `analytics.ts` with a flat `Record<string, string>` export—no test-file edit needed.
-- The canary assertion (`files.length >= 1`) protects against a broken `MODULES_ROOT` path silently passing all three checks with zero files scanned.
+- The canary test exists so an empty result means "nothing declares names" and not "the sweep broke".
+- Shape detection takes the first matching export. A module with several all-string objects exported from `analytics.ts` would only have one of them checked.
+- Uses global `describe`, `it` and `expect`, with no import for them.

@@ -1,36 +1,35 @@
 ---
 source: tests/unit/infrastructure/http/frontend-link.test.ts
-sha256: 7647acfdd16b0ba7f039fb9ed71c935471b186bf4b2fe87539e20c395bd39255
-generated_at: 2026-11-08T10:12:49.559535+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0a73b531c11a678c3314c0ef529cb2e4241c04c0a3d1582b6492e1a60b4c695b
+context_sha256: 716dd70db652336cadba2113d62c9f6bad468914507495520a2e9c35e6367187
+generated_at: 2026-12-14T16:20:09.711030+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/frontend-link.test.ts
 
 ## Purpose
-
-Unit tests for `frontendLink`, the infrastructure-level helper that turns a route template plus a locale and optional params into a fully-resolved URL pointing at the paired frontend. The tests pin down the three concerns this layer owns: origin resolution, the locale path segment, and `{placeholder}` substitution with URL-encoding.
+Unit tests for `src/infrastructure/http/frontend-link.ts`, which turns a link template plus parameters into a URL into the paired frontend. The tests cover only what infrastructure itself owns: the origin, the locale segment, and placeholder substitution. Which link kinds exist, and their env vars and default templates, belong to the `account` and `orders` modules.
 
 ## Key elements
-
-- **`TOKEN`** – A shared token string (`'a1b2c3d4e5f6'`) used as a concrete value in several substitution assertions.
-- **`useEnvironment(overrides)`** – Local helper that calls `setEnvironment` (from `tests/support/environment`) *and* `resetSupportedLocales` in one step, because changing `NODE_SUPPORTED_LOCALES` / `NODE_DEFAULT_LOCALE` invalidates the i18n cache.
-- **`afterEach(resetSupportedLocales)`** – Clears the locale cache after every test so a cached locale list never leaks into the next case.
-- **`describe('frontendLink — placeholder substitution')`** – Covers single/multi placeholder filling, no-placeholder passthrough, URL-encoding of path-unsafe values (spaces, `/`), and ignoring params the template doesn't reference.
-- **`describe('frontendLink — the locale segment')`** – Verifies the locale sits directly after the origin in the pathname, and that an unsupported locale clamps to `NODE_DEFAULT_LOCALE` instead of producing a 404 path.
-- **`describe('frontendLink — a token in the fragment')`** – Asserts that a token value with special chars (`/`, `&`, `=`) ends up encoded inside `url.hash` and is absent from `url.search` and `url.pathname`.
-- **`describe('frontendLink — the origin')`** – Confirms the fallback to `http://localhost:8080` when `NODE_FRONTEND_URL` is unset, and that a custom `NODE_FRONTEND_URL` is honoured.
+- `useEnvironment(overrides)`: helper that calls `setEnvironment` and then `resetSupportedLocales()`, so overrides don't leave a stale cached locale list.
+- `afterEach(resetSupportedLocales)`: clears the locale cache after every case, because env overrides are reverted automatically but the cache they primed is not.
+- `TOKEN`: fixed token constant used to build links.
+- `frontendLink — placeholder substitution`: checks that named placeholders are filled and URL-encoded. It also covers multiple placeholders, templates with none, values that would change the path shape (`order 1/2` → `order%201%2F2`), and params the template never uses.
+- `frontendLink — the locale segment`:
+  - The locale comes first, right after the origin.
+  - A regional tag such as `it-CH` opens in its served base language (`/it/`).
+  - An unserved locale (`kl`) goes to the fallback locale, not the default, so the link doesn't 404.
+- `frontendLink — a token in the fragment`: the encoded token stays in the `#` hash. The path and query stay clean, so a server never sees the token.
+- `frontendLink — the origin`: uses `http://localhost:8080` when `NODE_FRONTEND_URL` is unset, and the configured value when it is set.
+- `ownLinkRows`: returns the requested rows from the requested section (`links`, `staffPages`) using `linkTemplate`. It throws, with the row name in the message, when a row nobody declares is asked for.
 
 ## Relationships
-
-- **`src/infrastructure/http/frontend-link.ts`** – The module under test; `frontendLink` is the single function every assertion exercises.
-- **`src/infrastructure/i18n/index.ts`** – Barrel re-export of `resetSupportedLocales`, which the tests import to clear the cached supported-locale list.
-- **`src/infrastructure/i18n/catalog.ts`** – Source of the `resetSupportedLocales` function and the locale-validation logic the "clamps an unsupported locale" test exercises.
-- **`tests/support/environment.ts`** – Provides `setEnvironment`, used (via `useEnvironment`) to override `NODE_SUPPORTED_LOCALES`, `NODE_DEFAULT_LOCALE`, and `NODE_FRONTEND_URL` per test case.
+- Tests `frontendLink`, `linkTemplate` and `ownLinkRows` from `src/infrastructure/http/frontend-link.ts`.
+- The `ownLinkRows` tests read the `links` and `staffPages` sections, whose rows are the shared rules in `src/infrastructure/config/shared-rules/frontend-links.ts`. The expected values are `verify-email/confirm#token={token}` and `tasks/{id}`.
+- Imports `resetSupportedLocales` from `@infrastructure/i18n` (`src/infrastructure/i18n/index.ts`). The locale-segment tests depend on the supported/default/fallback locale configuration it manages. The catalog in `src/infrastructure/i18n/catalog.ts` is not imported directly.
+- Imports `setEnvironment` from `@tests/environment` (`tests/support/environment.ts`) to override `NODE_SUPPORTED_LOCALES`, `NODE_DEFAULT_LOCALE`, `NODE_FALLBACK_LOCALE` and `NODE_FRONTEND_URL`.
 
 ## Notes
-
-- The `useEnvironment` helper is intentionally paired with `resetSupportedLocales` because the i18n module caches its locale list on first access; changing env vars without resetting would make the "unsupported locale" test flaky.
-- `afterEach` resets only the locale cache, not the environment. Environment overrides are scoped per-test by the helper itself, so no global env teardown is needed.
-- The default origin `http://localhost:8080` is asserted explicitly; if the implementation changes the dev fallback, these origin tests will fail first.
-- URL-encoding is tested at the value level (`order 1/2` → `order%201%2F2`), not at the template level — the template itself is expected to be a raw, unencoded path.
+- Any test that changes locale env vars must use `useEnvironment`, not `setEnvironment` directly, or the cached locale list can leak into later cases.
+- The expected URLs hard-code the default origin `http://localhost:8080`, so these tests assume `NODE_FRONTEND_URL` is unset in the base test environment.

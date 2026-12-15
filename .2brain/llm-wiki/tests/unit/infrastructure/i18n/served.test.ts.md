@@ -1,38 +1,34 @@
 ---
 source: tests/unit/infrastructure/i18n/served.test.ts
-sha256: 75cc17d92cbb01bcbb2f813c2c43ccdb93de71e5ad8ce28cff21d1f38b2566b3
-generated_at: 2026-11-08T10:19:59.203847+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a6e5623ef949027f2f2a0b5a88ad313b8b12404a2c590721c9742671b1988501
+context_sha256: 55b118bab6abd2605d15601ac25e7614daf55ee80562f71a93ca3a69a258b340
+generated_at: 2026-12-14T16:27:04.785071+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/i18n/served.test.ts
 
 ## Purpose
-
-Unit tests for the "served languages" rule: a language is served only when it is switched on in the override provider **and** has a deployed translation file. The tests verify that `listServedLocales`, per-request context creation, out-of-request `translator` binding, and the draft/preview helpers all honour that single rule — including the fallback-to-default-language path for switched-off or file-less languages.
+Unit tests for the "served languages" logic in `src/infrastructure/i18n/served.ts` and how it changes the locale context in `./context`. The governing rule is that FE files, BE files and DB records agree on one language per request, and a switched-off language is never that one. A registered language with no deployed file is still served, but API messages fall back to the default language key by key.
 
 ## Key elements
-
-- **`describe('the served languages')`** — main suite; initialises `i18next` per test (global resource isolation, same rationale as `overrides.test.ts`).
-- **`describe('listServedLocales')`** — asserts ordering (fallback first), inclusion of newly-on languages, exclusion of switched-off ones, fallback immutability, and deduplication.
-- **`describe('one refresh fills the copy and the languages together')`** — exercises `registerLocaleOverrideProvider` + `refreshLocaleOverrides`; verifies that a failed refresh preserves the last good list (stale-beats-flapping).
-- **`describe('hasServedDictionary')`** — true only when the language is on **and** a file exists.
-- **`describe('the context a request runs in')`** — `createLocaleContext` locale selection, per-key fallback for file-less languages, regional-tag (`it-CH`) resolution through its base language, and `runWithLocale` ambient `t` binding.
-- **`describe('translator')`** — out-of-request binding (mail builders); confirms fallback wording and that no `console.warn` is emitted for unknown languages.
-- **`describe('draft languages')`** — `draftLocaleFor` naming/normalisation rules (case-insensitive, excludes on/unknown/regional/fallback tags); `createPreviewContext` keeps the draft tag visible while API wording still falls back.
-- **`languagesOf`** — small factory returning a `LocaleOverlay` with only `activeTags`/`inactiveTags` populated.
+- `languagesOf(activeTags, inactiveTags)`: helper that builds a `LocaleOverlay` with empty `overrides` and only the on/off language state.
+- `describe('the served languages')`: covers these areas:
+  - `listServedLocales`: fallback first, adds registered languages that are on, drops deployed languages that are off, never drops the fallback, no duplicates.
+  - Case-insensitive tag matching (`pt-br` vs `pt-BR`, `IT-ch` resolving to `it-CH`, `dictionaryLocaleFor('it-ch')` giving `it`).
+  - `refreshLocaleOverrides`: a single refresh updates both copy and languages. The last good list is kept when the provider rejects.
+  - `hasServedDictionary`: true only for a deployed file that is on.
+  - `createLocaleContext`, `runWithLocale` and `t`: locale and wording resolution (own file, fallback wording, regional tag following its served base language, switched-off or unregistered languages folding to the fallback).
+  - `translator`: wording emails for recipients outside a request. It falls back without making i18next log a warning for a language it was never given.
+- `describe('draft languages')`:
+  - `draftLocaleFor`: names a registered, switched-off language (case-insensitive). It does not name an active language, an unknown tag, a regional tag of a draft, an empty tag, or the fallback.
+  - `createPreviewContext`: keeps the draft tag with `preview: true`, while API wording falls back.
 
 ## Relationships
-
-- **`src/infrastructure/i18n/index.ts`** — single import point; every function and type under test (`listServedLocales`, `createLocaleContext`, `translator`, `refreshLocaleOverrides`, `draftLocaleFor`, `createPreviewContext`, `setServedLanguages`, `resetServedLanguages`, etc.) is re-exported from here.
-- **`src/infrastructure/i18n/served.ts`** — the module under test; defines `listServedLocales`, `isServedLocale`, `hasServedDictionary`, `setServedLanguages`, `resetServedLanguages`, and `draftLocaleFor`.
-- **`src/infrastructure/i18n/context.ts`** — provides `createLocaleContext`, `createPreviewContext`, `runWithLocale`, and the per-key `t` fallback logic exercised throughout.
-- **`src/infrastructure/i18n/overrides.ts`** — provides `registerLocaleOverrideProvider`, `refreshLocaleOverrides`, `resetLocaleOverrides`, and the `LocaleOverlay` type used by the `languagesOf` helper.
-- **`src/infrastructure/i18n/catalog.ts`** — source of `listSupportedLocales`, `getFallbackLocale`, and `loadLocaleResources`, all used in the `i18next.init` setup block.
+- Imports everything from `@infrastructure/i18n` (the `index.ts` barrel), which exposes `served.ts` (`setServedLanguages`, `listServedLocales`, `isServedLocale`, `servedLocaleFor`, `hasServedDictionary`, `dictionaryLocaleFor`, `draftLocaleFor`, `resetServedLanguages`), `context.ts` (`createLocaleContext`, `createPreviewContext`, `runWithLocale`, `t`, `translator`), `catalog.ts` (`loadLocaleResources`, `listSupportedLocales`, `getFallbackLocale`) and `overrides.ts` (`registerLocaleOverrideProvider`, `refreshLocaleOverrides`, `resetLocaleOverrides`, `LocaleOverlay`).
 
 ## Notes
-
-- `i18next` is re-initialised in `beforeEach` of every top-level suite because its resource store is a module-level global; a leaked bundle would make later tests order-dependent.
-- The "stale beats flapping" test (provider rejects) documents an intentional product decision: a transient backend error must not silently drop a language for visitors already mid-session.
-- `draftLocaleFor` normalises case (`'DE'` → `'de'`) but returns `undefined` for regional tags of a draft (e.g. `de-AT`), active languages, unknown tags, and the fallback — a broader surface than the name suggests.
-- `createPreviewContext` differs from `createLocaleContext` only in that it preserves the draft tag as `locale` and sets `preview: true`; the `t` binding still resolves API wording through the fallback, so preview shows product copy in the draft language but API errors in the default.
+- `i18next` is initialised in each `beforeEach`, as in `overrides.test.ts`, because the resources are global and a leaked bundle would make tests depend on order.
+- Cleanup differs between the two top-level blocks. The first clears the override provider and calls `resetLocaleOverrides`. The draft block calls `resetServedLanguages`.
+- Expected strings come from the `en` and `it` locale JSON files under `shared/locales`, which the test imports directly. The tests assume the repo ships `en` (fallback) and `it` files and no `es` or `de` file. `es`, `pt-BR`, `de` and `fr` serve as registered-only languages.
+- A failed refresh is deliberately stale rather than flapping: a Mongo outage must not switch a language off for visitors.

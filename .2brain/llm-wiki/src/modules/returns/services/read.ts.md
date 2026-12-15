@@ -1,42 +1,43 @@
 ---
 source: src/modules/returns/services/read.ts
-source_sha256: b3b6afcc58dca5261954e4995694c48e444e1993f3fd8f282fc2e3ed58889a02
+source_sha256: 52b8674b2d3a84cf643ead6562ad284d6650f0922bcf38735b6ab80fe4fdf2ee
 context_sha256: 303dd0d6871c73d23786f09a81afec92e10d29706c46bfeb3c1bec47529cd355
-generated_at: 2026-11-22T07:31:48.728796+00:00
+generated_at: 2026-12-14T14:05:11.169335+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/services/read.ts
 
 ## Purpose
-Read side of the returns module. It decides which returns a caller may see (staff with `read:Return` see all; everyone else sees only returns on their own orders, since a return is keyed by `orderId` and has no owner of its own). It also computes the per-caller `actions` flags attached to returns, so clients don't re-implement the lifecycle.
+Read side of the returns module. It lists and fetches returns according to who is asking: staff holding `read:Return` see every return, while anyone else sees only returns on their own orders. A return is keyed by `orderId`, never `userId`, so ownership comes from the order. The file also computes the per-return `actions` flags that tell clients what the caller may do.
 
 ## Key elements
-- `ReturnFilters` — the query filters for `GET /returns`: `page`, `pageSize`, `orderId`, `status`, `reason`, `sort`.
-- `isStaff(authContext)` (internal) — true if the caller holds `read` on `Return`.
-- `actionsForCaller(authContext)` (internal) — resolves the caller's abilities once (`update` and `receive` on `Return`) and returns a function from a return's status to a `ReturnActions` object. The flags are `approve`, `decline`, `receive`, `recordProof`, `close` and `cancel`. Each needs both the matching permission and a status that `returnLifecycle.allows(...)`.
-  - `recordProof` also requires that no `proofOfSendingAt` is set yet.
-  - `cancel` also requires that `proofOpenedRefund(returned)` is false.
-- `withActions(returned, authContext)` — presents a `ReturnDocument` via `presentReturn` and adds the caller's `actions`.
-- `listReturns(filters, authContext)` — returns `{ items, meta }` of `ReturnListItem`s.
-  - Staff search freely.
-  - Other callers are scoped to `orderId $in` their own order ids.
-  - `status` and `reason` are applied as exact matches.
-- `getReturn(id, authContext)` — returns `ResponseSuccess<Return>`, or a 404 `ResponseReject` using `returns.not-found`. The 404 is returned when the return doesn't exist and also when it is on someone else's order.
+- `ReturnFilters`: the filters `GET /returns` accepts (`page`, `pageSize`, `orderId`, `status`, `reason`, `proofOfSending`, `sort`).
+- `StatusOnly` (internal): the slice of a return that action computation reads (`status`, `reason`, `proofOfSendingAt`, `refundOnProof`).
+- `isStaff(authContext)` (internal): true if the caller holds `read` on `Return`.
+- `actionsForCaller(authContext)` (internal): resolves the caller's abilities once, then returns a pure function from a return to `ReturnActions`. The flags are `approve`, `decline`, `receive`, `recordProof`, `close` and `cancel`. Each requires the matching permission (`update` or `receive`) and a lifecycle status that allows the act.
+- `withActions(returned, authContext)`: exported. Presents a `ReturnDocument` as a `Return` with `actions` attached.
+- `listReturns(filters, authContext)`: exported. Returns `{ items: ReturnListItem[]; meta: PaginatedMeta }`.
+  - It builds an exact-match filter from `status`, `reason` and `proofOfSending` (as a `proofOfSendingAt` `$exists` check).
+  - Staff search unscoped. Other callers are scoped to `orderId` in `orderService.ownLiveOrderIds(authContext.id)`.
+  - Rows are presented with `presentReturnListItem` and the caller's actions.
+- `getReturn(id, authContext)`: exported. Returns a `ResponseSuccess<Return>` or a `ResponseReject`. It answers 404 (`returns.not-found`) both when the return doesn't exist and when a non-staff caller doesn't own its order.
 
 ## Relationships
-- `../repository` (`returnRepository`) — `search` for lists and `findById` for single reads.
-- `../presenter` — `presentReturn` and `presentReturnListItem` shape the output.
-- `../model` — supplies the `ReturnDocument` type.
-- `../domain` — `returnLifecycle` (which acts are allowed from which status), `proofOpenedRefund`, and the `ReturnStatus` / `ReturnReason` types.
-- `@kernel/permissions` and `@kernel/ability` — `callerForSubject` and `holds` drive the staff check and the action flags.
-- `@modules/orders` — its `orderService` supplies the own-order ids that scope a non-staff list.
-- `./ownership` — `ownOrder` checks order ownership in `getReturn`.
-- `@infrastructure/http/response` — `generateSuccess` and `generateReject` build the responses.
-- `@infrastructure/i18n` — `t` provides the not-found message.
-- `@infrastructure/persistence/search` — supplies the `PaginatedMeta` type.
+- `../repository` (`returnRepository`): `search` for lists and `findById` for single reads. `../model` supplies `ReturnDocument`.
+- `../presenter`: `presentReturn` and `presentReturnListItem` shape the output.
+- `../domain` (`index`, `lifecycle`, `refund-due`): supplies the lifecycle used to gate each action, `proofOpenedRefund` (which blocks `cancel` when a refund was opened by the proof), and the `ReturnReason` and `ReturnStatus` types.
+- `@kernel/permissions` and `@kernel/ability`: `callerForSubject` and `holds` decide staff status and action permissions.
+- `@modules/orders` (`orderService`): `ownLiveOrderIds` scopes non-staff lists to the caller's orders.
+- `./ownership` (`ownOrder`): checks order ownership in `getReturn`.
+- `@infrastructure/http/response`: `generateSuccess` and `generateReject` build the responses.
+- `@infrastructure/i18n`: `t` translates the not-found message.
+- `@infrastructure/persistence/search`: supplies the `PaginatedMeta` type.
+- `src/modules/payments/tests/unit/dispute-end.test.ts` is listed as a graph neighbor, but this file shows no direct interaction with it.
 
 ## Notes
-- A customer holds none of the `update` or `receive` keys, so every action flag is false for them. Their own entry point is `GET /returns/options`, which is not in this file.
-- Visibility in `getReturn` is decided before building the response, so "not yours" and "not found" are indistinguishable (both 404).
-- In `listReturns`, an `orderId` filter outside the caller's own orders yields an empty page, not someone else's rows.
+- A non-staff caller who passes an `orderId` outside their own orders gets an empty page, not someone else's rows.
+- Customers get all-false `actions` here because they hold none of the permission keys. Their own entry point is `GET /returns/options`.
+- `recordProof` is only available while the return is awaiting its goods and has no `proofOfSendingAt`.
+- `cancel` mirrors the refusal made by the cancel door: it is false when `proofOpenedRefund` is true, because that refund is owed.
+- `getReturn` decides visibility first, so "not yours" and "missing" give the same 404 and `withActions` is called in one place.

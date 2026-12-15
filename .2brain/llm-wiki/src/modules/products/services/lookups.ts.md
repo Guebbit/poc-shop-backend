@@ -1,40 +1,42 @@
 ---
 source: src/modules/products/services/lookups.ts
-source_sha256: a283687c956194b8353b5b932f554a1f9add6dfd1b9200fda874af552430f9e7
-context_sha256: 6c95d154315e77c1416130be9a3fab3e2bdb9bd0d24064a53457385fab89c78b
-generated_at: 2026-11-22T07:13:13.099327+00:00
+source_sha256: 3e2f607a1537c52e33670dadd67e734bef584d94bf857b4dcdbed1204231edb2
+context_sha256: 367a127adc00b3d05ea6998f7f5bccbdb95d9a971278a0ae29b068ececf073ec
+generated_at: 2026-12-14T13:53:22.507735+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/services/lookups.ts
 
 ## Purpose
-Read and cache "doors" onto the products collection for sibling modules (`inventory`, `orders`, `cart`, `wishlist`, sitemap, event handlers). Other modules go through these service functions rather than touching the product collection or repository directly. The file also builds per-locale product names, with the product's own columns filling the fallback-language slot.
+The products module's read and cache "door" for sibling modules (`inventory`, `orders`, `cart`, `wishlist`, sitemap). Other modules call these functions instead of reaching into the products collection themselves. The file wraps `productRepository` reads and assembles translated product names and text.
 
 ## Key elements
-- `findByIdRaw(productId)`: plain, untransformed document, for modules that read a product's own columns.
-- `findByIdRawScoped(productId, scope)`: same read, narrowed by the caller's scope (from `callerScope`). A hidden or removed product comes back `null` to a caller without `display:Product`.
-- `isLive(productId)`: resolves to a boolean: whether the product exists and has no `deletedAt`. Used by late `product.deleted` handlers, since a retried delivery can arrive after a restore.
-- `findPublicById(productId)`: publicly visible product or `null`, used by `cart` and `wishlist`.
-- `findManyByIds(ids)`: batch read in one round trip. It returns every id, past the `findAll` default cap, and a malformed id rejects the promise.
-- `countPublic(ids, { excludePreorders })`: counts how many ids are publicly visible, using `productRepository.publicScope()`. It returns 0 for an empty list without querying. With `excludePreorders`, it adds a `$nor` filter on `releaseDate > now` and `purchasable != false`. It serves the inventory low-stock gauge.
-- `translationsWithFallback(product)`: all locales (drafts included) for the admin editor, locale → `{ title, description? }`.
-- `titlesOf(product)`: locale → title for only the locales the shop serves, plus the fallback. A draft language's title is never included.
-- `titlesById(productId)`: `titlesOf` by id. It works for soft-deleted products and returns `{}` if there is no such product.
-- `listPublicPage(page, pageSize)`: one sitemap page (1-based) of `ListedProduct` (id and last-change date), in a stable order.
-- `countListed()`: number of products in the public catalogue.
-- `withFallbackRow` (private): copies the translation rows. It fills the fallback locale from the product's `title`/`description` if no row exists for it.
+- `findByIdRaw(productId)`: returns the plain, untransformed product document.
+- `findByIdRawScoped(productId, scope)`: does the same, limited to rows the caller may read (`callerScope`). A hidden or removed product comes back `null`, the same as a missing one.
+- `isLive(productId)`: true if the product exists and has no `deletedAt`. A late `product.deleted` handler uses it to check whether the product was restored.
+- `findPublicById(productId)`: returns the publicly visible product, or `null`.
+- `findManyByIds(ids)`: one round trip for many products, plain and untransformed. It is not capped like `findAll`, and a malformed id rejects the promise.
+- `countPublic(ids, { excludePreorders })`: counts how many of `ids` are publicly visible. It uses `productRepository.publicScope()` and converts ids with `toObjectId`. It returns 0 for an empty list without querying. With `excludePreorders`, it filters out products with a future `releaseDate` that are not `purchasable: false`.
+- `sourceOf(product)`: the product's own title, plus its description if set. This is the default-language text.
+- `translationsOf(product)`: title and description for every non-default language, drafts included, as locale → fields. It is meant for the editor's admin read and uses `readAllTranslations`.
+- `titlesOf(product)`: locale → title for the languages the shop serves (via `readServedTranslations`), plus the default. Draft-language titles are never included. The default locale (`getFallbackLocale()`) is written last, so a translation row can't shadow it. Rows that have no `title` are skipped.
+- `titlesById(productId)`: `titlesOf` for an id, including soft-deleted products. It returns `{}` if the product doesn't exist.
+- `listPublicPage(page, pageSize)`: one page of `ListedProduct` (id and last-change date) for a sitemap. The page number is 1-based.
+- `countListed()`: the number of public products, used to size sitemap pages.
 
 ## Relationships
-- `../repository` (`productRepository`, `ListedProduct`): every read and count goes through it (`findByIdRaw`, `findByIdRawScoped`, `findPublicById`, `findByIds`, `findById`, `count`, `publicScope`, `listedPage`).
+- `../repository`: every read goes through `productRepository` (`findByIdRaw`, `findByIdRawScoped`, `findPublicById`, `findByIds`, `findById`, `count`, `publicScope`, `listedPage`). `ListedProduct` is also imported from there.
+- `../model`: supplies the `ProductDocument` type, which `NamedProduct` narrows.
+- `@kernel/translation`: `readAllTranslations` and `readServedTranslations` supply the translation rows.
+- `@infrastructure/i18n`: `getFallbackLocale` supplies the default locale.
 - `@infrastructure/persistence/create-repository`: `toObjectId` converts ids in `countPublic`.
-- `@kernel/translation`: `readAllTranslations` (drafts included) and `readServedTranslations` (served locales only) supply translation rows.
-- `@infrastructure/i18n`: `getFallbackLocale()` picks the slot filled from the product's own columns.
-- `../model` (`ProductDocument`) and `@types` (`ProductTranslationFields`): type-only imports.
-- Neighbors such as `read.ts` and `remove.ts` sit in the same service layer. This file's content does not show how they use it.
+- `@types`: `ProductTranslationFields` is the wire shape for translated text.
+- `sitemap.ts`: uses `listPublicPage` and `countListed`, as the doc comments describe.
+- Sibling services (`read.ts`, `remove.ts`, `index.ts`): `index.ts` presumably re-exports this file. The doc comments mention `getById` as the reason for the raw reads.
 
 ## Notes
-- `description` is checked with `'description' in fields` rather than `=== undefined`, because `TranslationFields` is typed `Record<string, string>` but a row can omit the key.
-- `titlesOf` accepts either a hydrated or a lean document (`_id`, `title`, `description`).
-- `titlesOf` exists so a message can copy product names in and never look the product up again. It only copies served-locale titles, so a draft title cannot leak into an inbox, stream, export or mail.
-- `countPublic` wraps the query in `Promise.resolve().then(...)`, so a malformed id rejects the promise rather than throwing synchronously.
+- The raw reads skip the scoped, transformed shape that `getById` returns. Use the `Scoped` variant when the caller's visibility matters.
+- `titlesOf` is meant for messages that outlive the product. The names are copied in so the product never has to be looked up again.
+- `toProductTranslations` uses `'description' in fields` because a row can omit the key even though `TranslationFields` types every key as a `string`.
+- The `excludePreorders` filter mirrors the `isPreorder` rule, written as a query.

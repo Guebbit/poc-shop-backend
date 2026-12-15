@@ -1,44 +1,41 @@
 ---
 source: src/modules/products/routes.ts
-source_sha256: 88f162cce02741f82c946fea5555db9cba9e39e0c43cb83fc0bdf7f7b2387b84
-context_sha256: f55e44d317bfc4164e1a98d90b66c4abbd053863d274c8b7f896bba434b7e809
-generated_at: 2026-11-22T07:12:11.191674+00:00
+generated_at: 2026-12-14T13:52:25.484931+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/routes.ts
 
 ## Purpose
-Express router for the product catalogue: public reads (storefront, anonymous-friendly, cached in Redis where safe) and permission-gated admin writes. Route order is deliberate so static segments (`/search`, `/facets`) are not swallowed by `/:id`.
+Defines the Express router for the product catalogue. Reads are public (storefront, anonymous-friendly) and cached where the answer doesn't depend on the caller. Writes are guarded per-route. Static segments (`/search`, `/facets`) are declared before `/:id` so they aren't swallowed by it.
 
 ## Key elements
-- `router` — the exported Express `Router`. `router.use(getAuth)` runs on every route with no identity guard; each write adds its own `isAuthOrCredential`, so a PIM or supplier feed credential may hold write rights.
-- `cacheScopeKey(request)` — cache scope predicate. True only when the caller reads exactly what a guest reads (`hasAnonymousReadScope(productService.callerScope, …)` and `!canSeeTranslations`). Callers who see more bypass Redis.
-- `cacheProductsSearch` — shared `searchCache('products', …)` middleware for both search entry points, using the key parameters and values exported from `get-products`. It uses `browserRevalidate: true`.
+- `router`: the exported Express `Router`. It applies `getAuth` to every route, with no identity guard at router level.
+- `cacheScopeKey`: a `scopeKey` predicate. It is true only when `hasAnonymousReadScope(productService.callerScope, request.caller)` holds and the caller can't see translations (`canSeeTranslations`). Callers who read more than a guest bypass the cache.
+- `cacheProductsSearch`: a `setCache` middleware (`HOUR_SECONDS`, tag `products`, `keyAs: 'products:search'`, `browserRevalidate`). `GET /` and `POST /search` share it, so each warms the other.
 - Routes:
-  - `POST /search` and `GET /` → `previewDraftLanguage`, `cacheProductsSearch`, `getProducts`.
-  - `POST /` → create. Chain: `uploadLimiter`, `isAuthOrCredential`, `create:Product` and `update:Translation` permissions, `invalidateCache(['products'])`, the `upload` middleware's `image()` handler, `idempotencyKey`, `createProduct`.
-  - `GET /facets` → `setCache(HOUR_SECONDS, …)` with `languageNeutral: true` and `scopeKey: () => true`, then `getCatalogFacets`.
-  - `GET /:id` → `previewDraftLanguage`, `setCache(HOUR_SECONDS, …)` with `browserRevalidate`, then `getProductItem`.
-  - `PUT /:id` → `replaceProduct`. `PATCH /:id` → `updateProduct`. Both need `update:Product` and `update:Translation`, and both use `uploadLimiter` and the `upload` middleware's `image()` handler.
-  - `DELETE /:id` → `deleteProducts` (soft delete unless `?hardDelete=true`).
-  - `POST /:id/restore` → `restoreProducts`.
-  - `DELETE /:id/hard` → `routeFlag('hardDelete')`, then `deleteProducts`.
+  - `POST /search` and `GET /`: `previewDraftLanguage`, `cacheProductsSearch`, `getProducts`.
+  - `GET /facets`: cached for an hour, language-neutral, with `scopeKey: () => true`. Runs `getCatalogFacets`.
+  - `GET /:id`: `previewDraftLanguage`, cached with `browserRevalidate`, then `getProductItem`.
+  - `POST /`: create. Chain: `uploadLimiter`, `isAuthOrCredential`, `create:Product` and `update:Translation` permissions, cache invalidation, `upload.image()`, `idempotencyKey`, then `createProduct`.
+  - `PUT /:id` (`replaceProduct`) and `PATCH /:id` (`updateProduct`): require `update:Product` and `update:Translation`, with the same limiter, invalidation and upload steps. Neither uses `idempotencyKey`.
+  - `DELETE /:id` (`deleteProducts`): requires `delete:Product`. It is a soft delete unless `?hardDelete=true`.
+  - `POST /:id/restore` (`restoreProducts`): requires `delete:Product`.
+  - `DELETE /:id/hard`: the same `deleteProducts`, with `routeFlag('hardDelete')` setting the flag from the path.
 
 ## Relationships
-- **Controllers** (`controllers/get-products`, `get-product`, `get-catalog-facets`, `post-product`, `delete-products`, `post-product-restore`): the terminal handlers for each route. `get-products` also supplies the search cache key parameters, values and ordering.
-- **`@kernel/middlewares/authorizations`**: supplies `getAuth`, `isAuthOrCredential` and `requirePermission`.
-- **`@kernel/middlewares/locale-preview`**: `previewDraftLanguage` on the catalogue reads.
-- **`@kernel/access/query`**: `hasAnonymousReadScope`, used by `cacheScopeKey`.
-- **`@infrastructure/http/middlewares/cache`**: `searchCache`, `setCache` and `invalidateCache`.
-- **`rate-limit`, `upload`, `idempotency`, `route-flag`** (same middlewares folder): `uploadLimiter`, the `upload` middleware, `idempotencyKey` and `routeFlag`.
-- **`@domain-primitives/time`**: `HOUR_SECONDS`, the cache TTL.
+- **Controllers** (`get-products`, `post-product`, `delete-products`, `post-product-restore`, `get-product`, `get-catalog-facets`): the route handlers. `get-products` also exports the cache key config (`searchProductsKeyParameters`, `searchProductsKeyValues`, `searchProductsOrderedParameters`).
+- `@kernel/middlewares/authorizations`: supplies `getAuth`, `isAuthOrCredential` (allows a user or an M2M credential such as a PIM or supplier feed) and `requirePermission`.
+- `@kernel/middlewares/locale-preview`: `previewDraftLanguage` runs before `setCache`.
+- `@kernel/access/query`: `hasAnonymousReadScope`, used by `cacheScopeKey`.
+- `@infrastructure/http/middlewares/cache`: `setCache` and `invalidateCache(['products'])`.
+- `@infrastructure/http/middlewares/rate-limit` (`uploadLimiter`), `@infrastructure/http/middlewares/idempotency` (`idempotencyKey`) and `@infrastructure/http/middlewares/route-flag` (`routeFlag`): per-route middleware as listed above.
+- `@infrastructure/http/middlewares/upload`: supplies `upload.image()`, the multipart parser used on create, PUT and PATCH.
+- `@domain-primitives/time`: `HOUR_SECONDS`, the cache TTL.
 
 ## Notes
-- `previewDraftLanguage` must run before `setCache`/`searchCache`. The cache key is built from `request.locale`, so otherwise a draft answer could be stored under a live key.
-- Create and update require both `Product` and `Translation` permissions, so a translation-only edit cannot change the product itself.
-- `idempotencyKey` comes after the upload middleware so it fingerprints the parsed multipart body. It is applied only to `POST /`, which matters because a product with no SKU has no other dedup key.
-- `/facets` bypasses `cacheScopeKey` on purpose. The facets service always scopes to active rows, so all callers share one answer.
-- `invalidateCache(['products'])` is registered on every write route, so any write clears the `products` cache tag.
-- `browserRevalidate` makes browsers check with the server first (304 if unchanged). Staff edits clear Redis but cannot reach copies already in a browser.
-- `PUT`/`PATCH` have no `idempotencyKey`.
+- Order matters. `previewDraftLanguage` must precede `setCache`, because the cache key uses `request.locale`. Otherwise a draft-language answer could be stored under a live key.
+- Writes need two permissions (`Product` plus `Translation`), and neither alone completes the write.
+- `idempotencyKey` comes after `upload.image()`, so it fingerprints the parsed multipart body. It is applied only to create.
+- `/facets` skips `cacheScopeKey` on purpose. `productService.facets()` always scopes to active rows, so every caller shares one answer.
+- `browserRevalidate` on search and `:id` makes browsers check for a 304 before reusing a copy. Staff edits clear Redis but can't reach a browser's copy.

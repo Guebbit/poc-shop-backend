@@ -1,55 +1,50 @@
 ---
 source: src/modules/orders/tests/integration/notes.test.ts
 source_sha256: 49c3512c0f3e934e0c0eaa74876f3f0cafafccd773b8d3aab4a5212030825be1
-context_sha256: 8a8e843bb09ea5cb7a77f53ab111d210a0b6c786efbc57b3eea6712955cf5cfc
-generated_at: 2026-11-22T06:30:01.757958+00:00
+context_sha256: e8d7e0d2dffabc4666d9d0896fc4ff04345ef589dd26cacd28655110104c9b57
+generated_at: 2026-12-14T13:30:59.274810+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/notes.test.ts
 
 ## Purpose
-Integration tests for staff notes on an order: `POST /orders/{id}/timeline/notes` and `DELETE /orders/{id}/timeline/notes/{eventId}`. They run over real HTTP and real Mongo and check that a note is staff-only, stored encrypted, scrubbed on the text-retention clock and with order erasure, included in the buyer's data export, and withdrawable by staff.
+Integration tests for staff notes on an order (`POST` and `DELETE /orders/{id}/timeline/notes`). They run over real HTTP and real Mongo. They check that a note is a staff-only timeline row, that its text is encrypted at rest, and that the text is removed by retention, erasure and staff withdrawal. They also check that the note shows up in the buyer's data export and that audit events record it without its text.
 
 ## Key elements
-- `jest.mock('@infrastructure/observability/audit', ...)`: replaces the audit port with `auditPortMock()` from `@tests/ports`. It is replaced rather than spied on.
-- `setupTestDb()` and an `afterEach` that calls `resetDomainEvents()`.
-- `NOTE`: a note containing a phone number (`0612345678`), so the redaction cases have personal data to remove.
-- `seed()`: creates a signed-in buyer, a product, a paid order, and an admin. It returns the user, order, `orderId`, and the `buyer` and `staff` bearers.
-- `leaveNote`, `leaveStatus`, `writeNote`, `deleteStatus`: helpers that POST a note, return the status, return the `Location` header, and DELETE a note.
-- `describe('POST ...')`:
-  - Returns 201 with a staff-only `note_added` entry and a `Location` pointing at the note's DELETE path.
-  - The note is visible to staff in the timeline and invisible to the buyer.
-  - The raw `orderEventModel` collection holds no plaintext.
-  - A note row moved to another order makes `orderService.readTimeline` throw, because the order id is in the associated data.
-  - `orderService.collectTimelineOf` includes the note without an `actor` field.
-  - Audit via `ordersAuditActions.ADMIN_ORDER_NOTE_ADDED` records `metadata.length` and never the text.
-  - A caller without `update:Order` gets 403 and nothing is written.
-  - An unknown order gets 404; empty text or text over 2000 characters gets 422.
-- `describe('the note's life after it is written')`:
-  - `orderService.scrubTimelineText()` removes the text of a note older than `NODE_ORDER_EVENT_TEXT_RETENTION_DAYS` and keeps the row.
-  - When the buyer's data is erased (`eraseAsScheduled` followed by `orderService.anonymizeDueOrders()`), the note's text is scrubbed too.
-- `describe('DELETE ...')`:
-  - Returns 204, unsets the text, and keeps the row in the timeline and the export.
-  - Audit via `ADMIN_ORDER_NOTE_DELETED` records the length only.
-  - A second delete returns 404, as does a non-note row (such as `created`) or a note under a different order.
-  - A caller without `update:Order` gets 403 and the text remains.
+- **Audit mock**: `jest.mock` replaces `@infrastructure/observability/audit` with `auditPortMock()` from `@tests/ports`. `setupTestDb()` sets up the DB, and an `afterEach` calls `resetDomainEvents()`.
+- **`NOTE`**: a constant note text containing a phone number, so the redaction checks have personal data to look for.
+- **`seed()`**: creates a signed-in buyer, a product and a paid order. It also creates an admin bearer, and returns `{ user, order, orderId, buyer, staff }`.
+- **`leaveNote` / `leaveStatus` / `writeNote` / `deleteStatus`**: HTTP helpers. They post a note, return only the status, return the `Location` header, and delete by location.
+- **`POST` suite**:
+  - It checks for 201 with a `note_added` entry whose audience is `staff`, plus a `Location` header.
+  - It checks that staff see the note in the timeline and the buyer sees nothing of it.
+  - It checks that the raw collection holds no plaintext.
+  - It checks that moving a row to another order makes `readTimeline` throw, because the order id is part of the associated data.
+  - It checks that the export carries the note without `actor`.
+  - It checks that the audit event carries only `metadata.length`.
+  - It checks a 403 for a caller without `update:Order`, with nothing written.
+  - It checks a 404 for an unknown order and a 422 for empty text or text over 2000 characters.
+- **"life after it is written" suite**:
+  - The text is dropped by `orderService.scrubTimelineText()` once `NODE_ORDER_EVENT_TEXT_RETENTION_DAYS` has passed.
+  - The text is dropped by `anonymizeDueOrders()` after the buyer's scheduled erasure.
+  - In both cases the row is kept.
+- **`DELETE` suite**:
+  - It checks a 204 that unsets the text but keeps the row, in both the timeline and the export.
+  - It checks that the deletion audit event carries only the text length.
+  - It checks a 404 on a repeat delete, for a non-note row, and for a note under another order.
+  - It checks a 403 for a caller without `update:Order`.
 
 ## Relationships
-- **`../factories`** (orders), **`@modules/products/tests/factories`**, **`@modules/users/tests/factories`**: build orders, items and products, query the timeline, force order state (`markOrderPaidAt`, `forceOrderStatus`), and erase a user (`eraseAsScheduled`).
-- **`../../services`** (`orderService`), **`../../model`** (`orderEventModel`), **`../../audit`** (`ordersAuditActions`): the code under test. The tests also read and modify the collection directly.
-- **`@infrastructure/observability/audit`**: mocked, and `observePort` inspects the `emitAuditEvent` calls.
-- **`@kernel/events`**: `resetDomainEvents` clears state between tests.
-- **`@types`**: `OrderStatus`.
-- **`tests/support/*`**:
-  - `setup-test-db`: database lifecycle.
-  - `http`: `api`, `authenticateAs`, `authenticateAsRole`.
-  - `environment`: `setEnvironment`.
-  - `ports`: `observePort`, `auditPortMock`.
-  - `callers`: `asAdmin`.
-  - `checkout-modules`: `registerCheckoutModules`, used in the erasure test.
+- **Test support** (`tests/support/*`): `http` provides `api`, `authenticateAs` and `authenticateAsRole`. `ports` provides `observePort` and the audit mock. `environment` provides `setEnvironment`. `checkout-modules` provides `registerCheckoutModules`, and `callers` provides `asAdmin`. `setupTestDb` is imported from `@tests/setup-test-db`.
+- **Factories**: `../factories` provides `createOrder`, `toOrderItem`, `timelineOf`, `markOrderPaidAt` and `forceOrderStatus`. The products factories provide `createProduct`. The users factories provide `eraseAsScheduled`.
+- **Orders module**:
+  - `orderService` is used for `readTimeline`, `collectTimelineOf`, `scrubTimelineText` and `anonymizeDueOrders`.
+  - `orderEventModel` is used for direct raw-collection reads and edits.
+  - `ordersAuditActions` supplies the `ADMIN_ORDER_NOTE_ADDED` and `ADMIN_ORDER_NOTE_DELETED` action names.
+- **Other**: `emitAuditEvent` from the observability audit port is observed. `resetDomainEvents` comes from `@kernel/events`, and `OrderStatus` from `@types`.
 
 ## Notes
-- Audit assertions filter `emitAuditEvent` calls by action. They check that the metadata contains only the text length and that the serialized event never contains "Monday".
-- The erasure test backdates payment by about 3650 days and forces the order to `canceled`, so the erasure's claim window has passed.
-- Deleting a note unsets only its text. The timeline row and its export entry remain.
+- The audit module is replaced by a mock rather than spied on. The file points to `tests/support/ports.ts` for the reason.
+- The erasure test registers the checkout modules. It back-dates payment by about 10 years and forces the order to `canceled`, so the erasure's claim window is over.
+- Doc reference: `docs/modules/orders.md#the-timeline`.

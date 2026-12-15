@@ -1,32 +1,31 @@
 ---
 source: tests/unit/scripts/audit/test-candidates.test.ts
-sha256: 36999a73430b827887f5fd2d2e1a74e558aec09371087603aa442bb60bfe13b2
-generated_at: 2026-11-15T00:25:25.094455+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:37:22.375004+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/audit/test-candidates.test.ts
 
 ## Purpose
-
-Unit test for the **test-honesty** ESLint candidate rule (`eslint.candidates.config.ts`). It verifies that the rule flags test blocks whose assertions are *all* weak (e.g. `toBeDefined`, `toBe`, a lone `rejects.toThrow`) with a warning, while leaving tests that contain at least one "real" assertion untouched. The rule is a *candidate*—it is linted in CI but not yet enforced as a hard gate.
+Unit tests for the ESLint flat config at `scripts/audit/test-honesty/eslint.candidates.config.ts`. That config flags tests whose assertions are all weak, a cut the lint gate does not otherwise make. The tests lint small inline test snippets and check how many weak-only tests the config reports.
 
 ## Key elements
-
-- **`linter`** – `eslint` `Linter` instance created with `configType: 'flat'`, used for programmatic in-memory linting.
-- **`weakOnlyTests(code)`** – Helper that runs the candidates config against a single inline snippet (`'sample.test.ts'`) and returns the count of messages at `severity === 1` (warning).
-- **`describe('test-honesty candidates config')`** – Two `it.each` blocks:
-  - *"leaves a test with a real assertion alone"* – three snippets that mix a weak and a real assertion; expects `0` warnings.
-  - *"lists a test whose only assertion is weak"* – three snippets where every assertion is weak; expects exactly `1` warning.
+- `linter`: an ESLint `Linter` created with `configType: 'flat'`.
+- `weakOnlyTests(code)`: lints `code` with the candidates config, using a placeholder filename of `sample.test.ts`. It returns the number of messages with severity `1` (warnings), i.e. the count of weak-only tests.
+- `describe('test-honesty candidates config')` with two `it.each` tables:
+  - **Left alone (expects 0):**
+    - a test that mixes `toBeDefined()` with a real `toBe(1)`;
+    - a test with `rejects.toThrow('boom')` plus `rejects.toEqual(e)`;
+    - a test with only `rejects.toEqual(e)`.
+  - **Listed (expects 1):**
+    - `it` with only `toBeDefined()`;
+    - `test` with only `expect(() => f()).not.toThrow()`;
+    - `it` with only `resolves.toBeTruthy()`.
 
 ## Relationships
-
-- **`scripts/audit/test-honesty/eslint.candidates.config.ts`** – Imported as the default-exported flat-config object; the entire test suite exercises this config's detection logic. No other project files are touched.
-- **`eslint` (npm package)** – Provides the `Linter` class used for verification.
+- Imports the default export of `scripts/audit/test-honesty/eslint.candidates.config.ts` (the config under test) and uses it as the config for the linter.
 
 ## Notes
-
-- Weakness is signalled at **severity 1 (warning)**, not 2 (error). Any future change to the config that escalates severity will break the `=== 1` filter here.
-- Test inputs are **inline template-literal strings**, not fixture files; they pass through `linter.verify` with the virtual filename `'sample.test.ts'`.
-- The JSDoc at the top of the file describes the *config under test*, not this test file itself—a quick read can be misleading.
-- The rule is explicitly "the one cut the lint gate does not make," meaning it is advisory/candidate status, not a blocking rule.
+- Only severity-1 messages are counted, so the config is expected to report candidates as warnings.
+- In these samples, `rejects.toEqual` and `rejects.toThrow('boom')` count as real assertions. `toBeDefined`, `toBeTruthy`, `.not.toThrow()` and `resolves.toBeTruthy` count as weak.
+- The samples use globals (`it`, `test`, `expect`) without imports. Only the lint result is checked, not whether the code runs.

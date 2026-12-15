@@ -1,29 +1,28 @@
 ---
 source: src/infrastructure/persistence/conditional-status.ts
 source_sha256: ed8f2ab8cbd50e38a1b969d3116ddd17ad5c65711fe98f712a84bb9eef7ac31e
-context_sha256: 183bc8d42745668bb66db7768861e702ecb0eb7491888822d7cf2b0cba19f33a
-generated_at: 2026-11-22T03:01:41.994648+00:00
+context_sha256: 487805657cf08b38c9ce92f49a3bfa14ce69dcdc6b495840ade60cebb559c9b1
+generated_at: 2026-12-14T11:11:22.116743+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/conditional-status.ts
 
 ## Purpose
-Provides the single shared atomic "move to status X only if currently in one of Y" write used by every module's lifecycle. The status condition is placed in the query filter rather than checked in a prior read, so two racing writers cannot both succeed. This prevents silent double-ships or double-refunds.
+Provides the single shared atomic "move to status X only if currently in one of Y" write used by module lifecycles. The status condition is placed in the query filter rather than checked by a prior read, so concurrent writers can't both succeed (avoiding, for example, a double-ship or double-refund).
 
 ## Key elements
 - `ConditionalStatusOptions` — optional extras for the write:
-  - `set`: extra fields (e.g. `paidAt`, `committedAt`) written in the same statement as the status change.
-  - `session`: a Mongoose `ClientSession`, so the write joins the caller's transaction (e.g. alongside an outbox row).
-- `updateStatusIfIn(model, match, from, to, options?)` — runs `findOneAndUpdate` with filter `{ ...match, status: { $in: from } }` and update `$set: { ...set, status: to }`. Returns a promise of the updated document (`returnDocument: 'after'`), or `null` if no document matched or its status was not in `from`.
+  - `set`: additional fields (e.g. `paidAt`, `committedAt`) written in the same statement as the status change.
+  - `session`: a Mongoose `ClientSession` that joins the write to the caller's transaction (so an outbox row can ride with it).
+- `updateStatusIfIn(model, match, from, to, options?)` — runs `findOneAndUpdate` with filter `{ ...match, status: { $in: from } }` and update `{ $set: { ...set, status: to } }`, using `returnDocument: 'after'`. Returns the updated hydrated document, or `null` if no document matched or its status wasn't in `from`.
 
 ## Relationships
-- Used by the module repositories: `src/modules/delivery/repository.ts`, `src/modules/example/repository.ts`, `src/modules/inventory/repository.ts`, `src/modules/orders/repository.ts`, `src/modules/payments/repository.ts`, `src/modules/returns/repository.ts` and `src/modules/tasks/repository.ts`, which share this one implementation instead of writing their own conditional update.
+- Used by the repositories of the delivery, inventory, notes, orders, payments, returns, and tasks modules (`src/modules/delivery/repository.ts`, `src/modules/inventory/repository.ts`, `src/modules/notes/repository.ts`, `src/modules/orders/repository.ts`, `src/modules/payments/repository.ts`, `src/modules/returns/repository.ts`, `src/modules/tasks/repository.ts`) for their status transitions.
 - Covered by `tests/integration/persistence/conditional-status.test.ts`.
 
 ## Notes
-- A `null` result is ambiguous by design: it means either "not found/not matched" or "status was not in `from`". Callers must interpret it.
-- `status` is applied last in the `$set`, so a `status` key inside `set` is overridden by `to`.
-- `session` is only passed to Mongoose when truthy; `null` or `undefined` means no transaction.
-- `from` is copied into a new array for `$in`, so a readonly array is accepted.
-- Never replace this with a read-then-write: that reintroduces the race the file exists to prevent (see the `@see` reference in the file's module doc, on deciding and enforcing staying separate).
+- Callers should treat a `null` result as "the move did not happen" (lost race, wrong starting status, or no match); it does not distinguish between these.
+- `status` is applied last in `$set`, so a `status` key inside `set` would be overridden by `to`.
+- `session` is only passed to Mongoose when truthy.
+- Design rationale is referenced in `docs/understand/tactical-ddd.md#deciding-and-enforcing-stay-separate`.

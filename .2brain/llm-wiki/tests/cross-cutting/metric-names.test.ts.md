@@ -1,35 +1,31 @@
 ---
 source: tests/cross-cutting/metric-names.test.ts
-sha256: b5b32ea4107e6adbd688d6d730ccd5a01fcd4ab4d703cf22d359d8eea83c22ef
-generated_at: 2026-11-14T23:04:33.650854+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:26:17.026151+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/metric-names.test.ts
 
 ## Purpose
-
-Cross-cutting test that verifies metric-name consistency across three sites that agree by convention rather than by type: module metric declarations, the `get-observability-metrics-overview` controller (which reads names as string literals), and generated infrastructure metrics. It exists because a counter rename compiles, lints, and passes every unit test, yet silently breaks the overview endpoint and external dashboards. All assertions are made by reading **source text** (never by importing the modules) so the test cannot boot Mongoose or trigger side effects.
+A cross-cutting test that guards Prometheus metric names, which are agreed in three places but type-checked in only one. A rename in a module's `metrics.ts` would compile and pass unit tests, yet the observability overview controller (which reads names by string) would report the counter as absent, and the dashboard would go flat instead of red. The test reads source text rather than importing modules, so it doesn't boot Mongoose or collect metrics that hit the database.
 
 ## Key elements
-
-- **`withoutComments(source)`** — strips block and line comments so a comment between `new Counter({` and `name:` (present in `account/metrics.ts`) cannot hide a declaration from the regex sweep.
-- **`metricFiles()`** — discovers every per-module metric declaration file on disk under `MODULES_ROOT`; no hard-coded list.
-- **`declarations()`** — returns `{ module, name }` for every metric found via `new (Counter|Gauge|Histogram|Summary)({ name: '…'` in those files, plus all names from `infrastructureMetricData` (generated from `shared/rules/metrics.yaml`).
-- **`namesReadByLiteral()`** — extracts every string passed to `readCounter('…')` in the overview controller source.
-- **`shopMetricNames()`** — extracts the `SHOP_METRIC_NAMES` array literal from the same controller.
-- **Test: "finds the metrics and the readers…"** — canary assertions that each discovery function returned a non-trivial count; prevents silent empty-list passes if a file moves or a call shape changes.
-- **Test: "resolves every name the overview endpoint reads by string"** — every name from `readCounter` must appear in `declarations()`, with a carve-out: if *no* shop metric is declared the whole group is considered undeployed and skipped.
-- **Test: "registers every metric on the shared registry"** — per module, the count of `new …(` declarations must equal the count of `registers: [metricsRegistry]` entries, catching a counter registered on a private registry (invisible to `/metrics`).
+- `OVERVIEW_CONTROLLER`: path to `src/modules/observability/controllers/get-observability-metrics-overview.ts`, built from `MODULES_ROOT`.
+- `withoutComments(source)`: strips block and line comments before regex matching. This stops a comment between `new Counter({` and `name:` from hiding a declaration (the `src/modules/account/metrics.ts` case).
+- `metricFiles()`: discovers every `<module>/metrics.ts` under `MODULES_ROOT` rather than using a fixed list.
+- `declarations()`: returns `{ module, name }` for every `new Counter|Gauge|Histogram|Summary({ name: '...' })` found in module sources. It also adds the names from `infrastructureMetricData` (imported from `@infrastructure/observability/metrics.generated`) under the module `infrastructure`.
+- `namesReadByLiteral()`: extracts the names from `readCounter('...')` calls in the overview controller.
+- Test cases:
+  - **Canary**: expects at least 3 metric files, 12 declarations and 3 literal reads, so an empty sweep can't pass silently.
+  - **Resolution**: every name the overview reads by string must be declared by some module.
+  - **Registration**: in each module's `metrics.ts`, the number of metric constructors must equal the number of `registers: [metricsRegistry]` occurrences.
 
 ## Relationships
-
-- **`tests/support/paths.ts`** — imported as `@tests/paths`; supplies `MODULES_ROOT`, the base directory from which the test discovers per-module metric declaration files.
-- **`tests/unit/scripts/mutation/ci/waves.test.ts`** — graph-adjacent (both are cross-cutting convention tests) but has no direct import or runtime interaction with this file.
+- `tests/support/paths.ts`: supplies `MODULES_ROOT` (imported as `@tests/paths`), used to locate module `metrics.ts` files and the overview controller.
+- `tests/unit/scripts/mutation/ci/waves.test.ts`: no interaction is visible in this file.
+- Imports `infrastructureMetricData` from the generated infrastructure metrics module, which is the only runtime import from application code.
 
 ## Notes
-
-- The test deliberately **does not** assert one-owner-per-name: `prom-client` already throws on duplicate registration, so that invariant is guaranteed by the library.
-- Shop metrics are treated as an **all-or-nothing group** at the endpoint level; the test mirrors that semantics rather than requiring each individually.
-- Infrastructure metrics are attached to a synthetic `module: 'infrastructure'` owner because they are data-driven (YAML → generated TS) and shared across all modules; no single declaration file owns them.
-- The canary test is load-bearing: without it, a typo in a regex or a renamed controller file would make every subsequent test pass over an empty list and prove nothing.
+- Deliberately not asserted: one owner per name (`prom-client` throws on duplicates) and naming style (snake_case, `_total`, `help` text).
+- Only `readCounter('...')` string literals are detected. A different call shape or an inline spelling elsewhere won't be seen, and the canary is what flags a changed shape.
+- The registration check is what makes text-based reading sound. A metric on a private registry would never be exposed by `/metrics` or found by the overview, yet would still look declared.

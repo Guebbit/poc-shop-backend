@@ -1,34 +1,39 @@
 ---
 source: src/modules/inventory/openapi.yaml
-source_sha256: ef66ab9c7f18206bb5df179bed736112bdbf0b1caa98fb0454d36e03717036ac
-context_sha256: 50ef088d491a23090decaee468780d11473e4c6bed343128b44313753981ad07
-generated_at: 2026-11-22T05:20:15.664190+00:00
+source_sha256: fa23aa1b28b74929d66a9de85012d776ec00fe954343464004be2d1a19bc7169
+context_sha256: 29c97bffa8d986da624f3ddba87d6d68f4a58297503e3ac12066cf90422dfde4
+generated_at: 2026-12-14T12:39:33.394580+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract (v0.1.0) for the inventory module. It declares the module's `Inventory` tag (family `Catalogue`: stock counters and the holds placed against them), its module-specific error code, and the admin-facing endpoints for viewing stock, preorder allowances and the stock-movement ledger, and for changing stock.
+OpenAPI 3.1.0 contract (v0.1.0) for the inventory module. It describes the admin-facing HTTP API for stock counters, preorder allowances and the stock-movement ledger. Shared pieces (pagination parameters, error responses, `Id` schema, idempotency header) are referenced by relative path from a shared root contract, `shared/contracts/openapi.root.yaml`.
 
 ## Key elements
-- **Tag `Inventory`**: the tag all of this module's operations file themselves under.
-- **`x-error-codes`**: declares `INVENTORY_BELOW_RESERVED` (409), raised when the requested on-hand count is below what open orders have already reserved.
-- **`GET /inventory/levels`** (`listInventoryLevels`): the stock board. Every product with its three counters and derived availability, most scarce first. Takes `PageParam` and `PageSizeParam`, plus a `lowOnly` boolean filter (default false) for products at or under the low-availability threshold. Requires `read:StockLevel`.
-- **`GET /inventory/preorders`** (`listPreorderLevels`): the preorder board. Each product's cap and what is outstanding against it, split into unpaid and paid orders, most outstanding first. `backordered` counts outstanding units; `ordered` is the lifetime count from the ledger. Requires `read:StockLevel`.
-- **`GET /inventory/levels/{productId}`** (`getInventoryLevel`): one product's level. An unknown product, a product with no level row and a malformed id all return the same 404. Requires `read:StockLevel`.
-- **`PATCH /inventory/levels/{productId}`** (`updateInventoryLevel`): RFC 7396 merge-patch, accepting `application/json` and `application/merge-patch+json`. Only `backorderLimit` is editable. `0` closes the allowance and `null` removes the cap. It is idempotent and leaves no ledger row, though it is audited. Requires `update:StockLevel`.
-- **`GET /inventory/movements`** (`listStockMovements`): the paged ledger, newest first, filterable by `productId` and `reason` (`StockMovementReason`). `meta.totalItems` counts everything matching the filters. Requires `read:StockLevel`.
-- **`POST /inventory/levels/{productId}/receive`** (`receiveStock`): records a supplier delivery. It raises `onHand` but not `reserved`. It requires an `Idempotency-Key` header (`RequiredIdempotencyKeyHeader`) and has per-operation `x-error-codes` for idempotency failures (400 `IDEMPOTENCY_KEY_REQUIRED`; 409 `IDEMPOTENCY_IN_FLIGHT` and `IDEMPOTENCY_OUTCOME_UNKNOWN`; 422 `IDEMPOTENCY_KEY_MISMATCH`). Requires `create:StockMovement` and a `ReceiptRequest` body.
-- **Local schemas referenced**: `InventoryLevelsResponse`, `PreorderLevelsResponse`, `InventoryLevel`, `UpdateInventoryLevelRequest`, `StockMovementsResponse`, `StockMovementReason` and `ReceiptRequest`, all under `#/components/schemas`.
+- **Tag `Inventory`**: family `Catalogue`; "Stock counters and the holds placed against them."
+- **`x-error-codes`**: module-level `INVENTORY_BELOW_RESERVED` (409), raised when the requested on-hand count is below what open orders already reserve. Operations can also declare their own `x-error-codes` by status.
+- **`GET /inventory/levels`** (`listInventoryLevels`): the stock board, paged, most scarce first. Optional `lowOnly` filter limits it to products at or under the low-availability threshold. Returns `InventoryLevelsResponse`.
+- **`GET /inventory/preorders`** (`listPreorderLevels`): products with a preorder allowance or outstanding preorder, most outstanding first. Returns `PreorderLevelsResponse`.
+- **`GET /inventory/levels/{productId}`** (`getInventoryLevel`): one product's level, with raw counters and derived `available`. Returns `InventoryLevel`.
+- **`PATCH /inventory/levels/{productId}`** (`updateInventoryLevel`): RFC 7396 merge-patch, accepted as `application/json` or `application/merge-patch+json`. Only `backorderLimit` is editable. Needs `update:StockLevel`.
+- **`GET /inventory/movements`** (`listStockMovements`): the ledger, newest first, paged. Filters: `productId`, `reason` (`StockMovementReason`). Returns `StockMovementsResponse`.
+- **`POST /inventory/levels/{productId}/receive`** (`receiveStock`): supplier delivery that raises `onHand` and leaves `reserved` unchanged. Needs `create:StockMovement` and a required `Idempotency-Key`. Body is `ReceiptRequest`. The visible part of the file ends partway through this operation; `adjust` is mentioned in descriptions but is not in the visible portion.
 
 ## Relationships
-- **`src/modules/inventory/authorization.yaml`**: the neighbor in the dependency graph. The permission names used in `security` (`read:StockLevel`, `update:StockLevel`, `create:StockMovement`) are the scopes this file relies on. This page doesn't show how that file defines them.
+- `src/modules/inventory/module.ts` is the module's code-side counterpart. The file only shows the contract, not the wiring, so any link beyond "same module" is not visible here.
+- Response and request schemas (`InventoryLevel`, `InventoryLevelsResponse`, `PreorderLevelsResponse`, `UpdateInventoryLevelRequest`, `StockMovementsResponse`, `StockMovementReason`, `ReceiptRequest`) are referenced through `#/components/schemas/...`.
 
 ## Notes
-- Every operation is secured with either `bearerAuth` or `apiKeyAuth`, using the same scope.
-- The list endpoints are queues or logs, so they take no `sort` parameter. The ordering is fixed.
-- Shared parameters, responses and the `Id` schema (`PageParam`, `PageSizeParam`, `RequiredIdempotencyKeyHeader`, `Unauthorized`, `Forbidden`, `NotFound`, `ValidationError`) are referenced from `shared/contracts/openapi.root.yaml`, not defined here.
-- Customers never see raw counts (`onHand`, `reserved`). They get `availability` and `availabilityDate` from `GET /products/{id}/availability`, which is outside this file.
-- The movements ledger is documented as having no gaps, because each row is written by the same call that moves the counter.
-- Lowering `backorderLimit` below what is already outstanding is allowed. It affects only new orders.
+- All operations are admin-only. Each accepts either `bearerAuth` or `apiKeyAuth` with a scope: `read:StockLevel`, `update:StockLevel` or `create:StockMovement`. Customers get availability from `GET /products/{id}/availability`, not from here.
+- The shared root contract supplies `PageParam`, `PageSizeParam`, `RequiredIdempotencyKeyHeader`, the `Id` schema, and the `Unauthorized`, `Forbidden`, `NotFound` and `ValidationError` responses.
+- List endpoints are queues or logs, so they have no `sort` parameter. The movements list is paged, with `meta.totalItems` counting all matches, so history is not misreported as complete.
+- `backorderLimit` semantics: `0` closes backordering, `null` removes the cap, and lowering it below the outstanding count leaves existing orders alone and only refuses new ones. `backordered` counts outstanding units, not units ever sold; `ordered` is the lifetime count from the ledger.
+- PATCH is a merge-patch with absolute, idempotent semantics. It writes no ledger row because it is not a stock movement, but it is audited. An empty body changes nothing and returns the current level.
+- `receive` idempotency errors:
+  - 400 `IDEMPOTENCY_KEY_REQUIRED`.
+  - 409 `IDEMPOTENCY_IN_FLIGHT`.
+  - 409 `IDEMPOTENCY_OUTCOME_UNKNOWN`: the stock level should be read back before retrying with a new key.
+  - 422 `IDEMPOTENCY_KEY_MISMATCH`.
+- For `GET /inventory/levels/{productId}`, an unknown product, a product with no level row and a malformed id all return the same 404.

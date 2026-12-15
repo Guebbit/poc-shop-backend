@@ -1,29 +1,32 @@
 ---
 source: src/modules/locales/tests/unit/apps.test.ts
-source_sha256: d47a4f01fd4df2392804a60b731184aeea587904ff674616c13227878a8f1036
+source_sha256: 6701aed5cc7d0f6d96dc58a81673ac8ee9bdef44a19c844fee43ca9f79c3701c
 context_sha256: 7ba936df4d5e49e17e287d5ae92963ee5651179683c679cb556b4cd7cbbce98c
-generated_at: 2026-11-22T05:51:26.014595+00:00
+generated_at: 2026-12-14T12:56:46.609191+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/locales/tests/unit/apps.test.ts
 
 ## Purpose
-Unit tests for the locale app registry in `src/modules/locales/apps.ts`. They check that configuration is read back from environment variables, with the demo backend/frontend pair as the default. The registry readers are lazy, so each case sets the environment and then reads.
+Unit tests for the locale app registry in `src/modules/locales/apps.ts`. They check that the registry is built from environment configuration, with the demo backend/frontend pair as the default. Readers are lazy, so each case sets the environment and then reads.
 
 ## Key elements
-- `KEYS`: the three environment variables that name the locale apps: `NODE_LOCALE_APP_BACKEND`, `NODE_LOCALE_APP_FRONTEND` and `NODE_LOCALE_APPS_EXTRA`.
-- `withoutEnvironmentInThisFile(KEYS)`: called once at file level. The module comment says `afterEach` restores what the suite started with, so a leaked `NODE_LOCALE_APPS_EXTRA` can't make an unrelated contract test accept an app nobody configured.
-- `describe('the app registry')` with four cases:
-  - **Defaults**: `listApps()` returns `demo-be` (label `API`, backend) then `demo-fe` (label `Frontend`, frontend). `backendApp()` returns `'demo-be'` and `frontendApp()` returns `'demo-fe'`.
-  - **Environment ids**: `NODE_LOCALE_APP_BACKEND=shop-api` and `NODE_LOCALE_APP_FRONTEND=shop-web` make `listApps()` ids `['shop-api', 'shop-web']`.
-  - **Extra frontends**: `NODE_LOCALE_APPS_EXTRA` is a comma-separated list. Entries are trimmed and empty entries are skipped. `id=Label` sets a label, and a bare id uses itself as the label. An entry that duplicates an existing id (`demo-fe=Again`) is dropped. The result is the demo pair followed by `mobile` (`Mobile app`) and `kiosk`.
-  - **Classification**: with `mobile` added, `frontendAppIds()` is `['demo-fe', 'mobile']`. `isFrontendApp` is true for `mobile` and false for `demo-be`. `isKnownApp` is true for `demo-be` and false for `nobody`.
+- `KEYS`: the three env variables that name the apps: `NODE_LOCALE_APP_BACKEND`, `NODE_LOCALE_APP_FRONTEND` and `NODE_LOCALE_APPS_EXTRA`.
+- `withoutEnvironmentInThisFile(KEYS)`: called once at file level. It restores the environment after each case. The module header explains why: a leaked `NODE_LOCALE_APPS_EXTRA` could make an unrelated contract test accept an app nobody configured.
+- Test cases in `describe('the app registry')`:
+  - **Defaults:** `listApps()` returns `demo-be` (label "API", backend) and then `demo-fe` (label "Frontend", frontend). `backendApp()` and `frontendApp()` return those ids.
+  - **Environment ids:** setting `NODE_LOCALE_APP_BACKEND` and `NODE_LOCALE_APP_FRONTEND` changes the listed ids to `app-api` and `app-web`.
+  - **Extra frontends:** `NODE_LOCALE_APPS_EXTRA` is a comma-separated list of `id=Label` or bare `id` entries.
+    - Whitespace is trimmed and empty entries are skipped.
+    - A bare id uses itself as its label.
+    - An entry that repeats an existing id (`demo-fe=Again`) is dropped.
+  - **Classification:** `frontendAppIds()` returns `['demo-fe', 'mobile']`. `isFrontendApp` is true for `mobile` and false for the backend. `isKnownApp` is true for `demo-be` and false for an unknown id.
 
 ## Relationships
-- Imports `backendApp`, `frontendApp`, `frontendAppIds`, `isFrontendApp`, `isKnownApp` and `listApps` from `src/modules/locales/apps.ts`, the module under test.
-- Imports `setEnvironment` and `withoutEnvironmentInThisFile` from `@tests/environment`, which resolves to `tests/support/environment.ts`. It uses them to set the variables for a case and to clear and restore them around cases.
+- Imports `listApps`, `backendApp`, `frontendApp`, `frontendAppIds`, `isFrontendApp` and `isKnownApp` from `src/modules/locales/apps.ts`, which is the module under test.
+- Imports `setEnvironment` and `withoutEnvironmentInThisFile` from `tests/support/environment.ts`, via the `@tests/environment` alias. They set the env variables and restore them between cases.
 
 ## Notes
-- Extra apps are always frontends, in the order given. The backend is always listed first.
-- Each case relies on the lazy readers: nothing is cached between a `setEnvironment` call and the next read.
+- Extra apps are always `frontend` kind. Listing order is backend, then the frontend, then extras in the order given.
+- The "environment ids" case calls `setEnvironment` twice, once per variable, instead of once with both.

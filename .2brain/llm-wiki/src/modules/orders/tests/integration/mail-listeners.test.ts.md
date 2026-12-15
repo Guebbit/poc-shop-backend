@@ -1,55 +1,58 @@
 ---
 source: src/modules/orders/tests/integration/mail-listeners.test.ts
-source_sha256: 15a76acc5b5032db1e285e7fc26f38526058cb95ea586ae9beb69449f1b851a5
+source_sha256: 65dd04a6de90030d01abbb537997c73fec5ca3185e9a1253cd0f084a669b6b52
 context_sha256: bd78d3e4de4a737c528f442005b71277feb1d3badd80ca99d22072c1325c9e00
-generated_at: 2026-11-22T06:29:17.298603+00:00
+generated_at: 2026-12-14T13:30:34.475532+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/mail-listeners.test.ts
 
 ## Purpose
-Integration tests for the orders module's buyer-mail listeners on `order.created` and `order.canceled`. They check that the event alone is enough to send the mail, that the cancel cause picks which mail goes out, that a failing mail never fails the act, and that every cancel entry point records its cause on the outbox row it writes.
+Integration tests for the orders module's buyer-mail listeners on `order.created` and `order.canceled`. They check four behaviors: the event alone is enough to send a mail, the cancel cause picks which mail is sent, a failing mail never fails the act, and every cancel path records its cause on the outbox row it writes. The module doc links to `docs/modules/shop.md#customer-mail`.
 
 ## Key elements
-- `mockEnqueueEmail`: a mocked `enqueueEmail`. `@infrastructure/adapters/mailer` is replaced via `jest.mock`, so the tests assert the queued template rather than the mail copy.
-- `seedOrder(paymentMethod)`: creates a user, a product and an order with one item. The method is `'card'`, `'bank_transfer'` or `'unset'`. `'unset'` writes no method, like a staff-created order. It returns `{ user, order, orderId }`.
-- `templates()`: the template names queued so far, in order.
-- `describe('order.created ...')`:
-  - `ORDER_CREATED` emitted with only `{ orderId }` enqueues `orders.order-confirm`, addressed to `order.email`.
-  - `orderService.mailOrderPlaced` resolves without sending for a missing order (`MISSING_ID`).
-  - `mailOrderPlaced` resolves when the queue throws, and the logger's `error` is called with `'mailBuyer: sending the buyer mail failed.'`.
-- `describe('order.canceled ...')`:
+- **`jest.mock('@infrastructure/adapters/mailer')`**: replaces `enqueueEmail` with a `jest.fn()` (`mockEnqueueEmail`), so the tests assert which mail was queued, not its copy.
+- **`seedOrder(paymentMethod)`**: creates a user, a product and an order with one item. The payment method is `'card'` (default), `'bank_transfer'` or `'unset'`. `'unset'` writes no method, as for a staff-created order. It returns `{ user, order, orderId }`.
+- **`templates()`**: returns the template names passed to `enqueueEmail` so far, in order.
+- **`order.created` suite**:
+  - Emitting `ORDER_CREATED` with only `{ orderId }` enqueues `orders.order-confirm` to the order's email.
+  - `orderService.mailOrderPlaced` resolves and sends nothing for a missing order (`MISSING_ID`).
+  - It resolves and logs `'mailBuyer: sending the buyer mail failed.'` via `logger.error` when the queue throws.
+- **`order.canceled` suite**:
   - A table-driven `it.each` over cause and payment method gives these results:
 
-    | Cause | Payment method | Template queued |
+    | Cause | Payment method | Mail sent |
     |---|---|---|
-    | `customer` | card | `orders.order-canceled` |
-    | `operator` | bank_transfer | `orders.order-canceled` |
+    | `customer`, `operator` | any | `orders.order-canceled` |
     | `reservation_expired` | card or unset | `orders.order-hold-expired` |
-    | `reservation_expired` | bank_transfer | none (a transfer nobody sent is answered by `payments`) |
-    | `withdrawal`, `erasure`, `payment_mismatch` | card | none |
+    | `reservation_expired` | bank transfer | none (`payments` answers an unsent transfer) |
+    | `withdrawal`, `erasure`, `payment_mismatch` | any | none |
 
   - `mailOrderCanceled` resolves when the queue throws.
-  - `cancelOnRequestById` still succeeds when the mailer throws. After `settleOutboxNudges()`, exactly one `ORDER_CANCELED` outbox row exists.
-- `describe('every cancel door ...')`: runs each cancel path and checks the stored `ORDER_CANCELED` outbox payload contains `{ orderId, cause }`. The paths are:
-  - `cancelOnRequestById` as a customer (cause `customer`) and as an admin (cause `operator`).
-  - `withdrawById`.
-  - `expireReservationById`.
-  - `cancelForErasureById`.
-  - `cancelForPaymentMismatchById`.
+  - `cancelOnRequestById` still succeeds when the mail fails, and exactly one `ORDER_CANCELED` outbox row exists.
+- **"every cancel door" suite**: calls each cancel entry point, then asserts the `ORDER_CANCELED` outbox row's payload contains `{ orderId, cause }`. The entry points are:
+  - `cancelOnRequestById`, as customer and as admin
+  - `withdrawById`
+  - `expireReservationById`
+  - `cancelForErasureById`
+  - `cancelForPaymentMismatchById`
 
 ## Relationships
-- `src/kernel/events.ts`: `emitDomainEvent` fires the events, and `resetDomainEvents` runs in `afterEach`.
-- `src/kernel/registry.ts`: `registerModules([ordersModule])` in `beforeEach` wires up `src/modules/orders/module.ts` so its listeners are live.
-- `src/kernel/outbox.ts`: `outboxEventModel` is queried for the persisted cancel rows, and `settleOutboxNudges` waits for the outbox to settle.
-- `src/modules/orders/services/index.ts` (`orderService`) and `src/modules/orders/services/cancel.ts`: the code under test. These are the mail handlers, the cancel entry points, `cancelForErasureById` and the `CancelCause` type.
-- `src/modules/orders/events.ts`: provides the `ORDER_CREATED` and `ORDER_CANCELED` constants.
-- `src/infrastructure/adapters/mailer.ts`: mocked.
-- `src/infrastructure/adapters/logger.ts`: its `logger` is spied on, to silence output and to assert the failure log.
-- Test support: `tests/support/setup-test-db.ts` (`setupTestDb`), the user, product and order factories (`createUser`, `createProduct`, `createOrder`/`toOrderItem`), `tests/support/callers.ts` (`asAdmin`/`asCustomer`/`testCallerContext`), and `tests/support/ids.ts` (`MISSING_ID`).
+- `@kernel/events`: `emitDomainEvent` triggers the listeners, and `resetDomainEvents` runs in `afterEach`.
+- `@kernel/registry` and `../../module`: `registerModules([ordersModule])` runs in `beforeEach` to wire up the listeners.
+- `@kernel/outbox`: `outboxEventModel` is queried for cancel rows, and `settleOutboxNudges` flushes pending nudges.
+- `../../services` and `../../services/cancel`: provide `orderService` methods and `cancelForErasureById`. The `CancelCause` type is imported from `services/cancel`.
+- `../../events`: provides the `ORDER_CREATED` and `ORDER_CANCELED` constants.
+- `@infrastructure/adapters/mailer`: mocked, as described above.
+- `@infrastructure/adapters/logger`: its `logger` is spied on and silenced in the failure cases.
+- Test support:
+  - `@tests/setup-test-db` (`setupTestDb`)
+  - `@tests/callers` (`asAdmin`, `asCustomer`, `testCallerContext`)
+  - `@tests/ids` (`MISSING_ID`)
+  - the users, products and orders `factories` (`createUser`, `createProduct`, `createOrder`, `toOrderItem`)
 
 ## Notes
-- `jest.restoreAllMocks()` runs in `afterEach` and `mockClear()` runs in `beforeEach`. Tests that call `mockImplementation` (not `Once`) on the mailer therefore depend on that reset.
-- Mail suppression for `reservation_expired` depends on the payment method. Bank-transfer orders get no hold-expired mail here, and a missing method counts as notifiable.
-- Only `customer` and `operator` causes send the canceled mail, and only for non-`reservation_expired` causes listed in the table. The other causes send nothing from this listener.
+- `beforeEach` clears the mailer mock and re-registers the module. `afterEach` resets domain events and restores spies.
+- The "still cancels when the mail fails" test uses a persistent `mockImplementation` that throws. `mockClear` doesn't reset implementations, but `jest.restoreAllMocks()` in `afterEach` may be what resets it.
+- In the "every cancel door" suite, the `cancel` callbacks take `(orderId, userId)`. Only the customer and withdrawal paths use the user.

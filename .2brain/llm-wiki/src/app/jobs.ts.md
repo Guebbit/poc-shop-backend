@@ -1,31 +1,31 @@
 ---
 source: src/app/jobs.ts
-generated_at: 2026-11-22T02:30:40.187097+00:00
+source_sha256: 3094254976565341d2bea0749e55863b0387c460cf4f74fd7703103d64b4157b
+context_sha256: 4d6898f1821637dc7b1057eaa1211d21bad3f6b3c1768976fcada61afec3aa39
+generated_at: 2026-12-14T10:43:16.790591+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/app/jobs.ts
 
 ## Purpose
-Declares the scheduled jobs that belong to no module: the quarantine (upload) reaper, the orphaned-image sweep, the mail-spool reaper and the outbox backstop. Jobs owned by a module are declared on its manifest (`AppModule.jobs`) instead.
+Declares the scheduled jobs that belong to no module: the quarantine (upload) reaper, the orphaned-image sweep, and the outbox backstop sweep. Jobs owned by a module are declared on that module's manifest (`AppModule.jobs`) instead. See `docs/reference/ops.md#scheduled-jobs`.
 
 ## Key elements
-- `appJobs: readonly JobDeclaration[]`: the only export. Each entry spreads static metadata from `appJobData.<name>` (imported from `./jobs.generated`) and adds a `run` function.
-  - `reapQuarantine`: deletes quarantine files older than `NODE_QUARANTINE_RETENTION_HOURS` (from `imageConfig()`) using `reapDirectory(quarantineRoot(), cutoff, 'Quarantine')`. It logs `checked` and `reaped` counts. `connectFirst: false`.
-  - `reapOrphanedImages`: calls `reapOrphanedImages` with the keys of `resolveImageTargets(enabledModules)`.
-  - `reapMailSpool`: calls `reapSpooled` with `NODE_MAIL_SPOOL_RETENTION_HOURS` (from `mailFilesConfig()`) converted to ms. It logs only when something was reaped. `connectFirst: false`.
-  - `sweepOutbox`: calls `relayOutbox()` and logs the result as "outbox: sweep finished".
+- `appJobs: readonly JobDeclaration[]` — the only export. Each entry spreads static metadata from `appJobData` (imported from `./jobs.generated`) and adds a `run` function:
+  - `reapQuarantine` — resolves `quarantineRoot()`, computes a cutoff of `Date.now()` minus `NODE_QUARANTINE_RETENTION_HOURS * HOUR_MS`, calls `reapDirectory(root, cutoff, 'Quarantine')`, and logs `checked`/`reaped` counts. Sets `connectFirst: false`.
+  - `reapOrphanedImages` — calls `reapOrphanedImages` with the image target names from `resolveImageTargets(enabledModules)`.
+  - `sweepOutbox` — calls `relayOutbox()` and logs the result as `outbox: sweep finished`.
 
 ## Relationships
-- `@kernel/registry`: supplies the `JobDeclaration` type and `resolveImageTargets`.
-- `@kernel/outbox`: `relayOutbox` is the body of the outbox sweep.
-- `../modules` (`src/modules.ts`): `enabledModules` determines which image targets the orphan sweep covers.
-- `@infrastructure/adapters/*`: `logger`, `filesystem` (`reapDirectory`), `config` (`imageConfig`, `mailFilesConfig`), `image-store` (`quarantineRoot`), `mail-spool` (`reapSpooled`) and `orphaned-images` (`reapOrphanedImages`) do the actual work.
-- `@domain-primitives/time`: `HOUR_MS` converts the retention hours to milliseconds.
-- `scripts/docs/generate-jobs.ts` is probably related to the `./jobs.generated` metadata, though the file content doesn't show this.
-- `scripts/ops/run-job.ts`, `tests/cross-cutting/scheduled-jobs.test.ts`, `tests/integration/ops-outbox-sweep-job.test.ts` and `tests/support/drain.ts` are neighbors in the graph. They are presumably consumers of `appJobs`, but the file doesn't show how they use it.
+- `@kernel/registry` (`src/kernel/registry.ts`): supplies the `JobDeclaration` type and `resolveImageTargets`.
+- `@kernel/outbox` (`src/kernel/outbox.ts`): `relayOutbox` is what the outbox job runs.
+- `src/modules.ts`: `enabledModules` determines which image targets the orphan sweep covers.
+- `src/infrastructure/adapters/logger.ts`, `filesystem.ts` (`reapDirectory`), `config.ts` (`imageConfig`), `image-store.ts` (`quarantineRoot`), and `orphaned-images.ts` (`reapOrphanedImages`): the adapters the job bodies call.
+- `src/domain-primitives/time.ts`: `HOUR_MS`.
+- Neighbors such as `scripts/docs/generate-jobs.ts` and `scripts/ops/run-job.ts` are likely the doc generator and a manual job runner. The file content does not show how they use it.
+- Tests: `tests/cross-cutting/scheduled-jobs.test.ts` and `tests/integration/ops-outbox-sweep-job.test.ts`.
 
 ## Notes
-- `connectFirst: false` is set on the two filesystem reapers. A comment says the sweep itself never touches Mongo, only the outcome record does. The other two jobs leave it unset.
-- Retention windows are deliberately generous. The quarantine comment says a broker outage across a normal maintenance window should lose nothing. The mail-spool comment says mail jobs settle in seconds, so anything older died mid-flight.
-- The module header points to the ops reference's "scheduled jobs" section for more detail.
+- `connectFirst: false` on the quarantine reaper: the sweep itself never touches Mongo, only the outcome record does.
+- The quarantine retention window is meant to be long enough that a broker outage across a normal maintenance window loses nothing.

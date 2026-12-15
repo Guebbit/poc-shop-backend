@@ -1,35 +1,31 @@
 ---
 source: src/modules/webhooks/asyncapi.yaml
-sha256: 242d09189abb88f7798f8c7dfa894bf1500413ce2353358cfed52d2ad9115341
-generated_at: 2026-11-08T08:59:48.817202+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d724e4ff059babc56d073e1404659b720f8333f5f2df40c37c7db2d48558e348
+context_sha256: 24a558391669cea5867cdd4de87be5a4ed011417c38e130f99ed9f0a0d36d3da
+generated_at: 2026-12-14T14:50:03.443573+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/asyncapi.yaml
 
 ## Purpose
-
-The shared (module-agnostic) half of the public webhook event catalogue. It defines the single variable `subscriberEndpoint` server and the cross-event schemas (`WebhookHeaders` plus four copied scalar types) that every webhook delivery carries. The bundler merges this document with per-module channel fragments into the final `asyncapi.yaml` and `asyncapi.public.yaml`. It exists so the catalogue a subscriber reads at `GET /webhooks/events` stays in lockstep with the events that can actually fire.
+The webhooks module's AsyncAPI 3.0.0 contract: the shared half of the public event catalogue. It defines what every webhook event has in common (the subscriber server, the delivery headers, and a few copied scalar schemas). The per-event channels live in the modules that fire them.
 
 ## Key elements
-
-- **`servers.subscriberEndpoint`** — A *variable* server (`{subscriberHost}` / `{subscriberPath}`) representing the subscriber's own HTTPS URL. Not a host this application listens on; the application opens the connection outbound.
-- **`components.schemas.Id`** — Resource identifier scalar (string, 1–64 chars, `[0-9A-Za-z_-]+`). Copied from the OpenAPI spec because AsyncAPI documents cannot `$ref` an OpenAPI file.
-- **`components.schemas.CurrencyCode`** — ISO 4217 alphabetic code (3 uppercase letters). Copied for the same reason.
-- **`components.schemas.DecimalAmount` / `NonNegativeDecimalAmount`** — Money-as-string scalars. Copied for the same reason.
-- **`components.schemas.WebhookHeaders`** — The three Standard Webhooks headers on every delivery: `webhook-id` (dedup key, shared across retries and fan-out), `webhook-timestamp` (Unix seconds, folded into signature), `webhook-signature` (one or more `v1,<base64 HMAC-SHA256>` values).
+- **`info`**: "Webhooks async contract", version 0.1.0.
+- **`servers.subscriberEndpoint`**: a variable HTTPS server (`{subscriberHost}`, `{subscriberPath}`, defaults `example.com` and `/webhooks/inbox`). Each subscription names its own URL, so there is no fixed host. It is not a server this application runs. The application opens outbound connections to it.
+- **`components.schemas.WebhookHeaders`**: the three Standard Webhooks headers every delivery carries, all required:
+  - `webhook-id`: the delivery id, which subscribers dedupe on. It is shared across the fan-out and across retries.
+  - `webhook-timestamp`: Unix seconds when the attempt was signed.
+  - `webhook-signature`: one or more space-separated `v1,<base64 HMAC-SHA256>` values.
+- **Copied scalars**: `Id`, `CurrencyCode`, `DecimalAmount` and `NonNegativeDecimalAmount`. These are copies of the OpenAPI scalars, because an AsyncAPI document cannot `$ref` an OpenAPI file.
 
 ## Relationships
-
-- **`src/modules/webhooks/module.ts`** — Its `onRegistered` hook subscribes generically (via `kernel/registry.ts`'s `PublicEventTarget`) to every domain event a registered module names in `publicEvents`, then republishes matching events signed to the subscriber URL. This file documents the headers and envelope that signing produces.
-- **`kernel/registry.ts`** — Supplies `PublicEventTarget`, the abstraction the webhooks module uses to discover and subscribe to events declared by other modules.
-- **`scripts/contracts/asyncapi-bundles.ts`** — Merges this file's `servers` and `components` section with per-module channel fragments into the shipped `asyncapi.yaml` and `asyncapi.public.yaml`.
-- **`src/modules/users/asyncapi.webhooks.yaml`** — One of the per-module channel fragments (alongside `orders`, `payments`, `returns`, `example`) that the bundler merges *into* this document's section; each fragment owns its own event channels and references the schemas defined here.
-- **`transport/webhook-signing.ts`** — Implements the HMAC-SHA256 signing and the `webhook-id` / `webhook-timestamp` / `webhook-signature` header construction that `WebhookHeaders` documents for subscribers.
+- **`src/modules/users/asyncapi.webhooks.yaml`**: an example of a per-module fragment that holds that module's webhook channels. Such fragments are merged into this section, and the merged channels bind to `subscriberEndpoint` and reference `Id` and the other scalars from here.
 
 ## Notes
-
-- The `Id`, `CurrencyCode`, `DecimalAmount`, and `NonNegativeDecimalAmount` schemas are **copies** of their OpenAPI counterparts, not references. If the OpenAPI definitions change, these must be updated by hand.
-- The `subscriberEndpoint` server is intentionally a placeholder; Spectral rules (`asyncapi-servers`, `asyncapi-channel-servers`) still pass because the merged-in channel fragments bind to it.
-- `webhook-id` appears **only** in the headers, never repeated in the message body. The body follows the Standard Webhooks envelope `{ type, timestamp, data }`.
-- Adding a new webhook event does **not** touch this file — it is a one-fragment addition in the owning module's `asyncapi.webhooks.yaml` (see `example` for the shape).
+- This section is merged into the other AsyncAPI bundles as a `shared` section, unlike the backend-only internal queue the module also owns.
+- Adding a webhook means adding one fragment in the owning module. Nothing here or in `webhooks` imports other modules' event constants. Each publishing module maps domain events to public names in its own `module.ts`.
+- `GET /webhooks/events` lists events from the same fragments the bundle merges, so the catalogue and the events that can fire stay in sync.
+- Every body is the Standard Webhooks envelope `{ type, timestamp, data }`. `timestamp` is when the underlying event occurred and is stable across retries. The delivery `id` is in the headers, not the body.
+- `WebhookHeaders` is documentation only. Nothing in the repo generates types from message `headers`.

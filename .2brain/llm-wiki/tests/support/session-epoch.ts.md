@@ -1,39 +1,29 @@
 ---
 source: tests/support/session-epoch.ts
-sha256: a8e182fc686f7e1ba82a2300e7439dabbaec38df57a23bf86f20e32d1d690d81
-generated_at: 2026-11-08T09:59:33.280360+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a8e182fc686f7e1ba82a2300e7439dabbaec38df57a23bf86f20e32d1d690d81
+context_sha256: e0fbf450a1e0789e66dfe626943eef632ddd67a0e9b816fd3525832e2b1292b7
+generated_at: 2026-12-14T16:05:21.629226+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/session-epoch.ts
 
 ## Purpose
-
-Test-support utility that lets factor-focused integration tests retain their original login bearer token after a 2FA factor change. Changing a factor advances `tokensValidAfter`, which invalidates every session row and kills the caller's access token. Tests that exercise factors (not the re-mint swap) call `forgetSessionEpoch` to undo that invalidation in the database.
+Test helper for suites that exercise 2FA factors rather than the session-token swap. A 2FA factor change moves `tokensValidAfter` and ends every session row, which invalidates the access token the test logged in with. `forgetSessionEpoch` undoes that so the original login bearer keeps working. The epoch behavior itself is tested elsewhere, in `src/modules/account/tests/integration/session-epoch.test.ts`.
 
 ## Key elements
-
-- **`forgetSessionEpoch(bearer: string)`** — the sole export. Accepts a JWT (with or without a `Bearer ` prefix). It:
-  1. Decodes the token to extract `sub` (user id) and `sid` (session family id).
-  2. Clears `tokensValidAfter` on **all** user documents via `userRepository.updateMany`.
-  3. Calls `sessionRepository.familyActivity` to check whether the family still has a live session row.
-  4. If no activity is found, inserts a fresh session row (mode `jwt`, 1-hour expiry) so the bearer is recognised again.
+- `forgetSessionEpoch(bearer: string): Promise<unknown>` is the only export.
+  - It accepts the bearer with or without a `Bearer ` prefix (case-insensitive) and decodes the JWT with `jose`'s `decodeJwt`. `sub` is the user id and `sid` is the session family id.
+  - It unsets `tokensValidAfter` on every user, using `userRepository.updateMany({}, ...)`.
+  - It calls `sessionRepository.familyActivity(id, sid, 'jwt', now)`. If there is no active session for that family, it inserts a new `jwt`-mode session row with the same `userId` and `familyId`, a random `tokenHash`, `startedAt` set to now and `expiresAt` one hour later (`HOUR_MS`).
 
 ## Relationships
-
-- **`src/domain-primitives/time.ts`** — provides `HOUR_MS`, used as the session `expiresAt` offset.
-- **`src/modules/account/repository.ts`** — provides `sessionRepository`, used for the `familyActivity` check and the fallback `insert`.
-- **`src/modules/users/tests/factories.ts`** — provides the `userRepository` instance (a test factory) used for the `updateMany` clear.
-- **`src/modules/users/repository.ts`** — underlying repository behind the factory's `updateMany` call.
-- **Consumers** (all integration tests that need a stable bearer across a factor change):
-  - `src/modules/account/tests/integration/session-remint-amr.test.ts`
-  - `src/modules/account/tests/integration/step-up-otp.test.ts`
-  - `src/modules/account/tests/integration/two-factor-concurrency.test.ts`
-  - `src/modules/account/tests/integration/two-factor.test.ts`
-  - `tests/integration/staff-second-factor.test.ts`
+- `src/modules/users/tests/factories.ts` provides `userRepository`, which clears the epoch.
+- `src/modules/account/repository.ts` provides `sessionRepository`, which supplies `familyActivity` and `insert` for restoring the session family.
+- `src/domain-primitives/time.ts` provides `HOUR_MS` for the restored session's lifetime.
+- The listed integration tests (account two-factor, step-up OTP, link-crash-window, session-remint-amr, API-key revocation by authenticator removal, and `tests/integration/staff-second-factor.test.ts`) are the consumers. They call this helper after a factor change so their login bearer stays valid.
 
 ## Notes
-
-- The `updateMany({}, …)` in `forgetSessionEpoch` is **unscoped** — it clears `tokensValidAfter` on every account in the test database, not just the one in the bearer. This is safe in isolation tests but means callers must not rely on other accounts retaining their epoch.
-- The function is a deliberate workaround: the actual epoch / re-mint behaviour is tested in `src/modules/account/tests/integration/session-epoch.test.ts`, which is **not** a graph neighbor of this file and does not use this helper.
-- The inserted fallback session uses a random `tokenHash` (`new Types.ObjectId().toHexString()`), so it cannot be replayed by an actual client; it exists only to satisfy the server's "session row exists" check for the original bearer.
+- The epoch reset is global: it clears `tokensValidAfter` for all users, not only the bearer's user.
+- The session row it inserts is synthetic. Its `tokenHash` is random, so it only makes the family look live and does not correspond to any real refresh token.
+- The bearer is decoded but not verified.

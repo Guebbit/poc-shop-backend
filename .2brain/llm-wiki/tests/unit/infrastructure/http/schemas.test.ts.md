@@ -1,29 +1,40 @@
 ---
 source: tests/unit/infrastructure/http/schemas.test.ts
-sha256: b3bf2f986b7caa8078d7a6e3d8a9b3a12fd216764082b26843d334c9c4a009fc
-generated_at: 2026-11-08T10:18:32.671614+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5a48d06ba10c395b5960b5bf9f56da3d818f313d62ab8b51b84da8ef598ecd37
+context_sha256: bcdd4d2f49f27d51e209426089b876d99fc3a9faef99c1171c6e20b06e19e669
+generated_at: 2026-12-14T16:25:22.341903+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/schemas.test.ts
 
 ## Purpose
-
-Unit tests for the shared contract scalars (`hardDelete`, `optionalBoolean`, `page`, `pageSize`, `pagination`) exported by `@infrastructure/http/schemas`. They lock down the single, cross-endpoint interpretation of common query parameters so that no endpoint can silently reinterpret the same input (e.g. `?hardDelete=false` must never be read as "present → true", and `pageSize=101` must always be rejected, not clamped).
+Unit tests for the shared HTTP contract scalars in `@infrastructure/http/schemas`. These schemas exist so that every endpoint answers the same question the same way: for example, `?hardDelete=false` must not be read as "present, therefore delete", and an out-of-range `pageSize` must fail identically everywhere rather than being 422 on one endpoint and clamped on another.
 
 ## Key elements
-
-- **`describe('hardDeleteSchema')`** — Verifies that `true`/`false` pass through, that `undefined`/`''`/`null` default to `false` (soft delete), and that unrecognisable values (`'maybe'`, `1`, `{}`) are rejected rather than coerced.
-- **`describe('optionalBooleanSchema')`** — Confirms the full string vocabulary (`true/yes/1/on`, `false/no/0/off`) is decoded to a real boolean, absent values stay `undefined`, and unknown words produce a parse failure (422) instead of a silent default.
-- **`describe('pageSchema / pageSizeSchema')`** — Checks string-to-number coercion, that absent values remain `undefined` (defaults are owned by `normalizePagination`, not the schema), rejection of zero/negative/non-numeric/fractional values, and the hard `pageSize ≤ 100` ceiling declared in `openapi.yaml`.
-- **`describe('paginationSchema')`** — Exercises the compound `{ page, pageSize }` object schema: happy-path parsing and that an invalid member reports its specific path (`['pageSize']`) in the error issues.
+- **`hardDeleteSchema` tests**
+  - Accept real booleans and return them unchanged.
+  - A decoded `false` stays `false`.
+  - `undefined`, `''` and `null` parse to `false` (soft delete).
+  - Uninterpretable values (`'maybe'`, `'not-a-boolean'`, `1`, `{}`) are rejected rather than becoming the destructive option.
+- **`optionalBooleanSchema` tests**
+  - Decode `'true'`, `'yes'`, `'1'` and `'on'` to `true`.
+  - Decode `'false'`, `'no'`, `'0'` and `'off'` to `false`.
+  - `undefined`, `''` and `null` parse to `undefined`.
+  - An unrecognised word such as `'garbage'` fails parsing.
+- **`pageSchema` / `pageSizeSchema` tests**
+  - Coerce query-string text (`'3'` becomes `3`, `'25'` becomes `25`).
+  - Leave absent values `undefined`.
+  - Reject `0`, `-1`, `'abc'` and fractional pages (`1.5`).
+  - `pageSizeSchema` accepts `100` and rejects `101`.
+- **`paginationSchema` tests**
+  - Parse `{ page, pageSize }` together into numbers.
+  - On failure, the first issue's `path` identifies the offending field (`['pageSize']`).
 
 ## Relationships
-
-- **`src/infrastructure/http/schemas.ts`** — Sole import target. Every `parse`/`safeParse` call in this file exercises the Zod schemas exported from that module; this test file is their executable specification.
+- Imports `hardDeleteSchema`, `optionalBooleanSchema`, `pageSchema`, `pageSizeSchema` and `paginationSchema` from `src/infrastructure/http/schemas.ts`, the only module under test.
 
 ## Notes
-
-- Tests assume `readInput` has already run upstream, so `hardDeleteSchema` receives a real boolean (or a non-boolean), never a raw query-string token. The string-spelling logic is therefore the responsibility of `optionalBooleanSchema`, not `hardDeleteSchema`.
-- The `pageSize` maximum of **100** is intentional and mirrors the `maximum` declared in `openapi.yaml`; changing one without the other would re-introduce the advertised-but-unenforced limit the file explicitly guards against.
-- Absent values (`undefined`, `''`, `null`) are expected to stay `undefined` through `pageSchema`/`pageSizeSchema`. Defaulting is deliberately deferred to `normalizePagination` so there is exactly one place that decides "what does no page number mean?"
+- `hardDeleteSchema` expects already-decoded input (the comments say `readInput` decodes URL string spellings beforehand), so it is tested with booleans, not `'true'`/`'false'` strings. `optionalBooleanSchema`, by contrast, decodes the string vocabulary itself.
+- Absent pagination values are deliberately left `undefined` here. Per the comments, `normalizePagination` is the single authority on defaults.
+- The `pageSize` maximum of 100 is described in the comments as matching the `maximum: 100` declared in `openapi.yaml`.

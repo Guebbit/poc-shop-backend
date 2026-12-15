@@ -1,31 +1,34 @@
 ---
 source: src/modules/tasks/rate-limits.ts
-sha256: 2a15bb5c518486014bd03fe7219d22384cff99c1b1ba3e0e87e3997e47e1e1f6
-generated_at: 2026-11-08T08:35:56.501923+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 793c922b470f029e6509f68b0ec857769f4d88d8b436b6060ed7feeb515e54a0
+context_sha256: ed9c4cb7e4a62b184a661bafcf7fb69590ac0608805145def9fd04833c9e4963
+generated_at: 2026-12-14T14:24:37.583429+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/rate-limits.ts
 
 ## Purpose
-Defines the three rate-limit budgets for the tasks module — address, submitted-email identity, and caller address-block — and exposes them as Express middleware. Budget raw values live in `./rate-limits.generated`; this file shapes them into `RateLimitBudget` objects and hands each to `buildRateLimiter`.
+Defines the Tasks module's rate-limit budgets for the contact form (`POST /tasks`). Each budget is plain data (`RateLimitBudget`) built from generated values in `./rate-limits.generated` and turned into Express middleware by the shared `buildRateLimiter` factory, the same one other modules use.
 
 ## Key elements
-- **`submissionLimiter: RequestHandler`** — Address-keyed middleware for `POST /tasks`. A single well-formed submission from one IP is the unit of abuse; successful requests are *not* skipped.
-- **`contactLimiters: RequestHandler[]`** — Three stacked middlewares for the contact form: address (`submissionLimiter`), submitted-email identity, and caller address-block. Applied in sequence so any dimension tripping its budget rejects the request.
-- **`tasksRateLimits: readonly RateLimitBudget[]`** — The three budget objects in declaration order. Consumed by `module.ts`'s `rateLimits` registry.
-- **`SUBMISSION_ADDRESS_BUDGET` / `SUBMISSION_IDENTITY_BUDGET` / `SUBMISSION_BLOCK_BUDGET`** — Internal budget literals built by spreading the generated numbers and attaching the correct `keyedBy` / `keyGenerator`.
+- `SUBMISSION_ADDRESS_BUDGET` (private): spreads `tasksRateLimitData.submissions` and keys it by caller address (`KEYED_BY_ADDRESS`).
+- `submissionLimiter` (exported `RequestHandler`): the address-keyed limiter for `POST /tasks` on its own.
+- `SUBMISSION_IDENTITY_BUDGET` (private): spreads `tasksRateLimitData.submissionIdentity`, keyed by submitted email (`KEYED_BY_SUBMITTED_EMAIL`) with `keyGenerator: identityOf`.
+- `SUBMISSION_BLOCK_BUDGET` (private): spreads `tasksRateLimitData.submissionBlock`, keyed by caller address block (`KEYED_BY_ADDRESS_BLOCK`) with `keyGenerator: addressBlockOf`.
+- `contactLimiters` (exported `RequestHandler[]`): `[submissionLimiter, identity limiter, address-block limiter]`, in that order.
+- `tasksRateLimits` (exported `readonly RateLimitBudget[]`): the three budget objects, for declaration on the module.
 
 ## Relationships
-- **`src/infrastructure/http/middlewares/rate-limit.ts`** — Source of `buildRateLimiter`, `identityOf`, `addressBlockOf`, and the `KEYED_BY_*` constants this file composes.
-- **`src/modules/tasks/module.ts`** — Registers `tasksRateLimits` on its `rateLimits` field so the module's public contract includes these budgets.
-- **`src/modules/tasks/routes.ts`** — Applies `submissionLimiter` / `contactLimiters` to the corresponding route handlers.
-- **`src/types/index.ts` / `src/types/rate-limit-budget.ts`** — Provide the `RateLimitBudget` type imported here.
-- **`src/modules/tasks/tests/unit/rate-limits.test.ts`** — Unit-tests the budget shapes and exports.
-- **`src/modules/tasks/tests/integration/submission-rate-limit.test.ts`** — Integration-tests the address-keyed limiter end-to-end.
-- **`src/modules/tasks/tests/integration/contact-identity-rate-limit.test.ts`** — Integration-tests the identity (submitted-email) dimension.
+- `src/infrastructure/http/middlewares/rate-limit.ts` (imported as `@infrastructure/http/middlewares/rate-limit`): supplies `buildRateLimiter`, `identityOf`, `addressBlockOf` and the `KEYED_BY_*` constants.
+- `src/types/rate-limit-budget.ts` (re-exported through `src/types/index.ts` as `@types`): supplies the `RateLimitBudget` type.
+- `src/modules/tasks/module.ts`: lists `tasksRateLimits` on its `rateLimits` field.
+- `src/modules/tasks/routes.ts`: the contact-form route is the consumer of `submissionLimiter` and `contactLimiters`. The file itself does not name the consumer, so check the routes file for which one it applies.
+- Tests: `src/modules/tasks/tests/unit/rate-limits.test.ts`, `src/modules/tasks/tests/integration/submission-rate-limit.test.ts` and `src/modules/tasks/tests/integration/contact-identity-rate-limit.test.ts` cover these budgets.
 
 ## Notes
-- `skipSuccessfulRequests` is deliberately **not** set: every abusive contact-form post returns `201`, so skipping successes would not reduce the abuse surface.
-- Numeric limits are never hard-coded here; they come from `tasksRateLimitData` in `./rate-limits.generated` (a build artifact not tracked in the dependency graph).
-- `contactLimiters` is an *array* meant to be spread into `app.use(...)` or `router.post(..., ...contactLimiters)`; the three middlewares are independent dimensions, not cumulative.
+- Unlike the credential budgets, successful requests count against these budgets. Every abusive contact-form post returns `202`, so skipping successful requests would not bound the abuse.
+- `contactLimiters` already includes `submissionLimiter`. Applying both to the same route would count the address budget twice.
+- The email-keyed budget relies on `identityOf` reading the sender's email, the same way the credential and signup budgets do. The form has no other identity beyond free text.
+- Limits and windows are not set here. They come from the generated `./rate-limits.generated` data file.
+- Rationale is documented in `docs/understand/security.md#the-rate-limit-budgets`.

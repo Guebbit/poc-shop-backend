@@ -1,36 +1,35 @@
 ---
 source: tests/unit/scripts/contracts/prune-unused.test.ts
-sha256: 2abb1dbb75cdf5bd41428b7b0a0968d27a50f698ec004bb211e1c719a6659354
-generated_at: 2026-11-08T10:34:33.960434+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2abb1dbb75cdf5bd41428b7b0a0968d27a50f698ec004bb211e1c719a6659354
+context_sha256: 36579bcbaeb2f03562ffade2fce5ccfcaf746841ef0b7d4557f747dfc96ec513
+generated_at: 2026-12-14T16:41:24.427240+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/contracts/prune-unused.test.ts
 
 ## Purpose
-
-Unit tests for the `pruneUnused` contract step. Verifies that a single-pass sweep over an OpenAPI document removes every unreachable component (schemas, parameters, responses, security schemes, tags, tag groups) while preserving everything reachable from an operation—directly or transitively through other components.
+Unit tests for the `pruneUnused` step of the contracts script pipeline. They check that, given an OpenAPI bundle, components, tags, and tag groups that nothing reaches are removed while everything reachable from the paths is kept.
 
 ## Key elements
-
-- **`BUNDLE`** — A single OpenAPI 3.1.0 fixture string. Deliberately plants one "orphan" of every kind (unused schema, parameter, response, security scheme, tag, tag group) alongside a fully-referenced chain (`/things` → `Thing` → `Part`, `Page` param, `bearerAuth` scheme, `Used` tag, `Kept` group).
-- **`pruned()`** — Local helper. Parses `BUNDLE` via `parseOpenApi`, runs `pruneUnused(document)` (in-place mutation), and returns a loose `{ tags, groups, components }` shape so assertions don't need the full document.
-- **`describe('pruneUnused')`** — Six `it` cases covering:
-  - transitive schema reachability (`Thing` → `Part` kept),
-  - dropping a schema reachable *only* from an already-orphaned component (`Lonely`),
-  - emptying an unused component kind (`responses` → `{}`),
-  - keeping a named security scheme vs. dropping an unnamed one,
-  - dropping an unused tag,
-  - removing a pruned tag from its `x-tagGroups` entry and deleting the group if it becomes empty.
+- `BUNDLE`: an inline OpenAPI 3.1 YAML fixture.
+  - A used chain: `/things` GET uses the `Page` parameter, the `Thing` schema (which references `Part`), the `bearerAuth` requirement and the `Used` tag.
+  - Orphans: parameter `Gone`, response `Orphan`, schemas `Lonely` (which only references `Part`) and `Unused`, security scheme `apiKeyAuth`, and tag `Orphan`.
+  - `x-tagGroups` entries `Kept` (`Used`, `Orphan`) and `Emptied` (`Orphan` only).
+- `pruned()`: parses `BUNDLE` with `parseOpenApi`, runs `pruneUnused` on the document, and returns `tags`, `x-tagGroups` (as `groups`) and `components` (defaulting to `{}`).
+- Test cases in `describe('pruneUnused')`:
+  - Keeps components reached directly or through another component: schemas `Part` and `Thing`, parameter `Page`.
+  - Drops `Lonely`, which is referenced only by an unreferenced component.
+  - A kind with nothing used (responses) becomes an empty `{}` map.
+  - Keeps `bearerAuth`, which an operation's security requirement names, and drops `apiKeyAuth`.
+  - Drops the unused `Orphan` tag, leaving `[{ name: 'Used' }]`.
+  - Removes pruned tags from tag groups and drops a group left with no tags, giving `[{ name: 'Kept', tags: ['Used'] }]`.
 
 ## Relationships
-
-- **`scripts/contracts/openapi-document.ts`** — Provides `parseOpenApi`, used by the `pruned()` helper to turn the `BUNDLE` string into the document object that `pruneUnused` mutates.
-- **`scripts/contracts/prune-unused.ts`** — Provides `pruneUnused`, the function under test. Called with the parsed document; mutates it in place (no return value consumed).
+- `scripts/contracts/openapi-document.ts`: supplies `parseOpenApi`, which turns the YAML fixture into the document object.
+- `scripts/contracts/prune-unused.ts`: supplies `pruneUnused`, the function under test. It is called with the document and mutates it, since the tests read the same `document` afterwards.
 
 ## Notes
-
-- `pruneUnused` is a **mutating** function; the test never assigns its return value.
-- The fixture uses `$ref` chains (`Thing` → `Part`, `Lonely` → `Part`) specifically to exercise *transitive* reachability, not just direct references.
-- Assertions use `toSorted()` (non-mutating) rather than `sort()` to avoid side-effects on the object under test.
-- The `x-tagGroups` entries reference tags by name (string array), not `$ref`, which is why the test asserts on plain string arrays rather than objects.
+- The fixture has a top-level `security: []`, and the only security requirement is the operation-level one.
+- Assertions read the document through a loose shape (`tags`, `x-tagGroups`, `components`) rather than full OpenAPI types.
+- `pruned()` re-parses the bundle on each call, so tests don't share state.

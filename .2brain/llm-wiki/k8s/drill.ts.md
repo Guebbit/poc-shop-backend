@@ -1,38 +1,43 @@
 ---
 source: k8s/drill.ts
-source_sha256: 232edeeea6ce0e3247a81cd04d2ef34882baf7fc685ed851c9c6e69b65f4d0eb
-context_sha256: b94c79395b9b8f699a7b19ed9dac392fc239e59a3e635aba78543f5848da65ce
-generated_at: 2026-11-22T01:39:08.233321+00:00
+source_sha256: 8f8ccfb6eda18c73c180acd59c7d100cc6cb26bdc9aaa5c5a6721d4146a00d96
+context_sha256: 3fb986af2f7aa233155bf20bafb132804fb5ca7b57dd66deefdb79baf9d983c1
+generated_at: 2026-12-14T10:00:45.184026+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # k8s/drill.ts
 
 ## Purpose
-A command-line script (run via `k8s/rig.sh drill` against the kind cluster that `rig.sh up` created) that performs a rolling restart of the `app` deployment under steady traffic, then checks a live notification stream across pods. It exits 1 when any check fails.
+A `tsx` command-line script, run by `k8s/rig.sh drill` against the kind cluster that `rig.sh up` created. It performs a rolling restart of `app` under steady traffic and checks that the restart is graceful: no failed requests, clean pod exits, and a drain `retry:` on streams. It also checks a cross-pod frame on a notifications stream and the NetworkPolicy rules. It prints a verdict per check and exits 1 if any check fails.
 
 ## Key elements
-- **Configuration constants**: `KUBECONFIG`, `CONTEXT`, `NAMESPACE` (default `boilerplate`) and the edge URL `EDGE` (port from `RIG_PORT`, default 3072) come from environment variables. `GRACE_MS` (30 s) mirrors `terminationGracePeriodSeconds` in `k8s/base/app.yaml`. Other tunables are `LOADERS` (4), `LOADER_PAUSE_MS`, `MIN_DRAIN_GAP_MS` (1000 ms) and `ENDPOINT_SAMPLE_MS` (250 ms).
-- **`say`**: writes a line to stdout.
-- **`Check` / `PodRecord` / `Traffic`**: types for one verdict (`name`, `ok`, `detail`), for what is observed about an old pod (exit code and time, when it dropped out of the ready endpoints, its log), and for the traffic result (`statuses`, `errors`, `stop`).
-- **`kubectl`**: runs `kubectl` with `--kubeconfig`, `--context` and `-n` always set, and resolves with stdout. It rejects with stderr on failure.
-- **`kubectlStream`**: spawns a long-running kubectl and passes each complete stdout line to a callback. It returns the child process.
-- **`readyPods`**: names of Running and Ready app pods, oldest first.
-- **`readyEndpoints`**: pod names that are ready in the `app` Service's EndpointSlices.
-- **`portForward`**: forwards a random local port to a pod's port 3000 and resolves with the base URL and the child process. This lets a request reach one specific pod.
-- **`startTraffic`**: runs 4 loops that call `GET /` through the edge until stopped. It records statuses and network errors.
-- **`watchOldPods`**: fills a `Map<string, PodRecord>` from three sources: `logs -f` per old pod, a `get pods --watch` for container exit codes, and a periodic endpoint sampler. It returns the child processes and a `stopSampling` function.
-- **`checkOldPods`**: produces three `Check`s: every old pod exits 0, no log contains "Graceful shutdown timeout", and each pod leaves the ready endpoints at least `MIN_DRAIN_GAP_MS` before it exits.
-- **`writeUntilHeard`**: marks the account's inbox read through one pod until a stream held on another pod receives the frame. Its definition is only partly visible.
+- **Config constants**: `KUBECONFIG`, `CONTEXT`, `NAMESPACE` and `EDGE` come from `RIG_KUBECONFIG`, `RIG_CONTEXT`, `RIG_NAMESPACE` and `RIG_PORT`. The tuning values are `GRACE_MS` (30 s, mirrors `terminationGracePeriodSeconds` in `k8s/base/app.yaml`), `LOADERS`, `LOADER_PAUSE_MS`, `MIN_DRAIN_GAP_MS` (1 s) and `ENDPOINT_SAMPLE_MS`.
+- `say`: writes a line to stdout.
+- `Check`: a verdict with `name`, `ok`, an optional `skipped` flag (printed as `SKIP`, never as a pass) and `detail`.
+- `PodRecord`: per-pod exit code, exit time, the time it dropped out of the ready endpoints, and its accumulated log.
+- `kubectl(args)`: runs kubectl with the rig's kubeconfig, context and namespace, and resolves with stdout.
+- `kubectlStream(args, onLine)`: spawns a long-running kubectl and passes each stdout line to a callback.
+- `readyPods()`: the Ready `app` pods, oldest first.
+- `readyEndpoints()`: the pods listed as ready in the `app` Service's EndpointSlices.
+- `portForward(pod, remotePort)`: forwards a random local port to one specific pod and returns the base URL and the child process.
+- `startTraffic(base)`: runs 4 loaders sending `GET /` through the edge. It collects statuses and errors and exposes `stop()`.
+- `watchOldPods(oldPods, records)`: follows each old pod's logs, watches container exit codes, and samples the endpoints to record when each pod leaves them. It returns the child processes and `stopSampling`.
+- `checkOldPods(records)`: turns the records into `Check`s covering exit code 0, no "Graceful shutdown timeout" log line, and the gap between leaving the endpoints and exiting (at least `MIN_DRAIN_GAP_MS`).
+
+The rest of the file is not shown here. Its header documents the stream, cross-pod frame and NetworkPolicy checks.
 
 ## Relationships
-- `tests/replicas/support/client.ts`: supplies `call`, `jsonHeaders` and `signUpAndLogIn`. These are used for the traffic loaders and for account and auth setup.
-- `tests/replicas/support/event-stream.ts`: supplies `openNotificationStream`, the stream reader used for the cross-pod live-stream checks.
-- `tests/support/eventually.ts`: supplies `retryUntil`, imported through the `@tests/eventually` alias.
-- `src/infrastructure/adapters/logger.ts`: no direct interaction is visible in the shown portion of the file.
+- `./probe` supplies `probeFrom`, imported for the NetworkPolicy connectivity checks. The header describes these as a pod with no allow rule failing to open connections to app, mongo and cache, while the worker, worker-heavy and cron labels still reach mongo and cache.
+- `tests/replicas/support/client`: `call`, `jsonHeaders` and `signUpAndLogIn` handle HTTP requests and account setup. `call` is used by the traffic loaders.
+- `tests/replicas/support/event-stream`: `openEventStream` and `HeldStream` hold the SSE streams on old and new pods.
+- `tests/replicas/support/run-process`: `runSupportProcess` runs support processes. The header says the drill reuses this suite's support code to grant the operator role in Mongo.
+- `tests/support/eventually` (imported as `@tests/eventually`): `retryUntil` polls for conditions.
+- `tests/support/spawned-app` (imported as `@tests/spawned-app`): `bootableEnvironment`.
+- `src/infrastructure/adapters/logger.ts` is listed as a graph neighbor, but no direct use of it appears in the visible part of the file.
 
 ## Notes
-- Every kubectl call names the context explicitly, so the drill cannot touch another cluster.
-- The header lists further checks beyond those in `checkOldPods`. These are no request failing during the restart, the drain `retry:` on a stream held on an old pod, a cross-pod frame on a new pod, and NetworkPolicy reachability (`k8s/base/networkpolicy.yaml`).
-- The drain-gap check treats missing timestamps as failures, because the `NaN` comparison is false.
-- The exit-code watch relies on kubectl's jsonpath output being whitespace-separated. It records the exit only when a code is present.
+- Every kubectl call passes `--context`, so the drill cannot reach another cluster. `RIG_CONTEXT` and `RIG_KUBECONFIG` default to empty strings, so they must be set (by `rig.sh`).
+- `port-forward` is used to reach a specific pod; going through the Service could land on any pod.
+- The drain-gap check treats a missing exit or drop time (`NaN`) as a failure.
+- Further documentation: `docs/operate/hosting.md`.

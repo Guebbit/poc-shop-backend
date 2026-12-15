@@ -1,30 +1,33 @@
 ---
 source: tests/unit/scripts/mutation/check-baseline.test.ts
-sha256: b760804278b30a03614d77c08beac2fde842a5e9cbca23b522fceffccded2040
-generated_at: 2026-11-15T00:26:42.492147+00:00
-model: ollama:qwen3.8:27b
+source_sha256: b760804278b30a03614d77c08beac2fde842a5e9cbca23b522fceffccded2040
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T16:46:35.002526+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/mutation/check-baseline.test.ts
 
 ## Purpose
-
-Tests the CLI behavior of `scripts/mutation/check-baseline.ts` when a mutation report contains a file that was never recorded in the baseline. Verifies that a plain check does **not** silently claim a recording, while the `--update` flag does record the new file. Runs the script as a real subprocess in a throwaway scratch directory so no repo files are touched.
+Tests the `new file` message printed by the mutation baseline check script (`check-baseline.ts` under `scripts/mutation`). It checks that a plain check does not claim to have recorded a file missing from the baseline, and that `--update` does record the file and says so. The tests run the real script as a subprocess in a scratch directory, so the repo is never modified.
 
 ## Key elements
-
-- **`runCheck(...flags)`** — Helper that creates a temp directory with a pre-seeded `mutation-baseline.json` (one file, `src/old.ts`) and a `mutation.json` report (two files, `src/old.ts` + `src/fresh.ts`), then spawns `tsx scripts/mutation/check-baseline.ts` with the given flags. Returns `{ output, baseline }` for assertions.
-- **`afterEach` cleanup** — Splices and deletes every scratch directory created during the test run via `rmSync(..., { recursive: true, force: true })`.
-- **`describe('check-baseline new-file line')`** — Two cases:
-  - Plain check: asserts output does *not* contain "new file recorded" and the baseline file does *not* contain `src/fresh.ts`.
-  - `--update` check: asserts output *does* contain "new file recorded: src/fresh.ts" and the baseline *does* contain `src/fresh.ts`.
+- `root`: the repo root, resolved four levels up from `__dirname`. It is used to find the script under test and the repo's own `tsx` binary.
+- `scratch` and the `afterEach` hook: collect the temporary directories and remove them after each test.
+- `runCheck(...flags)`: a helper that does the following.
+  - Creates a temp directory containing a mutation report with two fully killed files, an already-recorded one and a new, unrecorded one.
+  - Also writes a baseline file that records only the first file at 100.
+  - Spawns `tsx` on the check script with the given flags and that directory as `cwd`.
+  - Returns the combined stdout and stderr as `output`, plus the baseline file contents after the run as `baseline`.
+- `describe('check-baseline new-file line')` has two cases:
+  - Plain check: the output does not contain `new file recorded`, and the baseline does not mention the new file.
+  - `--update`: the output contains `new file recorded:` followed by the new file's path, and the baseline now contains that path.
 
 ## Relationships
-
-No graph neighbors. The test invokes the script under test via `spawnSync` with a filesystem path (not a module import), so the dependency is invisible to static analysis.
+- It exercises the check script end to end through its CLI. It has no graph dependencies.
+- The script reads the report and baseline relative to the working directory, which is why the tests use a scratch `cwd`.
 
 ## Notes
-
-- The repo root is resolved as `path.resolve(__dirname, '../../../..')`; the script and `tsx` binary are both addressed relative to that root.
-- The test runs the script as a **subprocess** (not in-process), so mocking framework internals is not possible — assertions are limited to stdout/stderr text and the rewritten baseline file on disk.
-- Scratch directories are accumulated in a module-level `scratch` array and cleaned up in `afterEach`; if a test crashes before `afterEach` runs, temp dirs under `os.tmpdir()` matching `mutation-check-*` may be left behind.
+- The tests assume Jest-style globals (`describe`, `it`, `expect`, `afterEach`) and do not import them.
+- Spawning `tsx` makes these tests slower than pure unit tests.
+- The assertions only check substrings of the output and baseline, not exit codes or the full output.

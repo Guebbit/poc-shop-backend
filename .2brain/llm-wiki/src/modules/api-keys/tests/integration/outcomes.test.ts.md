@@ -1,50 +1,46 @@
 ---
 source: src/modules/api-keys/tests/integration/outcomes.test.ts
-source_sha256: f75c45a7ec2d29fdc629cf690b541ffb42ac50065d35f30ce32c55016237dbb4
+source_sha256: e3ac2452e9a1149eee8a470e505cf8b362ccb4cbafbfca582b5476923bc95ab3
 context_sha256: e56f0e475c38c896cd14fe57e0188f32560b157e86e457c1223e5f9a241ef54e
-generated_at: 2026-11-22T04:24:55.496130+00:00
+generated_at: 2026-12-14T12:11:30.205391+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/api-keys/tests/integration/outcomes.test.ts
 
 ## Purpose
-Integration tests for the API-key (credential) service's observable outcomes: listing, the one-year expiry ceiling, the wording of refusals, audit rows, and the locale of queued mails. They call the service directly rather than through HTTP, because the HTTP-level contract suite is not part of the mutation ruler. Permission-subset rules are covered separately in `api-keys.contract.test.ts`.
+Integration suite that pins what the API-key (credential) service answers, audits and mails at the service level: listing, the one-year expiry ceiling, the wording of refusals, audit rows, and the locale of mails. The permission-subset rules live in `api-keys.contract.test.ts`. The HTTP-level contract suite is outside the mutation ruler, so this file checks the same outcomes by calling the service directly.
 
 ## Key elements
-- **`mockOutbox`**: array collecting every mail queued. The `enqueueEmail` mock of `@infrastructure/adapters/mailer` pushes `{to, subject, template, data}` into it. It is named `mock*` so the hoisted `jest.mock` can close over it.
-- **Audit port mock**: `@infrastructure/observability/audit` is replaced with `auditPortMock()` from `@tests/ports`. `mockEmitAuditEvent` is the typed handle to `emitAuditEvent`.
-- **`setupTestDb()`**: sets up the test database. A `beforeEach` clears the outbox and audit mock, calls `resetDomainEvents()`, and calls `registerModules(enabledModules)`.
+- **`mockOutbox`**: array that collects every mail queued, newest last. The `mock` prefix lets the hoisted `jest.mock` close over it.
+- **`jest.mock('@infrastructure/adapters/mailer')`**: keeps the real module but replaces `enqueueEmail` with a mock that pushes `{to, subject, template, data}` into `mockOutbox`.
+- **`jest.mock('@infrastructure/observability/audit')`**: swapped for `auditPortMock()` from `@tests/ports`. The comment says it is replaced rather than spied on, because `recordAudit` closes over its own module's `emitAuditEvent`.
+- **`mockEmitAuditEvent`**: typed handle on the audit port's emitter.
+- **`beforeEach` / `afterEach`**: `beforeEach` clears the outbox and the audit mock, calls `resetDomainEvents()`, then `registerModules(enabledModules)`. `afterEach` restores real timers and restores mocks.
 - **Helpers**:
-  - `createRealUser(id, locale?)` persists a user through `userRepository`.
-  - `contextFor(userId, permissions, tenantId)` builds a `TenantCallerContext`. It defaults to `read:WebhookSubscription` and `TEST_TENANT_ID`.
-  - `eventually(done)` polls for up to 2s (40 × 50ms), for mails the code under test does not await.
-  - `auditedAs(action)` filters recorded audit events by action.
-  - `mintKey(context, name)` mints a key and throws if it was refused.
-  - `expireAt(id, date)` rewrites a stored key's expiry via `apiKeyRepository`.
-  - `IN_A_WEEK` is the default valid expiry.
-- **`describe('the one-year ceiling')`**: covers `latestExpiry`.
-  - It is a calendar year, not 365 days, across a leap day.
-  - `mint` refuses an expiry past the ceiling with a 422 `VALIDATION_ERROR` whose `details.field` is `expiresAt`.
-  - The exact ceiling is accepted and one millisecond past it is refused, using `freezeDate`.
-- **`describe('what a refusal says')`**: a mint of a permission the minter cannot grant (`display:Order`) is refused. The error carries a message and `details.permissions`.
-- **`describe('listing')`**:
-  - `list` is tenant-scoped and newest first.
-  - Each item carries a status of `active`, `revoked`, `expired` or `suspended`. Suspended means the minter was deactivated. `revoked` takes precedence over `suspended`.
-  - `sort` can be `expiresAt` or `-expiresAt`, and the result publishes `maxExpiresAt`.
-  - `findOwnApiKeys(userId)` returns only that user's keys, newest first.
-- **`describe('minting leaves an audit row and a mail')`**: begins with a test that the mint is audited under `apiKeysAuditActions.ADMIN_API_KEY_MINTED` with the granted permissions. The visible content ends there.
+  - `IN_A_WEEK`: an expiry inside the ceiling.
+  - `createRealUser(id, locale?)`: persists a user through `userRepository`.
+  - `contextFor(userId, permissions?, tenantId?)`: builds a `TenantCallerContext` for a non-system, restricted tenant-scope caller. The default permission is `read:WebhookSubscription` and the default tenant is `TEST_TENANT_ID`.
+  - `eventually(done)`: polls up to 2 seconds (40 × 50 ms) for mails the code under test does not await.
+  - `auditedAs(action)`: filters the audit mock's calls by action.
+  - `mintKey(context, name?)`: mints a key and returns its wire data, or throws.
+  - `expireAt(id, date)`: edits a stored key's expiry directly through `apiKeyRepository`. This is needed because `mint` refuses past or too-far dates.
+- **Test groups visible**:
+  - *the one-year ceiling*: `latestExpiry` adds a calendar year, not 365 days, across a leap day. `mint` refuses a later expiry with a 422 `VALIDATION_ERROR` on `expiresAt`. A mint exactly at the ceiling succeeds, and one 1 ms past it fails.
+  - *a past end date*: an expiry a day ago or exactly now is refused with "The end date must be in the future." and leaves no row, no `ADMIN_API_KEY_MINTED` audit and no mail. An expiry 1 ms after now is accepted.
+  - *what a refusal says*: ungrantable permissions (e.g. `display:Order`) give a `VALIDATION_ERROR` whose `details.permissions` names them.
+  - *listing*: results are newest first and scoped to the tenant. Each item has a status of `active`, `revoked`, `expired` or `suspended`. A revoked key is not reported as suspended when its minter is also banned. An ordering test follows, but the visible content stops there.
 
 ## Relationships
-- Exercises `services/api-keys` (`mint`, `revoke`, `list`, `latestExpiry`, `findOwnApiKeys`), `repository` (`apiKeyRepository`) and `audit` (`apiKeysAuditActions`) from the api-keys module.
-- Uses `userRepository` from `@modules/users/tests/factories` to create users and to deactivate them (via `updateMany`) for the suspended status. It also imports `userService` from `@modules/users`.
-- Uses `registerModules` from `@kernel/registry` with `enabledModules` from `src/modules.ts`, and `resetDomainEvents` / `emitDomainEvent` from `@kernel/events`. The module wiring is rebuilt before each test.
-- Imports `ACCOUNT_SESSIONS_REVOKED` from `@modules/account` and `logger` from `@infrastructure/adapters/logger`. Their use falls in the part of the file not shown here.
-- Replaces `@infrastructure/observability/audit` and the mailer's `enqueueEmail` with mocks.
-- Builds contexts of type `TenantCallerContext` from `@types`.
+- Calls `latestExpiry`, `list`, `mint`, `revoke` and `findOwnApiKeys` from `services/api-keys`.
+- Reads `apiKeysAuditActions` from `../../audit`.
+- Reads and writes keys through `apiKeyRepository`.
+- Seeds users with `userRepository` from `@modules/users/tests/factories`. It also uses `userService` from `@modules/users`.
+- Wires the app the way production does: `registerModules(enabledModules)` from `src/modules.ts`, with `resetDomainEvents` / `emitDomainEvent` from `@kernel/events`.
+- Imports `ACCOUNT_SESSIONS_REVOKED` from `@modules/account`. It also imports `logger` from `@infrastructure/adapters/logger`. Neither is used in the visible portion.
+- Uses `TenantCallerContext` from `@types`. Shared test utilities are `setupTestDb`, `TEST_TENANT_ID` and `freezeDate`.
 
 ## Notes
-- The audit module is replaced with a mock rather than spied on, because `recordAudit` closes over its own module's `emitAuditEvent`.
-- Mail sending is not awaited by the code under test, so tests that check mails use `eventually`.
-- `afterEach` restores real timers and mocks. Date-sensitive cases use `freezeDate` from `@tests/clock`.
-- Cross-tenant isolation is tested by minting with a different `tenantId` in `contextFor`.
+- Time-dependent cases freeze the clock with `freezeDate`. `afterEach` calls `jest.useRealTimers()` to undo it.
+- The "past end date" cases wait 100 ms before asserting that no audit or mail occurred, so a late asynchronous side effect would be caught.
+- Tests branch with `if (result.success) throw ...` to narrow the result type before reading `status` and `errors`.

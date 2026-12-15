@@ -1,0 +1,578 @@
+---
+tags:
+  - 2brain
+  - 2brain/arch
+  - project/target-repo
+type: architecture
+component: K8s_Pod_Lifecycle_Network_Isolation_Probes
+---
+
+```mermaid
+graph LR
+    Kubectl_Stream_Primitives_Network_Policy_Probe_Matrix["Kubectl Stream Primitives & Network Policy Probe Matrix"]
+    Cart_Merge_Fulfillment_Domain_Logic["Cart Merge & Fulfillment Domain Logic"]
+    Persistence_Search_Pagination_Repository_Read_Paths["Persistence Search, Pagination & Repository Read Paths"]
+    Cart_Merge_Fulfillment_Domain_Logic -- "Domain services delegate audit-log read queries to repository aggregation pipelines" --> Persistence_Search_Pagination_Repository_Read_Paths
+    Persistence_Search_Pagination_Repository_Read_Paths -- "calls" --> Cart_Merge_Fulfillment_Domain_Logic
+```
+
+## Details
+
+The lowest layer of the drill infrastructure. Provides the raw kubectl interaction primitives (kubectl, kubectlStream for line-by-line stdout streaming, portForward for per-pod TCP tunnels, readyPods/readyEndpoints for waiting on pod readiness). On top of these, probeFrom (k8s/probe.ts) launches a one-shot netpol-probe-* pod that attempts a TCP connect to a target host:port and reports OPEN/TIMEOUT/ERROR, enforcing Pod Security restricted via strategic-merge overrides. checkNetworkPolicy (k8s/drill.ts) fans out a matrix of role×target×expected cases (stranger→app/mongo/cache must TIMEOUT; worker/cron→mongo/cache must OPEN) in parallel via Promise.all. The Check, PodRecord, and Traffic types structure every verdict so the orchestrator can aggregate results. This layer is purely imperative k8s interaction with no domain knowledge.
+
+### Kubectl Stream Primitives & Network Policy Probe Matrix
+The lowest layer of the drill infrastructure providing raw kubectl interaction primitives (one-shot exec, line-by-line stdout streaming, per-pod TCP tunnels, readiness polling) and a one-shot probe pod mechanism that enforces Pod Security restricted via strategic-merge overrides. The checkNetworkPolicy function fans out a matrix of role×target×expected cases in parallel to verify NetworkPolicies correctly isolate stranger pods from app/mongo/cache while allowing worker/cron pods to reach data stores. This layer is purely imperative k8s interaction with no domain knowledge.
+
+**Related Classes/Methods**:
+
+- `k8s.drill.kubectlStream`:116-129
+- `k8s.drill.checkNetworkPolicy`:357-392
+- `k8s.probe.probeFrom`:54-126
+- `k8s.drill.portForward`:169-186
+
+**Source Files:**
+
+- `jest.sequencer.zammad.js`
+  - `jest.sequencer.zammad.ZammadSequencer` (L20-L29) - Class
+  - `jest.sequencer.zammad.ZammadSequencer.sort` (L26-L28) - Method
+  - `jest.sequencer.zammad.ZammadSequencer.sort.tests.toSorted() callback` (L27-L27) - Function
+- `k8s/drill.ts`
+  - `k8s.drill.Check` (L65-L74) - Interface
+  - `k8s.drill.PodRecord` (L77-L86) - Interface
+  - `k8s.drill.kubectl` (L93-L107) - Class
+  - `k8s.drill.kubectl.<function>` (L94-L107) - Function
+  - `k8s.drill.kubectl.<function>.execFile('kubectl') callback` (L99-L105) - Function
+  - `k8s.drill.kubectlStream` (L116-L129) - Class
+  - `k8s.drill.kubectlStream.child.stdout.on('data') callback` (L123-L127) - Function
+  - `k8s.drill.readyPods` (L136-L145) - Class
+  - `k8s.drill.readyPods.then() callback` (L145-L145) - Function
+  - `k8s.drill.readyPods.then() callback.filter() callback` (L145-L145) - Function
+  - `k8s.drill.readyEndpoints` (L152-L160) - Class
+  - `k8s.drill.readyEndpoints.then() callback` (L160-L160) - Function
+  - `k8s.drill.readyEndpoints.then() callback.filter() callback` (L160-L160) - Function
+  - `k8s.drill.portForward` (L169-L186) - Class
+  - `k8s.drill.portForward.<function>` (L173-L186) - Function
+  - `k8s.drill.portForward.<function>.child` (L174-L181) - Class
+  - `k8s.drill.portForward.<function>.child.kubectlStream() callback` (L176-L180) - Function
+  - `k8s.drill.portForward.<function>.child.on('exit') callback` (L183-L184) - Function
+  - `k8s.drill.Traffic` (L189-L196) - Interface
+  - `k8s.drill.startTraffic` (L203-L226) - Class
+  - `k8s.drill.startTraffic.loop` (L207-L216) - Class
+  - `k8s.drill.loop.then() callback` (L211-L211) - Function
+  - `k8s.drill.startTraffic.loop.then() callback` (L214-L214) - Function
+  - `k8s.drill.startTraffic.stop` (L221-L224) - Method
+  - `k8s.drill.startTraffic.stop.then() callback` (L223-L223) - Function
+  - `k8s.drill.watchOldPods` (L236-L292) - Class
+  - `k8s.drill.watchOldPods.children.oldPods.map() callback` (L241-L245) - Function
+  - `k8s.drill.watchOldPods.children.oldPods.map() callback.kubectlStream() callback` (L242-L245) - Function
+  - `k8s.drill.watchOldPods.kubectlStream() callback` (L259-L265) - Function
+  - `k8s.drill.watchOldPods.sample` (L270-L284) - Class
+  - `k8s.drill.sample.then() callback` (L273-L280) - Function
+  - `k8s.drill.watchOldPods.sample.catch() callback` (L281-L281) - Function
+  - `k8s.drill.watchOldPods.sample.then() callback` (L282-L282) - Function
+  - `k8s.drill.watchOldPods.catch() callback` (L285-L285) - Function
+  - `k8s.drill.watchOldPods.stopSampling` (L288-L290) - Method
+  - `k8s.drill.checkOldPods.badExit` (L301-L301) - Class
+  - `k8s.drill.checkOldPods.badExit.map() callback` (L301-L301) - Function
+  - `k8s.drill.checkOldPods.badExit.rows.filter() callback` (L301-L301) - Function
+  - `k8s.drill.checkOldPods.late` (L309-L309) - Class
+  - `k8s.drill.checkOldPods.late.gaps.filter() callback` (L309-L309) - Function
+  - `k8s.drill.checkOldPods.detail.gaps.map() callback` (L327-L327) - Function
+  - `k8s.drill.writeUntilHeard` (L340-L349) - Class
+  - `k8s.drill.writeUntilHeard.retryUntil() callback` (L342-L346) - Function
+  - `k8s.drill.writeUntilHeard.retryUntil() callback.then() callback` (L346-L346) - Function
+  - `k8s.drill.checkNetworkPolicy` (L357-L392) - Class
+  - `k8s.drill.checkNetworkPolicy.image` (L358-L363) - Class
+  - `k8s.drill.checkNetworkPolicy.image.then() callback` (L363-L363) - Function
+  - `k8s.drill.checkNetworkPolicy.cases.map() callback` (L377-L389) - Function
+  - `k8s.drill.cases.map() callback.then() callback` (L379-L383) - Function
+  - `k8s.drill.checkNetworkPolicy.cases.map() callback.then() callback` (L384-L388) - Function
+  - `k8s.drill.drill` (L402-L542) - Class
+  - `k8s.drill.finally() callback` (L424-L424) - Function
+  - `k8s.drill.cleanups.push() callback` (L430-L433) - Function
+  - `k8s.drill.drill.finally() callback` (L445-L445) - Function
+  - `k8s.drill.retryUntil() callback` (L448-L455) - Function
+  - `k8s.drill.drill.retryUntil() callback.every() callback` (L449-L449) - Function
+  - `k8s.drill.drill.retryUntil() callback.map() callback` (L453-L453) - Function
+  - `k8s.drill.drill.checks.ok.traffic.statuses.every() callback` (L467-L467) - Function
+  - `k8s.drill.drill.checks.detail.traffic.statuses.filter() callback` (L469-L469) - Function
+  - `k8s.drill.drill.retryUntil() callback` (L476-L479) - Function
+  - `k8s.drill.drill.cleanups.push() callback` (L525-L525) - Function
+  - `k8s.drill.drill.then() callback` (L533-L534) - Function
+  - `k8s.drill.drill.cleanups.map() callback` (L540-L540) - Function
+  - `k8s.drill.catch() callback` (L548-L553) - Function
+- `k8s/probe.ts`
+  - `k8s.probe.ProbeTiming` (L20-L25) - Interface
+  - `k8s.probe.ProbeSpec` (L31-L40) - Interface
+  - `k8s.probe.probeFrom` (L54-L126) - Class
+  - `k8s.probe.probeFrom.then() callback` (L112-L118) - Function
+  - `k8s.probe.probeFrom.then() callback.then() callback` (L114-L118) - Function
+  - `k8s.probe.probeFrom.finally() callback` (L120-L124) - Function
+  - `k8s.probe.probeFrom.finally() callback.then() callback` (L123-L123) - Function
+
+### Cart Merge & Fulfillment Domain Logic
+The core domain business logic spanning cart merging (guest-to-signed-in cart fold with stock clamping and per-line results), delivery fulfillment (splitting order lines into fulfillment orders by shipability, preorder/backorder holds, and withdrawal-exempt grouping), checkout orchestration, and audit-log consultation. This layer embodies tactical DDD domain rules: planMergeLine decides per-line outcomes, MergeOutcome/MergePlanned/MergeResult structure the merge contract, ActionCandidate and FulfillmentOrderDraft model the fulfillment split, and ISO_4217_EXPONENTS pins the money primitive's currency table.
+
+**Related Classes/Methods**:
+
+- `src.domain-primitives.money.ISO_4217_EXPONENTS`:45-63
+- `src.modules.audit-logs.service.findConsultationsOf`:219-225
+
+**Source Files:**
+
+- `src/domain-primitives/money.ts`
+  - `src.domain-primitives.money.ISO_4217_EXPONENTS` (L45-L63) - Class
+  - `src.domain-primitives.money.ISO_4217_EXPONENTS.flatMap() callback` (L62-L62) - Function
+  - `src.domain-primitives.money.ISO_4217_EXPONENTS.flatMap() callback.map() callback` (L62-L62) - Function
+- `src/modules/audit-logs/repository.ts`
+  - `src.modules.audit-logs.repository.consultationsPage` (L247-L267) - Class
+  - `src.modules.audit-logs.repository.consultationsPage.then() callback` (L266-L266) - Function
+- `src/modules/audit-logs/service.ts`
+  - `src.modules.audit-logs.service.findConsultationsOf` (L219-L225) - Class
+  - `src.modules.audit-logs.service.findConsultationsOf.then() callback` (L224-L224) - Function
+  - `src.modules.audit-logs.service.findConsultationsOf.then() callback.entries.rows.map() callback` (L224-L224) - Function
+- `src/modules/cart/repository.ts`
+  - `src.modules.cart.repository.resolveAddMiss.then() callback.currentQuantity.existing.items.find() callback` (L165-L166) - Function
+  - `src.modules.cart.repository.resolveAddMiss.then() callback.currentQuantity` (L165-L167) - Class
+- `src/modules/cart/services/checkout.ts`
+  - `src.modules.cart.services.checkout.runCheckout.joined` (L623-L623) - Class
+  - `src.modules.cart.services.checkout.runCheckout.joined.lines.filter() callback` (L623-L623) - Function
+- `src/modules/cart/services/merge.ts`
+  - `src.modules.cart.services.merge.MergeResult` (L33-L37) - Interface
+  - `src.modules.cart.services.merge.MergeOutcome` (L44-L49) - Interface
+  - `src.modules.cart.services.merge.MergePlanned` (L52-L57) - Interface
+  - `src.modules.cart.services.merge.planLines.held` (L76-L78) - Class
+  - `src.modules.cart.services.merge.planLines.held.map() callback` (L77-L77) - Function
+  - `src.modules.cart.services.merge.planLines.items.map() callback` (L120-L120) - Function
+  - `src.modules.cart.services.merge.then() callback.then() callback` (L229-L229) - Function
+- `src/modules/cart/services/view.ts`
+  - `src.modules.cart.services.view.shippingOptionsFor.options.SHIPPING_METHODS.filter() callback` (L109-L109) - Function
+  - `src.modules.cart.services.view.shippingOptionsFor.options.map() callback` (L110-L115) - Function
+  - `src.modules.cart.services.view.buildView.joined` (L192-L192) - Class
+  - `src.modules.cart.services.view.buildView.joined.lines.filter() callback` (L192-L192) - Function
+  - `src.modules.cart.services.view.shippingCost` (L195-L197) - Class
+  - `src.modules.cart.services.view.buildView.shippingCost.options.find() callback` (L196-L196) - Function
+  - `src.modules.cart.services.view.buildView.lines.lines.map() callback` (L199-L199) - Function
+- `src/modules/delivery/domain/fulfillment.ts`
+  - `src.modules.delivery.domain.fulfillment.FulfillmentLine` (L22-L29) - Interface
+  - `src.modules.delivery.domain.fulfillment.GroupableLine` (L32-L55) - Interface
+  - `src.modules.delivery.domain.fulfillment.FulfillmentOrderDraft` (L58-L70) - Interface
+  - `src.modules.delivery.domain.fulfillment.Waiting` (L105-L112) - Interface
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.now` (L176-L176) - Class
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.now.parts.flatMap() callback` (L176-L176) - Function
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.waiting` (L177-L177) - Class
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.waiting.parts.flatMap() callback` (L177-L177) - Function
+  - `src.modules.delivery.domain.fulfillment.drafts.map() callback` (L208-L222) - Function
+  - `src.modules.delivery.domain.fulfillment.drafts.map() callback.lines` (L209-L209) - Class
+  - `src.modules.delivery.domain.fulfillment.ProductQuantity` (L255-L258) - Interface
+  - `src.modules.delivery.domain.fulfillment.checkShipLines.lines.requested.map() callback` (L298-L298) - Function
+  - `src.modules.delivery.domain.fulfillment.withShipped.add` (L325-L325) - Class
+  - `src.modules.delivery.domain.fulfillment.withShipped.add.shipped.map() callback` (L325-L325) - Function
+  - `src.modules.delivery.domain.fulfillment.SummaryInputs` (L352-L362) - Interface
+  - `src.modules.delivery.domain.fulfillment.FulfillmentReport` (L365-L372) - Interface
+  - `src.modules.delivery.domain.fulfillment.summarize.arrivals` (L388-L390) - Class
+  - `src.modules.delivery.domain.fulfillment.summarize.arrivals.shipments.map() callback` (L389-L389) - Function
+  - `src.modules.delivery.domain.fulfillment.summarize.arrivals.filter() callback` (L390-L390) - Function
+  - `src.modules.delivery.domain.fulfillment.summarize.awaitingStock.held.filter() callback` (L398-L398) - Function
+  - `src.modules.delivery.domain.fulfillment.summarize.undelivered.shipments.filter() callback` (L404-L404) - Function
+  - `src.modules.delivery.domain.fulfillment.ActionCandidate` (L410-L415) - Interface
+- `src/modules/delivery/domain/lost.ts`
+  - `src.modules.delivery.domain.lost.sumOf` (L67-L75) - Class
+  - `src.modules.delivery.domain.lost.sumOf.orders.flatMap() callback` (L73-L73) - Function
+  - `src.modules.delivery.domain.lost.sumOf.filter() callback` (L74-L74) - Function
+  - `src.modules.delivery.domain.lost.sumOf.reduce() callback` (L75-L75) - Function
+  - `src.modules.delivery.domain.lost.withLoss.lostBy` (L92-L92) - Class
+  - `src.modules.delivery.domain.lost.withLoss.lostBy.lost.map() callback` (L92-L92) - Function
+  - `src.modules.delivery.domain.lost.planRestoration.owedQuantity` (L126-L126) - Class
+  - `src.modules.delivery.domain.lost.planRestoration.owedQuantity.sumOf() callback` (L126-L126) - Function
+  - `src.modules.delivery.domain.lost.withRestoration.owedBy` (L154-L156) - Class
+  - `src.modules.delivery.domain.lost.withRestoration.owedBy.restoration.owed.map() callback` (L155-L155) - Function
+- `src/modules/delivery/domain/reship.ts`
+  - `src.modules.delivery.domain.reship.ReopenableFulfillmentOrder` (L14-L21) - Interface
+  - `src.modules.delivery.domain.reship.Reopening` (L24-L27) - Interface
+  - `src.modules.delivery.domain.reship.planReopening.latestFirst` (L41-L43) - Class
+  - `src.modules.delivery.domain.reship.planReopening.latestFirst.orders.filter() callback` (L42-L42) - Function
+  - `src.modules.delivery.domain.reship.planReopening.latestFirst.toSorted() callback` (L43-L43) - Function
+- `src/modules/delivery/services/release-date-impact.ts`
+  - `src.modules.delivery.services.release-date-impact.verdictsFor.otherIds` (L71-L73) - Class
+  - `src.modules.delivery.services.release-date-impact.verdictsFor.otherIds.waiting.flatMap() callback` (L72-L72) - Function
+  - `src.modules.delivery.services.release-date-impact.verdictsFor.otherIds.waiting.flatMap() callback.lines.map() callback` (L72-L72) - Function
+  - `src.modules.delivery.services.release-date-impact.verdictsFor.otherIds.filter() callback` (L73-L73) - Function
+- `src/modules/inventory/services/availability.ts`
+  - `src.modules.inventory.services.availability.judge.then() callback.levelOf` (L77-L77) - Class
+  - `src.modules.inventory.services.availability.judge.then() callback.levelOf.levels.map() callback` (L77-L77) - Function
+- `src/modules/inventory/services/holds.ts`
+  - `src.modules.inventory.services.holds.commitWithin.preorderProducts` (L223-L225) - Class
+  - `src.modules.inventory.services.holds.commitWithin.preorderProducts.hold.items.filter() callback` (L224-L224) - Function
+  - `src.modules.inventory.services.holds.commitWithin.preorderProducts.map() callback` (L225-L225) - Function
+- `src/modules/inventory/services/levels.ts`
+  - `src.modules.inventory.services.levels.listPreorders.products` (L104-L104) - Class
+  - `src.modules.inventory.services.levels.listPreorders.products.items.map() callback` (L104-L104) - Function
+- `src/modules/invoicing/domain/credit-shares.ts`
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights.weights` (L72-L72) - Class
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights.weights.taxSummary.map() callback` (L72-L72) - Function
+- `src/modules/invoicing/domain/remainder.ts`
+  - `src.modules.invoicing.domain.remainder.remainderLines.invoiceSummary.flatMap() callback.credited` (L46-L53) - Class
+  - `src.modules.invoicing.domain.remainder.remainderLines.invoiceSummary.flatMap() callback.credited.creditSummaries.flatMap() callback` (L48-L51) - Function
+  - `src.modules.invoicing.domain.remainder.remainderLines.invoiceSummary.flatMap() callback.credited.creditSummaries.flatMap() callback.summary.filter() callback` (L50-L50) - Function
+  - `src.modules.invoicing.domain.remainder.remainderLines.invoiceSummary.flatMap() callback.credited.creditSummaries.flatMap() callback.map() callback` (L51-L51) - Function
+- `src/modules/orders/domain/tax.ts`
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals.taxes` (L211-L215) - Class
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals.taxes.map() callback` (L214-L214) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.sortedGroups` (L259-L259) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.sortedGroups.toSorted() callback` (L259-L259) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.sumOf` (L260-L261) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.sumOf.sortedGroups.map() callback` (L261-L261) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.shippingNetTotal` (L285-L288) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.shippingNetTotal.sumOf() callback` (L287-L287) - Function
+  - `src.modules.orders.domain.tax.netTotal` (L289-L292) - Class
+  - `src.modules.orders.domain.tax.netTotal.sumOf() callback` (L290-L290) - Function
+- `src/modules/orders/repository.ts`
+  - `src.modules.orders.repository.setProjection.changes` (L485-L489) - Class
+  - `src.modules.orders.repository.setProjection.changes.filter() callback` (L487-L487) - Function
+  - `src.modules.orders.repository.setProjection.changes.map() callback` (L488-L488) - Function
+- `src/modules/orders/services/crud.ts`
+  - `src.modules.orders.services.crud.resolveItemProducts` (L85-L97) - Class
+  - `src.modules.orders.services.crud.resolveItemProducts.items.map() callback` (L92-L95) - Function
+  - `src.modules.orders.services.crud.resolveItemProducts.items.map() callback.then() callback` (L95-L95) - Function
+- `src/modules/orders/services/place.ts`
+  - `src.modules.orders.services.place.placeOrder.outcome` (L174-L190) - Class
+  - `src.modules.orders.services.place.placeOrder.outcome.input.lines.map() callback` (L180-L188) - Function
+- `src/modules/payments/domain/display-status.ts`
+  - `src.modules.payments.domain.display-status.DisplayStatusInput` (L22-L28) - Interface
+  - `src.modules.payments.domain.display-status.displayStatusOf` (L35-L53) - Class
+  - `src.modules.payments.domain.display-status.displayStatusOf.refunds.some() callback` (L42-L42) - Function
+  - `src.modules.payments.domain.display-status.displayStatusOf.refunds.every() callback` (L44-L44) - Function
+- `src/modules/payments/domain/dispute-end.ts`
+  - `src.modules.payments.domain.dispute-end.StoredDisputeFacts` (L34-L37) - Interface
+  - `src.modules.payments.domain.dispute-end.disputeBehindRefund` (L100-L107) - Class
+- `src/modules/payments/domain/disputes.ts`
+  - `src.modules.payments.domain.disputes.DisputeFacts` (L17-L22) - Interface
+  - `src.modules.payments.domain.disputes.lostToChargebacks` (L122-L127) - Class
+  - `src.modules.payments.domain.disputes.lostToChargebacks.filter() callback` (L125-L125) - Function
+  - `src.modules.payments.domain.disputes.lostToChargebacks.map() callback` (L126-L126) - Function
+- `src/modules/payments/domain/lifecycle.ts`
+  - `src.modules.payments.domain.lifecycle.RefundFacts` (L249-L262) - Interface
+  - `src.modules.payments.domain.lifecycle.exceedsBy` (L306-L315) - Class
+  - `src.modules.payments.domain.lifecycle.exceedsBy.payment.refunds.filter() callback` (L310-L310) - Function
+  - `src.modules.payments.domain.lifecycle.exceedsBy.map() callback` (L311-L311) - Function
+  - `src.modules.payments.domain.lifecycle.RefundDue` (L367-L372) - Interface
+- `src/modules/payments/domain/transfer-reference.ts`
+  - `src.modules.payments.domain.transfer-reference.numericStringFor` (L36-L37) - Class
+  - `src.modules.payments.domain.transfer-reference.numericStringFor.value.replaceAll() callback` (L37-L37) - Function
+- `src/modules/payments/repository.ts`
+  - `src.modules.payments.repository.paymentRepository.findByIdScoped` (L465-L466) - Method
+- `src/modules/payments/services/external-refunds.ts`
+  - `src.modules.payments.services.external-refunds.syncRefunds` (L249-L259) - Class
+  - `src.modules.payments.services.external-refunds.syncRefunds.then() callback` (L253-L259) - Function
+  - `src.modules.payments.services.external-refunds.syncRefunds.then() callback.then() callback` (L258-L258) - Function
+- `src/modules/payments/services/list.ts`
+  - `src.modules.payments.services.list.exceedingRows` (L192-L206) - Class
+  - `src.modules.payments.services.list.exceedingRows.payments.flatMap() callback` (L193-L205) - Function
+  - `src.modules.payments.services.list.exceedingRows.payments.flatMap() callback.payment.refunds.filter() callback` (L195-L195) - Function
+  - `src.modules.payments.services.list.exceedingRows.payments.flatMap() callback.map() callback` (L196-L205) - Function
+- `src/modules/payments/services/refund-settlement.ts`
+  - `src.modules.payments.services.refund-settlement.writeSettlement` (L157-L178) - Class
+  - `src.modules.payments.services.refund-settlement.writeSettlement.then() callback` (L166-L177) - Function
+  - `src.modules.payments.services.refund-settlement.writeSettlement.then() callback.then() callback` (L176-L176) - Function
+  - `src.modules.payments.services.refund-settlement.refundedAnnouncement` (L185-L191) - Class
+  - `src.modules.payments.services.refund-settlement.refundedAnnouncement.<function>` (L187-L191) - Function
+  - `src.modules.payments.services.refund-settlement.settleWithin` (L205-L216) - Class
+  - `src.modules.payments.services.refund-settlement.settleWithin.announceWithin() callback` (L214-L214) - Function
+  - `src.modules.payments.services.refund-settlement.settleRefund` (L231-L244) - Class
+  - `src.modules.payments.services.refund-settlement.settleRefund.announceInTransaction() callback` (L239-L239) - Function
+  - `src.modules.payments.services.refund-settlement.settleRefund.then() callback` (L241-L244) - Function
+- `src/modules/payments/services/refunds.ts`
+  - `src.modules.payments.services.refunds.refusedRefundAnswer` (L933-L944) - Class
+  - `src.modules.payments.services.refunds.refusedRefundAnswer.then() callback` (L940-L943) - Function
+  - `src.modules.payments.services.refunds.refundFoundPayment` (L957-L991) - Class
+  - `src.modules.payments.services.refunds.refundFoundPayment.then() callback` (L984-L989) - Function
+  - `src.modules.payments.services.refunds.refundPayment` (L1005-L1015) - Class
+  - `src.modules.payments.services.refunds.refundPayment.then() callback` (L1013-L1014) - Function
+  - `src.modules.payments.services.refunds.lostSettleRace` (L1046-L1056) - Class
+  - `src.modules.payments.services.refunds.lostSettleRace.then() callback` (L1049-L1055) - Function
+  - `src.modules.payments.services.refunds.lostSettleRace.then() callback.fresh.refunds.some() callback` (L1051-L1052) - Function
+  - `src.modules.payments.services.refunds.settleRefundByHand` (L1078-L1112) - Class
+  - `src.modules.payments.services.refunds.settleRefundByHand.then() callback` (L1084-L1112) - Function
+  - `src.modules.payments.services.refunds.settleRefundByHand.then() callback.refund` (L1085-L1085) - Class
+  - `src.modules.payments.services.refunds.settleRefundByHand.then() callback.refund.payment.refunds.find() callback` (L1085-L1085) - Function
+  - `src.modules.payments.services.refunds.settleRefundByHand.then() callback.then() callback` (L1107-L1110) - Function
+  - `src.modules.payments.services.refunds.cancelRefund.then() callback.refund` (L1230-L1230) - Class
+  - `src.modules.payments.services.refunds.cancelRefund.then() callback.refund.payment.refunds.find() callback` (L1230-L1230) - Function
+- `src/modules/payments/services/return-refunds.ts`
+  - `src.modules.payments.services.return-refunds.returnRefundState` (L217-L225) - Class
+  - `src.modules.payments.services.return-refunds.returnRefundState.then() callback` (L221-L225) - Function
+- `src/modules/payments/services/view.ts`
+  - `src.modules.payments.services.view.getForOrder` (L42-L52) - Class
+  - `src.modules.payments.services.view.getForOrder.then() callback` (L48-L51) - Function
+  - `src.modules.payments.services.view.getForOrder.then() callback.then() callback` (L50-L50) - Function
+  - `src.modules.payments.services.view.orderIdOf` (L82-L85) - Class
+  - `src.modules.payments.services.view.orderIdOf.then() callback` (L85-L85) - Function
+  - `src.modules.payments.services.view.getById` (L93-L103) - Class
+  - `src.modules.payments.services.view.getById.then() callback` (L99-L102) - Function
+  - `src.modules.payments.services.view.getById.then() callback.then() callback` (L101-L101) - Function
+  - `src.modules.payments.services.view.presentWithActions` (L291-L297) - Class
+  - `src.modules.payments.services.view.presentWithActions.then() callback` (L297-L297) - Function
+- `src/modules/returns/domain/quantities.ts`
+  - `src.modules.returns.domain.quantities.ProductIdLike` (L14-L16) - Interface
+  - `src.modules.returns.domain.quantities.ProductIdLike.toString` (L15-L15) - Method
+- `src/modules/returns/domain/status-projection.ts`
+  - `src.modules.returns.domain.status-projection.projectReturnStatus.everything` (L60-L62) - Class
+  - `src.modules.returns.domain.status-projection.projectReturnStatus.everything.every() callback` (L61-L61) - Function
+- `src/modules/returns/services/cancellation-refund.ts`
+  - `src.modules.returns.services.cancellation-refund.cancellationRefundOn.price` (L35-L37) - Class
+  - `src.modules.returns.services.cancellation-refund.cancellationRefundOn.price.order.items.map() callback` (L36-L36) - Function
+- `src/modules/returns/services/options.ts`
+  - `src.modules.returns.services.options.optionLines.titles` (L63-L65) - Class
+  - `src.modules.returns.services.options.optionLines.titles.order.items.map() callback` (L64-L64) - Function
+- `src/modules/returns/services/receive.ts`
+  - `src.modules.returns.services.receive.receiveFor.then() callback.restockedTo` (L549-L552) - Class
+  - `src.modules.returns.services.receive.receiveFor.then() callback.restockedTo.received.lines.map() callback` (L549-L552) - Function
+  - `src.modules.returns.services.receive.receiveFor.then() callback.restockedTo.filter() callback` (L558-L558) - Function
+- `src/modules/stats/services/breakdowns.ts`
+  - `src.modules.stats.services.breakdowns.getProductStats` (L30-L54) - Class
+  - `src.modules.stats.services.breakdowns.getProductStats.then() callback` (L37-L54) - Function
+  - `src.modules.stats.services.breakdowns.getProductStats.then() callback.products.sold.map() callback` (L41-L52) - Function
+
+### Persistence Search, Pagination & Repository Read Paths
+The shared persistence infrastructure for search, pagination, and sorting, plus the repository read methods that consume it. normalizePagination is the single authority on page/size/skip derivation; buildPaginatedMeta and readAll provide the pagination envelope and unbounded-read loop. SortSchema and sortCollation enforce safe, collation-aware sort keys. Repository methods (countMatching, search, streamMatching in orders; revokeMany in api-keys; searchIncidents in audit-logs) are the concrete read paths composing these helpers. This layer is the how-data-is-read axis, orthogonal to the what-the-rules-say axis of the domain logic layer.
+
+**Related Classes/Methods**:
+
+- `src.modules.orders.repository.search`:167-204
+- `src.domain-primitives.money.apportion`:268-283
+- `src.modules.audit-logs.service.searchIncidents`:117-128
+
+**Source Files:**
+
+- `src/domain-primitives/money.ts`
+  - `src.domain-primitives.money.apportion` (L268-L283) - Class
+  - `src.domain-primitives.money.apportion.weights.map() callback` (L270-L270) - Function
+- `src/domain-primitives/time.ts`
+  - `src.domain-primitives.time.wallClockAsUtc.field` (L117-L118) - Class
+  - `src.domain-primitives.time.wallClockAsUtc.field.parts.find() callback` (L118-L118) - Function
+- `src/infrastructure/persistence/search.ts`
+  - `src.infrastructure.persistence.search.PaginationInput` (L11-L19) - Interface
+  - `src.infrastructure.persistence.search.PaginationResult` (L22-L26) - Interface
+  - `src.infrastructure.persistence.search.PaginatedMeta` (L29-L34) - Interface
+  - `src.infrastructure.persistence.search.SortSchema` (L220-L223) - Interface
+  - `src.infrastructure.persistence.search.sortCollation` (L236-L248) - Class
+  - `src.infrastructure.persistence.search.sortCollation.some() callback` (L247-L247) - Function
+- `src/modules/api-keys/repository.ts`
+  - `src.modules.api-keys.repository.revokeMany` (L103-L107) - Class
+  - `src.modules.api-keys.repository.revokeMany.then() callback` (L107-L107) - Function
+- `src/modules/audit-logs/service.ts`
+  - `src.modules.audit-logs.service.searchIncidents` (L117-L128) - Class
+  - `src.modules.audit-logs.service.searchIncidents.then() callback` (L128-L128) - Function
+  - `src.modules.audit-logs.service.searchIncidents.then() callback.items.page.items.map() callback` (L128-L128) - Function
+  - `src.modules.audit-logs.service.findOwnAuditEntries.readFrom` (L144-L148) - Class
+  - `src.modules.audit-logs.service.findOwnAuditEntries.readFrom.then() callback` (L145-L148) - Function
+- `src/modules/cart/services/checkout.ts`
+  - `src.modules.cart.services.checkout.placeOrderInputOf` (L504-L552) - Class
+  - `src.modules.cart.services.checkout.placeOrderInputOf.commitWith.then() callback` (L551-L551) - Function
+- `src/modules/cart/services/items.ts`
+  - `src.modules.cart.services.items.LineResult` (L83-L86) - Interface
+  - `src.modules.cart.services.items.then() callback.then() callback.then() callback` (L144-L146) - Function
+  - `src.modules.cart.services.items.cartShippingMethodSet.then() callback.joined` (L343-L343) - Class
+  - `src.modules.cart.services.items.cartShippingMethodSet.then() callback.joined.lines.filter() callback` (L343-L343) - Function
+- `src/modules/cart/services/merge.ts`
+  - `src.modules.cart.services.merge.announceRemoved.removed` (L187-L187) - Class
+  - `src.modules.cart.services.merge.announceRemoved.removed.results.filter() callback` (L187-L187) - Function
+  - `src.modules.cart.services.merge.announceRemoved.removed.map() callback` (L191-L205) - Function
+  - `src.modules.cart.services.merge.announceRemoved.removed.map() callback.catch() callback` (L194-L203) - Function
+  - `src.modules.cart.services.merge.announceRemoved.removed.map() callback.then() callback` (L204-L204) - Function
+- `src/modules/cart/services/reorder.ts`
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback.then() callback.unaddable` (L70-L72) - Class
+  - `src.modules.cart.services.reorder.reorderIntoCart.then() callback.then() callback.unaddable.lines.every() callback` (L71-L71) - Function
+- `src/modules/cart/services/view.ts`
+  - `src.modules.cart.services.view.readCartLines.then() callback.byId` (L67-L67) - Class
+  - `src.modules.cart.services.view.readCartLines.then() callback.byId.products.map() callback` (L67-L67) - Function
+- `src/modules/delivery/domain/fulfillment.ts`
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.nowOrdinary` (L178-L178) - Class
+  - `src.modules.delivery.domain.fulfillment.groupOrderLines.nowOrdinary.now.filter() callback` (L178-L178) - Function
+  - `src.modules.delivery.domain.fulfillment.summarize.last` (L391-L391) - Class
+  - `src.modules.delivery.domain.fulfillment.summarize.last.arrivals.toSorted() callback` (L391-L391) - Function
+- `src/modules/delivery/domain/lost.ts`
+  - `src.modules.delivery.domain.lost.planRestoration.linked` (L122-L122) - Class
+  - `src.modules.delivery.domain.lost.planRestoration.linked.orders.filter() callback` (L122-L122) - Function
+  - `src.modules.delivery.domain.lost.withRestoration.back` (L157-L162) - Class
+  - `src.modules.delivery.domain.lost.withRestoration.back.shipment.lines.map() callback` (L157-L162) - Function
+- `src/modules/delivery/domain/preorder.ts`
+  - `src.modules.delivery.domain.preorder.SlipFacts` (L35-L42) - Interface
+  - `src.modules.delivery.domain.preorder.expectedDateOf.known` (L75-L75) - Class
+  - `src.modules.delivery.domain.preorder.expectedDateOf.known.dates.filter() callback` (L75-L75) - Function
+  - `src.modules.delivery.domain.preorder.expectedDateOf.known.map() callback` (L78-L78) - Function
+  - `src.modules.delivery.domain.preorder.MoveFacts` (L103-L108) - Interface
+  - `src.modules.delivery.domain.preorder.SweepFacts` (L136-L140) - Interface
+  - `src.modules.delivery.domain.preorder.BoardFacts` (L191-L195) - Interface
+- `src/modules/delivery/services/board.ts`
+  - `src.modules.delivery.services.board.BoardQuery` (L38-L44) - Interface
+  - `src.modules.delivery.services.board.isDelivered` (L65-L71) - Class
+  - `src.modules.delivery.services.board.isDelivered.shipped.every() callback` (L71-L71) - Function
+  - `src.modules.delivery.services.board.listPreorderFulfillmentOrders.items.items.map() callback` (L100-L111) - Function
+  - `src.modules.delivery.services.board.listPreorderFulfillmentOrders.items.items.map() callback.shipments.filter() callback` (L107-L107) - Function
+- `src/modules/inventory/services/holds.ts`
+  - `src.modules.inventory.services.holds.serveQueueAfter.freed` (L45-L47) - Class
+  - `src.modules.inventory.services.holds.serveQueueAfter.freed.lines.filter() callback` (L46-L46) - Function
+  - `src.modules.inventory.services.holds.serveQueueAfter.freed.map() callback` (L47-L47) - Function
+- `src/modules/inventory/services/levels.ts`
+  - `src.modules.inventory.services.levels.listLevels.titleOf` (L148-L148) - Class
+  - `src.modules.inventory.services.levels.listLevels.titleOf.products.map() callback` (L148-L148) - Function
+- `src/modules/inventory/services/types.ts`
+  - `src.modules.inventory.services.types.StockLine` (L16-L25) - Interface
+  - `src.modules.inventory.services.types.StockShortfall` (L33-L38) - Interface
+  - `src.modules.inventory.services.types.TopUp` (L59-L65) - Interface
+  - `src.modules.inventory.services.types.StockPosition` (L72-L75) - Interface
+  - `src.modules.inventory.services.types.LevelFilters` (L78-L80) - Interface
+  - `src.modules.inventory.services.types.MovementFilters` (L83-L86) - Interface
+- `src/modules/invoicing/domain/credit-shares.ts`
+  - `src.modules.invoicing.domain.credit-shares.CreditableInvoice` (L35-L43) - Interface
+  - `src.modules.invoicing.domain.credit-shares.RefundedGoods` (L46-L50) - Interface
+  - `src.modules.invoicing.domain.credit-shares.CreditLine` (L53-L60) - Interface
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights` (L70-L90) - Class
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights.shippingShares` (L83-L86) - Class
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights.shippingShares.shippingByRate.map() callback` (L85-L85) - Function
+  - `src.modules.invoicing.domain.credit-shares.goodsWeights.taxSummary.map() callback` (L89-L89) - Function
+  - `src.modules.invoicing.domain.credit-shares.creditShares` (L101-L126) - Class
+  - `src.modules.invoicing.domain.credit-shares.creditShares.everyRate` (L108-L108) - Class
+  - `src.modules.invoicing.domain.credit-shares.creditShares.everyRate.taxSummary.map() callback` (L108-L108) - Function
+  - `src.modules.invoicing.domain.credit-shares.creditShares.taxSummary.flatMap() callback` (L114-L124) - Function
+- `src/modules/orders/domain/rules.ts`
+  - `src.modules.orders.domain.rules.checkOrderLines` (L25-L30) - Class
+  - `src.modules.orders.domain.rules.checkOrderLines.lines.some() callback` (L27-L27) - Function
+- `src/modules/orders/domain/tax.ts`
+  - `src.modules.orders.domain.tax.TaxableLineItem` (L23-L27) - Interface
+  - `src.modules.orders.domain.tax.LineTaxBreakdown` (L37-L41) - Interface
+  - `src.modules.orders.domain.tax.TaxRateSummary` (L48-L54) - Interface
+  - `src.modules.orders.domain.tax.OrderTaxBreakdown` (L57-L89) - Interface
+  - `src.modules.orders.domain.tax.OrderTaxInput` (L92-L103) - Interface
+  - `src.modules.orders.domain.tax.RateGroup` (L127-L133) - Interface
+  - `src.modules.orders.domain.tax.allocateLineTax.indexes` (L186-L186) - Class
+  - `src.modules.orders.domain.tax.allocateLineTax.indexes.rates.flatMap() callback` (L186-L186) - Function
+  - `src.modules.orders.domain.tax.allocateLineTax.shares` (L187-L190) - Class
+  - `src.modules.orders.domain.tax.allocateLineTax.shares.indexes.map() callback` (L189-L189) - Function
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals` (L204-L221) - Class
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals.grossByLine` (L210-L210) - Class
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals.grossByLine.items.map() callback` (L210-L210) - Function
+  - `src.modules.orders.domain.tax.lineTaxFromRateTotals.grossByLine.map() callback` (L216-L220) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.lineTaxes` (L247-L251) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.lineTaxes.map() callback` (L250-L250) - Function
+  - `src.modules.orders.domain.tax.lines` (L253-L257) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.lines.items.map() callback` (L253-L257) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.taxSummary.sortedGroups.map() callback` (L271-L272) - Function
+  - `src.modules.orders.domain.tax.taxSummary` (L271-L273) - Class
+  - `src.modules.orders.domain.tax.shippingByRate` (L275-L283) - Class
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.shippingByRate.sortedGroups.map() callback` (L276-L277) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.shippingByRate.filter() callback` (L280-L282) - Function
+  - `src.modules.orders.domain.tax.shippingNetTotal.sumOf() callback` (L286-L286) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.netTotal.sumOf() callback` (L291-L291) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.taxTotal.sumOf() callback` (L298-L298) - Function
+  - `src.modules.orders.domain.tax.orderTaxBreakdown.shippingTaxAmount.sumOf() callback` (L303-L303) - Function
+- `src/modules/orders/repository.ts`
+  - `src.modules.orders.repository.search` (L167-L204) - Class
+  - `src.modules.orders.repository.search.then() callback` (L192-L203) - Function
+  - `src.modules.orders.repository.search.then() callback.then() callback` (L199-L202) - Function
+  - `src.modules.orders.repository.countMatching` (L213-L220) - Class
+  - `src.modules.orders.repository.countMatching.then() callback` (L220-L220) - Function
+  - `src.modules.orders.repository.streamMatching` (L230-L246) - Function
+- `src/modules/orders/services/digest.ts`
+  - `src.modules.orders.services.digest.OrdersDigest` (L14-L19) - Interface
+  - `src.modules.orders.services.digest.ordersDigest` (L29-L50) - Class
+  - `src.modules.orders.services.digest.ordersDigest.then() callback` (L50-L50) - Function
+- `src/modules/orders/services/place.ts`
+  - `src.modules.orders.services.place.PlaceOrderLine` (L42-L52) - Interface
+  - `src.modules.orders.services.place.PlaceOrderShipping` (L63-L68) - Interface
+  - `src.modules.orders.services.place.placeOrder.verdict` (L151-L153) - Class
+  - `src.modules.orders.services.place.placeOrder.verdict.input.lines.map() callback` (L152-L152) - Function
+  - `src.modules.orders.services.place.orderItems.input.lines.map() callback` (L159-L159) - Function
+- `src/modules/orders/services/stats.ts`
+  - `src.modules.orders.services.stats.pipeline` (L289-L341) - Class
+  - `src.modules.orders.services.stats.pipeline.then() callback` (L333-L341) - Function
+  - `src.modules.orders.services.stats.pipeline.then() callback.awaitingTransfers.facet.transfers.map() callback` (L334-L339) - Function
+- `src/modules/orders/services/timeline.ts`
+  - `src.modules.orders.services.timeline.readTimeline` (L204-L217) - Class
+  - `src.modules.orders.services.timeline.readTimeline.then() callback` (L213-L216) - Function
+- `src/modules/payments/domain/dispute-end.ts`
+  - `src.modules.payments.domain.dispute-end.WaitingRefund` (L23-L31) - Interface
+  - `src.modules.payments.domain.dispute-end.PaymentAtDisputeEnd` (L40-L44) - Interface
+  - `src.modules.payments.domain.dispute-end.RefundOwedAfterDispute` (L47-L61) - Interface
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterDispute` (L73-L90) - Class
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterDispute.payment.refunds.filter() callback` (L78-L80) - Function
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterDispute.map() callback` (L82-L89) - Function
+  - `src.modules.payments.domain.dispute-end.disputeBehindRefund.kept` (L105-L105) - Class
+  - `src.modules.payments.domain.dispute-end.disputeBehindRefund.kept.filter() callback` (L105-L105) - Function
+  - `src.modules.payments.domain.dispute-end.disputeBehindRefund.kept.toSorted() callback` (L106-L106) - Function
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterWin` (L120-L141) - Class
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterWin.payment.refunds.filter() callback` (L129-L131) - Function
+  - `src.modules.payments.domain.dispute-end.refundsOwedAfterWin.map() callback` (L133-L140) - Function
+- `src/modules/payments/domain/disputes.ts`
+  - `src.modules.payments.domain.disputes.hasOpenDispute` (L58-L59) - Class
+  - `src.modules.payments.domain.disputes.hasOpenDispute.some() callback` (L59-L59) - Function
+  - `src.modules.payments.domain.disputes.anyDisputeKeptMoney` (L98-L99) - Class
+  - `src.modules.payments.domain.disputes.anyDisputeKeptMoney.some() callback` (L99-L99) - Function
+  - `src.modules.payments.domain.disputes.otherCurrencyKept` (L109-L113) - Class
+  - `src.modules.payments.domain.disputes.otherCurrencyKept.find() callback` (L113-L113) - Function
+- `src/modules/payments/domain/lifecycle.ts`
+  - `src.modules.payments.domain.lifecycle.MONEY_DID_NOT_MOVE_FAILURES` (L224-L227) - Class
+  - `src.modules.payments.domain.lifecycle.MONEY_DID_NOT_MOVE_FAILURES.FINAL_REFUND_FAILURES.filter() callback` (L225-L225) - Function
+- `src/modules/payments/services/disputes.ts`
+  - `src.modules.payments.services.disputes.StoredDispute` (L146-L149) - Interface
+  - `src.modules.payments.services.disputes.owedOf` (L170-L183) - Class
+  - `src.modules.payments.services.disputes.owedOf.map() callback` (L178-L181) - Function
+  - `src.modules.payments.services.disputes.owedAfter` (L196-L206) - Class
+  - `src.modules.payments.services.disputes.owedAfter.then() callback` (L205-L205) - Function
+  - `src.modules.payments.services.disputes.announcementsOf` (L216-L237) - Class
+  - `src.modules.payments.services.disputes.announcementsOf.stored.owed.map() callback` (L227-L236) - Function
+  - `src.modules.payments.services.disputes.storeDispute` (L246-L262) - Class
+  - `src.modules.payments.services.disputes.announceInTransaction() callback` (L251-L260) - Function
+  - `src.modules.payments.services.disputes.storeDispute.announceInTransaction() callback.then() callback` (L254-L259) - Function
+  - `src.modules.payments.services.disputes.announceInTransaction() callback.then() callback.then() callback` (L257-L257) - Function
+  - `src.modules.payments.services.disputes.storeDispute.announceInTransaction() callback.then() callback.then() callback` (L258-L258) - Function
+  - `src.modules.payments.services.disputes.storeDispute.announceInTransaction() callback` (L261-L261) - Function
+  - `src.modules.payments.services.disputes.storeDispute.then() callback` (L262-L262) - Function
+  - `src.modules.payments.services.disputes.applyDisputeDelivery` (L273-L288) - Class
+  - `src.modules.payments.services.disputes.applyDisputeDelivery.then() callback` (L277-L288) - Function
+  - `src.modules.payments.services.disputes.disputeStanding` (L297-L304) - Class
+  - `src.modules.payments.services.disputes.disputeStanding.then() callback` (L302-L303) - Function
+  - `src.modules.payments.services.disputes.keptInOtherCurrencyOn` (L315-L323) - Class
+  - `src.modules.payments.services.disputes.keptInOtherCurrencyOn.then() callback` (L318-L323) - Function
+- `src/modules/payments/services/list.ts`
+  - `src.modules.payments.services.list.listPayments.then() callback.then() callback.byId` (L109-L109) - Class
+  - `src.modules.payments.services.list.listPayments.then() callback.then() callback.byId.orders.map() callback` (L109-L109) - Function
+  - `src.modules.payments.services.list.refundedForGood` (L246-L254) - Class
+  - `src.modules.payments.services.list.refundedForGood.payment.refunds.filter() callback` (L250-L250) - Function
+  - `src.modules.payments.services.list.refundedForGood.map() callback` (L251-L251) - Function
+  - `src.modules.payments.services.list.disputeRows` (L263-L285) - Class
+  - `src.modules.payments.services.list.disputeRows.payments.flatMap() callback` (L264-L284) - Function
+  - `src.modules.payments.services.list.disputeRows.payments.flatMap() callback.payment.disputes.filter() callback` (L266-L266) - Function
+  - `src.modules.payments.services.list.disputeRows.payments.flatMap() callback.map() callback` (L267-L284) - Function
+- `src/modules/payments/services/view.ts`
+  - `src.modules.payments.services.view.getRefund` (L113-L125) - Class
+  - `src.modules.payments.services.view.getRefund.then() callback` (L118-L125) - Function
+  - `src.modules.payments.services.view.settleableByHand` (L226-L231) - Class
+  - `src.modules.payments.services.view.settleableByHand.payment.refunds.filter() callback` (L229-L229) - Function
+  - `src.modules.payments.services.view.settleableByHand.map() callback` (L230-L230) - Function
+- `src/modules/returns/domain/restock.ts`
+  - `src.modules.returns.domain.restock.RestockRequest` (L11-L14) - Interface
+  - `src.modules.returns.domain.restock.ReturnedLine` (L17-L20) - Interface
+  - `src.modules.returns.domain.restock.resolveRestock.line` (L51-L51) - Class
+  - `src.modules.returns.domain.restock.resolveRestock.line.lines.find() callback` (L51-L51) - Function
+  - `src.modules.returns.domain.restock.resolveRestock.restocked.lines.map() callback` (L60-L60) - Function
+- `src/modules/returns/services/cancel-remainder.ts`
+  - `src.modules.returns.services.cancel-remainder.rowFor.byProduct` (L88-L88) - Class
+  - `src.modules.returns.services.cancel-remainder.rowFor.byProduct.order.items.map() callback` (L88-L88) - Function
+- `src/modules/returns/services/create.ts`
+  - `src.modules.returns.services.create.writeReturn.byProduct` (L140-L140) - Class
+  - `src.modules.returns.services.create.writeReturn.byProduct.order.items.map() callback` (L140-L140) - Function
+- `src/modules/returns/services/receive.ts`
+  - `src.modules.returns.services.receive.quote.ordered` (L164-L167) - Class
+  - `src.modules.returns.services.receive.quote.ordered.order.items.map() callback` (L164-L167) - Function
+- `src/modules/stats/services/breakdowns.ts`
+  - `src.modules.stats.services.breakdowns.getPaymentMix` (L102-L112) - Class
+  - `src.modules.stats.services.breakdowns.getPaymentMix.then() callback` (L103-L112) - Function
+  - `src.modules.stats.services.breakdowns.getPaymentMix.then() callback.rows.rows.map() callback` (L105-L111) - Function
+  - `src.modules.stats.services.breakdowns.getOperationsStats` (L118-L144) - Class
+  - `src.modules.stats.services.breakdowns.getOperationsStats.then() callback` (L124-L144) - Function
+  - `src.modules.stats.services.breakdowns.getOperationsStats.then() callback.refunds.currencies.map() callback` (L132-L142) - Function
+  - `src.modules.stats.services.breakdowns.getOperationsStats.then() callback.refunds.currencies.map() callback.invoiced.rows.map() callback` (L134-L134) - Function
+  - `src.modules.stats.services.breakdowns.getOperationsStats.then() callback.refunds.currencies.map() callback.credited.rows.map() callback` (L135-L135) - Function

@@ -1,41 +1,41 @@
 ---
 source: src/modules/webhooks/tests/integration/reencrypt.test.ts
-sha256: 32f407d6b9d02697218dc42ffd5ed43d0929daeb0f9bd6f216234e3f6e3d0930
-generated_at: 2026-11-14T22:50:26.069107+00:00
-model: ollama:qwen3.8:27b
+source_sha256: c55bd39e3a8d45f88f31cd3366b927fe58893c5e49ff76c57849225dab81e692
+context_sha256: 3a7a5911c5cbafdc4b62200ca6d4a39a8ce7f41039be00ce1847eba4711d884f
+generated_at: 2026-12-14T15:00:01.698586+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/integration/reencrypt.test.ts
 
 ## Purpose
-
-Integration test for the webhook ring-secret key-rotation flow. It verifies that after a `v1`→`v2` key rotation, the `reencrypt` walk rewrites the stored ciphertext to the new version while the secret still decrypts correctly under its entry id. The test reads the raw collection document (below the repository's own decrypt layer) to inspect the version stamp directly.
+Integration test for the webhooks module's `reencrypt` walk. It checks that after a webhook-secret key rotation, a ring secret still stamped with the old key's label is rewritten under the new key's label and still decrypts under its entry id. The stored secret is read raw, below the repository's own decrypt, so the stamped key version can be inspected.
 
 ## Key elements
-
-- **`ROTATED_WEBHOOK_KEY`** — A two-segment key string (`v2:…,v1:…`) simulating a deployment mid-rotation where the new key is front and the old test key is behind.
-- **`describe('webhooks reencrypt')`** — Single test case that:
-  - Creates a user, then an admin-owned `*`-stream subscription (the `*` wildcard requires admin read rules).
-  - Runs `webhooksModule.reencrypt(false)` inside `withEnvironmentOverrides` with the rotated key.
-  - Asserts `report.rewritten === 1`.
-  - Fetches the raw document via `webhookSubscriptionModel.collection.findOne` and checks `keyVersionOf(ciphertext) === 'v2'`.
-  - Confirms `decryptRingSecret` still yields a token matching `/^whsec_/`.
+- `setupTestDb()`: sets up the test database for the suite.
+- `ROTATED_WEBHOOK_KEY`: a comma-separated key ring simulating a deployment mid-rotation. The new key comes first, followed by the worker's own test key (`test-webhook-secret-encryption-key`).
+- `NEW_KEY`: the first entry of `parseVersionedKeyRing(ROTATED_WEBHOOK_KEY)`. Its `version` is the label expected on the rewritten secret.
+- Single test, "moves a ring secret to the new key and it still decrypts under its entry id":
+  1. Creates a user with `createUser()`.
+  2. Creates a subscription for `https://example.com/hook` with `eventTypes: ['*']`, called as `callerAs('admin')`, with `analyticsConsent: false`. Only an admin can create a `*` stream.
+  3. Runs `webhooksModule.reencrypt(false)` inside `withEnvironmentOverrides` with `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` set to the rotated ring.
+  4. Asserts `report.rewritten` is `1`.
+  5. Reads the raw document through `webhookSubscriptionModel.collection.findOne({})`.
+  6. Asserts `keyVersionOf(entry.ciphertext)` equals `NEW_KEY.version`.
+  7. Asserts `decryptRingSecret(entry.ciphertext, entry.id)` matches `/^whsec_/`.
 
 ## Relationships
-
-- **`src/modules/webhooks/module.ts`** — Imports the default `webhooksModule` export; the test invokes `reencrypt` on it.
-- **`src/modules/webhooks/model.ts`** — Imports `webhookSubscriptionModel` to read the raw (un-decrypted) collection document.
-- **`src/modules/webhooks/services/subscriptions.ts`** — Imports `create` to seed a subscription with a `*` event-type stream.
-- **`src/modules/webhooks/secrets.ts`** — Imports `decryptRingSecret` to prove the rotated ciphertext still round-trips.
-- **`src/infrastructure/security/versioned-secret.ts`** — Imports `keyVersionOf` to assert the stamped version is `v2`.
-- **`src/modules/users/tests/factories.ts`** — Imports `createUser` to seed the user that owns the subscription.
-- **`tests/support/setup-test-db.ts`** — Imports `setupTestDb` to initialise the in-memory DB for the test run.
-- **`tests/support/callers.ts`** — Imports `callerAs` to build the admin identity required for the `*` stream.
-- **`tests/support/response.ts`** — Imports `asSuccess` to unwrap the `Either` returned by `createSubscription`.
-- **`tests/support/environment.ts`** — Imports `withEnvironmentOverrides` to inject `NODE_WEBHOOK_SECRET_ENCRYPTION_KEY` scoped to the reencrypt call.
+- `src/modules/webhooks/module.ts`: provides the default export `webhooksModule`, whose `reencrypt` is the function under test.
+- `src/modules/webhooks/services/subscriptions.ts`: `create` seeds a subscription with a secret.
+- `src/modules/webhooks/model.ts`: `webhookSubscriptionModel`, whose `collection` gives raw access to the stored `secrets` entries.
+- `src/modules/webhooks/secrets.ts`: `decryptRingSecret` confirms the rewritten ciphertext still decrypts with its entry id.
+- `src/infrastructure/security/versioned-secret.ts`: `parseVersionedKeyRing` and `keyVersionOf` identify the new key label and the label stamped on the ciphertext.
+- `src/modules/users/tests/factories.ts`: `createUser`.
+- `tests/support/setup-test-db.ts`: `setupTestDb`, the DB lifecycle.
+- `tests/support/callers.ts`: `callerAs`.
+- `tests/support/response.ts`: `asSuccess`, which unwraps the create result.
+- `tests/support/environment.ts`: `withEnvironmentOverrides`, which sets the env var for the test's duration.
 
 ## Notes
-
-- The test intentionally reads the **raw** collection document (`model.collection.findOne`) rather than going through the repository, because the repository would decrypt and hide the version stamp. `keyVersionOf` is applied to the stored ciphertext, not the decrypted value.
-- The `*` event-type stream is restricted to admin callers; a non-admin subscription would fail at creation, which is why `callerAs('admin')` is required.
-- The rotated key constant embeds both the new (`v2`) and the legacy test key (`v1:test-webhook-secret-encryption-key`) in a single comma-separated value, mimicking a production key ring during rotation.
+- The test passes `false` to `reencrypt`. The file doesn't say what the argument means, so check `src/modules/webhooks/module.ts` before relying on it.
+- The assertions on the raw document are deliberate. Going through the repository would decrypt the secret and hide the stamped version.

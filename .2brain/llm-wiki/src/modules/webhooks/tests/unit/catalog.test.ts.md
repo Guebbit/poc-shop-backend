@@ -1,33 +1,37 @@
 ---
 source: src/modules/webhooks/tests/unit/catalog.test.ts
-sha256: a91d50fe61f4d247e1e8e07b0ce021d1bd0e8532eb378ff9f08158c46f72e658
-generated_at: 2026-11-14T22:51:45.793310+00:00
-model: ollama:qwen3.8:27b
+source_sha256: f15f6f7a42dfc420df253073f57a0316113a61e386b2fe7279bb89b2d7c1a335
+context_sha256: 9774df6389c8234b5e9ee4e876eae56c3435d427e04601b5052556a51bdeef3a
+generated_at: 2026-12-14T15:01:10.812207+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/unit/catalog.test.ts
 
 ## Purpose
-
-Unit tests for the webhook event catalog service (`src/modules/webhooks/services/catalog.ts`). Verifies that the catalog lists only events from registered modules, correctly validates unknown event types, enforces per-caller read rules (subscribe permissions), and rejects modules whose channel fragment lacks a usable `x-read-rule`.
+Unit tests for the webhook event catalogue in `services/catalog`. They check that the catalogue lists only the events of registered modules (read from each module's own `asyncapi.webhooks.yaml` fragment), that subscribe-time validation refuses unlisted events, that per-caller read rules are applied, and that a channel without a usable `x-read-rule` fails at boot.
 
 ## Key elements
-
-- **`listedNames()`** – local helper; calls `listWebhookEventCatalog(callerAs('admin'))` and returns a sorted array of event names.
-- **`describe('registerWebhookCatalog')`** – asserts the catalog is empty by default, lists only events of given modules, skips modules with no fragment, and preserves channel descriptions.
-- **`describe('unknownEventTypes')`** – asserts that listed names and the `*` wildcard pass, unknown names are deduplicated in request order, and events of unregistered modules are flagged.
-- **`describe('read rules')`** – verifies the `actions.subscribe` boolean per event for different caller roles (admin / manager / customer), wildcard expansion in `unreadableEventTypes`, and that an own-rows caller cannot subscribe to a staff-scoped event.
-- **`describe('registerWebhookCatalog — a channel without a usable x-read-rule')`** – parameterised test that mocks `fs.existsSync`/`fs.readFileSync` to simulate a YAML fragment whose `x-read-rule` is missing, undeclared, or own-rows, and asserts `registerWebhookCatalog` throws at boot.
+- `listedNames()` — helper returning the sorted event names that `listWebhookEventCatalog` shows to an `admin` caller.
+- `flagsOf(role)` — helper mapping event name to `actions.subscribe` for a given persona.
+- `describe('registerWebhookCatalog')` — covers:
+  - an empty catalogue before registration;
+  - listing only the events of the given modules, compared against `declaredWebhookEvents`;
+  - skipping a registered module with no fragment (`webhooks`);
+  - carrying channel descriptions through, e.g. `user.erased` → `{ name, description, actions: { subscribe: true } }`.
+- `describe('unknownEventTypes')` — with `users` registered:
+  - `*` and listed names are accepted;
+  - unknown names are returned once each, in request order;
+  - events of unregistered modules (`note.published`) are refused.
+- `describe('read rules')` — `manager` gets `subscribe: false` for the `users` events, while `support` (which reads accounts through `UserDisplay` without being superuser) gets `true`. `unreadableEventTypes` returns the unreadable names, `*` expands to every listed event, and a `customer` does not pass as staff.
+- `describe('registerWebhookCatalog — a channel without a usable x-read-rule')` — a parameterized test (`it.each`) asserting that `registerWebhookCatalog(['users'])` throws an error mentioning `thing.happened` for three cases: a missing rule, an undeclared rule (`nothing:Here`), and an own-rows rule (`read:Order`).
 
 ## Relationships
-
-- **`src/modules/webhooks/services/catalog.ts`** – the system under test. The file imports `listWebhookEventCatalog`, `registerWebhookCatalog`, `unknownEventTypes`, and `unreadableEventTypes` and exercises all four.
-- **`tests/support/callers.ts`** – provides `callerAs(role)` to produce caller objects with specific RBAC scopes (admin, manager, customer) used throughout the read-rule tests.
-- **`tests/support/webhook-events.ts`** – provides `declaredWebhookEvents(moduleNames)` as the single source of truth for expected event-name sets, avoiding hard-coded lists in the test assertions.
+- `src/modules/webhooks/services/catalog.ts` — the module under test. Its exports used here are `registerWebhookCatalog`, `listWebhookEventCatalog`, `unknownEventTypes` and `unreadableEventTypes`.
+- `tests/support/callers.ts` — provides `callerAs(role)`, which supplies the `admin`, `manager`, `support` and `customer` personas.
+- `tests/support/webhook-events.ts` — provides `declaredWebhookEvents(modules)`, the expected event names that the catalogue is compared against.
 
 ## Notes
-
-- Every `describe` block resets the catalog with `registerWebhookCatalog([])` in `afterEach` (or `beforeEach` in the read-rules block) to prevent cross-test contamination.
-- The boot-failure test mutates `fs` via `jest.spyOn` and restores with `jest.restoreAllMocks()`; the mocked fragment is a minimal YAML string, not a real file.
-- The wildcard `'*'` is treated as "every event in the catalog" by both `unknownEventTypes` and `unreadableEventTypes`; tests rely on this semantic rather than expanding it manually.
-- `declaredWebhookEvents` is the canonical list per module; tests compare against it instead of hard-coding event names, so adding an event to a module's fragment only requires updating the source fragment, not the test.
+- The catalogue is module-level state. Every `describe` block resets it with `registerWebhookCatalog([])` in `afterEach`.
+- The boot-failure test mocks `fs.existsSync` and `fs.readFileSync` with `jest.spyOn`. Only paths ending in `asyncapi.webhooks.yaml` return the fake fragment. Every other read passes through to the real `readFileSync`, because Jest uses that function for its transform and source-map cache. `jest.restoreAllMocks()` runs in `afterEach`.
+- Some assertions depend on the real `users` fragment: its events are `user.erased` and `user.updated`, and both names start with `user.`.

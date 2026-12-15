@@ -1,40 +1,36 @@
 ---
 source: tests/contract/password-set-paths.test.ts
-sha256: e665ebe70860447325af2084155ffe994aac414dbcc5451ac83670a7b5dd8e2f
-generated_at: 2026-11-14T22:58:02.901798+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ca1bc1fdc619dd6594c2d1178cdada596649acd821ce77a665fcf334c85d23eb
+context_sha256: 33451c402aee9f1825086e80371004455575e6a348db41325dcfb93b99422d49
+generated_at: 2026-12-14T15:18:53.530335+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/password-set-paths.test.ts
 
 ## Purpose
-
-Contract-level test that asserts every route which writes a password enforces the same breached-password check, and that the set of such routes is exactly the three owner-initiated paths — signup, authenticated change, and token-based reset. The second `describe` acts as a canary against the bundled OpenAPI spec so a new password-setting route cannot appear without adding a matching breach-check case.
+A system-scoped contract test that checks every place a password can be written refuses a breached password (`Password1!`) with HTTP 422 and leaves no trace. It tests the rule once across all entry points instead of once per bug. A final canary test reads the bundled OpenAPI spec and pins the exact set of routes that can set a password, so a new one can't appear unnoticed.
 
 ## Key elements
-
-- **`PasswordSetPath`** (interface) — shape of one entry point: a `name` and an `attempt()` that fires a real HTTP request with the breached password and returns a response plus an `assertNoChange` callback.
-- **`signupPath`**, **`changePath`**, **`resetPath`** — the three concrete `PasswordSetPath` instances exercising `POST /account/signup`, `POST /account/password`, and `POST /account/password/reset/confirm` respectively.
-- **`describe.each([...])`** — runs all three paths through a single assertion: expects HTTP 422 and verifies no DB row was created (signup) or the old credential still logs in (change/reset).
-- **`operationsThatSetAPassword()`** — parses the bundled `openapi.yaml`, walks every operation's request body schema, and returns the sorted list of `METHOD /route` strings whose body references a `PasswordNew` schema.
-- **Final `describe` ("the routes that can set a password")** — asserts the above list equals exactly the three known routes; fails if a fourth appears.
-- **`BREACHED_PASSWORD`** (`'Password1!'`) — a composition-valid string present in `shared/rules/breached-passwords.txt`, ensuring the rejection is attributable to the breach list, not character rules.
+- `BREACHED_PASSWORD`: `'Password1!'`. It is listed in `src/modules/account/rules.breached-passwords.txt` and is within the length bounds, so only the breach list can refuse it.
+- `PasswordSetPath`: interface with a `name` and an `attempt()`. `attempt()` tries to set the breached password over HTTP and returns `{ response, assertNoChange }`.
+- `signupPath`: `POST /account/signup`. Its no-change check is that no user exists for the email.
+- `changePath`: `POST /account/password`. It authenticates as `user` and sends the current password. Its no-change check is that logging in with the old password still returns 200.
+- `resetPath`: `POST /account/password/reset/confirm`. It plants a `'password'` token for a new user. Its no-change check is that the old password still logs in.
+- `describe.each([signupPath, changePath, resetPath])`: asserts 422 and the no-change check for each path.
+- `describe('signup and the length-only rule')`: `12345678` passes the length bounds but is still refused with 422 at signup.
+- `RawSpec`, `SPEC_FILE`, `bodySchemaNames`, `operationsThatSetAPassword`: read `openapi.yaml` from `REPO_ROOT` and return a sorted list of `METHOD route` strings. An operation is included when its request body schema has a property that `$ref`s `PasswordNew`.
+- Canary test: expects exactly `POST /account/password`, `POST /account/password/reset/confirm` and `POST /account/signup`. A new password-setting route fails it until it is added deliberately along with a breach-check case.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `tests/support/contract.ts` | Side-effect import (`import '@tests/contract'`) — registers global contract-test setup. |
-| `tests/support/http.ts` | Provides `api()` (supertest app) and `authenticateAs()` used to drive real HTTP requests. |
-| `tests/support/paths.ts` | Exports `REPO_ROOT` used to locate the bundled OpenAPI spec on disk. |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` initialises the in-memory test database before tests run. |
-| `src/modules/users/tests/factories.ts` | `createUser`, `PLAIN_PASSWORD`, `userRepository` — fixture user creation and direct DB assertions for verifying no row after a failed signup. |
-| `src/modules/account/tests/factories.ts` | `plantToken` — inserts a one-time password-reset token so the reset path can be exercised. |
-| `src/modules/users/repository.ts` | Transitive dependency reached through the users factories; provides the persistence layer used by `userRepository` for DB-level assertions. |
+- `@tests/contract` (`tests/support/contract.ts`): imported for its side effects.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` is called at module level to set up the test database.
+- `tests/support/http.ts` (`@tests/http`): provides `api()` for supertest requests and `authenticateAs()` for the bearer token. `tests/support/api.ts` is a graph neighbour, but this file does not import it directly.
+- `src/modules/users/tests/factories.ts`: provides `createUser`, `PLAIN_PASSWORD`, and `userRepository`, which is re-exported from the users repository (`src/modules/users/repository.ts`). The signup check uses it to look up the email.
+- `src/modules/account/tests/factories.ts`: `plantToken` creates the reset token.
+- `tests/support/paths.ts`: provides `REPO_ROOT`, used to locate the bundled spec file.
 
 ## Notes
-
-- **Shared implementation, distinct entry points.** `changePath` and `resetPath` both funnel into `account/services/password.ts#passwordWrite` internally; this test deliberately treats them as separate HTTP entry points so a regression in either wiring is caught, even though the underlying rule is one function.
-- **Canary reads a generated artifact.** The route-enumeration test parses `openapi.yaml` at the repo root (produced by `npm run contracts:bundle`), not a per-module contract file. If that bundle is stale or missing, the canary will throw or give a wrong list.
-- **`describe.each` title is data-driven.** The test titles read `"signup refuses a breached password"`, `"change …"`, `"reset …"` — useful when filtering a single path in output.
-- **`assertNoChange` semantics differ per path.** Signup checks for absence of a new DB row; change and reset verify the *old* password still authenticates. This distinguishes "rejected before write" from "accepted but somehow no-op."
+- Change and reset both end at the shared `src/modules/account/services/password.ts#passwordWrite`, so they are two entry points to one rule. Signup runs its own check (`signup.ts#signup`).
+- The spec file is the bundled contract written by `npm run contracts:bundle`. The canary reads it from disk, so it must be built first.
+- Staff routes are expected not to set passwords. The canary enforces that only the owner's three routes do.

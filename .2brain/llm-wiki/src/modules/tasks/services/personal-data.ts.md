@@ -1,45 +1,47 @@
 ---
 source: src/modules/tasks/services/personal-data.ts
-sha256: 93c4227546c01e22347a17d70f0cad370ee1c17e87afbed6107bcb7e306a94fe
-generated_at: 2026-11-14T22:11:32.833865+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ee729ceb2c76ba6a82a765e87d1d8024b1c08b290bb3357388f32d99be1a289d
+context_sha256: 122c8eaa27226617c6c4954f3b3d141f27c7797ccda0da3e2a97120f04ddebdd
+generated_at: 2026-12-14T14:26:06.228995+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/services/personal-data.ts
 
 ## Purpose
-
-Implements the two GDPR personal-data operations for tasks — **export** and **erasure** — against the same set of "own tasks" identified by `ownTasksFilter`. The functions are co-located so the export and the deletion can never drift apart.
+Implements the tasks module's two `personalData` halves: the data-subject export and the erasure. Both share `ownTasksFilter` and cover exactly the same set of tasks, so they live together.
 
 ## Key elements
-
-- **`findOwnTasks(subject)`** — Fetches the data subject's visitor tasks (signed-in + verified-address) via `taskRepository.findAll` with `ownTasksFilter`, paginated through `readAll`.
-- **`findOwnTasksForExport(subject)`** — Maps the above to `ExportTask[]` via the private `toExportTask` mapper.
-- **`findSystemTasksForExport(subject)`** — Fetches system tasks where `source: TaskSource.system` and `subjectId` matches the account, mapped to `ExportSystemTask[]`.
-- **`eraseOwnTasks(subject, session)`** — The `personalData.erase` hook. Runs four sequential repository calls inside the hard-delete transaction (`deleteOwned`, `deleteSystemAbout`, `detachSubject`, `forgetStaff`), then returns an `AfterErase` callback that mails the support inbox the `[#ref]` list of deleted messages.
-- **`mailErasureNotice`** *(private)* — Enqueues an erasure-notice email to `supportEmail()` using `erasureNoticeEmail` + `getDefaultLocale`.
-- **`toExportTask` / `toExportSystemTask`** *(private)* — Build plain-object DTOs, stripping `assigneeId` and note-author fields; dates serialised via `.toISOString()`.
-- **`exportNotesOf`** *(private)* — Reduces notes to `{ body, at }` only (author is excluded).
+- `findOwnTasks(subject)` – pages through all of a person's own visitor tasks via `taskRepository.findAll` with the raw `ownTasksFilter` (signed-in tasks plus those sent under their verified address), using `readAll` and `MAX_CONFIGURED_PAGE_SIZE`.
+- `findOwnTasksForExport(subject)` – `findOwnTasks` mapped to `ExportTask` objects. It matches exactly the set `eraseOwnTasks` removes.
+- `findSystemTasksForExport(subject)` – system-source tasks matched by `subjectId` only (`TaskSource.system`), mapped to `ExportSystemTask`.
+- `eraseOwnTasks(subject, session)` – the `personalData.erase` hook. It runs inside a hard-delete transaction and performs these steps in sequence:
+  1. Delete the person's visitor tasks (`deleteOwned`) and collect the deleted ids.
+  2. Delete system tasks that are the person's own (`deleteSystemAbout`).
+  3. Detach the account from system tasks that outlive it (`detachSubject`).
+  4. Scrub the person's name as assignee and note author (`forgetStaff`).
+  
+  It returns an `AfterErase` callback that mails the support mailbox, or `undefined`.
+- `toExportTask` / `toExportSystemTask` / `exportNotesOf` (private) – build plain export objects. Optional fields are included only when set, and dates are serialized as ISO strings.
+- `mailErasureNotice(ids)` (private) – builds `erasureNoticeEmail` in the default locale and enqueues it to `supportEmail()`.
 
 ## Relationships
-
-- **`src/modules/tasks/repository.ts`** — The `taskRepository` instance is the primary data-access channel. Export paths call `findAll` (with `ownTasksFilter` or a `subjectId` filter); the erasure path calls `deleteOwned`, `deleteSystemAbout`, `detachSubject`, and `forgetStaff` in sequence.
-- **`src/modules/tasks/domain/index.ts`** — Imports `ownTasksFilter`, the shared predicate that defines "this person's own tasks." Both export and erasure rely on it so they cover the identical set.
-- **`src/modules/tasks/emails.ts`** — Imports `erasureNoticeEmail` to build the post-erasure support notice.
-- **`src/modules/tasks/model.ts`** — Imports the `TaskDocument` type for mapper signatures.
-- **`src/infrastructure/persistence/search.ts`** — Uses `readAll` + `MAX_CONFIGURED_PAGE_SIZE` for paginated reads.
-- **`src/infrastructure/persistence/create-repository.ts`** — Uses `toObjectId` for the system-task lookup and the `Lean` type alias.
-- **`src/infrastructure/adapters/mailer.ts`** — `enqueueEmail` delivers the erasure notice.
-- **`src/infrastructure/adapters/config.ts`** — `supportEmail()` supplies the recipient address.
-- **`src/infrastructure/i18n/index.ts`** — `getDefaultLocale` localises the notice email.
-- **`src/kernel/registry.ts`** — Provides the `PersonalDataSubject` and `AfterErase` contracts this service fulfils.
-- **`src/types/index.ts`** — `TaskSource`, `ExportTask`, `ExportSystemTask` shape the output DTOs.
+- **`../repository`** (`taskRepository`): all reads and deletes/updates (`findAll`, `deleteOwned`, `deleteSystemAbout`, `detachSubject`, `forgetStaff`).
+- **`../domain`**: supplies `ownTasksFilter`, which is shared by export and erasure.
+- **`../model`**: `TaskDocument` type for the lean documents.
+- **`../emails`**: `erasureNoticeEmail` builds the notice content.
+- **`../contact-delivery`**: `supportMailboxIsHelpdesk()` decides whether the notice is suppressed.
+- **`@infrastructure/adapters/mailer`** and **`config`**: `enqueueEmail` and `supportEmail()` send the notice.
+- **`@infrastructure/i18n`**: `getDefaultLocale()` sets the notice's locale.
+- **`@infrastructure/persistence/search`**: `readAll` and `MAX_CONFIGURED_PAGE_SIZE` handle pagination.
+- **`@infrastructure/persistence/create-repository`**: `toObjectId` and the `Lean` type.
+- **`@kernel/registry`**: `PersonalDataSubject` and `AfterErase` types, which define the hook contract.
+- **`@types`**: `TaskSource`, `ExportTask` and `ExportSystemTask`.
 
 ## Notes
-
-- **`findAll`, not `search`.** `findOwnTasks` deliberately uses a raw `findAll` filter. The `search` module's `email` spec is a **regex** designed for staff free-text search; using it here would let one subject read another's task whose address merely *contains* theirs.
-- **Real objects, not `Omit`.** `toExportTask` constructs a fresh plain object. Returning the Mongoose document (or a type-level `Omit`) would still let the document's own `toJSON()` serialise every staff field.
-- **Sequential erasure steps.** `ClientSession` permits only one in-flight operation, so the four repository calls must stay `await`-chained — do not parallelise.
-- **Hard-delete only.** `eraseOwnTasks` is invoked inside the hard-delete transaction. It must never run at the reversible lock stage, or a later restore would find missing messages.
-- **After-erase callback is fire-and-forget for the caller.** `mailErasureNotice` rejects on queue failure; the caller logs and the erasure still stands (the data is already gone).
-- **System tasks ≠ visitor tasks.** System tasks are matched by `subjectId` (account) only, never by email address, because a system task is *about* an account. The legal basis for including them in the export is cited inline (CJEU C-434/16, EDPB 01/2022).
+- The export deliberately uses `findAll` with a raw filter rather than `search`'s `email` spec. That spec is a regex, so a substring match could expose another person's task.
+- Export objects are real plain objects, not type-level `Omit`s. A Mongoose document's `toJSON()` would still serialize staff fields.
+- Exports hide staff data: note authors, `assigneeId`, the dedup key and reminder stamps. Notes show only body and time.
+- Erasure runs only in a hard delete's transaction, never at the reversible lock, so a restore finds every message.
+- Erasure steps are sequential because a `ClientSession` runs one operation at a time.
+- The support notice lists deleted tasks by `[#ref]` only, so staff can delete the mailbox copies. It is sent only after commit, and only if tasks were deleted. It is skipped when the support mailbox is a help desk, since it would land there as a ticket. If queueing fails, the caller logs the error and the erasure stands.

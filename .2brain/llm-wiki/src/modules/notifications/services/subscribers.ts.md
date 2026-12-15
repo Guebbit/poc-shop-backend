@@ -1,42 +1,39 @@
 ---
 source: src/modules/notifications/services/subscribers.ts
-source_sha256: e440cb7bb828da73c2d2ac20f9d684b6e313d23b200d8b5e1b6d110022fea7eb
+source_sha256: d168ee898696a07e7d017de1b342949790e76aeab417d8a1bbdd56230d6c1538
 context_sha256: fc7c208bc9470070c7480b46356c6c77106f28e3721b8953771473dc6b82b5af
-generated_at: 2026-11-22T05:56:35.501890+00:00
+generated_at: 2026-12-14T13:09:48.562680+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/services/subscribers.ts
 
 ## Purpose
-Maps domain events to the staff inbox notices that every project has: webhook subscription auto-disabled, outbox event dead, and task opened / due soon / overdue / assigned. Each export is one handler that turns an event payload into a notice. The module's `subscribe()` wires them to the bus, and the actual writing is delegated to `./staff`. Project-specific notices (e.g. the shop's) live in their own modules and call `notificationsService.notifyStaff` / `create` directly.
+Maps domain events to in-app staff notices for the notices every project has: webhook auto-disabled, outbox event dead, and task opened, due soon, overdue and assigned. Each export is a handler that turns an event payload into a call to the staff-notification writers in `./staff`. The module's `subscribe()` wires these handlers to the bus. Project-specific notices are not defined here. They live in the module that adds them and call `notificationsService.notifyStaff` / `create` with their own routing.
 
 ## Key elements
-- `onWebhookSubscriptionAutoDisabled` – notifies the staff who manage webhooks, scoped to the event's `tenantId`. Dedupe key: `webhook-disabled:<subscriptionId>:<disabledAt>`.
-- `onOutboxEventDead` – notifies administrators under `DEPLOYMENT_TENANT_ID`. Dedupe key: `outbox-dead:<eventId>`.
-- `onTaskOpened` – notifies everyone who works the task's kind. For `contact` tasks it then calls `taskService.mailMainMailbox(taskId)`.
-- `onTaskOverdue` – same notice flow as `onTaskOpened`. For `contact` tasks it also calls `mailMainMailbox(taskId, 'overdue')`.
-- `onTaskDueSoon` – same notice flow. For `contact` tasks it also calls `mailMainMailbox(taskId, 'due-soon')`.
-- `onTaskAssigned` – uses `notifyStaffMember` to tell only the new assignee. Its sets are `[routeSet]` and its dedupe key is `task-assigned:<taskId>:<assignedAt>`.
+- `onWebhookSubscriptionAutoDisabled`: notifies webhook managers in the event's tenant. Dedupe key is `webhook-disabled:<subscriptionId>:<disabledAt>`.
+- `onOutboxEventDead`: notifies administrators under `DEPLOYMENT_TENANT_ID`. Dedupe key is `outbox-dead:<eventId>`.
+- `onTaskOpened`, `onTaskOverdue`, `onTaskDueSoon`: each calls the shared `notifyTaskStaff` helper. For `contact` tasks, each then also calls `taskService.mailMainMailbox` (no extra argument for opened, `'overdue'` for overdue, `'due-soon'` for due soon).
+- `onTaskAssigned`: calls `notifyStaffMember` for the new assignee only. It is limited to `[routeSet]`, and its dedupe key is `task-assigned:<taskId>:<assignedAt>`.
 - Private helpers:
-  - `notifyTaskStaff(code, dedupePrefix, fact)` builds the shared task notice: body, link, sets, and dedupe key `<prefix>:<taskId>`.
-  - `alertSetsOf` picks the permission sets to alert.
-  - `taskParametersOf` builds the notice params: `taskId`, `kind`, plus optional `category` and `work`.
-  - `CONTACT_ALERT_SET` is `'TaskManagement'`.
-  - `TaskAlertCode` is the union of the three task notice codes.
+  - `notifyTaskStaff(code, dedupePrefix, fact)`: builds the body, link and dedupe key (`<prefix>:<taskId>`) and calls `notifyStaff`. It returns the number of people told.
+  - `alertSetsOf`: picks the permission sets to alert.
+  - `taskParametersOf`: builds the notice params (`taskId`, `kind`, plus optional `category` and `work`).
+  - `CONTACT_ALERT_SET`: set to `'TaskManagement'`.
+  - `TaskAlertCode`: union of the three task notice codes.
 
 ## Relationships
-- `./staff` (`src/modules/notifications/services/staff.ts`): provides `notifyStaff` and `notifyStaffMember`, which do the writing.
-- `src/modules/notifications/staff-routing.ts`: provides `STAFF_ROUTES` (the route per notice code) and `staffLinkOf` (the link built from the body).
-- `src/kernel/events.ts`: provides `DomainEventMap`, which types every handler's payload.
-- `src/kernel/permissions.ts`: provides the `PermissionSetName` type, used for `CONTACT_ALERT_SET`.
-- `src/kernel/access/tenant.ts`: provides `DEPLOYMENT_TENANT_ID`, used for deployment-wide outbox alerts.
-- `src/modules/tasks/index.ts`: provides `taskService`, whose `mailMainMailbox` is called for contact tasks.
-- `src/modules/notifications/services/index.ts` and `src/modules/tasks/services/index.ts` are graph neighbors of this file. This file does not import them directly.
+- `./staff` supplies `notifyStaff` and `notifyStaffMember`, which do the actual writing.
+- `../staff-routing` supplies `STAFF_ROUTES` (per-code routing) and `staffLinkOf` (link built from the body).
+- `@kernel/events` supplies `DomainEventMap`, which types every payload.
+- `@kernel/permissions` supplies the `PermissionSetName` type.
+- `@kernel/access/tenant` supplies `DEPLOYMENT_TENANT_ID`, the tenant for outbox-dead notices.
+- `@modules/tasks` supplies `taskService`, used for `mailMainMailbox`.
 
 ## Notes
-- For `contact` tasks the alert goes only to `TaskManagement`, not to the wider `TaskDisplay` readers. Other kinds go to `routeSet`.
-- For `contact` tasks the route is overridden with `email: 'none'`, so the notice goes to the bell only. Staff are mailed through the main mailbox instead.
-- Dedupe keys make delivery idempotent. The outbox delivers at least once, so `onTaskOverdue` relies on its key to avoid duplicate notices.
-- `taskParametersOf` is typed on `task.opened` but is also used for `task.overdue` and `task.due_soon` payloads.
-- Handlers return `Promise<void>`. The `notifyStaff` count is discarded.
+- Task alerts go to the sets that work a task. For `contact` tasks that set is `TaskManagement` only, not the broader `TaskDisplay` readers. Other kinds use the event's `routeSet`.
+- For `contact` tasks the staff route is overridden with `email: 'none'`, so staff get the bell notice only. The main mailbox gets the mail instead.
+- `onTaskOverdue` relies on the dedupe key for once-only delivery. The sweep claims a task once, but the outbox delivers at least once.
+- `onTaskDueSoon` fires three days before the due date. The sweep claims a contact message only when it is a privacy request, which has a month's deadline.
+- `notifyTaskStaff` takes `DomainEventMap['task.opened']` as its payload type, and the overdue and due-soon events are passed to it as-is.

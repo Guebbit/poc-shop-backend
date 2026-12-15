@@ -1,34 +1,32 @@
 ---
 source: tests/unit/infrastructure/runtime/span-scrub.test.ts
-sha256: 0efbff599ae3185f183ae90edb9b27407bb2c7cde4914efe970169ec36496010
-generated_at: 2026-11-15T00:25:04.799199+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 8bf0a981629f3725436ef6d0dcdd6e5e6f046cd8bab23bf4539dd7e2fb892c42
+context_sha256: de0a855596b683cbd9f5b31b4e57c7fcc48f1e05be7ecc137afba4df8cb73ad9
+generated_at: 2026-12-14T16:30:49.844328+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/runtime/span-scrub.test.ts
 
 ## Purpose
-
-Unit tests for the `scrubbingExporter` wrapper, verifying that PII-sensitive detail in OpenTelemetry span status messages and exception-event attributes (e.g. a full Mongo duplicate-key message containing an email) is stripped before spans reach the real exporter, while the error type name and all other span structure are preserved.
+Unit tests for `scrubbingExporter` from `@infrastructure/runtime/span-scrub`. They check that a span recorded by another library (modelled on a Mongo error as the Mongoose instrumentation writes it, with the full message on both the status and the exception event) reaches the inner exporter carrying only the error type, with no personal data.
 
 ## Key elements
-
-- **`exported(record)`** — helper that wires `scrubbingExporter` around an `InMemorySpanExporter`, starts a fresh `db.query` span, applies `record` to it, ends the span, and returns the exported copy.
-- **`mongoFailure(span)`** — records a realistic Mongoose-style failure: sets an exception event with a `MongoServerError` carrying the `LEAK` message, and sets the span status to `ERROR` with the same message.
-- **`describe('scrubbingExporter')`** block — six specs covering:
-  - PII (the email) is absent from both `status` and `events`.
-  - The error *type* (`MongoServerError`) survives on status.message and `exception.type`.
-  - `exception.stacktrace` is removed.
-  - Span name, trace ID, and other context are intact in the exported copy.
-  - Non-exception events (e.g. `cache.miss`) are passed through unmodified.
-  - A healthy (`OK`) span is forwarded unchanged.
+- `LEAK`: a Mongo duplicate-key error message containing an email address, standing in for personal data that must not be exported.
+- `exported(record)`: test helper. It builds an `InMemorySpanExporter` and wraps it with `scrubbingExporter`. It then creates a `TracerProvider` with a `SimpleSpanProcessor` on that wrapper, starts a `db.query` span, runs `record` on it, ends it, and returns the first finished span the inner exporter received.
+- `mongoFailure(span)`: test helper. It records an exception named `MongoServerError` with the `LEAK` message and sets the status to `ERROR` with the same message.
+- Test cases in `describe('scrubbingExporter')`:
+  - The email does not appear anywhere in the serialized status and events.
+  - The error type is kept. The status becomes `{ code: ERROR, message: 'MongoServerError' }`, and the exception event attributes become `{ 'exception.type': 'MongoServerError' }`.
+  - The `exception.stacktrace` attribute is dropped.
+  - The rest of the span stays readable through the copy: the name is `db.query` and `spanContext().traceId` is 32 hex characters.
+  - A non-exception event (`cache.miss`) keeps its attributes unchanged.
+  - A healthy span with `OK` status passes through unchanged.
 
 ## Relationships
-
-- **`src/infrastructure/runtime/span-scrub.ts`** — the module under test; the file imports `scrubbingExporter` (the factory that wraps an inner exporter) and exercises its behavior in isolation.
+- Tests `src/infrastructure/runtime/span-scrub.ts` and imports `scrubbingExporter` through the `@infrastructure` alias.
+- `tests/cross-cutting/guarded-steps-stay-unpublished.test.ts` is a graph neighbor. This file does not reference it, so no interaction is visible here.
 
 ## Notes
-
-- The test never imports Mongoose or a real MongoDB; the "Mongo instrumentation" shape is simulated inline via `Object.assign(new Error(LEAK), { name: 'MongoServerError' })`. The contract being verified is exporter-side scrubbing, not instrumentation.
-- `scrubbingExporter` is used as a *factory* (called with an inner exporter), not as a singleton—each `exported()` call builds a fresh provider chain, so tests are independent.
-- The `LEAK` constant deliberately contains an email address; the assertions target its absence rather than a generic "no message" check, making the PII guarantee explicit.
+- The tests run the real OpenTelemetry SDK (`TracerProvider`, `SimpleSpanProcessor`) and use `InMemorySpanExporter` as the inner exporter. They do not mock the exporter pipeline.
+- The "readable through the copy" test implies the exporter hands the inner exporter a copy of the span, not the original. The test only asserts that the name and trace ID still work.

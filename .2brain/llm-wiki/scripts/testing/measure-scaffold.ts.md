@@ -1,42 +1,40 @@
 ---
 source: scripts/testing/measure-scaffold.ts
-source_sha256: 0c89437478a774b136e02ba0eae231ba684e92a30c14e72b539288b80ac54e45
+source_sha256: 762ae05fdff52cec452ea35928cd5d00f3e62c4745880a91b5ed5d7a60533a47
 context_sha256: 32e35cb601dd4b93e730c0e937d416ceca8ea69d7779ed4bf4a002276cff1873
-generated_at: 2026-11-22T02:19:03.191505+00:00
+generated_at: 2026-12-14T10:33:28.703612+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/testing/measure-scaffold.ts
 
 ## Purpose
-Backs `npm run measure:scaffold`. It answers whether a freshly scaffolded module passes the repo's own gate. It copies the checkout to a scratch directory and runs `scaffold:module` there. It then runs the commands a developer would run next and prints PASS/FAIL for each. It is report-only and not part of the commit gate, because it takes minutes. Run it after changing `scripts/scaffold/` or a shared file the scaffolder edits (the roles YAML, the conformance fixture, the parity canary).
+Backs `npm run measure:scaffold`. It checks whether a freshly scaffolded module passes the repo's own gate. It copies the checkout to a scratch directory, runs the module scaffolder there, then runs the commands a developer would run next and reports PASS/FAIL for each. It is report-only and takes minutes, so it is not part of the commit gate. Run it after changing `scripts/scaffold/` or shared files the scaffolder touches (the roles YAML, the conformance fixture).
 
 ## Key elements
-- `SCRATCH`: `<os tmpdir>/scaffold-measure`. It sits outside the checkout because `fs.cpSync` refuses a destination inside its own source.
-- `PROBE` (`measure-probes`): the main scaffolded module. Its hyphenated plural exercises every casing.
-- `QUIET` (`quiet-things`): a second module scaffolded with `--no-audit --group shop --entity QuietThing`, so the `--no-audit` templates are compiled too.
-- `FOLDERS`: `src/modules/<name>` for both modules, used by checks that name paths.
+- `SCRATCH`: `scaffold-measure` under the OS temp directory. It is outside the repo because `fs.cpSync` refuses a destination inside its own source.
+- `PROBE` (`measure-probes`) and `QUIET` (`quiet-things`): the two modules scaffolded. The hyphenated plural exercises every casing. The second uses `--no-audit --tier shop --entity QuietThing`, so the `--no-audit` templates are compiled too.
+- `FOLDERS`: `src/modules/<name>` for both modules, used by the checks that name paths.
 - `Check` interface: `label`, `command`, `args`, and optional `expectFailure`. When `expectFailure` is true, a non-zero exit counts as a pass.
 - `CHECKS`: the ordered list of steps:
-  1. Scaffold `PROBE`.
-  2. Scaffold `QUIET`.
-  3. `ts-check`.
-  4. ESLint with `--max-warnings 0` on the module folders, `src/modules.ts` and `tests/cross-cutting`.
-  5. Prettier `--check` on the module folders, both module docs pages and `src/modules.ts`.
-  6. Jest on the module folders.
-  7. `generate-module-graph.ts --check`.
-  8. `test:cross-cutting`.
-  9. `docs:build`.
-  10. A repeat scaffold of `PROBE` with `--no-regenerate`, which must be refused.
-- `run(check)`: logs a label, runs the check in `SCRATCH` via `runIn`, and returns whether the result matches what was expected.
+  1. Scaffold both modules.
+  2. `ts-check`.
+  3. ESLint with `--max-warnings 0` on the module folders and `tests/cross-cutting`.
+  4. Prettier `--check` on the module folders and their `docs/modules/*.md`.
+  5. Jest on the module folders.
+  6. The module graph generator with `--check`.
+  7. `test:cross-cutting`.
+  8. `docs:build`.
+  9. A second scaffold of `PROBE` with `--no-regenerate`, which must be refused.
+- `run(check)`: logs the label, calls `runIn(SCRATCH, ...)`, and returns whether the outcome matches `expectFailure`.
+- Top-level flow: `assembleScratchCopy(REPO_ROOT, SCRATCH)`, then every check runs, then a summary prints and `process.exitCode` is set.
 
 ## Relationships
-- `./scratch-copy`: supplies `assembleScratchCopy(REPO_ROOT, SCRATCH)`, which builds the scratch copy, and `runIn`, which executes each command there.
-- `../modules-on-disk`: supplies `REPO_ROOT`, the source of the copy.
+- `scripts/testing/scratch-copy.ts`: provides `assembleScratchCopy`, which builds the scratch copy, and `runIn`, which runs each command in that copy.
+- `scripts/modules-on-disk.ts`: provides `REPO_ROOT`, the source checkout that gets copied.
 
 ## Notes
-- The script runs at import time with no exports. It copies, runs all checks, prints a summary, then sets `process.exitCode` to 0 if every check passed and 1 otherwise. It uses `exitCode` rather than `exit()` so pending output can flush.
-- All checks run in the scratch copy, never in the real checkout.
-- Every check runs even if an earlier one fails. Results are collected first and summarized afterwards.
-- The final "second scaffold is refused" check verifies that scaffolding is idempotent-safe.
-- The exit code is nonzero on failure, but CI runs this report-only, not as a gate.
+- All checks run in the scratch copy, never in the working checkout.
+- Every check runs even if an earlier one fails. Results are collected first, then summarized.
+- The exit code is 0 only if every check gave its expected answer, otherwise 1. It is set via `process.exitCode` rather than `exit()` so pending output flushes. CI runs it report-only, not as a gate.
+- The unit tests in `tests/unit/scripts/scaffold/` cover the pure logic. This script covers what needs a whole checkout: compiling, linting, the modules' own tests, cross-cutting rules, and the docs build.

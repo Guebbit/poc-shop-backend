@@ -1,26 +1,27 @@
 ---
 source: tests/support/problem.ts
-sha256: 99cc09f2a20f8cb267f245f1f09cac2f6961478eb6ccae029b806aa73809350f
-generated_at: 2026-11-08T09:57:32.169662+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 99cc09f2a20f8cb267f245f1f09cac2f6961478eb6ccae029b806aa73809350f
+context_sha256: 45e2664e9d2f7d8da9758a28df3b56bf29efb030b7587bd83a675b52f68af2df
+generated_at: 2026-12-14T16:03:22.721127+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/problem.ts
 
 ## Purpose
-
-Shared test helper that normalises RFC 7807 problem-details response bodies by stripping the per-request `instance` field. Because `instance` embeds the request UUID, two responses to two different requests will always differ on that one field even when they are semantically identical; this helper lets tests compare the remaining members directly.
+Test helper for comparing problem-details (error) response bodies. Each body's `instance` is `urn:uuid:` plus the request id, so it differs per request. This file provides a way to strip that member so tests can assert that two requests received "the same answer" on everything else.
 
 ## Key elements
-
-- **`withoutInstance(body: object): object`** – Spreads the given problem-details body and overwrites `instance` with `undefined`, returning a new object. Intended for use in `expect(...).toEqual(withoutInstance(expected))`-style assertions.
+- `withoutInstance(body: object): object` — returns a shallow copy of a parsed problem-details body with `instance` set to `undefined`. All other members are kept.
 
 ## Relationships
+The neighbors are test files that use this helper (the dependency graph links them to it):
+- `tests/integration/bad-bodies.test.ts` and `tests/integration/malformed-ids.test.ts` — integration tests of the cross-cutting error responses. The doc comment cites comparing a malformed id against an unknown one as a use case.
+- `src/modules/account/tests/contract/code-delivery.contract.test.ts` and `lifecycle.contract.test.ts` — account contract tests.
+- `src/modules/account/tests/integration/delete-account.test.ts` and `login-restore.test.ts` — account integration tests.
 
-- **Imported by all listed test files** (contract tests, integration tests for account lifecycle, delete-account, login-restore, bad-bodies, and malformed-ids) to normalise response bodies before equality comparisons.
-- Lives under `tests/support/`, making it a shared utility accessible to both `tests/integration/` and module-local test suites (`src/modules/account/tests/`).
+The doc comment names enumeration guards as a use case: two different inputs must produce indistinguishable errors. This file does not show which of these tests use it for which purpose.
 
 ## Notes
-
-- The function sets `instance` to `undefined` rather than deleting the key, so the property still exists on the returned object. `toEqual` treats `undefined`-valued keys as absent, which is the intended behaviour; a strict `toBe`-style check on key presence would not.
-- The helper does **not** validate that the body actually conforms to problem-details shape; it simply spreads whatever object it receives.
+- `instance` is set to `undefined`, not deleted. Equality assertions that treat an `undefined` property as absent (e.g. Jest/Vitest `toEqual`) will pass. Strict checks such as `toStrictEqual`, or key-presence checks, will still see the key.
+- Only `instance` is removed. Any other per-request value in a body would still make a comparison fail.

@@ -1,34 +1,31 @@
 ---
 source: src/modules/tasks/jobs.ts
-sha256: c3a67f12ff2b66c2dccdf5b768788a8100aa6e236bc9685b1df823f78381ee24
-generated_at: 2026-11-14T22:08:20.004424+00:00
-model: ollama:qwen3.8:27b
+source_sha256: d3a39a4632a0f341909f87ac5c00518e09aab8be8abf6a7d5046fb979df64c95
+context_sha256: 1c1e7306b0b4798abc6c837c7cc1e9a4f292af6a32874ef2fe354e480627c9a3
+generated_at: 2026-12-14T14:23:19.807418+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/jobs.ts
 
 ## Purpose
-
-Declares the scheduled job(s) owned by the `tasks` module: a single "sweep" job that fires reminders for overdue and due-soon tasks. It wires the generated job metadata to the actual execution logic and sets the lease window.
+Declares the scheduled job owned by the `tasks` module: a sweep that sends overdue and due-soon task reminders. It exports the job declaration so the kernel registry can schedule it. The module doc points to `docs/reference/ops.md#scheduled-jobs`.
 
 ## Key elements
-
-- **`tasksJobs`** (`readonly JobDeclaration[]`) — The exported array of job declarations for this module. Currently contains one entry.
-- **`sweepTasksOverdue`** (inline in the array) — Spreads pre-generated metadata from `tasksJobData.sweepTasksOverdue` (imported from `./jobs.generated`) and overrides `run` and `lease`.
-  - `run` — Calls `taskService.remindOverdue()` and `taskService.remindDueSoon()` concurrently via `Promise.all`, then logs a structured info message with the counts from both passes.
-  - `lease` — Sets `ttlMs` to `30 * MINUTE_MS` (30 minutes), ensuring only one sweep runs at a time.
+- `tasksJobs` — a readonly `JobDeclaration[]` with a single entry.
+  - Spreads `tasksJobData.sweepTasksOverdue` from `./jobs.generated`, which supplies the job's generated declaration data.
+  - `run` calls `taskService.remindOverdue()` and `taskService.remindDueSoon()` concurrently with `Promise.all`. It then logs `'Task reminder sweep done.'` through `logger.info` with the `overdue` and `dueSoon` results.
+  - `lease: { ttlMs: 30 * MINUTE_MS }` allows one sweep at a time.
 
 ## Relationships
-
-- **`src/kernel/registry.ts`** — Provides the `JobDeclaration` type that shapes each entry in `tasksJobs`.
-- **`src/modules/tasks/services/index.ts`** — Exports `taskService`, whose `remindOverdue` / `remindDueSoon` methods are the actual work performed by the job.
-- **`src/infrastructure/adapters/logger.ts`** — Provides the `logger` used for the post-sweep info log.
-- **`src/domain-primitives/time.ts`** — Provides the `MINUTE_MS` constant used to compute the lease TTL.
-- **`src/modules/tasks/module.ts`** — The module entry point that registers `tasksJobs` into the kernel.
-- **`tests/integration/ops-task-overdue-job.test.ts`** — Integration test exercising the overdue-reminder path of this job.
+- `src/kernel/registry.ts` — provides the `JobDeclaration` type that `tasksJobs` conforms to.
+- `src/modules/tasks/services/index.ts` — provides `taskService`, whose `remindOverdue` and `remindDueSoon` methods do the work.
+- `src/infrastructure/adapters/logger.ts` — provides `logger`, used to log the sweep result.
+- `src/domain-primitives/time.ts` — provides `MINUTE_MS`, used for the lease TTL.
+- `src/modules/tasks/module.ts` — a graph neighbor. This file does not import it, so the link is presumably that the module wires in `tasksJobs`, but that is not visible here.
+- `tests/integration/ops-task-overdue-job.test.ts` — an integration test related to this job.
 
 ## Notes
-
-- The job file is intentionally thin: all scheduling metadata (cron/schedule, names) lives in `jobs.generated.ts`. The hand-written file only supplies `run` and `lease`.
-- Both reminder passes run in a **single** job invocation. The inline comment clarifies the design intent: a task is "due soon" or "overdue", never both, so one job covers both without double-firing.
-- `tasksJobs` is typed `readonly`; consumers should treat it as immutable.
+- The job's name and schedule come from the generated `jobs.generated` data, not from this file.
+- The two passes run in one job because a task is either due soon or overdue, never both (per the inline comment).
+- The 30-minute lease ensures only one sweep runs at a time. The source comment says a sweep that outruns its day would only re-claim nothing.

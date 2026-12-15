@@ -1,39 +1,50 @@
 ---
 source: docker/observability/alertmanager-routes-test.sh
-source_sha256: 676dcbe193b31e304cf78eabb02b4546d18b119371ece7818a848c8d22f88693
+source_sha256: 433198e299ae455ef69daec2fc91194e1290508f1fd25eaeabaf1664299ed9e1
 context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:31:27.988180+00:00
+generated_at: 2026-12-14T09:52:11.830809+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/alertmanager-routes-test.sh
 
 ## Purpose
-A POSIX shell test script that verifies Alertmanager alert routing and inhibit rules. It renders the config template for several combinations of environment "knobs", validates each result with `amtool check-config`, and asserts which receiver each alert lands on with `amtool config routes test`. It then starts a real `alertmanager` daemon to check which alerts are inhibited. It is meant to run inside the `prom/alertmanager` image, which provides `amtool`, `alertmanager` and busybox. The header comment gives the invocation: mount the `docker/observability` directory read-only into the container and run this script with `sh` as the entrypoint (`prom/alertmanager:v0.34.1`).
+
+A POSIX shell test script that checks Alertmanager's alert routing and inhibit rules. It renders a config template for many combinations of environment "knobs" (email, webhook, ntfy, Telegram, Pushover, heartbeat, `*_FILE` secret variants), validates each result with `amtool check-config`, and asserts which receiver each alert is routed to. It then starts a real `alertmanager` daemon to see what the inhibit rules hold back. It runs inside the `prom/alertmanager` image, which carries `amtool` and busybox. The invocation is given in the header comment: a `docker run --rm --entrypoint sh` command that mounts the observability directory read-only and runs this script from the mount.
 
 ## Key elements
-- `render <NAME=value>...`: runs the render script with a clean environment (`env -i`, only `PATH` kept) and the given variables. It reads the config template and writes a rendered config plus a `secrets` directory under a temp work directory, then runs `amtool check-config` on the result.
-- `expect <receiver> <label=value>...`: asserts via `amtool config routes test --verify.receivers` that an alert with those labels routes to the receiver. Otherwise it prints `FAIL` and exits 1.
-- Routing scenarios:
-  - **All knobs set**: `heartbeat` for `Watchdog`. `AlertmanagerNotificationsFailing` goes to the opposite channel (`integration=email` goes to `webhook`, `integration=webhook` goes to `email`). `ApiDown` critical goes to `email-and-webhook`, and `HighErrorRate` warning goes to `email`.
-  - **Email only**, **webhook only** and **every knob empty**: unavailable channels fall back to the `null` receiver.
-- Secret-from-file scenarios:
-  - `NODE_SMTP_PASS_FILE`, `ALERT_WEBHOOK_URL_FILE` and `ALERT_HEARTBEAT_TOKEN_FILE` are read into files under the work directory's `secrets` folder.
-  - A non-empty password file turns on `auth_password_file`. An empty password file leaves SMTP auth off.
-  - An empty webhook file leaves the webhook route off.
-  - A missing named file fails the render, names the file in stderr, and is not replaced by the plain variable.
-  - Only one trailing newline is stripped from a secret.
-- Special characters: values containing `/`, `&` and `'` must survive rendering.
-- Inhibit-rules test: starts `alertmanager` on `127.0.0.1:19093` in the background, polls `/-/ready` for up to 10 seconds, and adds alerts with `amtool alert add`. It then checks `alert query --inhibited` and `alert query`.
-  - `HighErrorRate`, `HighP95Latency`, `UnhandledRejections`, `QueueJobsParked`, `WebhookRetriesStalled` and `ApiRestarting` must be inhibited, given `DependencyUnavailable` (database and queue) and `ApiDown`.
-  - `AuditSinkFailing` must stay active.
+
+- `render`: runs the sibling render script under `env -i` with only the `NAME=value` arguments passed. The inputs are the config template, an output config file in a temporary work directory, and a secrets directory in that work directory. It then runs `amtool check-config` on the result.
+- `expect <receiver> <label=value>...`: wraps `amtool config routes test --verify.receivers=...`. On a mismatch it prints `FAIL: ...` to stderr and exits 1.
+- `has` / `lacks`: fixed-string `grep -qF` assertions on the rendered config.
+- Scenario blocks, each introduced by an `echo` heading:
+  - all knobs set
+  - email only
+  - webhook only
+  - every knob empty
+  - ntfy only, including its URL query handling (`?` vs `&`) and the bearer token
+  - Telegram, which needs both token and chat id
+  - Pushover, which needs both user key and token (urgent priority while firing, ordinary on resolution)
+  - every channel on
+  - `*_FILE` secrets for ntfy, Telegram, SMTP password, webhook and heartbeat
+  - empty secret files
+  - a missing secret file
+  - trailing-newline handling
+  - special characters (`/`, `&`, `'`) in values
+- Inhibit-rules section: renders an email-only config and starts `alertmanager` in the background on `127.0.0.1:19093`, with its log in the work directory. It sets a `trap` to kill the daemon (the visible portion cuts off mid-trap).
 
 ## Relationships
-No graph neighbors are listed, so no interactions with other indexed files are recorded. The script invokes the render script and config template that sit beside it, but these are not graph neighbors.
+
+- No graph neighbors are listed. The script is self-contained apart from the sibling render script and config template it invokes, plus `amtool` and `alertmanager` from the Alertmanager image.
 
 ## Notes
-- It runs with `set -eu` and creates a temp dir with `mktemp -d`. The daemon is stopped by an `EXIT` trap, but the temp dir is not removed.
-- `amtool` has no static test for inhibit rules, so the script uses a live daemon. It waits a fixed `sleep 3` for the alerts to settle.
-- The daemon is started with `--cluster.listen-address=` (empty), which disables clustering.
-- `AuditSinkFailing` is intentionally never muted, because a gap in the audit trail is real whatever the cause.
-- On success it prints `alertmanager routing: ok`.
+
+- `set -eu` is in effect and the work dir comes from `mktemp -d`. Any failed assertion aborts the script immediately.
+- Receiver names asserted include `heartbeat`, `webhook`, `email`, `critical` and `null`. `null` means the alert goes nowhere because the channel is not configured.
+- Several checks assert on rendered output:
+  - Secrets must be written to files under the work directory's `secrets` folder and referenced via `*_file` keys, never inlined in the config (for example `lacks '123:dummy'` and `lacks 'from-file'`).
+  - Push secret files must have mode 600.
+  - Only one trailing newline is stripped from a secret file.
+  - A named `*_FILE` that does not exist must fail the render, naming the file. The plain variable must not stand in for it.
+  - Multiple webhook items must sit under one `webhook_configs` key, because a duplicate key is refused by the daemon.
+- `amtool` has no static test for inhibit rules, which is why a real daemon is started.

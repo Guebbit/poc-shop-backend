@@ -1,35 +1,34 @@
 ---
 source: tests/cross-cutting/contract-search-parity.test.ts
-sha256: b2c1190b8277267b6d0b1c3b6b560f765604e8dd1c772c5cdf74235efd945c34
-generated_at: 2026-11-14T23:02:49.676546+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T15:24:24.794544+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/contract-search-parity.test.ts
 
 ## Purpose
-
-Parses the project's single OpenAPI bundle and asserts that every `x-alias-of` pair (e.g. `GET /products` vs `POST /products/search`) declares **identical validation constraints** on its filters and returns the **same success status + response schema**. It exists to catch the structural drift that arises naturally when the same filter is declared in two different places in the spec (query parameters vs. request-body properties).
+A contract test over the bundled `openapi.yaml`. Several resources expose the same filters twice: `GET /<resource>` with query parameters, and `POST /<resource>/search` with a JSON body. The operations are linked by `x-alias-of`. This file checks that the two spellings *ask* alike (same filter validation constraints) and *answer* alike (same success status and schema). It exists because the spellings had drifted. For example, `GET /tasks` declared `status` as a bare string while `POST /tasks/search` declared a four-value enum.
 
 ## Key elements
-
-- **`spec`** – The entire `openapi.yaml` (six levels up), parsed once with `yaml.parse`.
-- **`resolve(node)`** – Follows local `#/…` `$ref` pointers by walking the inlined bundle; no I/O needed.
-- **`constraints(schema)`** – Projects a schema object down to validation-relevant keys (`type`, `format`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`) and serialises to a string for printable diff output. Returns `'ABSENT'` for `undefined`.
-- **`searchPairs`** (IIFE) – Discovers every `POST …/search` route whose operation carries `x-alias-of`, then resolves the canonical GET list route via `operationId`.
-- **`aliases`** (IIFE) – Broader discovery: *all* operations with `x-alias-of`, mapped to their canonical counterpart.
-- **`successShape(operation)`** – Returns the first `2xx` status code plus its `application/json` response schema as one comparable string (excludes `description`).
-- **`describe('a search accepts the same filters…')`** – For each discovered pair, compares every query-parameter schema against the matching request-body property schema via `constraints`; also includes a guard test that the expected set of routes (filtered by `isDeployed`) was actually found.
-- **`describe('an alias answers like its canonical')`** – For every alias, asserts the canonical `operationId` exists and that `successShape` matches between alias and canonical. Includes a guard that >3 aliases were discovered.
+- `spec`: the parsed `openapi.yaml` bundle, read from `../../openapi.yaml` relative to this file (a path two levels above `tests/cross-cutting/`).
+- `resolve(node)`: follows local `#/...` `$ref` pointers within `spec`, recursively, with no I/O.
+- `constraints(schema)`: serializes only the validation shape (`type`, `format`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`) into a string. It returns `'ABSENT'` for an undefined schema. A string is used so failures print both sides.
+- `searchPairs`: discovered at load time. It takes every `POST .../search` path and maps its `x-alias-of` operationId back to the list route.
+- `aliases`: every operation with `x-alias-of`, paired with its canonical operation (which may be `undefined`).
+- `successShape(operation)`: the first 2xx status plus its `application/json` schema, as one string (`'NO 2xx'` if there is none).
+- Test group "a search accepts the same filters in both spellings":
+  - `found every search pair` compares the discovered search routes against an expected list. The list is built from an `owners` table (notes, orders, payments, products, tasks, users) filtered by `isDeployed(module)`.
+  - `it.each(searchPairs)` compares query parameters of the GET list route against the body properties of the POST search request. It reports any filter whose constraints differ or which is missing on one side.
+- Test group "an alias answers like its canonical":
+  - Asserts more than 2 aliases were found.
+  - Asserts every `x-alias-of` target exists.
+  - Asserts the alias and its canonical have the same success shape.
 
 ## Relationships
-
-- **`tests/support/paths.ts`** – Imported as `@tests/paths`; provides `isDeployed(module)` which gates which `/search` routes the "found every search pair" test expects, so the suite adapts to partial deployments.
+- `tests/support/paths.ts` (imported as `@tests/paths`): supplies `isDeployed`. It limits the expected search routes to modules that are deployed in the current setup.
 
 ## Notes
-
-- The file reads `openapi.yaml` via a **relative path** (`../../openapi.yaml` from `tests/cross-cutting/`), so it is position-dependent in the directory tree.
-- `resolve` handles only **local** `#/…` refs; it assumes the bundle inlines all components. An external file `$ref` would silently return `undefined`.
-- `constraints` deliberately **excludes** `description` and `default`. Prose may legitimately differ between the two spellings; defaults are owned by `normalizePagination` at runtime, not by the spec.
-- Discovery is dynamic (walks `x-alias-of`), so new pairs are covered without editing this file. The "found" guard tests exist to prevent a broken spec or regex from making all comparison tests pass vacuously on an empty list.
-- The `owners` array in the guard test hard-codes the expected set of modules; adding a new searchable resource requires a line here *and* the spec change, otherwise the guard fails.
+- `description` and `default` are deliberately excluded from comparison. Prose may differ legitimately, and `normalizePagination` owns the defaults.
+- The sanity tests ("found every search pair", "found the aliases") guard against vacuous passes if discovery silently matches nothing.
+- New pairs are picked up automatically. However, the `owners` list in `found every search pair` must be updated by hand when a new module gains a search route.
+- The alias group also covers non-search aliases, such as the hard-delete pairs noted in the comments.

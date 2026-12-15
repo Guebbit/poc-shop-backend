@@ -1,31 +1,41 @@
 ---
 source: src/modules/invoicing/providers/pdf.ts
-source_sha256: 028ba6f6c5e1e4c8bb69f56edd23c54a18314e5777cad6ce0629b9bfd3344647
-context_sha256: 6c1f9ff270231475c0191aa54fb9251bce63bb748532b315238982af951e799b
-generated_at: 2026-11-22T05:33:31.983374+00:00
+source_sha256: ef0ae15a7df15049b4ec11f61f4f68a8d3a2f2aed405c58e7324437db7fa94d0
+context_sha256: d0dc26015e99940c00d2370dd05f4654812e0049bc1310df3c8815c9f5631623
+generated_at: 2026-12-14T12:47:24.919190+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/providers/pdf.ts
 
 ## Purpose
-The default (and only shipped) e-invoicing provider. It renders an invoice or credit note to a PDF by feeding an EJS template through the shared HTML-to-PDF (Chromium/Puppeteer) pipeline that `orders` also uses for its receipt.
+The default (and only shipped) e-invoicing provider. It renders an invoice or credit note to a PDF using an EJS template and headless Chromium, through the same pipeline `orders` uses for its receipt (`renderHtmlToPdf` from `@modules/browser`). It implements the `EInvoicingProvider` port defined in the providers index.
 
 ## Key elements
-- **`pdfEInvoicingProvider`** (export): an `EInvoicingProvider` named `'pdf'`. Its `render(document)` reads the logo, builds the view context, renders the EJS template to HTML, prints the HTML to PDF, and returns a `Buffer`.
-- **`DOCUMENT_TEMPLATE`**: path to `../templates/documents/invoicing.document.ejs`. The module owns this template, and every render (invoice or credit note) uses it.
-- **`readLogo()`**: reads `logo.svg` (next to the template) once and memoises it as a `data:image/svg+xml;base64,...` URI. A failed read clears the cache, so the next render retries.
-- **`printOptions(footer)`**: the `page.pdf()` options. They set A4, backgrounds on, 16/16/20/16 mm margins, an empty header, and an inline-styled footer. The footer text is escaped with `ejs.escapeXML`.
+- **`pdfEInvoicingProvider`** (export): an `EInvoicingProvider` named `'pdf'`. Its `render(document)` does the following:
+  1. Reads the logo.
+  2. Renders the EJS template with `buildDocumentView(document.locale, document)` plus `logoDataUri`.
+  3. Passes the HTML and print options to `renderHtmlToPdf`, with a footer from `buildDocumentFooter`.
+  4. Returns the result as a `Buffer`.
+- **`DOCUMENT_TEMPLATE`**: path to `../templates/documents/invoicing.document.ejs`. All documents print through it, and this module owns it.
+- **`readLogo()`**: reads `logo.svg` (next to the template) once and memoises it as a `data:image/svg+xml;base64,...` URI. If the read fails, the cached promise is cleared so the next render retries.
+- **`printOptions(footer)`**: builds the `page.pdf()` options:
+  - A4 format with `printBackground` on.
+  - Margins of 16mm, with 20mm at the bottom.
+  - An empty header.
+  - An inline-styled footer, with the footer text escaped through `ejs.escapeXML`.
 
 ## Relationships
-- **`src/infrastructure/adapters/pdf.ts`**: supplies `renderHtmlToPdf(html, options)`, which does the Chromium printing.
-- **`src/modules/invoicing/emails.ts`**: supplies `buildDocumentView(locale, document)`, the template context, and `buildDocumentFooter(locale, document)`, the footer line.
-- **`src/modules/invoicing/providers/index.ts`**: defines the `EInvoicingProvider` port that this file implements.
+- **`src/modules/browser/index.ts`**: this is where `renderHtmlToPdf` is imported from. `src/modules/browser/services/pdf.ts` is a neighbor, but this file doesn't import it directly.
+- **`src/modules/invoicing/emails.ts`**: supplies `buildDocumentView` (the template context) and `buildDocumentFooter` (the footer text).
+- **`src/modules/invoicing/providers/index.ts`**: defines the `EInvoicingProvider` type that this file implements.
 - **`src/modules/invoicing/tests/unit/pdf-provider.test.ts`**: the unit test for this provider.
 
 ## Notes
-- The logo is embedded as a `data:` URI because the renderer refuses every non-`data:` request (`refuseNonDataRequest`).
-- Rendering always uses the document's own frozen locale (`document.locale`), never the viewer's request locale.
-- The template sits one level deeper (`templates/documents/`) than the module's other templates. This keeps it out of the non-recursive collection in `mailer.ts#registerTemplateDirectories`. It is safe because it is only reached by path, never by name.
-- EJS runs with `root: process.cwd()`, so root-relative `include("/...")` paths resolve from the project root.
-- `printBackground` must stay on, or Chromium drops the tinted banner, chips and totals card. The empty `headerTemplate` suppresses Chromium's default date and title header.
+- The render locale is always the document's own frozen locale (`document.locale`), never the viewer's request locale. A document records what was issued, in the language it was issued in.
+- The renderer refuses every request that is not a `data:` one (`refuseNonDataRequest`). That is why the logo is inlined as a data URI.
+- The template sits one level deeper (`templates/documents/`) than the module's other templates. Nothing resolves it by name, and this keeps it out of `mailer.ts#registerTemplateDirectories`' non-recursive collection.
+- `ejs.renderFile` is called with `root: process.cwd()` so root-relative `include("/...")` paths resolve.
+- `printBackground` is needed because the tinted banner, chips and totals card are backgrounds, which Chromium drops from print by default.
+- Chromium prints its own date and title in the header unless it gets an empty one, hence `headerTemplate: '<span></span>'`. The footer has to set its own font size and page margin inline.
+- See `docs/modules/invoicing.md#the-pdf` for more.

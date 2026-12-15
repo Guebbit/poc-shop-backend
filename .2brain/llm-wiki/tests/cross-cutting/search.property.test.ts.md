@@ -1,32 +1,42 @@
 ---
 source: tests/cross-cutting/search.property.test.ts
-sha256: c704ec988e5abf959543c0d1e15f13ef4f3126335b69d7df752172f4c4c7f075
-generated_at: 2026-11-14T23:07:28.630763+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 6444423d826737f1dda576e4bc3994e6c8bd13f9fa33ac00c261912490f054bb
+context_sha256: 231bde0e0bc6c95446a96d8361b693e27ab15e66f39c0dffeff0a19f8aa3e1da
+generated_at: 2026-12-14T15:29:39.626752+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/search.property.test.ts
 
 ## Purpose
-
-Property-based tests (via `fast-check`) that verify security and correctness guarantees of the search persistence layer over **arbitrary** inputs. The two central claims are: (1) `escapeRegex` turns any user string into a literal-match `RegExp` with no catastrophic-backtracking or compile-error risk, and (2) `normalizePagination` never produces a `skip` value that would cause a Mongo driver error. The file exists to close the gap that example-based tests (in sibling files) cannot: totality over unbounded input space.
+Property-based tests (using `fast-check`) for two security-relevant pieces of `src/infrastructure/persistence/search.ts`: `escapeRegex` (a denial-of-service control that keeps user text from reaching MongoDB's `$regex` as a pattern) and `normalizePagination` (which must never yield a skip Mongo cannot use). Both are stated as properties because they are claims about every input.
 
 ## Key elements
-
-- **`RUN`** — shared `fast-check` config: fixed seed `20260809`, 300 runs, `endOnFailure: true`. All `fc.assert` calls in the file use this.
-- **`requestValue()`** — an `fc.Arbitrary<unknown>` combining `fc.anything()`, `fc.integer()`, `fc.string()`, `fc.constant(undefined)`. Models the full width of what a repeated query key or JSON body can deliver to pagination fields (typed `unknown` by design).
-- **`describe('escapeRegex')`** — five properties: compilability, self-match round-trip, metacharacter neutralisation (drawn from the metacharacter alphabet via `constantFrom` + `array`), no over-escaping of alphanumerics, and explicit non-idempotence.
-- **`describe('addTextFilter / addRegexFilter')`** — three properties: every generated filter clause compiles, blank/whitespace-only input writes no filter at all, and clause count equals field count.
-- **`describe('normalizePagination')`** — four properties: `skip` is always a non-negative integer for any `unknown` input; `skip === (page-1)*pageSize` identity; page 1 maps to skip 0; `buildPaginatedMeta` reports 0 pages for 0 items.
+- `RUN`: shared fast-check settings with a fixed seed (`20_260_809`), `numRuns: 300` and `endOnFailure: true`, so failures replay deterministically.
+- `requestValue()`: arbitrary for anything a request could put in a pagination field (`fc.anything()`, integers, strings, `undefined`), since `page` and `pageSize` are typed `unknown`.
+- `describe('escapeRegex')`:
+  - The escaped output always compiles with `new RegExp`.
+  - The escaped output matches its own input literally.
+  - Strings built from the metacharacter alphabet match themselves but not `'literally-unrelated-text'`.
+  - Alphanumeric/space text is returned unchanged.
+  - Non-idempotence: escaping twice no longer matches. This is an example-based check, not a generated one.
+- `describe('addTextFilter / addRegexFilter')`:
+  - Every `$regex` written into a filter compiles.
+  - Empty or whitespace-only input leaves `where` as `{}`.
+  - `addTextFilter` produces one `$or` clause per searched field (uses `fc.pre` to skip blank text).
+- `describe('normalizePagination')`:
+  - For any input, `skip` is not NaN and is >= 0, `page` is >= 1, and `pageSize` is > 0.
+  - `skip === (page - 1) * pageSize` for valid inputs.
+  - Page 1 gives skip 0.
+  - `buildPaginatedMeta(normalizePagination({}), 0).totalPages` is 0.
 
 ## Relationships
-
-- **`src/infrastructure/persistence/search.ts`** — the sole production import. Provides `escapeRegex`, `normalizePagination`, `addTextFilter`, `addRegexFilter`, and `buildPaginatedMeta`, all of which are the subjects under test. No other module is imported.
+Imports `addRegexFilter`, `addTextFilter`, `buildPaginatedMeta`, `escapeRegex` and `normalizePagination` from `@infrastructure/persistence/search` (`src/infrastructure/persistence/search.ts`) and tests them directly.
 
 ## Notes
-
-- The metacharacter list is built with `fc.constantFrom(...metacharacters)` + `fc.array` rather than a character-alphabet helper, to stay agnostic across `fast-check` major versions (the helper's name has moved). An eslint-disable for `no-misused-spread` is required; it is safe because the alphabet is ASCII-only.
-- `fast-check`'s `stringMatching` rejects the `i` flag, so the alphanumeric "no over-escape" property needs an eslint-disable for `regexp/use-ignore-case`.
-- The non-idempotence test is a **deterministic** assertion (not `fc.assert`) intentionally placed inside the `escapeRegex` block to document that double-escaping breaks matching — a guard against a future "hardening" refactor.
-- `endOnFailure: true` means a single counterexample halts the run; the seeded config is meant to be replayable when a failure is reported.
-- The file is described in its own header as part of a **static-mutant-replayed** suite, so duplicated assertions across files multiply maintenance cost.
+- The header comment says other example-based test files cover per-metacharacter cases, the timing assertion and a `1.5` vs `1x5` case, and advises checking them before adding a case here, since a static mutant replays the whole suite.
+- The `escapeRegex` properties run the real regex engine rather than inspecting the escaped string's shape.
+- The metacharacter generator builds from an array via `fc.constantFrom(...)` instead of a character-alphabet helper, because that helper's name has changed between fast-check major versions. An ESLint disable covers the spread.
+- The `stringMatching` regex avoids the `i` flag because fast-check rejects it, and an ESLint disable covers that too.
+- A counterexample is meant to be written back as an example test with its seed.
+- The first `normalizePagination` assertion, `Number.isInteger(skip) || skip >= 0`, is weak because of the `||`. The following assertions carry the real guarantee.

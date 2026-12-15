@@ -1,48 +1,49 @@
 ---
 source: src/modules/delivery/services/cut.ts
-generated_at: 2026-11-22T04:53:42.312038+00:00
+source_sha256: 4432e754e4d56a3344c333c6b5bcfc114963efc5467dc5816b3c79a1d84fd682
+context_sha256: 9126b0405aee5d841e8e2eebb758cb60be69c0a103e14592a431178c5e8172d5
+generated_at: 2026-12-14T12:32:27.927871+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/cut.ts
 
 ## Purpose
-Writes one shipment out of a fulfillment order inside the calling act's transaction. It is the shared write step for every way of shipping: staff shipping, the digital fulfillment, and shipments created when an admin status override brings things in step. The fulfillment order is claimed by its revision (optimistic concurrency), so two acts racing on the same remainder cannot both succeed.
+Writes one shipment from a fulfillment order inside the caller's transaction. It is the shared write behind staff shipping, the digital fulfillment, and admin status overrides that bring shipments in step. The fulfillment order is claimed by its revision, so two acts racing the same remainder cannot both succeed.
 
 ## Key elements
-- `cutShipment(input, session)` — the only export with behavior. It does the following in order:
-  1. Claims the fulfillment order by its revision, with the shipped lines added (`withShipped`), the status recomputed (`statusOfLines(…, false)`), and `holdReason`/`holdNote` unset.
-  2. Allocates a new `Types.ObjectId` for the shipment.
+- **`CutInput`**: the input to a cut.
+  - `fulfillmentOrder` is the act's snapshot of the order.
+  - `lines` are the lines to ship, already checked against what remains.
+  - `trackingCode` is optional.
+  - `forced` marks a step that staff skipped or an override recorded.
+  - `delivered` makes the shipment born `delivered` instead of `shipped`.
+  - `at` is the time used for `shippedAt`, and for `deliveredAt` when `delivered` is set.
+  - `takeStock` says whether to decrement stock.
+- **`Cut`**: the result, holding the created `shipment` and the updated `fulfillmentOrder`.
+- **`cutShipment(input, session)`**: the only export besides the types. It runs these steps in order:
+  1. Claims the fulfillment order at its current `revision`. The claim writes the new lines (`withShipped`) and a status from `statusOfLines`, and unsets `holdReason` and `holdNote`.
+  2. Pre-allocates the shipment `_id`.
   3. Builds the encrypted destination.
   4. Gets the next shipment number for the order.
-  5. Writes the shipment.
-  6. Optionally takes stock via the orders service's `shipStock`.
-  It resolves to a `Cut`.
-- `CutInput` — input interface:
-  - `fulfillmentOrder`: the act's snapshot of the order.
-  - `lines`: already validated against what remains.
-  - `trackingCode?`
-  - `forced`
-  - `delivered`: the shipment is born `delivered` rather than `shipped`.
-  - `at`: used for `shippedAt`, and for `deliveredAt` when delivered.
-  - `takeStock`.
-- `Cut` — result interface: `{ shipment, fulfillmentOrder }`, where `fulfillmentOrder` is the claimed (updated) document.
-- `destinationFor` (private) — for `physical` fulfillment orders only, reads the order and encrypts its shipping address with `encryptDestination(address, shipmentId)`. It returns `undefined` for non-physical kinds or when the order has no address.
-- `writeShipment` (private) — creates the shipment row. It includes the lines with titles copied from the fulfillment order (empty string if not found), `number`, `kind`, `status`, `forced`, and `shippedAt`. `destination`, `trackingCode` and `deliveredAt` are included only when present or applicable.
+  5. Inserts the shipment.
+  6. Takes the units off the shelf through the orders service if `takeStock` is true.
+- `destinationFor` (internal): for `physical` fulfillment orders, reads the order, takes its shipping address and encrypts it with `encryptDestination`. It returns `undefined` for digital orders or when the order has no address.
+- `writeShipment` (internal): inserts the shipment row with order and fulfillment-order ids, number, kind, status, lines, `forced`, `shippedAt`, and optional `trackingCode`, `deliveredAt` and `destination`. Each line's title is copied from the fulfillment order, falling back to `''`.
 
 ## Relationships
-- `./act` — imports `refuse`. It is called with a 409 refusal (`delivery.not-shippable`) when the claim fails. The `@throws {ActRefusal}` doc refers to this.
-- `../repository` — the fulfillment order repository provides the revision-guarded claim; the shipment repository provides numbering and insertion.
-- `../domain` — `statusOfLines`, `withShipped` and `ProductQuantity` (fulfillment line logic).
-- `../model` — `FulfillmentOrderDocument` and `ShipmentDocument` types.
-- `../pii` — `encryptDestination`, which encrypts the address.
-- `@modules/orders` — the order service reads the order, derives its shipping address, and takes stock (`shipStock`).
-- `@types` — `FulfillmentOrderKind`.
-- Per its module doc, the callers are the shipping acts (staff shipping, the digital fulfillment, and the override sync). Those imports are not visible in this file.
+- **`./act`**: supplies `refuse`. A failed claim throws a 409 refusal with a delivery "not shippable" error code. The doc comment describes this as `ActRefusal`. `cutShipment` runs inside the act's transaction.
+- **`../domain`**: supplies `statusOfLines`, `withShipped` and `ProductQuantity`.
+- **`../repository`**: supplies the fulfillment order repository, used to claim the fulfillment order, and the shipment repository, used to create the shipment and allocate its number.
+- **`../model`**: provides the `FulfillmentOrderDocument` and `ShipmentDocument` types.
+- **`../pii`**: provides `encryptDestination`.
+- **`@modules/orders`**: the order service is used to read the order, get its shipping address, and take stock for the shipped lines.
+- **`@types`**: provides `FulfillmentOrderKind`.
+- **Callers**: the module doc names staff shipping, the digital fulfillment and the override sync. The neighbors `ship.ts`, `fulfill.ts` and `override-sync.ts` fit those roles, but the file itself does not import or name them.
 
 ## Notes
-- All calls take the act's `ClientSession` and are deliberately chained sequentially, because a transaction session does not support parallel operations.
-- The shipment `_id` is allocated before the destination is encrypted because the ciphertext is bound to the shipment's id.
-- A failed claim means the fulfillment order's revision moved since the act read it, and it surfaces as a 409 refusal.
-- Shipping clears any hold on the fulfillment order, so an override can ship what staff had held back.
-- With `takeStock: false`, stock is not touched. This is for the case where something else, such as an override, already took the units.
+- The shipment `_id` is allocated before the destination is encrypted because the ciphertext is bound to that id.
+- The reads and writes run one after another on purpose. A transaction session does not support parallel operations.
+- `takeStock: false` is for when stock was already taken elsewhere, such as an override.
+- Shipping clears any hold on the fulfillment order. This lets an override ship what staff had held back.
+- `lines` are not validated here. The caller must have checked them against what remains.

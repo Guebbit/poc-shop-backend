@@ -1,36 +1,40 @@
 ---
 source: docker/observability/prometheus.alert-rules.test.yaml
-source_sha256: eb231fb2413fde3ad78520fca7bf07bcf731825d26dcb455201d79a7da0b9a1c
-context_sha256: 26adb8f30118f9d87527019820c429bff757d65768e905c593b930a21e937cf6
-generated_at: 2026-11-22T01:32:52.978588+00:00
+source_sha256: 462ecbd72edcd65caecac49b3ebe45d756e4563a3f724b3ce8be0d9fabcd301b
+context_sha256: 35422eb94495fb48bd4aaa5211b8adc36b86f1e8cf785ecb202827dfd71e7778
+generated_at: 2026-12-14T09:54:13.080164+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/prometheus.alert-rules.test.yaml
 
 ## Purpose
-Unit tests for the Prometheus alert rules in `prometheus.alert-rules.yaml`, executed with `promtool test rules`. Each alert gets at least one firing case, plus "quiet" cases (expected empty `exp_alerts`) for rules whose expressions are easy to get wrong: error rate and p95 aggregate across series, the webhook rule joins sides with differing labels, and the stale-job rules read the `task` label.
+
+Generated promtool unit-test file for `prometheus.alert-rules.yaml`. It is run with `promtool test rules` (by the `alert-rules` job in `github/workflows/ci.yml`). It has one firing case per alert, plus "quiet" cases for rules whose expressions are easy to get wrong. Those cases cover the error rate and p95 aggregating across series, the webhook rule joining sides with different labels, and the stale-job rules reading the `task` label.
 
 ## Key elements
-- **Header/config**: `rule_files: prometheus.alert-rules.yaml`, `evaluation_interval: 1m`; every test uses `interval: 1m` with synthetic `input_series`.
-- **Availability alerts**: `ApiDown`, `WorkerDown` (`up` = 0, critical, with `job`/`instance` labels); quiet when `up` is 1.
-- **`HeldJobsStuck`**: `queue_held_jobs_oldest_age_seconds` series from both `api` and `worker` jobs for the same channel. Silent at 5m and fires at 20m with a single alert per `channel` (critical).
-- **`ApiRestarting`**: driven by changes in `process_start_time_seconds`. Several restarts fire it; a single restart (a deploy) stays quiet.
-- **Counter-increase alerts** (series jumping 0→1, fire at 6m; flat series stay quiet):
-  - `PaymentAmountMismatch` (critical, label `field`)
-  - `PaymentWebhookUnreadable` (critical, label `reason`)
-  - `PaidOrderWithoutHold` (critical, label `stage`; the quiet case also includes a `ship` stage series and expects no alert)
-  - `AccountExportFailing` (warning)
-- **`PaymentWebhookFailing`**: fires on a 500 for route `/payments/webhook/:provider`. Quiet for a 400 on that route or a 500 on `/orders`.
-- **`DependencyUnavailable`**: keyed on `dependency_up` and `dependency`. A database down for over a minute is critical. A queue down for over 5 minutes is warning. A one-sample blip stays quiet.
-- **`HighErrorRate`**: 5xx series across routes `a` and `b` (500 and 502) against 200s. Fires as a warning at 15m with no per-route labels. A following quiet case uses client errors (404) only, which must not count as server faults.
-- Each firing case asserts the exact `exp_labels` and `exp_annotations` (summary and description text).
+
+- `rule_files`: loads `prometheus.alert-rules.yaml`; `evaluation_interval: 1m`.
+- `tests`: a list of cases, each with `input_series` (synthetic series using promtool's `values` notation such as `0x10`, `1x10` and `0+15x20`) and `alert_rule_test` entries (`eval_time`, `alertname`, `exp_alerts` with `exp_labels` and `exp_annotations`).
+- Alerts covered in the visible portion:
+  - `ApiDown` and `WorkerDown`: fire on `up == 0`, quiet on `up == 1`.
+  - `HeldJobsStuck`: per-`channel` alert on `queue_held_jobs_oldest_age_seconds` across the `api` and `worker` jobs. It is quiet at 5m and fires at 20m.
+  - `ApiRestarting`: driven by changes in `process_start_time_seconds`. Several restarts fire it; a single restart (a deploy) stays quiet.
+  - `DependencyUnavailable`: per-`dependency` series. A database outage is `critical`, a queue outage is `warning`. Quiet cases cover a healthy dependency and a blip shorter than the `for` duration.
+  - `HighErrorRate`: sums 5xx series (500 and 502 on different routes) against total traffic. It stays quiet when only 4xx statuses (404, 401, 429) flood in.
+  - `ScheduledJobNeverSucceeded`: a run timestamp with no success series. It is quiet inside the one-hour grace period, and quiet when a success series exists.
+  - `ScheduledJobStale`: uses a 1d interval and fires at 31d when the last success was at time 0.
+  - `HighP95Latency`: histogram buckets across two routes. It fires when all requests land in the 5s bucket and is quiet when they land in the 0.1s bucket.
+  - `HighInFlightRequests`: case starts on `http_requests_in_flight` at 150. Its expectations are cut off in the visible content.
 
 ## Relationships
-- **`docker/observability/prometheus.alert-rules.yaml`**: the file under test, loaded via `rule_files`. Alert names, labels, severities and annotation text here must match it exactly.
-- **`github/workflows/ci.yml`**: its `alert-rules` job runs `promtool test rules` on this file.
+
+- Tests `docker/observability/prometheus.alert-rules.yaml`, which it loads through `rule_files`. Alert names, labels and annotation text here must match that file's rules.
+- Generated from `docker/observability/prometheus.alert-rules.test.root.yaml` (plus per-module test fragments) via `npm run regenerate`. The root file supplies the base of this output.
 
 ## Notes
-- Annotation text is asserted verbatim, so any wording change in the rules file breaks these tests.
-- Several annotation descriptions embed documentation references (for payments and inventory), and the tests assert that text too.
-- Run locally: `promtool test rules docker/observability/prometheus.alert-rules.test.yaml`.
+
+- Do not edit this file directly. Edit the root file or a module's test fragment, then run `npm run regenerate`.
+- Run locally with `promtool test rules docker/observability/prometheus.alert-rules.test.yaml`.
+- Annotations are asserted verbatim, so any wording change in the rules file requires regenerating the tests.
+- Quiet cases are commented with the reason they should not fire (for example, client errors are not server faults, and one restart is a deploy).

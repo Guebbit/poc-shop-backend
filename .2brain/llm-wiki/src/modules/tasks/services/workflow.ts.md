@@ -1,47 +1,45 @@
 ---
 source: src/modules/tasks/services/workflow.ts
-sha256: 0cd75384349ec76fc1904623508c4329e35bbff3093f95060e08868cdec06d16
-generated_at: 2026-11-14T22:13:04.576349+00:00
-model: ollama:qwen3.8:27b
+source_sha256: a952ed6e4385820dee5d4405359f85a9c82a5c0903637b9a9d734b6cfbe55dfe
+context_sha256: c63d4fa2f4ee5a41777630a5b016adfc3e6c8c6d6c74181b4c92e6fc503cbaf2
+generated_at: 2026-12-14T14:27:10.432983+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/services/workflow.ts
 
 ## Purpose
-
-The write path for every status-changing task operation: resolve, mark-as-spam, reopen, assign, unassign, and the staff badge counts. Each mutation is a single conditional write (`moveFrom`) filtered on the status the caller read, so concurrent clicks yield exactly one 200 and one 409. Domain rules live in `../domain`; this file orchestrates the read → decide → write → audit → present sequence around them.
+The write path for moving a task through its lifecycle: resolve, mark as spam, reopen, assign, unassign, add a note, and the staff badge's counts. Each move is a single conditional write filtered on the status the caller read, so concurrent clicks yield one success and one 409. The rules themselves (which status may go where, which stamps a move owes) live in `../domain`; this file wraps them with loading, authorization, persistence, audit, and events.
 
 ## Key elements
+- **`DOORS`**: maps the status-changing doors (`resolve`, `markSpam`, `reopen`) to their domain rule and audit action.
+- **`REFUSALS`**: maps each domain refusal (`already_resolved`, `already_spam`, `already_open`) to a 409 error code and i18n message key.
+- **`notOpen` / `notAssigned` / `alreadyAssigned` / `notFound`**: helpers that build the standard 409/404 rejects.
+- **`factsOf`**: converts a stored `TaskDocument` into the `TaskFacts` the domain rules read.
+- **`present`**: returns the wire `Task` with the assignee name and the caller's actions added (via `assigneeNamesOf`, `viewerOf`, `presentTask`).
+- **`loadWorkable`**: loads a task by id. It returns a 404 if the task is missing or outside the caller's jurisdiction, a 403 if the caller may not work it, and otherwise the task.
+- **`superseded`**: builds the 409 `TASK_SUPERSEDED` for a reopen that collides with a newer open task on the same dedup key (`kind:linkType:linkId`), and includes the newer task's id when found.
+- **`move`**: applies one door. It loads the task, runs the rule, and calls `taskRepository.moveFrom` conditional on the read status. On a lost race it retries (3 attempts total), then returns a generic 409 `CONFLICT`. On success it records an audit entry and returns the presented task.
+- **`mayBeAssigned`**: checks that the proposed assignee exists, isn't deleted, and holds a role that may work the route set.
+- **`assignAndAnnounce`**: assigns the task and writes the `task.assigned` outbox event in the same transaction via `announceInTransaction`.
+- **`assign`**: gives an open task to a user. It rejects closed tasks (409), repeat assignment to the same person (409), and invalid assignees (422 `TASK_ASSIGNEE_INVALID`). On success it audits and presents the task.
+- **`unassign`**: gives a task back in any status. A task nobody holds is a 409 `TASK_NOT_ASSIGNED`, with nothing written or audited. (Only the start of this function is visible here.)
 
-- **`Door` / `DOORS`** — Union of the three lifecycle transitions (`resolve`, `markSpam`, `reopen`) mapped to their domain rule function and audit action key.
-- **`REFUSALS`** — Maps each `TaskRefusal` to its HTTP error code and i18n message key (all 409s).
-- **`move(door, id, context, attempts?)`** — Core conditional-write loop. Loads the task, evaluates the domain rule, issues `taskRepository.moveFrom(id, readStatus, patch)`. On a lost race (0 rows updated) retries up to 3 times; on an `isDuplicateKey` error during reopen, checks for a superseding open task and returns 409 `TASK_SUPERSEDED`.
-- **`loadWorkable(id, context)`** — Loads a task and enforces jurisdiction (404) and permission (403) before any write. Out-of-jurisdiction tasks are indistinguishable from missing ones.
-- **`factsOf(task)`** — Projects a `TaskDocument` into the minimal `TaskFacts` shape the domain rules consume.
-- **`present(task, context)`** — Resolves assignee display names and adds the caller's available actions before returning the wire shape.
-- **`mayBeAssigned(userId, routeSet)`** — Validates a proposed assignee: user exists, is not deleted, and holds the route-set permission plus `update:Task`.
-- **`assignAndAnnounce(id, assigneeId, context)`** — Writes the assignment and the `TASK_ASSIGNED` outbox event atomically via `announceInTransaction`. Self-assignment (no actor credential) suppresses the announcement.
-- **`assign(id, userId, context)`** — Full assign flow: load → open check → repeat-assign guard → eligibility → `assignAndAnnounce` → audit.
-- **`unassign(id, context)`** — Releases the assignee in any status; `in_progress` reverts to `new`; 409 if unassigned.
-- **Rejection helpers** — `notOpen()`, `notAssigned()`, `alreadyAssigned()`, `notFound()`: pre-built 409/404 responses.
+The add-note and badge-count functions named in the module doc, and the file's exports, fall outside the visible portion.
 
 ## Relationships
-
-- **`src/infrastructure/http/response.ts`** — `generateSuccess` / `generateReject` shape every return value.
-- **`src/infrastructure/i18n/index.ts`** — `t()` localises all user-facing error messages.
-- **`src/infrastructure/observability/audit.ts`** — `recordAudit` writes an audit row after each successful mutation.
-- **`src/infrastructure/persistence/mongo-errors.ts`** — `isDuplicateKey` detects the reopen-superseded race condition.
-- **`src/infrastructure/persistence/create-repository.ts`** — `isObjectIdString`, `toObjectId` for id validation/parsing.
-- **`src/kernel/access/tenant.ts`** — `DEPLOYMENT_TENANT_ID` scopes the access check in `mayBeAssigned`.
-- **`src/kernel/outbox.ts`** — `announceInTransaction` wraps assignment + event publication in one DB transaction.
-- **`src/modules/access/services/index.ts`** — Provides `accessService` used to fetch the assignee's tenant roles for the permission check.
-- **`src/modules/tasks/access.ts`** — `inJurisdiction`, `mayWork`, `roleMayWorkRouteSet` gate every load and assign decision.
+- **`../domain`, `../access`, `../repository`, `../views`, `../presenter`, `../events`, `../audit`, `../model`**: sibling task-module files that supply the rules, jurisdiction and permission checks, persistence, viewer and name lookups, wire presentation, the `TASK_ASSIGNED` event, and audit action names. Of these, `src/modules/tasks/access.ts` is a graph neighbor.
+- **`src/infrastructure/http/response.ts`**: `generateReject` / `generateSuccess` build all results.
+- **`src/infrastructure/i18n`**: `t()` supplies localized messages.
+- **`src/infrastructure/observability/audit.ts`**: `recordAudit` logs each successful move or assignment.
+- **`src/infrastructure/persistence/create-repository.ts`** and **`mongo-errors.ts`**: this file imports `isObjectIdString` and `toObjectId` from the former. It uses `isDuplicateKey` from the latter to detect a reopen collision.
+- **`src/kernel/access/tenant.ts`**: `DEPLOYMENT_TENANT_ID` is used for role lookup and event payloads.
+- **`src/kernel/outbox.ts`**: `announceInTransaction` writes the assignment notice atomically with the assignment.
+- **`src/modules/access`**: imports `accessService` from it. `mayBeAssigned` uses it to fetch the assignee's roles for the route-set check.
 
 ## Notes
-
-- **Optimistic concurrency, not locking.** `moveFrom` filters on the previously-read status; if another write landed first, the update affects 0 rows and the loop retries (max 3) or returns 409. There is no `findAndModify` or row lock.
-- **404 for out-of-jurisdiction.** `loadWorkable` returns `notFound()` (404) when the task is outside the caller's jurisdiction, so an attacker cannot enumerate tasks they cannot see. A 403 is only returned when the task *is* in jurisdiction but the caller lacks the specific permission.
-- **Reopen dedup key.** `superseded()` checks `findOpenByKey(kind:linkType:linkId)` — a reopen is rejected if a newer open task already exists on the same dedup key, and the response includes the newer task's `_id` in `details`.
-- **`assignedAt` in the outbox payload.** The timestamp is generated once at announcement time and stored in the outbox row; the receiver's dedupe key (`task-assigned:<id>:<assignedAt>`) is therefore stable across redeliveries.
-- **Self-assign is assignment, not notification.** When `context.actorCredentialId` is undefined (the caller is the assignee), no outbox event is written — the person already knows they took the task.
-- **Truncated file.** The `unassign` body and any "add note" / badge-count functions are below the visible cutoff; the module doc-comment and imports imply they exist in the same file.
+- After the last lost race, `move` returns the app-wide `CONFLICT` rather than a task-state code. Every door can reach that point, and `TASK_ALREADY_OPEN` would be wrong for resolve and mark-spam.
+- Assigning to yourself announces nothing, unless the caller is acting through an API key (`actorCredentialId` set), in which case the notice is sent.
+- `assignedAt` is read once inside the announcement, so the receiver's dedupe key (`task-assigned:<id>:<assignedAt>`) stays stable across outbox redeliveries.
+- A repeat assignment is refused before any write, so it produces no notification and no audit row.
+- Tasks outside the caller's jurisdiction return 404 so as not to reveal that they exist. Tasks inside it that the caller may not work return 403.

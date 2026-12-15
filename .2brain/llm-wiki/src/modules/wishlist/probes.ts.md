@@ -1,31 +1,27 @@
 ---
 source: src/modules/wishlist/probes.ts
-sha256: ca58feabbb83cdb19c01f45a0b1e5c3a8357174b480c9115ffe2777f97d7d4b4
-generated_at: 2026-11-08T09:13:36.883531+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ca58feabbb83cdb19c01f45a0b1e5c3a8357174b480c9115ffe2777f97d7d4b4
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-14T15:04:50.006979+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/probes.ts
 
 ## Purpose
-
-Defines the wishlist module's probe collection: a fixed set of HTTP requests that exercise edge cases the OpenAPI contract cannot express (malformed ids, stale references, missing rows). These probes are consumed by the client-collections bundling pipeline to generate runnable test collections alongside the contract-derived ones.
+Defines the wishlist module's "probes": HTTP requests that the API contract cannot describe, typically requests that should be refused (mostly with a 404). Each probe carries a `why` explaining the behavior it pins down. The module header says `scripts/contracts/client-collections-bundle.ts` owns what a probe is for, where probes are emitted, and which `{{seedToken}}` values they may use.
 
 ## Key elements
-
-- **`probes: Probe[]`** (exported) — the sole export. A four-entry array of `Probe` objects (type imported from `@guebbit/openapi-runnable-collections`):
-  - *Save a hidden product* — `POST /wishlist/items` with a `{{seedInactiveProductId}}` body; expects a 404 because the product is scoped out.
-  - *Move a never-saved product* — `POST /wishlist/items/{{seedSoftDeletedProductId}}/move-to-cart`; expects 404 on a row the caller does not hold.
-  - *Unsave a never-saved product* — `DELETE /wishlist/items/000000000000000000000000`; expects 404 via the repository-filter path (distinct code path from the move endpoint).
-  - *Malformed ObjectId* — `DELETE /wishlist/items/not-an-object-id`; expects 404 because the controller cannot construct a valid `Id` from the string.
+- `probes: Probe[]` is the only export. The `Probe` type comes from `@guebbit/openapi-runnable-collections`. All four probes use `auth: 'bearer'`.
+  - **Save a product the storefront will not show:** `POST /wishlist/items` with `productId: '{{seedInactiveProductId}}'`. It checks the visibility gate on the way in. A hidden product has a well-formed id, so the contract can describe the 404 but not a request that earns one.
+  - **Move a product that was never saved:** `POST /wishlist/items/{{seedSoftDeletedProductId}}/move-to-cart`. It expects a 404 rather than a silent success, which would report a cart write that never happened.
+  - **Unsave a product that was never saved:** `DELETE /wishlist/items/000000000000000000000000`. It is the delete-side counterpart of the move probe.
+  - **An id no ObjectId can be built from:** `DELETE /wishlist/items/not-an-object-id`. It expects 404, the same as an absent id.
 
 ## Relationships
-
-No dependency-graph neighbors are recorded. The module header notes that `scripts/contracts/client-collections-bundle.ts` owns the surrounding semantics (what a probe is for, emission location, valid `{{seedToken}}` vocabulary), but that file is not listed as a graph neighbor here.
+No graph neighbors. The only external reference is the `Probe` type imported from `@guebbit/openapi-runnable-collections`.
 
 ## Notes
-
-- The `why` strings are prose, not comments — they become part of the generated collection's metadata for human readers.
-- Probe bodies/paths use `{{seedToken}}` placeholders resolved at bundle time, not at runtime.
-- The "malformed ObjectId" probe uses the literal string `not-an-object-id`; the contract types `Id` as a plain `string`, so the Mongo-shape check is enforced in the controller, not in schema validation.
-- The move-to-cart and delete probes hit different code paths despite producing the same 404 status; the file explicitly calls this out to justify keeping them as separate probes.
+- Seed tokens in use are `{{seedInactiveProductId}}` and `{{seedSoftDeletedProductId}}`. They are resolved outside this file.
+- The move and unsave probes are kept separate on purpose. Removal decides from the repository's filter matching nothing, while the move decides from reading the list first, so the two share no code path.
+- The malformed-id probe exists because `Id` is a plain string in the contract (a backend may use ULIDs). The Mongo-shaped ObjectId check lives in the controller, which refuses an unbuildable path id as it would an id that names nothing.

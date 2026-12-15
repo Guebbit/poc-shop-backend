@@ -1,41 +1,40 @@
 ---
 source: src/modules/delivery/services/actions.ts
-source_sha256: 29a07e457364398848e1e758eef70167a6a808181c6ea55e9b462ce2152e3f66
-context_sha256: 7b6f69a1e203ae80f139bc618739490f23d21451dcb994db1e203ed803611416
-generated_at: 2026-11-22T04:52:37.181221+00:00
+source_sha256: 2ece712355a6cad2e80ccbf664633e671fb6fbec4332aa32524350dc9ff7afcf
+context_sha256: 45f8917d90f0ad571a00c9e5403c47fba98f68552a8d4d8b72963a4eb3b175cd
+generated_at: 2026-12-14T12:31:33.196893+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/actions.ts
 
 ## Purpose
-Decides what a caller may do to a fulfillment order or a shipment, so clients never re-derive the rules. Each action flag requires the permission key that names the act (e.g. `update:Shipment`); callers without it get all `false`. The state-only half of each rule is pure and lives in `../domain`; this file combines it with the caller's permissions and the parent order's status.
+Decides what a caller may do to a fulfillment order or a shipment, so clients don't re-derive the rules. Each flag requires the permission key for the act (for example `update:Shipment`), and a caller without it gets all `false`. The state-based half of each rule is pure and lives in `../domain`. This file adds the caller and the order.
 
 ## Key elements
-- `Standing` (interface): the caller's relationship to a fulfillment, with `staff` (holds `update:Shipment`) and `start` (holds `start:Shipment`, so shipping from `paid` makes the start move itself).
-- `standingOn(authContext)`: computes a `Standing` using `callerForSubject` and `holds`. An undefined `authContext` (a read with no request) yields `{ staff: false, start: false }`.
-- `fulfillmentOrderActions(fulfillmentOrder, order, standing)`: returns `FulfillmentOrderActions`:
-  - `ship` and `fulfill` need staff, `isOpenForShipment(order.status, standing.start)`, and `isShippable` / `isFulfillable`.
-  - `hold` and `release` need staff, `isAwaitingGoods(order.status)`, and `isHoldable` / `isReleasable`.
-- `shipmentActions(...)` (module-private): returns `ShipmentActions`:
-  - `deliver` needs staff and `canRecordArrival(order.status)`. The shipment lifecycle must allow `deliver`, or allow `find` with `restorable` true (a lost parcel whose units are all still open).
-  - `update` needs staff and a physical shipment. It has no order-status condition.
-  - `markLost` needs staff, `canRecordArrival`, lifecycle `lose`, and a physical shipment.
-- `viewFulfillmentOrder(fulfillmentOrder, order, authContext)`: builds the wire `FulfillmentOrder` via `presentFulfillmentOrder`, passing the computed actions and `standing.staff`.
-- `viewShipment(shipment, order, authContext, restorable?)`: computes `standingOn`, then delegates to `presentShipmentFor`.
-- `presentShipmentFor(shipment, order, standing, restorable?)`: builds the wire `Shipment` for a caller whose standing is already known. It passes `presentShipment` the actions, `isAwaitingTracking(shipment, order.shippingMethod)` and `standing.staff`. The list read uses it so standing is computed once for all rows.
+- **`Standing`** is an interface with `staff` (caller holds `update:Shipment`) and `start` (caller holds `start:Shipment`, so shipping from `paid` makes the start move itself).
+- **`standingOn(authContext)`** computes a `Standing` using `holds(callerForSubject(...))`. With no auth context (`undefined`), both flags are `false`.
+- **`fulfillmentOrderActions(fulfillmentOrder, order, standing)`** returns `FulfillmentOrderActions`:
+  - `ship` and `fulfill` need staff and `isOpenForShipment(order.status, standing.start)`, plus `isShippable` or `isFulfillable`.
+  - `hold` and `release` need staff, `isAwaitingGoods(order.status)`, and `isHoldable` or `isReleasable`.
+- **`shipmentActions(...)`** is not exported. It returns `ShipmentActions`:
+  - `deliver` needs staff and `canRecordArrival(order.status)`. It also needs the lifecycle to allow `deliver`, or to allow `find` when `restorable` is true.
+  - `update` is true for staff on a `physical` shipment.
+  - `markLost` needs staff and `losable(shipment, canRecordArrival(order.status))`.
+- **`viewFulfillmentOrder(...)`** returns the wire `FulfillmentOrder` for the caller, using `presentFulfillmentOrder` with the computed actions and `standing.staff`.
+- **`viewShipment(shipment, order, authContext, restorable?)`** computes the standing, then delegates to `presentShipmentFor`.
+- **`presentShipmentFor(shipment, order, standing, restorable?)`** returns the wire `Shipment` for a caller whose standing is already known. It passes `presentShipment` the actions, `isAwaitingTracking(shipment, order.shippingMethod)`, and `standing.staff`.
 
 ## Relationships
-- `@kernel/permissions` (`callerForSubject`) and `@kernel/ability` (`holds`) supply the permission check in `standingOn`.
-- `../domain` (fulfillment, lifecycle, tracking) supplies the pure state predicates (`isShippable`, `isFulfillable`, `isHoldable`, `isReleasable`, `isAwaitingTracking`) and `shipmentLifecycle`.
+- `@kernel/permissions` (`callerForSubject`) and `@kernel/ability` (`holds`) supply the permission checks in `standingOn`.
+- `../domain` supplies the pure state predicates: `isShippable`, `isFulfillable`, `isHoldable`, `isReleasable`, `isAwaitingTracking`, `losable` and `shipmentLifecycle`.
 - `./ship-gate` supplies `isOpenForShipment`.
-- `@modules/orders` (the orders lifecycle) supplies `canRecordArrival` and `isAwaitingGoods`, plus the `OrderDocument` type.
+- `@modules/orders` supplies `canRecordArrival`, `isAwaitingGoods` and `OrderDocument`.
 - `../model` supplies the `FulfillmentOrderDocument` and `ShipmentDocument` types.
-- `../presenter` turns documents and computed actions into the wire shapes.
-- `./found` is referenced in a comment: it is where `restorable` is worked out for `lost` shipments. The caller passes that value in.
-- Sibling services (`read`, `ship`, `fulfill`, `holds`) are graph neighbors. This file does not import them.
+- `../presenter` (`presentFulfillmentOrder`, `presentShipment`) builds the wire shapes from the computed actions.
+- `restorable` is computed by the caller and relates to `./found`, which the JSDoc names for the case where every unit on a lost shipment is still open. This file only accepts the value.
+- The JSDoc says the list read computes `Standing` once and calls `presentShipmentFor` per row.
 
 ## Notes
-- Staff status alone does not grant `update` on a shipment: it is allowed at any time for physical shipments, including after arrival (tracking-code fixes).
-- `hold` and `release` gate on `isAwaitingGoods`. `ship` and `fulfill` gate on `isOpenForShipment`, which also takes the `start` standing.
-- `restorable` defaults to `false`, so a `lost` shipment is not offered `deliver` unless the caller says it can be restored.
+- `update` on a shipment ignores order status and shipment state. Per the inline comment, staff may fix the tracking code at any time, once and after arrival, on a physical parcel.
+- A `lost` shipment can be marked delivered only when `restorable` is true. The default is `false`.

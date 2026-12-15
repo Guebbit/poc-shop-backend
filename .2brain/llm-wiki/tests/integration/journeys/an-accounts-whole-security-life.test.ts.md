@@ -1,46 +1,51 @@
 ---
 source: tests/integration/journeys/an-accounts-whole-security-life.test.ts
-sha256: ea3b8f093a40f3fe372b5c8fcf304ba687540f294280bdc8d27d1f0d7fb022ad
-generated_at: 2026-11-14T23:14:48.851252+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 0cd1ad36a9a77662b0177ae91e78136a08e53f838ecd41d17b67f967cb7a65e3
+context_sha256: 8fd26ac067edf3e83de8ee6c9ddb52875f53c2d207063c838422ed345c911ccb
+generated_at: 2026-12-14T15:39:58.716663+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/an-accounts-whole-security-life.test.ts
 
 ## Purpose
-
-End-to-end journey test that walks a single account through its full security lifecycle in one `it` block: Altcha-gated signup, email verification, admin role grant, TOTP enrolment, API-key mint, password reset (which must revoke every session and credential), step-up reauth for email change, 7-day undo-link expiry, and data-export expiry. It exists to verify that every security control composes correctly and that the audit trail and outbound mail reflect the same sequence.
+A single end-to-end Jest journey test that follows one account through its whole security lifecycle: signup behind a human check, TOTP second factor, an API key, a password reset that kills other sessions and the key, a step-up (re-auth) guarding an email change, and the two links that must expire (the email-change undo link and the data export). It finishes by checking that the audit trail and the mails sent tell the same story.
 
 ## Key elements
-
-- **`ACCOUNT`** – constant holding the email, username, two passwords, and the moved-to address used throughout the journey.
-- **`signIn(email, password, code)`** – performs a two-step login (password → 2FA), extracts the `__Host-session` cookie, and returns it so the caller can mint a one-use bearer via `bearerForCookie`.
-- **`beforeEach` / `afterEach`** – resets the outbox-mail sink, installs the Altcha stub, and restores real Jest timers.
-- **`it('keeps the account safe…')`** – the single test body; ~120 lines of sequential assertions covering every stage listed in Purpose.
+- `ACCOUNT` — fixture holding the email, username, two passwords (`password`, `replacement`) and the new address (`movedTo`).
+- `DAY_MS` — one day in milliseconds, used for clock jumps and key expiry.
+- `signIn(email, password, code)` — logs in via `/account/login`, then completes `/account/login/2fa` with a TOTP code. Returns the response and the `__Host-session` cookie. The caller turns the cookie into a bearer once, because a refresh token is single-use.
+- `beforeEach` / `afterEach` — enable outbox mail and the ALTCHA stub, and restore real timers.
+- The single test, `keeps the account safe from signup to the last lapsed link`, runs these stages in order:
+  1. Signup with a solved challenge, email verification from the mail, then `seedMembership` makes the account a tenant admin in `DEPLOYMENT_TENANT_ID`.
+  2. TOTP enrolment (setup and confirm). Arming ends the arming session (401), so the account signs in again with a code.
+  3. Mint an API key (`read:WebhookSubscription`) and use it on `/webhooks/subscriptions`.
+  4. Password reset: the old session and the key both return 401, and an `api-keys.revoked` mail arrives.
+  5. With the clock frozen, a session goes stale after 901 s. Email change then returns 401 `REAUTH_REQUIRED` (`methods: ['otp']`). `/account/reauth` with password and OTP fixes it, and the change succeeds.
+  6. The new address verifies. The old address received an `account.email-change-notice` mail. After 8 days the undo link returns 422, and the `reap:previous-emails` job reports `{ cleared: 1 }`.
+  7. Data export: request (202), `settleInlineExports()`, `account.export-ready` mail, download. After 8 days the file and the export record both return 404, and `reap:account-exports` reports `rows: 1`.
+  8. Audit check: `/audit` is parsed with `ListAuditEntries200Response` via `bodyOf` and must contain the expected action names (for example `auth.signup`, `auth.reauth`, `auth.data_export.requested`). Counts of the `account.two-factor-changed`, `api-keys.minted` and `account.reset-confirm` mails are also asserted.
 
 ## Relationships
-
-| Neighbor | Interaction |
-|---|---|
-| `src/kernel/access/tenant.ts` | Imports `DEPLOYMENT_TENANT_ID` to seed the account as tenant admin via `seedMembership`. |
-| `src/modules/access/tests/factories.ts` | Imports `seedMembership` to grant the admin role after signup. |
-| `src/modules/account/services/export.ts` | Imports `settleInlineExports` to synchronously run the export pipeline before asserting the file is downloadable. |
-| `tests/support/altcha.ts` | `useAltcha()` installs the human-check stub; `solvedChallenge()` produces the header value for signup and password-reset requests. |
-| `tests/support/body-of.ts` | `bodyOf` parses the audit-list response into a typed Zod object for the final trail assertion. |
-| `tests/support/clock.ts` | `freezeDate` / `advanceDate` drive every time-sensitive check (session staleness, TOTP step rotation, 7-day link expiry). |
-| `tests/support/contract.ts` | Side-effect import that wires contract-test assertions into the supertest setup. |
-| `tests/support/cookies.ts` | `setCookie` extracts the session cookie from a raw response. |
-| `tests/support/drain.ts` | `runJob('reap:previous-emails')` and `runJob('reap:account-exports')` trigger the background sweeps that must clear stale rows. |
-| `tests/support/http.ts` | `api()` for supertest calls, `loginBearer` for the initial TOTP setup, `bearerForCookie` for converting session cookies to one-use bearer tokens. |
-| `tests/support/journey-mail.ts` | `useOutboxMail`, `waitForMail`, `mailsTo` for capturing and asserting outbound mail (verification, reset, revocation, export-ready, undo). |
-| `tests/support/setup-test-db.ts` | `setupTestDb()` initialises the in-memory/test database before any test runs. |
-| `tests/support/totp.ts` | `codeFor(secret, step)` generates a TOTP code for a specific time-step, letting the test pin the 30-second window. |
+- `src/kernel/access/tenant.ts` — supplies `DEPLOYMENT_TENANT_ID` for the admin membership.
+- `src/modules/access/tests/factories.ts` — `seedMembership` grants the admin role after signup.
+- `src/modules/account/services/export.ts` — `settleInlineExports` completes the export inline.
+- `tests/support/*`:
+  - `http` — `api`, `bearerForCookie`, `loginBearer`.
+  - `altcha` — `solvedChallenge`, `useAltcha`.
+  - `journey-mail` — `useOutboxMail`, `waitForMail`, `mailsTo`.
+  - `clock` — `freezeDate`, `advanceDate`.
+  - `totp` — `codeFor`.
+  - `drain` — `runJob`.
+  - `cookies` — `setCookie`.
+  - `body-of` — `bodyOf`.
+  - `setup-test-db` — `setupTestDb`.
+  - `contract` — imported for side effects.
+- `api.ts` is a listed neighbor but is not imported directly in this file.
 
 ## Notes
-
-- **One `it` block, many stages.** The entire journey is a single test; a failure mid-stream leaves earlier assertions unreported. Read the `expect` calls in order to find the first break.
-- **Single-use refresh token.** `signIn` deliberately returns the cookie, not a bearer, because calling `bearerForCookie` a second time on the same cookie will 401. Every stage mints its own bearer from a fresh sign-in.
-- **TOTP step indices are load-bearing.** The test advances the clock enough between sign-ins that reusing step `0` is valid (≥ 30 s have passed). If you shorten a `advanceDate` call, a subsequent `codeFor(secret, 0)` may collide with a previously used step and the server will reject it.
-- **Session staleness window.** After `freezeDate` + 60 s, the session is "fresh." After an additional ~15 min (`901_000` ms) it enters the sensitive window, which is what triggers `REAUTH_REQUIRED` on the email-change call. Adjusting either value changes which path is exercised.
-- **Export sweep vs. retention.** The test asserts two distinct states for a lapsed export: the file route returns 404 immediately after expiry, while the metadata route also returns 404 *before* the `reap:account-exports` job runs (the export "counts as none"). Only after the job does the row disappear from the DB.
-- **Clock is forward-only.** The file never calls `freezeDate` to go backwards; every `advanceDate` is strictly positive. This mirrors production semantics where a session or token cannot become "less expired."
+- The clock only moves forward. Each jump is followed by a fresh sign-in, because sessions last a day and TOTP codes change every 30 s. `codeFor(secret, n)` is called with an offset so that each sign-in uses a code for a step not yet used.
+- Because the role is granted after signup, the account has no app yet. `loginBearer(..., { arm: false })` is used and TOTP is enrolled manually.
+- The reauth response may carry either `token` (JWT session) or `sessionToken` (cookie session). The test accepts both.
+- The `api-keys.revoked` mail is sent after the response by a domain-event handler, so the test uses `waitForMail`.
+- An export past its retention but not yet swept already counts as absent (404) before `reap:account-exports` runs.

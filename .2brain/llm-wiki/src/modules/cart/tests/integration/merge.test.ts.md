@@ -1,51 +1,50 @@
 ---
 source: src/modules/cart/tests/integration/merge.test.ts
-source_sha256: bb389ca9d29a16084a1c40897c2174ff21a527bbd30cd97a5e6e59ae20e328be
-context_sha256: 77d892ac09e70ad672a51291a3d08e7641ec238503c35018cd1ec367736b27b5
-generated_at: 2026-11-22T04:40:48.063561+00:00
+source_sha256: 23cf0d89ccc7663dc77a8bbd9410799f84e40d18dc4cba60716de558616bdb52
+context_sha256: f68393ea04acd1fb55fe3c822de8815ef8b20a489c6f8af86eef98e550f9be52
+generated_at: 2026-12-14T12:25:08.642459+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/integration/merge.test.ts
 
 ## Purpose
-Integration tests for `cartService.merge`, which folds a guest cart into a signed-in user's cart. The tests pin down the rule that mirrors `POST /cart` applied line by line. Quantities add up, and lines that can't be added as asked are answered with a reason instead of failing. One bad line never blocks the others. Stock only flags a line and never changes its quantity. The file also covers what is announced for lines that could not be added at all, which is the contract with `notifications`. Every case reads the cart back to check what it actually holds.
+Integration tests for `cartService.merge`, which folds a guest cart into a signed-in user's cart. The rule matches `POST /cart`, applied line by line. Quantities add up, and a line that can't be taken as asked is answered instead of failing. One bad line never blocks the others. Stock clamps the way `POST /cart/items` does: a short line is added up to what can be bought and a warning is raised, and a sold-out line adds nothing and is warned. The announcement made for lines that could not be added at all is the contract with `notifications`. Every case reads the cart back to check what it actually holds.
 
 ## Key elements
-- `setupTestDb()`: sets up the test database.
-- `beforeEach` / `afterEach` (top level): override `NODE_CART_LINE_MAX_QUANTITY` to `'999'` so lines can reach the contract's ceiling, then reset the overrides.
-- `quantities(userId)`: reads the cart through `cartService.get` and returns `productId → quantity`.
-- `lineOf(product, quantity)`: builds a guest line `{ productId, quantity }` from a product document.
-- `announced`: a `jest.fn()` subscribed to `CART_MERGE_REFUSED` through `onDomainEvent`. Domain events are reset before each case in `describe('merge')`.
-- `describe('answers one result per submitted line')`: checks the per-line result shape `{ productId, requested, resulting, reason?, availability }`.
-  - A new product has no reason.
-  - A product in both carts is `summed`.
-  - A line stopped at 999 is `capped`.
-  - Results keep request order, and a removed product gets reason and availability `removed`.
-  - A product listed twice gives two results, the second seeing the first.
-  - The merged `cart` is also returned.
-- `describe('stock flags a line and never changes it')`: covers these cases.
-  - A short line is added in full with availability `insufficient_stock` and no reason.
-  - A line that exactly fits stays `in_stock`.
-  - A summed quantity is counted against stock, and the sum is kept.
-  - A line already above stock is never lowered.
-  - A sold-out product is added and flagged `out_of_stock`, not `removed`.
-  - A capped line that is also short keeps the `capped` reason and is flagged `insufficient_stock`.
-  - A hold from another shopper's checkout is counted. This case is cut off in the visible content.
+- `setupTestDb()` sets up the test database.
+- `beforeEach` / `afterEach` call `overrideEnvironment({ NODE_CART_LINE_MAX_QUANTITY: '999' })` and then `resetEnvironmentOverrides()`. This lifts the shop's lower default so cases can reach the contract's 999 ceiling.
+- `quantities(userId)` reads the cart through `cartService.get` and returns a `productId → quantity` map.
+- `lineOf(product, quantity)` builds a guest line from a product document.
+- The `announced` mock is registered with `onDomainEvent(CART_MERGE_REFUSED, …)` after `resetDomainEvents()` in the `merge` describe's `beforeEach`.
+- Describe block **"answers one result per submitted line"**:
+  - A new product gets a result with no `reason`.
+  - A product in both carts is summed, with `reason: 'summed'`.
+  - A line stopped at 999 gets `reason: 'capped'`.
+  - Results come back in request order, one per line. A removed product gets `reason: 'removed'` and `resulting: 0`.
+  - A product listed twice yields two results, and the second sees the first.
+  - The merged `cart` is returned alongside the lines.
+- Describe block **"stock clamps a line and warns"**:
+  - A short line is added up to the available amount, with one `MERCHANDISE_NOT_ENOUGH_STOCK` warning.
+  - An exact fit produces no warning (`warnings` is `undefined`).
+  - The summed quantity is what's checked against stock.
+  - A line the cart already holds above the available stock is never lowered. The test uses `inventoryService.adjust` to reduce stock after adding.
+  - A sold-out product adds nothing and warns `MERCHANDISE_OUT_OF_STOCK`. It is not reported as removed, and `announced` is not called.
+  - A capped line that is also short keeps the cap's reason and also warns. This case is cut off in the visible content.
 
 ## Relationships
-- `src/modules/cart/services/index.ts`: supplies `cartService`, the unit under test (`merge`, `get`, `addItemById`).
-- `src/modules/cart/repository.ts`: `cartRepository`, used to set up state directly (for example `setShippingMethod` in the checkout-hold case).
-- `src/modules/cart/events.ts`: exports `CART_MERGE_REFUSED`, the event the tests listen for.
-- `src/kernel/events.ts`: provides `onDomainEvent` and `resetDomainEvents` for capturing and isolating events.
-- `src/infrastructure/config/store.ts`: provides `overrideEnvironment` and `resetEnvironmentOverrides` for the line-quantity cap.
-- `src/modules/products/tests/factories.ts`, `src/modules/users/tests/factories.ts`, `src/modules/addresses/tests/factories.ts`: provide `createProduct` (with an `onHand` option), `createUser` and `giveAddress` as fixtures.
-- `src/modules/products/index.ts`: the products service is used to make a product removed.
-- `src/modules/inventory/index.ts`: the inventory service is used to change stock through the ledger the merge reads.
-- `src/modules/payments/module.ts`: imported as `paymentsModule`, together with `registerCheckoutModules` from `@tests/checkout-modules`. They are most likely for the checkout-hold case, but their use is not visible in the shown portion.
-- `tests/support/callers.ts`: provides `testCallerContext`, passed to `merge`.
+- `cartService` (`../../services`) is the unit under test, via `merge`, `get` and `addItemById`.
+- `cartRepository` is imported from `../../repository`.
+- `CART_MERGE_REFUSED` from `../../events` is the event the tests subscribe to, through `onDomainEvent` / `resetDomainEvents` in `@kernel/events`.
+- `overrideEnvironment` and `resetEnvironmentOverrides` in `@infrastructure/config/store` control the line-quantity ceiling.
+- `productService` (`@modules/products`) soft-removes products via `removeById(id, false)` to produce the "removed" case.
+- `inventoryService` (`@modules/inventory`) changes stock with `adjust`.
+- `createProduct` and `createUser` come from the products and users test factories. `giveAddress` comes from the addresses factories.
+- `paymentsModule` (`@modules/payments/module`) is imported.
+- `@tests/*` helpers (`setup-test-db`, `http`, `callers`, `checkout-modules`) supply the DB, API client, `testCallerContext` and checkout-module registration.
 
 ## Notes
-- Stock never alters a merged quantity. It only sets `availability` (`in_stock`, `insufficient_stock`, `out_of_stock`, `removed`).
-- `reason` is set only for `summed`, `capped` or `removed`. It is absent for plain adds and for stock-only flags.
-- The 999 ceiling is above the shop's default, so tests that depend on it rely on the environment override in the top-level hooks.
+- Each case asserts both the returned `lines` / `warnings` and the cart as read back via `quantities`.
+- Warnings carry `requested` and `resulting`, and `requested` reflects the summed total, e.g. 7 or 9.
+- `warnings` is `undefined`, not an empty array, when there is nothing to warn about.
+- `api`, `authenticateAs`, `giveAddress`, `cartRepository`, `registerCheckoutModules` and `paymentsModule` are imported, but no use of them appears in the visible portion.

@@ -1,51 +1,59 @@
 ---
 source: src/modules/inventory/tests/integration/preorder.test.ts
-source_sha256: a73dbff85a89a6ecf6000310e38ba182d84096efe670fb25406da7633b6b7928
-context_sha256: da73864802c4c44ae3338020445900f62f39066457c541f419c18c3530e3426a
-generated_at: 2026-11-22T05:27:33.543133+00:00
+generated_at: 2026-12-14T12:44:31.588373+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/tests/integration/preorder.test.ts
 
 ## Purpose
-Integration test suite for the preorder allowance in the inventory module. It exercises the flow through the service entry points: claiming against `backorderLimit` (not the shelf), payment stamping the queue key, a stock receipt allocating to paid holds oldest-payment-first in its own transaction, and what release or expiry gives back. It runs against a real test DB (`setupTestDb()`) and replaces the audit port with a mock.
+Integration test suite for the inventory module's preorder allowance, run end to end through the service layer. It covers claiming against `backorderLimit` (not the shelf), payment stamping the queue key, a stock receipt allocating to paid holds oldest-payment-first, and what release or expiry gives back. It documents itself with `@see docs/modules/inventory-reservations.md#preorders`.
 
 ## Key elements
-- **Local helpers**
-  - `anOrderId()` produces a unique 24-character hex-style order id per call.
-  - `levelOf(productId)` returns `onHand`, `reserved`, `backordered` and `backorderLimit` from the stock level.
-  - `preorderProduct(limit)` creates a product with `onHand: 0` and `allowBackorder: true`, then sets the limit via `inventoryService.setBackorderLimit`.
-  - `claim(productId, qty)` builds a line with `kind: 'backorder'`.
-  - `announced()` reads `PREORDER_ALLOCATED` outbox events (payloads, in order).
-- **`reserving a preorder`**
-  - A claim raises `backordered` and leaves `onHand` and `reserved` at 0.
-  - Over-limit requests are refused with `shortfalls` reporting `available`.
-  - A product with no allowance is refused.
-  - Stock on hand does not count as preorder room.
-  - The ledger movement has `reason: backorder` with only `backorderedDelta` set.
-  - A refused line rolls back the other lines of the same order.
-- **`giving a preorder claim back`**
-  - Covers `releaseForOrder`, expiry through `runReservationSweep` (with `NODE_RESERVATION_TTL_MINUTES: '0'`), and `releaseCommittedForOrder`.
-  - Also covers `releaseLinesForOrder` for a partial cancel inside `withTransaction`. It leaves a hold item with quantity 1 and kind `backorder`.
-  - In every case the allowance returns, not `reserved`.
-- **`paying for a preorder`**
-  - `commitForOrder` sets status `committed` and `committedAt`, the queue key.
-  - If stock arrived while the hold was unpaid, committing serves it immediately and announces `waiting: 0`.
-- **`a receipt serving the queue`**
-  - `receive` allocates oldest payment first, not oldest order.
-  - A short delivery splits the hold into a `stock` item and a remaining `backorder` item, with `waiting` set to the remainder.
-  - The converted units are not sellable in between (`available` is 0).
-  - The last visible test, which checks movement reasons, is cut off.
+- **`jest.mock('@infrastructure/observability/audit', …)`**: replaces the audit port with `auditPortMock()` from `@tests/ports`. It is a replacement, not a spy.
+- **`setupTestDb()`**: sets up the test database.
+- **`anOrderId()`**: returns a fresh, syntactically valid order id. The id is the letter `c` followed by a 23-digit zero-padded hex counter.
+- **`levelOf(productId)`**: reads `onHand`, `reserved`, `backordered` and `backorderLimit` from the stock level.
+- **`preorderProduct(limit)`**: creates a product with `onHand: 0` and `allowBackorder: true`, then calls `inventoryService.setBackorderLimit`. It returns the product id.
+- **`claim(productId, quantity)`**: builds a preorder line with `kind: 'backorder'`.
+- **`announced()`**: returns the payloads of `PREORDER_ALLOCATED` outbox events, ordered by `_id`.
+- **Test groups:**
+  - `reserving a preorder`:
+    - A claim uses the allowance and leaves the shelf alone.
+    - A claim beyond the allowance is refused, with `shortfalls` reporting what is left.
+    - A product with no allowance is refused.
+    - Stock on hand does not count as preorder room.
+    - The ledger movement has `backorderedDelta` set and `reason: StockMovementReason.backorder`.
+    - A refused line rolls back the whole order's claims.
+  - `giving a preorder claim back`: covers four paths that return the allowance and never touch `reserved`:
+    - `releaseForOrder`.
+    - Expiry via `runReservationSweep`, with `NODE_RESERVATION_TTL_MINUTES` set to `'0'`.
+    - `releaseCommittedForOrder`.
+    - A partial cancel via `releaseLinesForOrder` inside `withTransaction`.
+  - `paying for a preorder`:
+    - `commitForOrder` sets `status: 'committed'` and a `committedAt` timestamp.
+    - Paying after stock has already arrived serves the order at once.
+  - `a receipt serving the queue`:
+    - `receive` allocates oldest payment first, not oldest order.
+    - A short delivery splits the hold into `backorder` and `stock` items.
+    - The claim becomes a real hold without making the units sellable in between, which is checked through `available`.
+    - The visible part of the file ends partway through this last test.
 
 ## Relationships
-- **Services under test:** `inventoryService` (`../../services`), plus `productService` from `@modules/products` (imported).
-- **Persistence:** reads state through `stockLevelRepository`, `stockMovementRepository` and `reservationRepository` (`../../repository`). Reads `outboxEventModel` (`@kernel/outbox`) for `PREORDER_ALLOCATED` (`../../events`). Uses `withTransaction` from `@infrastructure/runtime/database`.
-- **Fixtures:** `createProduct` from `@modules/products/tests/factories`.
-- **Test support:** `setupTestDb`, `withEnvironmentOverrides`, `observePort`, `auditPortMock`, `callerContextAs` and `testCallerContext`. `api` is also imported. The visible portion uses `testCallerContext` for `receive`.
-- **Audit:** `@infrastructure/observability/audit` is mocked with `auditPortMock()` from `tests/support/ports.ts`. `inventoryAuditActions` (`../../audit`) and `StockMovementReason` (`@types`) are imported.
+- **`src/modules/inventory/services/index.ts`**: `inventoryService` is the unit under test. The methods used are `reserveForOrder`, `setBackorderLimit`, `commitForOrder`, `releaseForOrder`, `releaseCommittedForOrder`, `releaseLinesForOrder`, `receive` and `runReservationSweep`.
+- **`src/modules/inventory/repository.ts`**: `reservationRepository`, `stockLevelRepository` and `stockMovementRepository` are used to assert persisted state.
+- **`src/modules/inventory/events.ts`**: provides `PREORDER_ALLOCATED`.
+- **`src/kernel/outbox.ts`**: `outboxEventModel` is queried for the emitted events.
+- **`src/modules/inventory/audit.ts`**: `inventoryAuditActions` is imported. Its use is not visible in the shown portion.
+- **`src/infrastructure/observability/audit.ts`**: mocked through `@tests/ports`.
+- **`src/infrastructure/runtime/database.ts`**: provides `withTransaction`.
+- **`src/infrastructure/persistence/create-repository.ts`**: provides `UNSCOPED`, which is passed as the scope argument when the movement ledger is queried.
+- **`src/modules/products/tests/factories.ts`**: `createProduct` builds the test products.
+- **`src/modules/products/index.ts`** and **`src/modules/products/services/index.ts`**: `productService` is imported. Its use is not visible in the shown portion.
+- **`src/types/index.ts`**: provides `StockMovementReason`.
+- **`tests/support/*`**: the `@tests/*` aliases (`setup-test-db`, `http` for `api`, `environment` for `withEnvironmentOverrides`, `ports`, `callers` for `callerContextAs` and `testCallerContext`) supply the test harness. `api`, `callerContextAs` and `observePort` are imported but not used in the visible part.
 
 ## Notes
-- The audit port is replaced with `jest.mock` rather than spied on.
-- Receipts only find committed (paid) holds. Unpaid holds are not allocated.
-- Order ids are padded with the letter `c`, so ids from other test files do not collide.
+- Preorder lines are expressed as `kind: 'backorder'`. After allocation, the hold's items change to `kind: 'stock'`, and any remainder stays as `backorder`.
+- Receiving stock does not allocate to unpaid holds. Allocation happens at `commitForOrder` if stock has already arrived, or at `receive` for committed holds.
+- Order ids from `anOrderId()` are unique only within this file, because the counter is module-local.

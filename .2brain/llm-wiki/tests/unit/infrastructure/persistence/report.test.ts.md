@@ -1,28 +1,25 @@
 ---
 source: tests/unit/infrastructure/persistence/report.test.ts
-sha256: 393c53b7abad74d274497866a3f0004e68cbb1f99eff46291b662a077474458b
-generated_at: 2026-11-08T10:22:29.227563+00:00
-model: ollama:qwen3.8:27b
+source_sha256: e0336cbaa6baa12d314b50c65349fca656f09861428796504d8ffa8592c02b34
+context_sha256: 201ac2e1f180c1988ab21aefed136a4b8909714ccd167731a27f0f2b4319bc3d
+generated_at: 2026-12-14T16:29:01.420091+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/persistence/report.test.ts
 
 ## Purpose
-
-Unit tests for the `bucketOf` helper, verifying that it produces correct MongoDB `$dateTrunc` aggregation expressions. The primary concern is that Monday-first week bucketing is emitted only for `week` intervals and never leaks into day or month buckets.
+Unit tests for `bucketOf` from `src/infrastructure/persistence/report.ts`, the helper that builds the `$dateTrunc` expression used to bucket every grouped read. The file's main focus is the `startOfWeek` option, which only applies to the `week` unit and is set to Monday.
 
 ## Key elements
-
-- **`window(interval)`** — local factory that builds a fixed test window (2026-01-01 → 2026-02-01, `Europe/Rome`) for a given interval, so every test case shares a deterministic input shape.
-- **`describe('bucketOf')`** — the single test suite. Contains two specs:
-  - *truncates in the window zone, to the window unit* — asserts the full `$dateTrunc` shape (date field, unit, timezone).
-  - *sends Monday as the start of the week for weeks, and only for weeks* — asserts `startOfWeek: 'monday'` is present for `week` and explicitly **absent** for `month`.
+- `window(interval)`: local test helper that builds a report window. It spans 2026-01-01 to 2026-02-01 UTC, uses the given `'day' | 'week' | 'month'` interval, and uses the `Europe/Rome` time zone.
+- `describe('bucketOf')` with two tests:
+  - Truncation: `bucketOf('$paidAt', window('day'))` equals `{ $dateTrunc: { date: '$paidAt', unit: 'day', timezone: 'Europe/Rome' } }`. This shows that the unit and time zone come from the window.
+  - Week start: for `week`, the `$dateTrunc` object matches `unit: 'week'` and `startOfWeek: 'monday'`. For `month`, it has no `startOfWeek` property.
 
 ## Relationships
-
-- **`src/infrastructure/persistence/report.ts`** — the module under test. The test imports `bucketOf` from this file and validates its return value against expected `$dateTrunc` MongoDB operator objects. No other dependencies are used.
+- Imports `bucketOf` from `@infrastructure/persistence/report` (`src/infrastructure/persistence/report.ts`), the only module under test. It is exercised purely on its returned expression, so no database is involved.
 
 ## Notes
-
-- The test hardcodes `Europe/Rome` as the timezone; this mirrors the production default but the helper accepts any IANA zone. If the timezone default changes in `report.ts`, the expectation string must be updated here.
-- The second spec uses `toMatchObject` / `not.toHaveProperty` rather than deep equality, so extra fields on the `week` result won't cause a false failure—only the absence of `startOfWeek` on `month` is strictly enforced.
+- The `day` test uses `toEqual` on the whole expression, so any extra key for `day` would fail it. The `startOfWeek` presence checks use `toMatchObject` and `not.toHaveProperty`.
+- Only `day`, `week` and `month` are covered. The `week` and `month` cases check only the `startOfWeek` assertions and not the other fields.

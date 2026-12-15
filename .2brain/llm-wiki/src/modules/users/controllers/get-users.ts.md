@@ -1,34 +1,34 @@
 ---
 source: src/modules/users/controllers/get-users.ts
-sha256: 9c5ac565720f9a6acd7825da69500efe77f22f4590baf663ed04532e52c10de5
-generated_at: 2026-11-14T22:19:41.925865+00:00
-model: ollama:qwen3.8:27b
+source_sha256: aaa18fbae3b7daf6ef1178d144676316cd224c3c9592de7e5da9069ca41cceea
+context_sha256: ec2096a8312b8ff0a5982bc1fd0a317d8086a5849672947455db143d4dd5ed09
+generated_at: 2026-12-14T14:33:56.642286+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/controllers/get-users.ts
 
 ## Purpose
-
-Controller for the admin-facing `GET /users` (query-parameter search) and `POST /users/search` (body search) endpoints. It validates incoming parameters against a Zod schema, delegates to `userService.search`, then transforms raw records into permission-aware `UserListItem` contracts before returning a paginated response.
+Controller for `GET /users` and `POST /users/search`: admin-only listing and search of users, driven by query parameters or a request body. It runs the search and turns the results into list rows for the admin table.
 
 ## Key elements
-
-- **`searchUsersQuerySchema`** — Zod schema that extends the orval-generated `SearchUsersBody` (from `@api/schemas.zod`) with shared pagination fields (`page`, `pageSize`), boolean filters (`active`, `deleted`), and `purchaseHold` / `purchaseHoldReview` restricted to literal `true`. Coerces query strings into proper types so the GET and POST paths share one contract.
-- **`getUsers`** *(exported)* — The controller produced by `createSearchController`. Wires the entity name, schema, and a `runSearch` callback that calls `userService.search` then `userService.toUserListItems` (batched for the whole page, using the caller's identity) to produce `{ items: UserListItem[], meta: PaginatedMeta }`.
+- `getUsers`: the exported controller, built with `createSearchController` for entity `'users'`.
+  - `runSearch` calls `userService.search(parsed)`.
+  - It then passes the items and the caller to `userService.toUserListItems`.
+  - It returns `{ items: UserListItem[]; meta: PaginatedMeta }`, with `meta` passed through unchanged.
+- `searchUsersQuerySchema` (module-private): extends the generated `SearchUsersBody` with `page`, `pageSize` and `active`. These are coerced from query-string text, because GET sends them as strings rather than JSON types.
 
 ## Relationships
-
-- **`src/infrastructure/surfaces/create-search-controller.ts`** — Provides the `createSearchController` factory that handles GET/POST dispatch, schema parsing, and response shaping; this file supplies the entity name, schema, and search function.
-- **`src/infrastructure/http/schemas.ts`** — Source of `pageSchema`, `pageSizeSchema`, and `optionalBooleanSchema`, ensuring all search endpoints agree on pagination and boolean-filter validation.
-- **`src/infrastructure/http/request.ts`** — Source of `callerContextOf`, used to extract the authenticated caller's identity so `toUserListItems` can compute role-specific actions.
-- **`src/modules/users/services/index.ts`** — Provides `userService` (`search` + `toUserListItems`), the domain logic behind listing and search.
-- **`src/infrastructure/persistence/search.ts`** — Supplies the `PaginatedMeta` type used in the response shape.
-- **`src/types/index.ts`** — Supplies the `UserListItem` type that defines the per-row contract returned to the client.
-- **`src/modules/users/routes.ts`** — Registers the exported `getUsers` controller on the `/users` route.
+- `src/infrastructure/surfaces/create-search-controller.ts`: supplies the factory that `getUsers` is built with. The file passes it `entity`, `schema` and `runSearch`.
+- `src/infrastructure/http/schemas.ts`: provides `pageSchema`, `pageSizeSchema` and `optionalBooleanSchema`, shared so all search endpoints agree on what is legal.
+- `src/infrastructure/http/request.ts`: `callerContextOf(request).caller` supplies the caller whose rank decides each row's `actions`.
+- `src/modules/users/services/index.ts`: provides `userService`, with `search` and `toUserListItems`.
+- `src/infrastructure/persistence/search.ts`: provides the `PaginatedMeta` type for the result.
+- `src/types/index.ts`: provides the `UserListItem` type.
+- `src/modules/users/routes.ts`: not imported by this file. From the file's header, it is presumably where the controller is attached to `GET /users` and `POST /users/search`.
 
 ## Notes
-
-- The schema intentionally leaves `page`/`pageSize` as *absent* (not defaulted) in the Zod shape; defaulting is owned by `normalizePagination` downstream.
-- `purchaseHold` and `purchaseHoldReview` accept only the value `true`. Sending `false` produces a **422**, not a silent no-op — this is an explicit contract choice, not a validation bug.
-- `UserListItem` rows carry their *current* role and a computed `actions` array derived from the caller's rank at request time (`toUserListItems`), not from the stored document serialization (`applyUserTransform`).
-- Admin-only: the caller is guaranteed to be set because the route sits behind `requirePermission`.
+- Absent `page`, `pageSize` and `active` stay absent after parsing. `normalizePagination` owns the defaults, not this schema.
+- Rows are list items, not full user records. The current role and the `actions` allowed for the caller are read fresh by `toUserListItems`, batched per page. `applyUserTransform`'s document serialization has no role to offer.
+- The code comments say the caller is always set because the route sits behind `requirePermission`. This file does not check permissions itself.
+- Further detail is in `docs/modules/users.md#the-list-row`.

@@ -1,44 +1,47 @@
 ---
 source: src/infrastructure/persistence/create-repository.ts
-source_sha256: 702190c3185c75322ca0bbb78aad3567a3f1a4ca2fd199175a4ff7ba0af5c5b2
-context_sha256: 5bd91a0c53849b20e70578b1b8c2fff7d16a9306548823404e65f48f2d3eff4b
-generated_at: 2026-11-22T03:02:12.958105+00:00
+source_sha256: fc2bf7d52533da03a4b273b66c5626243c127feb1ce56c2846f25c4ce617ea9d
+context_sha256: 067a66a290a0a531d9d752d4f0f8cbdb05a18343601fd19183dbfee8237d02b3
+generated_at: 2026-12-14T11:11:32.544470+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/create-repository.ts
 
 ## Purpose
-The generic repository factory that every module's `repository.ts` builds on. It provides CRUD plus search against a Mongoose model and a declared `SearchSpec`. This keeps modules from hand-rolling `$regex`/`$elemMatch`/`ObjectId` conversion or the lean→normalized mapping. Modules spread the factory's result into their own repository object (no `extends`, no protected hooks), so a module that can't honour part of the contract narrows its own type.
+The generic repository factory that every module's `repository.ts` builds on. It provides CRUD plus search against a Mongoose model and a declared `SearchSpec`. Modules therefore don't hand-roll `$regex`, `$elemMatch`, `ObjectId` conversion or the lean-to-wire mapping. A module spreads the factory result into its own repository object. There is no `extends` and no protected hook, so a module that can't honour part of the contract narrows its own type.
 
 ## Key elements
-- **`createRepository`** (configured with `RepositoryOptions`): the factory itself. Its return type is written out explicitly because Mongoose's `Query` generics are too large for TypeScript to serialize at the export boundary (TS7056). The rest of its body is not shown here.
-- **`Lean<TDocument>`**: the shape `.lean()` returns. It has the document's own fields and `_id`, but none of `Document`'s instance machinery and no `id` virtual.
-- **`Wire<TDocument>`**: `Lean` without `_id` plus a string `id`. This is the shape when `transform` only does the `_id` → `id` rename. Repositories that omit or derive fields compose their own `TWire`.
-- **`FindAllOptions`**: `sort`, `collated`, `skip` and `limit` options for `findAll`. The limit defaults to `FIND_ALL_LIMIT` (1000), a backstop against unbounded scans rather than a page size.
-- **`SearchSpec`**: declares what a collection can be filtered by, mapping filter key to Mongo path.
-  - Filter kinds: `objectIds`, `exact`, `booleans`, `regex`, `arrayRegex`, `text`, `ranges`, `dateRanges` and `presence`.
-  - `sortable` lists the wire fields that `sort` may order by. A field not listed there is unsortable.
-- **`RepositoryOptions`**: holds `transform` (a `SerializeTransform` applied by `normalize`, and so by `search`) and an optional `searchable` spec.
-- **`PaginatedResult<TWire>`**: `{ items, meta }`, where `meta` is a `PaginatedMeta`.
-- **`toObjectId(value)`**: coerces to `Types.ObjectId` and throws on a malformed id.
-- **`isObjectIdString(id)`**: a type guard that accepts only a string of exactly 24 hex characters. It rejects 12-character strings, numbers and objects with `toString`. The file calls it "the one id check of the codebase".
-- **`buildWhere(filters, spec)`**: compiles a filter bag into a Mongo query according to the spec. It is exposed as a bound `buildWhere` on the factory result.
+- **`createRepository`**: the factory itself. It is configured with the model, a `SearchSpec` and a `transform`, and takes a `TWire` type parameter. Its configuration interface and implementation are past the visible part of the file, so this page doesn't describe them further.
+- **`SearchSpec`**: declares what a collection can be filtered and sorted by. Filter key maps to Mongo path in these groups:
+  - `objectIds`, `exact` and `booleans`.
+  - `regex` and `arrayRegex`.
+  - `text`, a list of paths searched together.
+  - `sortable`, which maps wire field to path. A field absent here is unsortable.
+  - `ranges` and `dateRanges`, each with `min` and `max` filter keys.
+  - `presence`, for a field that holds a value or doesn't.
+  - `softDelete`, the path of the soft-delete stamp, driven by the `deleted` filter (`only`, `exclude`, `include`).
+- **`buildWhere(filters, spec)`**: compiles a filter bag into a Mongo query. It is also exposed on the factory result, so aggregations can build a `$match` from the same rules.
+- **`Lean<TDocument>`**: the `.lean()` result type. It has no `Document` machinery and no `id` virtual, and `_id` is restored.
+- **`Wire<TDocument>`**: `Lean` with `_id` replaced by a string `id`. This is the default wire shape when `transform` only renames the id.
+- **`FindAllOptions`**: `sort`, `collation`, `skip` and `limit`. `limit` defaults to `FIND_ALL_LIMIT` (1000), a backstop against unbounded scans rather than a page size.
+- **`PaginatedResult<TWire>`**: `{ items, meta }`.
+- **`toObjectId`**: coerces to `ObjectId` and throws on a malformed id.
+- **`isObjectIdString`**: strict type guard for a 24-hex string, via Mongoose `isObjectIdOrHexString`. It is described as the one id check of the codebase.
+- **`toStoredId`**: lower-cases a hex id and returns any other text unchanged.
 
 ## Relationships
-- **`src/infrastructure/persistence/search.ts`**: supplies pagination (`normalizePagination`, `buildPaginatedMeta`, `PaginatedMeta`), the filter helpers (`addTextFilter`, `addRegexFilter`, `toSearchPattern`) and the sort helpers (`DEFAULT_SORT`, `withTiebreaker`, `SORT_COLLATION`, `sortOf`).
-- **`src/infrastructure/persistence/versioning.ts`**: imports `checkedDelete`, `fencedSave` and `DeleteOutcome`. Their use is in the part of the file not shown.
-- **`src/infrastructure/persistence/serialize.ts`**: supplies the `SerializeTransform` type for the `transform` option of `RepositoryOptions`.
-- **Module repositories** (`src/modules/account/repository.ts`, `src/modules/addresses/repository.ts`, `src/modules/api-keys/repository.ts`, `src/modules/audit-logs/repository.ts`, `src/modules/cart/repository.ts`): these build on the factory by spreading its result into their own repository objects. The order repository is named in a comment as using `buildWhere` for aggregation `$match` stages.
-- **`src/infrastructure/http/ids.ts`**: not referenced in the visible portion, so its interaction is unconfirmed.
-- **`src/infrastructure/persistence/image-writeback.ts`, `src/infrastructure/persistence/translatable-columns.ts`, `src/kernel/access/query.ts`, `scenarios/support/doubles/payments/levers.ts`, `src/modules/audit-logs/service.ts`, `src/modules/cart/services/preorder.ts`**: no interaction is visible in the shown portion.
+- **`./search`**: supplies pagination (`normalizePagination`, `buildPaginatedMeta`, `PaginatedMeta`), filter helpers (`addTextFilter`, `addRegexFilter`, `toSearchPattern`) and sort helpers (`DEFAULT_SORT`, `withTiebreaker`, `sortCollation`, `sortOf`, `SORT_COLLATION`).
+- **`./versioning`**: imports `checkedDelete`, `fencedSave` and `DeleteOutcome`.
+- **`./serialize`**: imports the `SerializeTransform` type.
+- **Module repositories**: `src/modules/account/repository.ts`, `src/modules/addresses/repository.ts` and `src/modules/api-keys/repository.ts` are among the graph neighbours that build on this factory.
+- **Docs**: the `injection.md` and `denial-of-service.md` defence pages are graph neighbours. The code's regex-escaping and `FIND_ALL_LIMIT` choices relate to those concerns.
 
 ## Notes
-- Empty, blank or nullish filter values are treated as "not filtered". Booleans are the exception, because `false` is a real filter.
-- `booleans` and `presence` values must already be real booleans. Controllers decode them first, because `?active=false` arrives as the truthy string `'false'`.
-- `presence` maps `true` to `{ $ne: null }` and `false` to `null`, which matches both a missing field and an explicit null.
-- In `objectIds`, an array becomes `$in`, a scalar becomes equality, and an empty array means no filter. `toObjectId` throws per element on a malformed id, so a bad id fails the request instead of returning an empty page.
-- `arrayRegex` uses `toSearchPattern`, which strips control characters as well as escaping. A NUL byte would otherwise cause a 500. `regex` and the text filter also escape their input, to avoid ReDoS.
-- Numeric and date range bounds are independently optional. A non-numeric or unparseable bound is dropped rather than sent to Mongo.
-- `toObjectId` throws on a malformed id because an aggregation `$match` does not cast the way `find()` does, so a raw string there would silently match nothing.
-- `.lean()` and `.aggregate()` bypass the schema's `toJSON`, which is why `normalize` applies `transform`.
+- `booleans` and `presence` filters must already be real booleans. Controllers decode them first, because `?active=false` arrives as the truthy string `'false'`.
+- Empty, blank or nullish filter values are skipped, so `?text=` is an absent filter.
+- A malformed id in an `objectIds` filter throws, including inside a batch. It does not silently return an empty page.
+- `softDelete` has no default. A read that omits `deleted` sees every row, and the HTTP contract owns the `exclude` default.
+- `arrayRegex` uses `toSearchPattern`, which strips control characters as well as escaping. A NUL would otherwise cause a 500.
+- Unparseable range and date bounds are dropped rather than sent to Mongo, and one-sided ranges are allowed.
+- `presence: true` becomes `{ $ne: null }` and `false` becomes `null`, which matches both a missing and an explicit-null field.

@@ -1,47 +1,49 @@
 ---
 source: src/modules/api-keys/services/resolver.ts
-source_sha256: 4329a98f57aa8a182846e51cebf26d80ab5d55d176a9abd9ea4fc7c5c06bb82d
+source_sha256: 0c49fc6678f15aa931de2be34c344a7a0d772eb8256efe20941f62c1c14168c5
 context_sha256: edc5ff2a45e3bde2c907abf0dac97451b975120659c15c1954d27dd1342520aa
-generated_at: 2026-11-22T04:23:43.434412+00:00
+generated_at: 2026-12-14T12:10:15.802739+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/api-keys/services/resolver.ts
 
 ## Purpose
-Implements the `CredentialResolver` that the api-keys module installs into `src/kernel/authentication.ts`. It turns a presented `sk_...` bearer token into the `Caller` it names. The caller is re-floored against the minter's *current* permissions on every request. `module.ts` only registers the result (from `onRegistered`); the resolution logic lives here.
+Implements the `CredentialResolver` that the api-keys module installs into `src/kernel/authentication.ts`. It turns a presented `sk_...` bearer token into the `Caller` it names. Permissions are re-floored against the minter's *current* permissions on every request. `module.ts` only registers the result (from `onRegistered`). The resolution logic lives here.
 
 ## Key elements
-- **`fromBearerToken(token)`** (exported): the verify path. It runs these steps in order:
-  1. Parse the token. If it is malformed, it returns `{ miss: 'malformed' }`.
-  2. Look up the active key by public prefix.
-  3. Verify the hash.
-  4. Re-derive the minter's current caller.
-  5. Stamp last-used times.
-  6. Intersect the key's stored permissions with the minter's currently held rules.
-  7. Return `{ ok: { caller, credentialId } }`.
+- **`fromBearerToken(token)`** (the only export): returns `Promise<Resolution<ResolvedCredential>>`. The steps are:
+  1. Parse the token. A malformed token gives `{ miss: 'malformed' }`.
+  2. Look the key up by public prefix with `findActiveByPrefix`.
+  3. Compare the hash with `verifyApiKey`.
+  4. Load the minter's current caller.
+  5. Intersect the key's stored permissions with what the minter holds now.
+  6. Return `{ ok: { caller, credentialId } }`.
 
-  Every refusal resolves a `{ miss }` and none throws.
-- **`currentCallerOf(apiKey)`** (private): looks up the minter through the users service. It returns `undefined` if the minter is deactivated, soft-deleted or gone. Otherwise it reads the minter's roles through the access service. The staff `roles.tenant` counts only if `authenticatorEnabledAt` is set. It then builds the caller with `keysInScope` and `assembleCaller`.
-- **`missFor(token, prefix)`** (private): runs when no *active* key matches. It uses `findAnyByPrefix` and returns `revoked` or `expired` only if the presented secret matches the retired row's hash. Otherwise it returns `invalid_signature`, so a guessed prefix looks the same as a never-minted one.
+  Every refusal resolves to a `{ miss }`. Nothing throws.
+- **`currentCallerOf(apiKey)`**: loads the minter with `userService.findAuthenticatableById` and gets their roles from `accessService.rolesOf`. It builds their tenant-scoped permissions with `keysInScope`, then a `Caller` with `assembleCaller`. It also returns the user's `lastApiKeyUseAt`. It returns `undefined` if the minter is banned, soft-deleted or gone.
+- **`missFor(token, prefix)`**: runs when no *active* key matches. It uses `findAnyByPrefix`. An unknown key or a wrong secret gives `invalid_signature`. A matching revoked key gives `revoked` and names the credential. A matching expired key gives `expired`.
+- **`LAST_USED_THROTTLE_MS`**: 60 seconds. It limits how often a key's `lastUsedAt` is re-stamped.
 
 ## Relationships
-- **`src/kernel/authentication.ts`**: supplies the `Resolution` and `ResolvedCredential` types. `resolveCredential` there consumes the `{ miss }` / `{ ok }` outcomes.
+- **`src/kernel/authentication.ts`**: supplies the `Resolution` and `ResolvedCredential` types. The `{ miss }` outcomes are what `resolveCredential` expects.
 - **`src/kernel/permissions.ts`**: provides `isRuleId`, `keysInScope` and `assembleCaller`.
-- **`src/kernel/ability.ts`**: `heldRules` reads the rules the minter's CASL ability was built from.
-- **`src/modules/access/index.ts`**: provides `accessService`, used to read the minter's roles.
-- **`src/modules/users/index.ts`**: provides `userService`, used to load the minter and to mark the minter active (which the inactivity reaper reads).
-- **`src/modules/api-keys/repository.ts`**: `findActiveByPrefix`, `findAnyByPrefix` and `touchLastUsed`.
-- **`src/modules/api-keys/credentials.ts`**: `verifyApiKey`, `parseApiKeyToken` and `displayIdOf`.
+- **`src/kernel/ability.ts`**: provides `heldRules`, which reads the rules the CASL ability was built from.
+- **`src/modules/access/index.ts`**: exposes `accessService`, whose `rolesOf(userId, tenant)` supplies the minter's roles.
+- **`src/modules/users/index.ts`**: exposes `userService`, which loads the minter (`findAuthenticatableById`) and marks the minter active (`touchApiKeyUse`).
+- **`src/modules/api-keys/repository.ts`**: `apiKeyRepository` provides `findActiveByPrefix`, `findAnyByPrefix` and `touchLastUsed`.
+- **`src/modules/api-keys/credentials.ts`**: provides `parseApiKeyToken`, `verifyApiKey` and `displayIdOf`.
 - **`src/modules/api-keys/model.ts`**: provides the `ApiKeyDocument` type.
-- **`src/infrastructure/adapters/logger.ts`**: logs a warning when a last-used stamp fails.
+- **`src/infrastructure/adapters/logger.ts`**: logs warnings when the fire-and-forget stamps fail.
 - **`src/types/index.ts`**: provides the `Caller` type.
-- **`src/modules/api-keys/module.ts`**: registers `fromBearerToken` as the resolver.
+- **`src/modules/api-keys/module.ts`**: registers `fromBearerToken`.
 
 ## Notes
-- **Subset rule:** a key never holds more than its minter does. The key's stored permission snapshot is never trusted as-is. It is filtered through `heldRules(currentCaller)`, using the literal rules. For example, a minter who is now only a customer holds `read:Order`, not `display:Order`.
-- **Baseline permissions:** the final permission set is the held rules unioned with `keysInScope(null, 'tenant')`, the stranger baseline. This keeps public-storefront read scopes working for keys minted for something else.
-- **Minter removal:** a missing minter (banned, soft-deleted, erased) yields `revoked`. It does so before any stamping, and an unban or restore brings the keys back untouched.
-- **Fire-and-forget stamps:** the last-used stamp on the key and the minter's activity stamp are not awaited. Rejections are caught and logged as warnings so they never surface as unhandled rejections.
-- **Deliberate lookup choice:** the minter is loaded with `findAuthenticatableById` instead of `findById`, so a deactivated minter loses access on their next request rather than at their next login.
-- **Mint-time counterpart:** a comment points to the mint-time half of the subset rule in a separate api-keys service file; it is not imported here.
+- **Permissions are never trusted from the key.** The effective set is the key's stored permissions filtered to the rule IDs the minter currently holds (`heldRules`). The baseline `keysInScope(null, 'tenant')` is then unioned in, so a key never has less than an anonymous stranger. Rules are compared literally, so an own-rows `read:Note` does not stand in for `display:Note`.
+- **Staff roles count only with an authenticator armed.** `roles.tenant` is used only if `user.authenticatorEnabledAt` is set, which matches how the minter's own session behaves.
+- **Suspended minters.** A banned, deleted or erased minter yields `{ miss: 'suspended', credentialId }`, before anything is stamped. Unbanning or restoring brings the keys back untouched.
+- **Fire-and-forget stamps.**
+  - Two writes are not awaited: `touchLastUsed` on the key (throttled in memory to once a minute) and `userService.touchApiKeyUse` on the minter (throttled daily by the service).
+  - Failures are logged as warnings and never surface.
+  - Requests in flight when the throttle window ends may each still write once.
+- **Anti-enumeration.** A wrong secret and an unknown prefix both return `invalid_signature`. Only a presented secret that matches a retired row reveals `revoked` or `expired`. Revoked misses and suspended misses carry `credentialId`. Expired misses do not.

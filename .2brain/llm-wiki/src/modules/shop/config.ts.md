@@ -1,36 +1,39 @@
 ---
 source: src/modules/shop/config.ts
-source_sha256: 99c83e4e2fd6c6c9f6ccde3794a946ad6187178ae50a72a07876a250326b0013
-context_sha256: c98affcf966fe31ed98e1fe56118d3b55c276f6aa7dfa131f5a455f337c76434
-generated_at: 2026-11-22T07:46:42.944834+00:00
+source_sha256: ae3996bdadc1b2005e365dde503604ca5d385838a0ec6217ef9645b9daef1d34
+context_sha256: 30ff0c324b257d2083e183bdd6d2b7205b1da66d24c4c871a014a230533a289a
+generated_at: 2026-12-14T14:14:14.495902+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop/config.ts
 
 ## Purpose
-Declares the shop module's own settings: its time zone, the return address and who pays return postage, the countries it ships to, and its single trading currency. Values are read per call rather than captured at import (the pattern set by `src/modules/inventory/config.ts`), so tests can vary them per case. A deployment changes one by restarting.
+Declares the shop module's own settings (time zone, return address, return postage payer, ship-to countries, trading currency) as a config slice, and adds boot-time checks that the operator's legal identity and phone are present. Values are read per call rather than captured at import (the pattern `src/modules/inventory/config.ts` sets), so tests can vary them per case. A deployment corrects a setting with a restart.
 
 ## Key elements
-- `shopConfig` — the exported config slice, built with `defineConfig({ name: 'shop', check, shape })`. Its shape contains these environment variables:
-  - `NODE_SHOP_TIMEZONE` — `timeZone`, required with `minLength: 1`.
-  - `NODE_RETURN_ADDRESS_NAME` — plain `text()` field.
+- `shopConfig` — result of `defineConfig({ name: 'shop', check, shape })`. The shape defines these environment variables:
+  - `NODE_SHOP_TIMEZONE` — `timeZone`, required (`minLength: 1`).
+  - `NODE_RETURN_ADDRESS_NAME` — `text()`.
   - `NODE_RETURN_ADDRESS_COUNTRY` — `country()`.
-  - `NODE_RETURN_POSTAGE_PAYER` — `choice` over the values of `ReturnPostagePayer`, default `'consumer'`.
+  - `NODE_RETURN_POSTAGE_PAYER` — `choice` over `ReturnPostagePayer` values, default `'consumer'`.
   - `NODE_SHIP_TO_COUNTRIES` — `countries()`.
   - `NODE_DEFAULT_CURRENCY` — `currency`, default `'EUR'`.
-  - Further return-address fields (street, city, zip) are also declared as plain `text()` fields.
-- `phoneCheck` — module-private boot check. It returns `['NODE_LEGAL_PHONE is required with the shop']` when `environment.NODE_LEGAL_PHONE` is missing or blank, and an empty array otherwise. It ignores the parsed config argument.
+- `phoneCheck` (module-private) — returns `['NODE_LEGAL_PHONE is required with the shop']` when `environment.NODE_LEGAL_PHONE` is missing or blank, otherwise `[]`. The file cites the CRD (Directive 2011/83/EU as amended by 2019/2161): a distance trader must state a telephone number, and the withdrawal form's "To" row prints it.
+- `check` — combines `requireOperator('the shop')` refusals with `phoneCheck`.
 
 ## Relationships
-- `src/infrastructure/config/define.ts` — supplies `defineConfig`, which turns the name, check and shape into the config slice.
-- `src/infrastructure/config/fields.ts` — supplies the field builders (`choice`, `countries`, `country`, `currency`, `text`, `timeZone`).
-- `src/infrastructure/config/store.ts` — supplies the `Environment` type used by `phoneCheck`.
-- `src/types/index.ts` — supplies the `ReturnPostagePayer` enum behind the postage-payer choices.
-- `src/modules/shop/module.ts` and `src/modules/shop/service.ts` — neighbors in the shop module. This file's content doesn't show how they consume `shopConfig`.
+- `@infrastructure/config/define` supplies `defineConfig`.
+- `@infrastructure/config/fields` supplies the field builders: `choice`, `countries`, `country`, `currency`, `text`, `timeZone`.
+- `@infrastructure/config/store` supplies the `Environment` type used by `phoneCheck`.
+- `@modules/site` (`src/modules/site/index.ts`) supplies `requireOperator`. The shop requires the site's legal identity (name, address, country) at boot, although `site` treats it as optional. `site` owns that identity (`NODE_LEGAL_*`).
+- `@types` supplies the `ReturnPostagePayer` enum behind the postage payer choice.
+- `src/modules/shop/module.ts` and `service.ts` are neighbors in the graph. This file does not import them.
 
 ## Notes
-- The legal identity (`NODE_LEGAL_*`) belongs to the `account` module. The shop only reads it and requires the optional phone at boot. The phone requirement is a legal one: distance traders must state a telephone number (CRD Art. 6(1)(c)), and the withdrawal form's "To" row prints it.
-- Bank transfer settings live in `payments`, which renders `transferInstructions`.
-- VAT rates live in `products`. `orders` only freezes the resulting number.
-- The file's header comment points to the "configuration" section of the shop module documentation.
+- Out of scope by design:
+  - Bank transfer settings belong to `payments`, which renders `transferInstructions`.
+  - VAT rates are resolved by `products`; `orders` only freezes the number.
+  - The legal identity belongs to `site`.
+- The phone is the only legal-identity field the shop checks itself, because `site` leaves it optional and `requireOperator` does not cover it.
+- Docs: `docs/modules/shop.md#configuration`.

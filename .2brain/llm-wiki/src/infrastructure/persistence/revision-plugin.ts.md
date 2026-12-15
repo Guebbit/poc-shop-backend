@@ -1,35 +1,39 @@
 ---
 source: src/infrastructure/persistence/revision-plugin.ts
-source_sha256: 75d879984a2e4b455be3d8b8cb9862846abbf611db7001dc8182397851477518
-context_sha256: c9704b4e3177936a7ce9a38d939e0e25d89d83ea93c274c8f70722803670ac69
-generated_at: 2026-11-22T03:04:16.455561+00:00
+source_sha256: e81659470f8813eebbc029329712821f4b0e1914cb8194005080450e3b9826b3
+context_sha256: afde71440ae88094f3c3ebd0c6bf17510764b82629f312ec82976af2169a7a60
+generated_at: 2026-12-14T11:12:59.740822+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/revision-plugin.ts
 
 ## Purpose
-Defines a Mongoose plugin that gives a schema an `editRevision` counter, an integer incremented atomically (`$inc`) on every real edit of a row. This counter is the row's version: the `ETag` is derived from it and `If-Match` is compared against it. A counter is used instead of `updatedAt` because a strong validator (RFC 9110 §8.8.1) must change on every change, and two edits in the same millisecond share a timestamp but never a counter.
+Mongoose plugin that gives a schema an `editRevision` integer counter, which is the row's version. The `ETag` is derived from it and `If-Match` is compared against it. The counter moves by an atomic `$inc` on every edit. A counter is used instead of `updatedAt` because RFC 9110 §8.8.1 wants a strong validator to change on every change, and two edits in the same millisecond share a timestamp but not a counter.
 
 ## Key elements
-- `EDIT_REVISION` (`'editRevision'`): the path holding the counter. It is not called `revision` because `locales` already has a wire field with that name and a different meaning.
+- `EDIT_REVISION` (`'editRevision'`): the path holding the counter. It is not named `revision`, because another module already owns a wire field with that name.
 - `revisionPlugin(schema)`: the exported plugin. It does three things:
-  - Sets the schema's `versionKey` to `editRevision`, replacing `__v`.
-  - Adds a `pre('save')` hook that calls `flagIncrement` when the document is not new and `updatedAt` is modified.
-  - Adds a `pre` hook for `updateOne`, `updateMany` and `findOneAndUpdate` that runs `incrementOnUpdate`.
-- `flagIncrement(document)` (internal): ORs Mongoose's `VERSION_INC` flag into the document's private internal version bit field. Mongoose then sends `$inc` without a version filter. It throws if Mongoose no longer keeps the flag there.
-- `incrementOnUpdate` (internal): a query hook. It does nothing unless the update stamps `updatedAt`. For object updates it merges `editRevision: 1` into `$inc`. For pipeline updates it appends a `$set` stage that uses `$add` with `$ifNull(…, 0)`.
-- `stampsUpdatedAt` (internal): detects a `$set.updatedAt` in an update, whether the update is an object or a pipeline.
-- `VERSION_INC` (internal): read from `Document` via `Reflect.get` rather than hard-coded.
+  - It sets the schema's `versionKey` to `editRevision`, which replaces `__v`.
+  - It adds a `pre('save')` hook. For a non-new document with a modified `updatedAt`, the hook calls `flagIncrement`.
+  - It adds a pre hook on `updateOne`, `updateMany` and `findOneAndUpdate` that runs `incrementOnUpdate`.
+- `flagIncrement(document)`: sets Mongoose's `VERSION_INC` bit in the document's private version field. The save then sends `$inc` on the version key without a version filter. It throws if Mongoose no longer keeps the flag there.
+- `incrementOnUpdate`: adds the increment to a query update only if `stampsUpdatedAt` finds an `updatedAt` in a `$set`.
+  - For an operator update it merges `$inc: { editRevision: 1 }`.
+  - For a pipeline update it appends a `$set` stage that computes `$add: [$ifNull(field, 0), 1]`.
+- `stampsUpdatedAt(update)`: checks every stage or object for a `$set` containing `updatedAt`.
+- `VERSION_INC`: read from `Document` with `Reflect.get`, so a Mongoose renumbering cannot silently change its meaning.
 
 ## Relationships
-- Model files (`src/modules/example/model.ts`, `src/modules/locales/model.ts`, `src/modules/orders/model.ts`, `src/modules/products/model.ts`, `src/modules/users/model.ts` and `src/modules/webhooks/model.ts`) are listed as neighbors. They are the schemas this plugin versions.
-- `tests/integration/persistence/revision.test.ts` is named in the source as the test that fails loudly if a Mongoose upgrade moves the private version flag.
-- The other neighbors (`src/infrastructure/persistence/serialize.ts`, `src/infrastructure/persistence/translatable-columns.ts`, `src/infrastructure/persistence/versioning.ts`, `src/modules/locales/controllers/update-locale-entries.ts`, `src/modules/locales/services/entries.ts`, `tests/unit/app/process-boot.test.ts`) are not referenced in this file's code.
+- The model files for locales, notes, orders, products, users and webhooks are the likely consumers that apply the plugin. Only the file list shows this; the plugin's source does not name them.
+- `tests/integration/persistence/revision.test.ts` is the guard for the private Mongoose version flag. It is meant to fail loudly if a Mongoose upgrade moves the flag.
+- `serialize.ts`, `translatable-columns.ts` and `versioning.ts` are persistence neighbors. `versioning.ts` presumably builds on the counter. This file does not import any of them.
+- `src/modules/locales/controllers/update-locale-entries.ts` and `src/modules/locales/services/entries.ts` in the locales module, and `tests/unit/app/process-boot.test.ts`, are graph neighbors. This file shows no direct interaction with them.
 
 ## Notes
-- The plugin must be applied after construction to a schema with `timestamps: true`. It identifies an edit by whether Mongoose's timestamps hook stamped `updatedAt`, and it does not read the query options.
-- Writes with `timestamps: false` (stock mirror, digest, session tokens, password change) do not stamp `updatedAt`, so they do not move the counter. An edit that changes nothing on the row stamps `updatedAt` by hand and does move it.
-- `Document#increment()` is deliberately avoided. It sets both the increment and the version-filter flags, so a save would fail when the row moved. That would turn "no `If-Match`, last writer wins" into an error.
-- Document-level `updateOne` and `deleteOne` are not hooked. Only the Model and Query forms are covered.
-- The private Mongoose internals used by `flagIncrement` could break on a Mongoose upgrade.
+- The rule is that the counter moves wherever `updatedAt` moves. Writes that pass `timestamps: false` (stock mirror, digest, session tokens, password change) get no `updatedAt` stamp and so no increment.
+- An edit that changes nothing on the row stamps `updatedAt` by hand, and that also moves the counter.
+- The plugin must be applied to a schema with `timestamps: true`, after the schema is constructed. Mongoose's timestamps hook has to run first, because the plugin reads its result to tell an edit from bookkeeping.
+- The `timestamps` option is not read from the query options, because Mongoose keeps that flag private to the query.
+- Document-level `updateOne` and `deleteOne` are not hooked. Only the Model and Query forms are.
+- `Document#increment()` is not used. It would also add a version filter, so a save would fail when the row moved, and "no `If-Match`, last writer wins" would turn into an error.

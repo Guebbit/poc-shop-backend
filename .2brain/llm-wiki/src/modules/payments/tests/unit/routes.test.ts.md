@@ -1,35 +1,38 @@
 ---
 source: src/modules/payments/tests/unit/routes.test.ts
-generated_at: 2026-11-22T07:06:23.422915+00:00
+source_sha256: aeb9e73aecd309e11d84fd692d814580bd021b09b591393fc640e9ae62f8b6bc
+context_sha256: 0553705be2ba43f757180b6df9b71f529a75ff83c3a23eae838b13847c36751b
+generated_at: 2026-12-14T13:48:15.927141+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/unit/routes.test.ts
 
 ## Purpose
-Unit tests that pin the payments route table: which endpoints exist, their order, and which guards (auth, permissions, rate limits, idempotency) sit on each. The tests treat the route table as a security contract. Everything is authenticated at the router level except the provider webhook and `GET /methods`, which are declared above the auth wall.
+Unit test that pins the payments route table's shape and its security guards. It checks which endpoints exist and in what order, which sit above or below the auth wall, which are admin-only, and how the confirm, sync and intent guard chains relate. It also covers the order-payment router. Its module docblock explains the reasoning: money routes require auth, while the provider webhook and `GET /methods` are public by design.
 
 ## Key elements
-- `WEBHOOK` (`POST /webhook/:provider`), `METHODS` (`GET /methods`): the two routes deliberately in front of the auth wall.
-- `INTENT_BUDGET` (`payments-intent-sync`): the namespace of the rate-limit budget that `POST /` and `POST /:id/sync` share.
-- `withoutHandler(signature)`: returns a route's guard list minus the final handler, so two routes' guards can be compared directly.
-- `describe('payment routes')` tests:
-  - **Route list:** the router mounts exactly 15 endpoints in a fixed order, with the webhook first.
-  - **Auth:** every route except the webhook and methods contains `isAuth`. The webhook and methods carry neither `isAuth` nor `getAuth`.
-  - **Webhook rate limit:** the webhook carries the `payment-webhook` rate limit.
-  - **Webhook position:** the webhook is declared at index 0, before the auth wall. Moving it below the wall would silently break deliveries.
-  - **Admin guards:** the only routes with permissions other than the shopper's `checkout:Cart` are the staff reads (`GET /`, `/search`, `/refunds`, `/attention`) and the refund routes (create, sync, settle, cancel).
-  - **Sync vs confirm:** `POST /:id/confirm` has the same guards as `POST /:id/sync`, minus `INTENT_BUDGET`, plus the confirm attempt/decline limiters, `paymentDeclineChallengeGate` and `idempotencyKey`. The sync guard prefix is `getAuth`, `isAuth`, `requirePermissionGuard`, `(anonymous)`, `INTENT_BUDGET`.
-  - **Intent/sync budget:** `POST /` and `POST /:id/sync` have identical guards, neither has `idempotencyKey`, and confirm does not use `INTENT_BUDGET`.
-  - **Order router:** `orderRouter` exposes `GET /:id/payments` (`getAuth`, `isAuth`, `getOrderPayments`) and `POST /:id/payments` (`getAuth`, `isAuth`, `requirePermissionGuard`, `idempotencyKey`, `postOrderPayment`).
+- **Constants**
+  - `WEBHOOK` (`POST /webhook/:provider`) and `METHODS` (`GET /methods`) are the two routes ahead of the auth wall.
+  - `INTENT_BUDGET` (`payments-intent-sync`) is the rate-limit namespace that `POST /intent` and `POST /:id/sync` share.
+- **`withoutHandler(signature)`**: returns a route's guard list from `guardsOn(router, …)` without the final handler, so two routes' guards can be compared.
+- **Tests (in `describe('payment routes')`)**
+  - The exact list and order of 15 route signatures on `router`.
+  - Every route except the webhook and methods route contains `isAuth`.
+  - The webhook and methods routes contain neither `isAuth` nor `getAuth`.
+  - The webhook carries the `payment-webhook` rate limit.
+  - The webhook is declared first, at index 0, because `router.use(getAuth, isAuth)` applies only to routes declared after it.
+  - The admin-guarded set is the staff reads (`GET /`, `POST /search`, `GET /refunds`, `GET /attention`) plus the refund routes (create, sync, settle, cancel). It is computed from `routeTable` permissions, ignoring the shopper-only `checkout:Cart` rule.
+  - `POST /:id/sync` has the same guards as `POST /:id/confirm`, except that confirm adds `payments-confirm-attempts`, `payments-confirm-declines`, `payments-confirm-declines-block`, `paymentDeclineChallengeGate` and `idempotencyKey`, and has no `INTENT_BUDGET`. Sync's own list is asserted to be `getAuth`, `isAuth`, `requirePermissionGuard`, `(anonymous)`, `INTENT_BUDGET`.
+  - `POST /` and `POST /:id/sync` have identical guards, and neither has `idempotencyKey`. Confirm does not carry `INTENT_BUDGET`.
+  - `orderRouter` mounts `GET /:id/payments` and `POST /:id/payments` with specific guard lists. The POST route is permission-guarded and idempotent.
 
 ## Relationships
-- `src/modules/payments/routes.ts`: provides `router`, the main table under test.
-- `src/modules/payments/order-routes.ts`: provides `orderRouter`, tested in the last case.
-- `tests/support/routes.ts` (`@tests/routes`): supplies the helpers `routeSignatures`, `routeTable`, `guardsOn` and `securityMock`. The file's `jest.mock` of `@infrastructure/http/middlewares/rate-limit` uses `securityMock` as its replacement.
+- Imports `router` from `src/modules/payments/routes.ts` and `orderRouter` from `src/modules/payments/order-routes.ts`. These are the two routers under test.
+- Imports `routeSignatures`, `routeTable` and `guardsOn` from `tests/support/routes.ts` (the `@tests/routes` alias). These helpers read the routers' signatures, permissions and guard names.
+- The rate-limit middleware (`@infrastructure/http/middlewares/rate-limit`) is mocked with `securityMock()` from the same support module. Limiters therefore show up as named guards.
 
 ## Notes
-- Guards are compared by name. `requireFreshAuth(…)` is an unnamed closure, so it appears as `(anonymous)`. The test compares whole guard lists instead of naming each one.
-- `/intent` is deliberately not idempotency-keyed: the ledger would store the response, `clientSecret` included.
-- `sync` omits the velocity limiters, the decline challenge gate and `idempotencyKey`. It never accepts a `paymentMethodRef`, and it is idempotent by construction, keyed on the provider's payment reference.
-- The admin-guard test only asserts on permissions, not on which role holds them.
+- The test works on guard names, not behavior. Closures with no name appear as `(anonymous)`, which is why whole guard lists are compared instead of individual guards.
+- Changing the route order, adding a session guard to the webhook, or reordering the auth wall will break these tests. The comments say this is intended, because moving the webhook below the wall would silently stop provider deliveries.
+- The `POST /intent` route is not in the signature list. The list has `POST /`, and the tests treat that route as the intent route.

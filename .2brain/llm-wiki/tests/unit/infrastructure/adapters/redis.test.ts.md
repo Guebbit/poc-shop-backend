@@ -1,29 +1,29 @@
 ---
 source: tests/unit/infrastructure/adapters/redis.test.ts
-sha256: 129f631f1f17fe07300fd120ba94c5d7534656a5d7b400f922558941afbe6fcc
-generated_at: 2026-11-08T10:10:14.704253+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 129f631f1f17fe07300fd120ba94c5d7534656a5d7b400f922558941afbe6fcc
+context_sha256: 53be4b2bcc1b3327e9b0bb98b5c11d706122d7cc7ce0e88dbc6a8f111134c840
+generated_at: 2026-12-14T16:17:41.276703+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/adapters/redis.test.ts
 
 ## Purpose
-
-Unit tests for the two pure, socket-free functions exported by `src/infrastructure/adapters/redis.ts` — `isRedisConnectionError` and `configuredRedisUrl`. These are tested in isolation because the remaining logic in that module (client construction, close) is exercised indirectly through the cache/rate-limit adapters that actually open a socket.
+Unit tests for the two pure helpers in `src/infrastructure/adapters/redis.ts`: `isRedisConnectionError` and `configuredRedisUrl`. The rest of the Redis module (client construction, close) is not covered here. It is exercised through the cache and rate-limit adapters that open a real socket.
 
 ## Key elements
-
-- **`describe('isRedisConnectionError')`** — Verifies the guard recognises each of the five real node-redis error classes (`ClientClosedError`, `ClientOfflineError`, `ConnectionTimeoutError`, `SocketClosedUnexpectedlyError`, `SocketTimeoutError`) and rejects a generic `Error` and `undefined`.
-- **`describe('configuredRedisUrl')`** — Verifies URL assembly from `NODE_REDIS_HOST`/`NODE_REDIS_PORT`, password encoding (`p@ss/w#d` → `p%40ss%2Fw%23d`), and the credential-less form when `NODE_REDIS_PASSWORD` is unset.
+- **`describe('isRedisConnectionError')`**
+  - Uses `it.each` with real node-redis error instances: `ClientClosedError`, `ClientOfflineError`, `ConnectionTimeoutError`, `SocketClosedUnexpectedlyError` and `SocketTimeoutError(1000)`. Each must return `true`.
+  - Checks that an ordinary `Error` (a `WRONGTYPE ...` message) and `undefined` return `false`.
+- **`describe('configuredRedisUrl')`**
+  - With host, port and password set, the URL is built as `redis://:<encoded-password>@host:port`. The password `p@ss/w#d` becomes `p%40ss%2Fw%23d`.
+  - With no password, the URL has no credentials: `redis://cache:6379`.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/redis.ts`** — The module under test. The file imports `configuredRedisUrl` and `isRedisConnectionError` directly.
-- **`tests/support/environment.ts`** — Provides `setEnvironment`, which injects/overrides `NODE_REDIS_URL`, `NODE_REDIS_HOST`, `NODE_REDIS_PORT`, and `NODE_REDIS_PASSWORD` for each `configuredRedisUrl` test case.
-- **`redis` (node-redis package)** — Source of the five error class instances used as inputs to `isRedisConnectionError`.
+- Imports `isRedisConnectionError` and `configuredRedisUrl` from `@infrastructure/adapters/redis` (`src/infrastructure/adapters/redis.ts`), the module under test.
+- Imports `setEnvironment` from `@tests/environment` (`tests/support/environment.ts`) to set the `NODE_REDIS_*` variables for each `configuredRedisUrl` case.
+- Imports the error classes directly from the `redis` package.
 
 ## Notes
-
-- The comment at the top makes the scoping intent explicit: client lifecycle is *not* tested here; it belongs to the adapter-level tests.
-- `NODE_REDIS_URL` is set to `undefined` in both `configuredRedisUrl` tests, confirming that the host/port/password path is the one under test (a pre-set full URL would bypass the assembly logic).
-- The `it.each` table uses real error instances, not mocks, so the test asserts behaviour against the actual class identities thrown by node-redis at runtime.
+- The inline comment says the node-redis errors each report `.name === 'Error'`. The test uses the real classes for that reason, so the implementation can't be checked against stand-in errors with a custom name.
+- Both `configuredRedisUrl` tests set `NODE_REDIS_URL` to `undefined`. This keeps a preset full URL from overriding the host/port/password assembly under test. The test file does not show how `NODE_REDIS_URL` is used when it is set.

@@ -1,44 +1,40 @@
 ---
 source: src/modules/tasks/module.ts
-sha256: d0aeb5fe0024755054b203019ea2b2ef2af3be247e37e4211922b46a07a2a59b
-generated_at: 2026-11-14T22:09:04.824671+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 94214e096214729d9832bded13fbf772991288f404af738daab43847c420f660
+context_sha256: 9a4c8438c89a22d7f4f7e24c9d2909e25a0b5f4c642d280d22b0552343c42425
+generated_at: 2026-12-14T14:23:45.967246+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/module.ts
 
 ## Purpose
-
-Entry-point manifest for the **tasks** module (public contact requests + system tasks). It wires the router, scheduled jobs, config, rate limits, personal-data export/erasure hooks, and cross-module domain-event subscriptions into a single `AppModule` object that the kernel registry can discover and mount.
+Manifest entry for the `tasks` module, which handles contact requests: anyone can file one, and admins read and triage them. It declares to the kernel registry what the module mounts, configures, schedules, exports/erases as personal data, and subscribes to. It also wires up the system tasks opened and closed in response to other modules' events.
 
 ## Key elements
-
-- **`default export`** — the `AppModule` literal (name `tasks`). Satisfies the `AppModule` type from `@kernel/registry`.
-- **`mounts`** — mounts the imported `router` at base path `/tasks`.
-- **`config`** — exposes `tasksConfig.slice` for the module's runtime configuration.
-- **`rateLimits`** — contact-form budgets defined in `./rate-limits.ts`.
-- **`jobs`** — scheduled/background jobs from `./jobs.ts`.
-- **`personalData`** — two export/erasure sections:
-  - `tasks` — `collect` calls `taskService.findOwnTasksForExport`; `erase` calls `taskService.eraseOwnTasks` (runs only inside the hard-delete transaction).
-  - `systemTasks` — `collect` calls `taskService.findSystemTasksForExport`; no `erase` (handled by the `tasks` section's erase, which owns the whole collection).
-- **`subscribe()`** — registers four `onDomainEvent` handlers that delegate to the `systemTasks` object from `./services/system.ts`.
-- **`locales` / `templates`** — filesystem paths (relative to `__dirname`) for i18n strings and view templates.
+- **Default export** (`satisfies AppModule`): the module manifest, named `tasks`. Its fields are:
+  - `mounts`: mounts the `router` from `./routes` at `/tasks`.
+  - `config`: `[tasksConfig.slice]`.
+  - `rateLimits`: `tasksRateLimits`, the contact-form budgets.
+  - `jobs`: `tasksJobs`.
+  - `staffReadPurposes`: maps `tasksAuditActions.ADMIN_TASK_VIEWED` to the purpose string `'handling your request'`.
+  - `personalData`: two sections, described below.
+  - `subscribe`: registers domain-event handlers.
+  - `locales` and `templates`: the `locales` and `templates` directories next to the file.
+- **`personalData` section `tasks`**: `collect` calls `taskService.findOwnTasksForExport(subject)` and always returns an array. `erase` calls `taskService.eraseOwnTasks(subject, session)`.
+- **`personalData` section `systemTasks`**: `collect` calls `taskService.findSystemTasksForExport(subject)`, covering tasks the system opened about the person, with staff ids withheld. It has no `erase` of its own.
+- **`subscribe`**: uses `onDomainEvent` to bind `systemTasks.onExportFailed` to `ACCOUNT_EXPORT_FAILED` and `systemTasks.onExportReady` to `ACCOUNT_EXPORT_READY`.
 
 ## Relationships
-
-- **`src/kernel/registry.ts`** — provides the `AppModule` type that the default export satisfies.
-- **`src/kernel/events.ts`** — provides `onDomainEvent`, used in `subscribe()` to listen to cross-module events.
-- **`src/modules/account/index.ts`** — source of the `ACCOUNT_EXPORT_FAILED` and `ACCOUNT_EXPORT_READY` events subscribed to in `subscribe()`.
-- **`src/modules/users/index.ts`** — source of the `USER_REVIEW_FLAGGED` and `USER_REVIEW_CLEARED` events subscribed to in `subscribe()`.
-- **`src/modules/tasks/services/system.ts`** — provides the `systemTasks` object whose handler methods are wired to the four domain events in `subscribe()`.
-- **`src/modules/tasks/routes.ts`** — supplies the HTTP router mounted at `/tasks`.
-- **`src/modules/tasks/services/index.ts`** — supplies `taskService`, used by both `personalData` hooks.
-- **`src/modules/tasks/jobs.ts`**, **`rate-limits.ts`**, **`config.ts`** — imported and re-exposed in the manifest.
-- **`src/modules/tasks/tests/integration/export.test.ts`** / **`ownership.test.ts`** — integration tests exercising the `personalData` collect/erase hooks defined here.
+- `@kernel/registry`: supplies the `AppModule` type that the manifest must satisfy.
+- `@kernel/events`: supplies `onDomainEvent`, used in `subscribe`.
+- `@modules/account` (`index.ts`): supplies the `ACCOUNT_EXPORT_FAILED` and `ACCOUNT_EXPORT_READY` event constants this module listens for.
+- `./routes`, `./jobs`, `./rate-limits`, `./config` and `./audit`: supply the router, jobs, rate limits, config slice and audit action constants plugged into the manifest.
+- `./services` (`taskService`) and `./services/system` (`systemTasks`): supply the export/erase operations and the event handlers.
+- `src/modules/tasks/tests/integration/export.test.ts` and `ownership.test.ts`: integration tests for the export and ownership behavior this manifest wires up.
 
 ## Notes
-
-- `personalData.tasks.erase` receives a `session` argument and is explicitly scoped to the **hard-delete transaction**; it must not run at the reversible-lock stage.
-- The `systemTasks` section intentionally omits `erase` because the `tasks` section's erase hook owns the full collection — duplicating it would cause double-deletion.
-- `collect` must always return an array even when the set is empty (contract requirement).
-- The module *announces* `task.opened` / `task.assigned` domain events but does **not** send user-facing notifications itself; the `notifications` module handles that.
+- Erasure of system tasks is handled by the `tasks` section's `erase` hook, which owns the whole collection. The `systemTasks` section has none.
+- The `tasks` `erase` hook runs only inside the hard-delete transaction, never at the reversible lock.
+- The module announces `task.opened` and `task.assigned`, and the `notifications` module does the telling. Neither the announcing code nor the event names appear in this file.
+- Messages sent while signed in record the sender's account. Anonymous ones record only the typed address. Export and erasure cover both (see `./domain/ownership`).

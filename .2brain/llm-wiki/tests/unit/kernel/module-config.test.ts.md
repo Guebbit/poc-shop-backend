@@ -1,38 +1,36 @@
 ---
 source: tests/unit/kernel/module-config.test.ts
-sha256: ebdcb8893fb5996ac78755afa45fc37f6cdba782901ebf8f1d8bca107a8e6644
-generated_at: 2026-11-08T10:27:24.791351+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 6be91edf6439c6452b08df5df05976387553f0a6937c3644084a7c42ddcd92db
+context_sha256: 7aa4a81116ef5dab59cf954682bd8c31a51c79cb504221b1fad97449efe7249e
+generated_at: 2026-12-14T16:33:07.895874+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/module-config.test.ts
 
 ## Purpose
-
-Unit tests for the boot-gate functions `assertModuleConfig` and `configSlicesOf` (from `@kernel/module-config`). Verifies that a misconfigured deployment is refused at startup with a single message naming every offender, rather than failing at runtime. Scope is the *collecting* behaviour—what a module and the app tier each contribute to one refusal. Message wording and `assertConfigIn` internals are covered in `tests/unit/infrastructure/config/define.test.ts`; app-tier-owned variables are asserted in `tests/unit/app/config.test.ts`.
+Unit tests for `assertModuleConfig`, the boot gate that refuses to start a misconfigured deployment. The file covers the *collecting* side: what each module and the app tier contribute, and that a single refusal names every offender. Message wording and grouping belong to `assertConfigIn` (tested in `tests/unit/infrastructure/config/define.test.ts`). App-owned variables (`NODE_URL`, SMTP, provider selectors) are tested against `APP_CONFIG_SLICES` in `tests/unit/app/config.test.ts`, because the kernel must not name modules or adapters.
 
 ## Key elements
-
-- **`configure()`** — sets `NODE_ENV` to `'development'`, disabling the test-environment short-circuit so presence and cross-field rules actually execute.
-- **`moduleRequiring(name, variable, minLength)`** — factory returning a minimal `AppModule` whose sole slice declares one `secret` field; used to exercise single-variable and multi-variable cases.
-- **`failing(name, message)`** — factory returning a module whose slice `check` returns a fixed message; used to verify that caller-declared checks run alongside module checks in the same throw.
-- **`describe('module-declared slices')`** — placeholder detection, multi-offender single throw, comma-separated ring validation (member-by-member, trailing-comma tolerance, all-comma refusal), and `minLength: 0` semantics (unset is fine, placeholder is not).
-- **`describe('the environment that skips the presence rules')`** — confirms `NODE_ENV=test` short-circuits all presence checks.
-- **`describe('appSlices')`** — verifies caller-declared slices (second argument to `assertModuleConfig`) are folded into the same refusal and that their `check` functions execute.
-- **`describe('a module's rate-limit budgets')`** — confirms `configSlicesOf` converts a `RateLimitBudget` into a named slice (`'demo-rate-limits'`), that a non-integer ceiling is refused even under `NODE_ENV=test`, and that a module with no budgets yields an empty array.
+- `configure()` — sets `NODE_ENV=development` so presence and cross-field rules actually run.
+- `moduleRequiring(name, variable, minLength)` — builds an `AppModule` whose single slice requires one `secret` variable with a `change-me` placeholder.
+- `failing(name, message)` — builds an `AppModule` whose slice `check` returns one fixed message.
+- `describe('module-declared slices')` — covers:
+  - placeholder values are rejected;
+  - all offenders are reported at once (`SECRET.*SECRET_TWO`);
+  - comma-separated key rings are checked member by member (a placeholder member fails; a trailing comma is tolerated; a value of only commas is refused);
+  - a `minLength` of 0 allows an unset variable but not the placeholder.
+- `describe('the environment that skips the presence rules')` — with `NODE_ENV=test`, nothing is enforced even when the variable is unset.
+- `describe('appSlices …')` — a caller-supplied slice is folded into the same refusal as module slices, and its `check` runs alongside the modules' checks.
+- `describe('a module’s rate-limit budgets')` — `configSlicesOf` turns a module's `rateLimits` into a `demo-rate-limits` slice. A non-integer ceiling (`BUDGET_MAX='20/min'`) is refused even under `NODE_ENV=test`. A module with no budgets yields `[]`.
 
 ## Relationships
-
-- **`src/kernel/module-config.ts`** — system under test; exports `assertModuleConfig` and `configSlicesOf`.
-- **`src/infrastructure/config/define.ts`** — `defineConfig` is called to build the `.slice` objects that form the test fixtures.
-- **`src/infrastructure/config/fields.ts`** — `secret` and `text` constructors populate the `shape` objects inside those fixtures.
-- **`src/kernel/registry.ts`** — provides the `AppModule` type used by the factory helpers and the budget test.
-- **`src/types/rate-limit-budget.ts`** (via `@types`) — `RateLimitBudget` type for the budget fixture.
-- **`tests/support/environment.ts`** — `withoutEnvironmentInThisFile` isolates the five env vars at file scope; `setEnvironment` is the per-test mutation helper.
+- Tests `assertModuleConfig` and `configSlicesOf` from `src/kernel/module-config.ts`.
+- Builds slices with `defineConfig` (`src/infrastructure/config/define.ts`) and the `secret`/`text` field helpers (`src/infrastructure/config/fields.ts`).
+- Uses the `AppModule` type from `src/kernel/registry.ts` and `RateLimitBudget` from `src/types` (`src/types/rate-limit-budget.ts`).
+- Uses `withoutEnvironmentInThisFile` and `setEnvironment` from `tests/support/environment.ts` (imported as `@tests/environment`) to isolate `NODE_ENV`, `SECRET`, `SECRET_TWO`, `CALLER_OWNED` and `BUDGET_MAX`.
 
 ## Notes
-
-- **Every presence/cross-field case must call `configure()` first.** Under `NODE_ENV=test` those rules are short-circuited, so a test that forgets the call asserts nothing.
-- **Trailing comma in a ring is a typo, not an empty member.** `'a-real-secret-value,'` passes; `',,'` fails. The split logic strips trailing empty entries but refuses a value that is *only* delimiters.
-- **Budget ceiling validation is the one check that fires under `NODE_ENV=test`.** Presence rules are skipped, but a non-integer `BUDGET_MAX` still throws—deliberately, so a broken ceiling is caught in CI too.
-- **`withoutEnvironmentInThisFile`** is a file-scoped guard (not a per-test `beforeEach`), ensuring no outer test leaks `SECRET`, `SECRET_TWO`, `CALLER_OWNED`, `BUDGET_MAX`, or `NODE_ENV` into these cases.
+- Every presence case must move `NODE_ENV` off `test` first. Presence and cross-field rules short-circuit under `test`, so a case that skipped this would assert nothing.
+- The rate-limit integer check is the exception: it still fires under `NODE_ENV=test`.
+- Several multi-offender assertions use order-insensitive regexes (`A.*B|B.*A`). The `SECRET.*SECRET_TWO` assertion is order-sensitive.

@@ -1,42 +1,40 @@
 ---
 source: src/infrastructure/adapters/mail-transports.ts
-source_sha256: fe948748607e0d1c55e656286711661bb11d63c106c57df4579ae45971378da5
-context_sha256: fdc8e842956d253ba750bbfcb0214f996efe64f42f898f2cf715d93f0492465d
-generated_at: 2026-11-22T02:39:57.471818+00:00
+source_sha256: 29ebbe0bf3a88466514786de36d43d496f6140b29ebd3132a2f1c909d8aca71c
+context_sha256: f5b25afaf5c9bf4216769904fa62bcf6b457473cb92169ea6830ab6a5807a263
+generated_at: 2026-12-14T10:50:36.931152+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/mail-transports.ts
 
 ## Purpose
-The mail transport registry: it decides how an email leaves the process, selected by `NODE_MAIL_TRANSPORT`. Production registers only `smtp`. Pretend transports (`log`, `outbox`) are test doubles that live in `scenarios/support/doubles/` and are registered by the development doubles and by jest. The file is deliberately light: it imports no `nodemailer` or `ejs` at runtime, because jest setup and the development doubles load it before the application.
+The mail transport registry: decides how an email leaves the process, selected by `NODE_MAIL_TRANSPORT`. Production registers only `smtp`. Pretend transports (`log`, `outbox`) are test doubles that live in `scenarios/support/doubles/` and are registered by the development doubles and by jest. The file is deliberately light (no `nodemailer` or `ejs` imports at runtime) because jest setup and the development doubles load it before the application.
 
 ## Key elements
-- `OutgoingMail`: what a transport is handed. It holds the `request` envelope, the `templateName` (outbox name), the translated `data`, and a lazy `render()` that produces the nodemailer `SendMailOptions`. A transport that records name and data never calls `render`, so no render happens.
+- `OutgoingMail`: what a transport is handed: the caller's `request` envelope, `templateName` (`<module>.<template>`), translated `data`, and a lazy `render()` that produces nodemailer `SendMailOptions`. A recording transport can skip `render` so no rendering happens.
 - `MailTransportAdapter`: the transport contract.
-  - `delivers(mail: MailConfig)`: whether mail sent through this transport reaches a real inbox.
-  - `send(mail)`: hands off one message and optionally returns a `SentMessageInfo` receipt.
+  - `delivers(mail: MailConfig)` reports whether mail reaches a real inbox.
+  - `send(mail)` hands off one message and returns an optional receipt.
 - `smtpTransport` (private): `delivers` is true when `NODE_SMTP_HOST` is set. `send` dynamically imports `./smtp-transport` and calls `sendBySmtp`, so nodemailer loads on first send.
-- `DEVELOPMENT_TRANSPORTS`: `['log', 'outbox']`. These are names only, used so a refusal outside `NODE_ENV=development` can explain why `log` is unavailable. A test keeps this list equal to what `registerDoubles` registers.
-- `registerMailTransport(name, transport)`: adds or overrides a transport in the registry.
-- `resolveMailTransport()`: returns the transport named by `mailConfig().NODE_MAIL_TRANSPORT`, resolved on each send. It throws for an unknown name via `requireProvider`.
-- `mailDelivers(mail)`: asks the named transport whether it delivers. It returns `false` for an `undefined` slice or an unknown transport name.
-- `mailTransportProbe`: a boot probe, built with `defineProbe('mail-transport', resolveMailTransport)`, that surfaces a bad transport name at boot.
+- `DEVELOPMENT_TRANSPORTS`: the names `['log', 'outbox']`. They are used only so a refusal outside `NODE_ENV=development` can say why they are unavailable.
+- `registerMailTransport(name, transport)`: adds or overrides a transport.
+- `resolveMailTransport()`: returns the transport named by `NODE_MAIL_TRANSPORT` (default `smtp`), resolved on every send. It throws on an unknown name instead of falling back to `smtp`.
+- `mailDelivers(mail)`: whether a parsed mail slice sends to a real inbox. It returns `false` for an `undefined` slice or an unknown transport name.
+- `mailTransportProbe`: a boot probe (`defineProbe('mail-transport', resolveMailTransport)`) that catches a typo at boot rather than on the first email.
 
 ## Relationships
-- `./config` supplies `mailConfig` and the `MailConfig` type, which is where `NODE_MAIL_TRANSPORT` and `NODE_SMTP_HOST` come from.
-- `@infrastructure/runtime/provider-registry` supplies `createSharedProviderRegistry` and `requireProvider`, which back the registry and the resolver.
+- `scenarios/support/doubles/register.ts` registers the `log` and `outbox` transports through `registerMailTransport`. The implementations are in `mail-log.ts` and `mail-outbox.ts` in the same directory. `tests/unit/scenarios/doubles-registry.test.ts` keeps `DEVELOPMENT_TRANSPORTS` equal to what `registerDoubles` registers.
+- `./config` supplies `mailConfig` and the `MailConfig` type. `mailConfig().NODE_MAIL_TRANSPORT` is read at resolve time.
+- `./smtp-transport` provides `sendBySmtp`, loaded lazily.
+- `@infrastructure/runtime/provider-registry` supplies `createSharedProviderRegistry` and `requireProvider`.
 - `@infrastructure/config/define` supplies `defineProbe`.
-- `./smtp-transport` is lazily imported by the `smtp` transport for the actual send.
-- `@types` (`src/types/index.ts`) supplies `EmailJobPayload`, which the `request` field of `OutgoingMail` is typed from.
-- `scenarios/support/doubles/register.ts` registers the `log` and `outbox` doubles through `registerMailTransport`. `mail-log.ts` and `mail-outbox.ts` are those doubles' implementations of `MailTransportAdapter`.
-- `./mailer` is the sending side that builds `OutgoingMail` and resolves a transport. This is inferred from the neighbor list; the file does not name it.
-- `src/modules/account/two-factor/methods/email.ts` asks `mailDelivers` instead of comparing transport names.
-- `tests/unit/infrastructure/adapters/mailer-transport.test.ts` tests this behavior.
-- `src/app/config.ts` and `src/infrastructure/adapters/config.ts` are config neighbors. The file reads config only through `./config`.
+- `@types` supplies `EmailJobPayload`.
+- `src/modules/account/two-factor/methods/email.ts` uses `delivers` to ask whether a mailed code can reach a person.
+- `src/app/config.ts`, `src/infrastructure/adapters/mailer.ts` and `tests/unit/infrastructure/adapters/mailer-transport.test.ts` are related neighbors.
 
 ## Notes
-- An unknown `NODE_MAIL_TRANSPORT` throws rather than falling back to `smtp`, so a typo cannot turn into mail sent for real. Naming a development double outside `NODE_ENV=development` gets a message explaining that it loads only in development.
-- The registry is created with `createSharedProviderRegistry`, so a double registered at boot survives a module reset.
-- The probe has no shape of its own. The resolver imports the config, so the config cannot import the resolver without a cycle.
-- `delivers` takes the mail slice as an argument because boot checks judge an environment they were handed (`mailConfig.readIn`), not the store's.
+- The registry is shared across module instances, so a double registered at boot survives a module reset.
+- An unknown transport throws rather than defaulting to `smtp`. A typo would otherwise send real mail.
+- `mailTransportProbe` takes no shape (the file says "shape-less"). The resolver imports the config, so the config cannot import the resolver.
+- `mailDelivers` takes the slice as an argument because boot checks may judge an environment other than the store's (`mailConfig.readIn`).

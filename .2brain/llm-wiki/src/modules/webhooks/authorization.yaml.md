@@ -1,34 +1,31 @@
 ---
 source: src/modules/webhooks/authorization.yaml
-sha256: 1e87ea9816d1dce30e15d111aca198e6e90dfd60069521afc5e3e8f0e150ffd0
-generated_at: 2026-11-08T09:00:06.359538+00:00
-model: ollama:qwen3.8:27b
+source_sha256: ab2e0ffc542d760c23e71740b7cca1b429c9bbb7c18b6ed68015049a7db708c8
+context_sha256: e5b9d38119c7e71ff918b00162df10cb01209edd6bb97a2298a0f9bfa597a355
+generated_at: 2026-12-14T14:50:23.495573+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/authorization.yaml
 
 ## Purpose
-
-Declarative authorization policy for the `webhooks` module. It defines which actions a tenant may perform on `WebhookSubscription` resources and groups those actions into reusable permission sets, so that downstream enforcement (middleware, API gates, etc.) can check access without hard-coding rules.
+Declares the authorization rules (permission keys) and rule sets for the `webhooks` module. It defines which actions can be performed on `WebhookSubscription` within a tenant, and groups them into display and management sets that can be assigned to roles.
 
 ## Key elements
-
-- **`rules`** — Four action-level rules, all scoped to `tenant` on subject `WebhookSubscription`:
-  - `read` — access subscriptions, delivery log, and event catalogue.
-  - `create` — add a subscription (mints its first secret).
-  - `update` — modify, toggle, rotate/drop secrets, replay a delivery. Deliberately bundled because all these operations share the same blast radius.
-  - `delete` — remove a subscription. Kept separate from `update` because the blast radius differs.
-- **`sets`** — Two named permission bundles for coarse-grained assignment:
-  - **`WebhookDisplay`** — read-only (maps to `read:WebhookSubscription`).
-  - **`WebhookManagement`** — write operations (maps to `create`, `update`, and `delete`).
+- **`rules`**: four tenant-scoped rules on subject `WebhookSubscription`, module `webhooks`:
+  - `read`: view subscriptions, the delivery log and the event catalogue.
+  - `create`: add a subscription, minting its first secret.
+  - `update`: change a subscription, enable or disable it, rotate or drop a secret from its ring, and replay a delivery. These share one key because they have the same blast radius (the wrong party gets signed deliveries, or the right one stops getting them).
+  - `delete`: remove a subscription. Kept separate from `update` because its blast radius differs.
+- **`sets`**: named bundles of rules, each in module `webhooks`:
+  - `WebhookDisplay`: `read:WebhookSubscription`.
+  - `WebhookManagement`: `create:`, `update:` and `delete:WebhookSubscription`.
 
 ## Relationships
-
-- **`src/modules/webhooks/module.ts`** — The module entry point that registers the `webhooks` module. This YAML file is the policy document it references when the authorization layer resolves `module: webhooks` rules for the `WebhookSubscription` subject.
+- `authorization-roles.yaml` is the sibling file in the same module. It is the likely place where roles reference these rules or sets. That file's contents are not shown here.
+- `openapi.yaml` is the module's API spec. It is related through the dependency graph, but nothing in this file references it directly.
 
 ## Notes
-
-- All rules share `scope: tenant`, meaning a tenant can only act on its own subscriptions; cross-tenant access is not granted here.
-- The `update` rule intentionally lumps several distinct operations (toggle, secret rotation, replay) under one key. If you need finer-grained control, you must add new rules rather than splitting `update`.
-- `delete` is deliberately **not** included in the same conceptual bucket as `update` (see the inline comment). Treat it as a separate, higher-privilege action when composing permissions.
-- The sets use shorthand `action:Subject` notation (e.g. `read:WebhookSubscription`) rather than repeating the full rule object; they resolve against the `rules` block above.
+- Rule identifiers take the form `action:Subject`, for example `read:WebhookSubscription`. Sets refer to rules in that form.
+- `WebhookManagement` does not include `read`. Anyone who needs to view subscriptions as well as manage them needs `WebhookDisplay` too.
+- Delivery log, event catalogue, secret rotation and replay have no rules of their own. They fall under `read` and `update`.

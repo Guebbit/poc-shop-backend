@@ -1,30 +1,43 @@
 ---
 source: src/modules/shop-tasks/module.yaml
-sha256: a67872967020a4c1deda4fec28e89e9b9ce0b3a6a442d351959b8cca70d5b804
-generated_at: 2026-11-14T21:51:12.954879+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 4d9192cb9f74d4c29fbff16cdef4c76be59a2d87fb74e0d094c7ae1fd5b0b3e4
+context_sha256: 41bbfea24dcdfaa7b36c40093986a25416daa7edc63c79ecfdf3ff3d83e73656
+generated_at: 2026-12-14T14:09:29.123628+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/module.yaml
 
 ## Purpose
-
-Declarative manifest for the **shop-tasks** module: it names the module's role (the shop's helpdesk side — opening to-dos, writing buyer/staff messages, sending the staff digest), lists every module it depends on, and registers two scheduled sweep jobs. It exists so the runtime and the dependency graph can discover what this module subscribes to and when it fires.
+Declares the `shop-tasks` module's metadata: its summary, subdomain, tags, the modules it depends on, and the scheduled jobs it runs. The module is the shop's side of the helpdesk. It opens to-dos for payment, stock or delivery situations that need a person, writes buyer messages and staff work notices, and sends the staff digest.
 
 ## Key elements
-
-- **`summary` / `subdomain` / `group`** — Identity metadata: supporting subdomain, `shop` group.
-- **`dependsOn`** (15 entries) — The full set of modules this module reads from or subscribes to. Inline comments on each entry explain *why* the edge exists (event subscription, digest counting, entity naming).
-- **`jobs.sweepStaffDigest`** (`sweep:staff-digest`, `30 6 * * *`) — Daily job that rewrites the staff summary rows (transfers due, unshipped, undecided returns, open holds, missing tracking codes, undelivered parcels, stale refunds, low stock) and mails each person their newly-appeared or grown overdue items.
-- **`jobs.sweepStaffWeekly`** (`sweep:staff-weekly`, `30 6 * * 1`) — Monday job that rewrites the late-preorder row for order-editing staff and mails it when it appeared or grew.
+- **`summary`**: one-line description of the module's role.
+- **`subdomain: supporting`** and **`tags: [tier:shop]`**: classification of the module.
+- **`dependsOn`**: 13 modules, each with an inline comment giving the reason (see Relationships).
+- **`jobs.sweepStaffDigest`** (`sweep:staff-digest`): runs daily at `30 6 * * *`. It rewrites the staff summary rows and mails each person the overdue ones that appeared or grew. The rows cover:
+  - transfers due
+  - unshipped orders
+  - undecided returns
+  - open holds
+  - missing tracking codes
+  - undelivered parcels
+  - stale refunds
+  - low stock
+- **`jobs.sweepStaffWeekly`** (`sweep:staff-weekly`): runs Mondays at `30 6 * * 1`. It rewrites the late-preorder summary row for staff who edit orders, and mails it when it appeared or grew. It sets `staleAfter: 1213200` seconds, which is two weekly runs (14 days) plus an hour.
 
 ## Relationships
-
-- **`src/modules/shop-tasks/module.ts`** — The TypeScript implementation that consumes this manifest. The YAML declares *what* the module is and *when* its jobs run; the `.ts` file contains the event handlers and job logic.
+- **`module.ts`**, **`openapi.yaml`** and **`frontend-links.yaml`** sit alongside this file in the module directory. The file's content does not show how they use it.
+- **Event subscriptions**: the `dependsOn` comments say the module subscribes to events from `cart`, `delivery`, `inventory`, `orders`, `payments`, `returns`, `stock-alerts` and `wishlist`.
+- **Digest counts**: `delivery` (parcels), `inventory` (low stock), `orders`, `payments` (stale refunds) and `returns`.
+- **Other dependencies**:
+  - `notifications`: writes buyer messages, staff notices and digest rows.
+  - `tasks`: opens and clears the to-dos.
+  - `users`: tells who can act today, for the digest.
+  - `shop`: supplies the shop's country, which decides who owes a delay-consent reminder.
+  - `products`: names the product of a stock movement whose outcome is unknown.
+  - `delivery` and `payments`: also used to name the order of a fulfillment order or a payment.
 
 ## Notes
-
-- The `dependsOn` list is the authoritative event-subscription and data-read surface. If a new upstream event is added, the corresponding entry (and its comment) must appear here or the dependency graph will miss the edge.
-- Several dependencies are used **only** inside the digest count (e.g., `delivery` parcels, `inventory` low-stock, `payments` stale refunds, `returns` count, `orders` count). They are not event subscribers for to-do creation; the to-do-creation path is narrower (cart, delivery, inventory, payments refund/dispute, returns, stock-alerts, wishlist).
-- `shop` and `users` are **read-only** lookups (country for delay-consent reminders; who can act for digest delivery) — they carry no events this module subscribes to.
-- Both jobs fire at **06:30**; the weekly one additionally constrains to Monday. They are idempotent rewrites of summary rows, not one-shot triggers.
+- `payments` decides which refunds are owed and whether any dispute kept money. This module only words the message.
+- The weekly job's `staleAfter` comment says the value allows for the lease and a late run.

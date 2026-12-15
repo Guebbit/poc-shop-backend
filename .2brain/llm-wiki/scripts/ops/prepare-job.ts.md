@@ -1,32 +1,32 @@
 ---
 source: scripts/ops/prepare-job.ts
-source_sha256: afc7fb05b039b72f7e0c783d5e1d67b145d3f6958f4ad583f4ab92beb0cdb156
-context_sha256: 37ae70c0bc9d5759273ce099da859358699b71b4ce2f112cea6f8013bfdbfcb9
-generated_at: 2026-11-22T02:11:16.361828+00:00
+generated_at: 2026-12-14T10:27:15.975579+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/ops/prepare-job.ts
 
 ## Purpose
-Provides the shared pieces of a scheduled job's lifecycle: what gets installed before the job runs (`prepareJob`) and how the work itself is executed (`runJobWork`). It is shared by `run-job.ts` and by tests that drive a job through the runner's own path. Every job boots the same way the app does, so mail built in cron reads like mail built in the web process. There is deliberately no per-job opt-in.
+Holds the two shared pieces of a scheduled job's lifecycle: what gets installed before the job runs, and how the work step is executed. `run-job.ts` and the integration tests that drive a job through the runner's own path both use it. Every job boots like the app does, so a mail built in cron reads like one built in the web process. There is no per-job opt-in.
 
 ## Key elements
-- **`prepareJob()`**: Calls `registerModules(enabledModules)` to install every module's event subscriptions, then `bootRendering()` to install translations, mail templates and the admin copy overlay. Returns a `Promise<void>`.
-- **`runJobWork(job)`**: Runs `job.run()` and then `settleOutboxNudges()`, so listeners (and the mail they build) have finished before connections close. If `job.lease` is set, the work runs inside `withLease(job.name, job.lease.ttlMs, ...)`. If the lease is held by someone else, the job is skipped and an info log line is written.
+- **`prepareJob()`**: calls `registerModules(enabledModules)` to install every module's event subscriptions. It then returns `bootRendering()`, which installs translations, mail templates and the admin copy overlay. It needs the database, because the overlay is read from it. Jobs declared `connectFirst: false` skip it.
+- **`runJobWork(job)`**: runs `job.run()` and then `settleOutboxNudges()`, so listeners and the mail they build finish before connections close.
+  - If the job has no `lease`, it runs plainly.
+  - If it has one, it runs inside `withLease(job.name, job.lease.ttlMs, ...)`, with the settle step inside the lease.
+  - If the lease is already held, it logs `"<name> skipped: another holder already has the lease."` via `logger.info`.
 
 ## Relationships
-- **`scripts/ops/run-job.ts`**: the runner that uses these helpers.
-- **Integration tests** (`ops-outbox-sweep-job`, `ops-payment-effects-job`, `ops-task-overdue-job`, `ops-webhook-retry-job`): call these helpers to run a job through the same path as the runner.
-- **`src/kernel/registry.ts`**: supplies `registerModules` and the `JobDeclaration` type (`name`, `run`, optional `lease` with `ttlMs`).
-- **`src/modules.ts`**: supplies `enabledModules`, the list passed to `registerModules`.
-- **`src/app/boot-rendering.ts`**: supplies `bootRendering`.
-- **`src/kernel/outbox.ts`**: supplies `settleOutboxNudges`, called after the job's work.
-- **`src/infrastructure/persistence/lease.ts`**: supplies `withLease`, which provides mutual exclusion for leased jobs.
-- **`src/infrastructure/adapters/logger.ts`**: supplies `logger`, used for the "skipped" message.
+- `scripts/ops/run-job.ts`: the runner that uses these helpers.
+- `@kernel/registry`: supplies `registerModules` and the `JobDeclaration` type (`name`, `run`, `lease`).
+- `src/modules.ts`: supplies `enabledModules`.
+- `src/app/boot-rendering.ts`: supplies `bootRendering`.
+- `@kernel/outbox`: supplies `settleOutboxNudges`.
+- `@infrastructure/persistence/lease`: supplies `withLease`.
+- `@infrastructure/adapters/logger`: used to log skipped runs.
+- The integration tests for the outbox sweep, payment effects, task overdue and webhook retry jobs (`tests/integration/ops-*-job*.test.ts`) drive jobs through this shared path.
 
 ## Notes
-- `prepareJob` needs the database, because the overlay is read from it. Jobs declared with `connectFirst: false` skip it.
-- Subscriptions must be registered because events go unheard without them, and the outbox relay refuses to run with none.
-- `settleOutboxNudges()` runs inside the lease, so settling completes before the lease is released.
-- `withLease` returns `undefined` for a skipped run, and a job's own result is often `undefined` too. The code therefore wraps the job in `.then(() => true)` so that "ran" can be told apart from "skipped".
+- `registerModules` is deliberately not left to each job. The header says a list a job must remember to fill has been under-filled three times.
+- The outbox relay refuses to run with no event subscriptions registered, so `prepareJob` has to run first.
+- `withLease` returns `undefined` for a skipped run, and a job's own result is often `undefined` too. The code therefore wraps the run as `run().then(() => true)` and treats only `undefined` as "skipped".

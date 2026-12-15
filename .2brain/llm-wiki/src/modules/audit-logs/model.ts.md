@@ -1,42 +1,43 @@
 ---
 source: src/modules/audit-logs/model.ts
-source_sha256: c5d5353b545451466acf297b86b839aac5eb4c19f95442df07c8a28c5f705cf5
-context_sha256: b369adb64c70477852a82bd5a8f5f05debf336e3473c16327823ce770f8d88d7
-generated_at: 2026-11-22T04:26:45.884692+00:00
+source_sha256: 95fbeca3cce206c321469d03f440ed72b38b895378209e861cbd33f02a6b95f1
+context_sha256: fb5a929d0ba1db5a07280fa2bb4b1ec2ec755cf05ff91a49e1496eb494736080
+generated_at: 2026-12-14T12:13:24.762247+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/model.ts
 
 ## Purpose
-Defines the Mongoose model for the persisted audit trail. The audit logger remains the compliance record; this collection exists so `GET /observability/audit` can answer "what has actor X done" from the API. Fields are camelCase and returned verbatim as `AuditEntryItem` in `openapi.yaml`.
+Defines the Mongoose model for the persisted audit trail. It is the durable counterpart to the audit logger in `@infrastructure/observability/audit`. The logger stays the compliance record. This collection exists so `GET /observability/audit` can answer "what has actor X done". Fields are camelCase and are returned verbatim as `AuditEntryItem` in `openapi.yaml`.
 
 ## Key elements
-- **`AuditLogDocument`**: interface extending `Document` and `Omit<AuditEntry, 'action'>`. It is derived from `AuditEntry` so the two shapes cannot drift. `action` is widened to `string`, because stored rows may name actions that this build has since renamed or retired.
-- **`AuditLogModel`**: `Model<AuditLogDocument>` type alias.
-- **`auditLogSchema`**: the schema.
-  - Required: `actorUserId`, `actorRole`, `actorScope`, `action`, `outcome`, `timestamp`, `level`.
-  - Enums come from `AUDIT_ACTOR_ROLES`, `AUDIT_OUTCOMES` and `AUDIT_LEVELS` (from the audit infrastructure) and from `AUTHORIZATION_SCOPES` (from `@types`).
-  - Optional: `actorCredentialId`, `actorRoleName` (deliberately not an enum), `ip`, `userAgent`, `requestId`, `traceId`, `targetType`, `targetId`, `subjectId`.
+- `AUDIT_ENUMS_MATCH_CONTRACT`: a compile-time tuple of `SameMembers<...>` checks. It makes `tsc` fail if the emitter's role, outcome or level lists drift from the `AuditEntryItem` enums.
+- `AuditLogDocument`: a document interface derived from `Omit<AuditEntry, 'action'>`. It widens `action` to `string`, because stored rows may carry actions from older builds that have since been renamed or retired.
+- `AuditLogModel`: the `Model<AuditLogDocument>` type.
+- `auditLogSchema`: the schema.
+  - Enum-constrained fields are `actorRole`, `actorScope`, `outcome` and `level`.
+  - `actorRoleName` is deliberately open (no enum).
   - `metadata` is `Mixed`.
-  - Options are `timestamps: false` and `bufferCommands: false`.
-- **Indexes**:
-  - Compound indexes with `timestamp: -1` on `actorUserId`, `action`, `targetId` and `subjectId`. They back the endpoint filters `actor`, `action`, `target` and `subject`.
-  - A TTL index on `timestamp` with `expireAfterSeconds = NODE_AUDIT_RETENTION_DAYS * DAY_SECONDS`.
-- **`applyAuditLogTransform`**: calls `applySerialization` with `dropId: true` and `virtuals: false`. An `after` hook converts `timestamp` to an ISO-8601 string.
-- **`auditLogModel`**: the model, registered as `'AuditLog'`.
+  - `timestamp` is the entry's own time, so `timestamps: false`.
+  - `bufferCommands: false` makes offline writes fail immediately.
+  - Optional fields are `actorCredentialId`, `actorRoleName`, `ip`, `userAgent`, `requestId`, `traceId`, `targetType`, `targetId`, `subjectId` and `metadata`.
+- Indexes, all compound with `timestamp: -1` because queries sort newest-first:
+  - `actorUserId`, `action`, `targetId` and `subjectId`.
+  - `actorCredentialId`, which also carries `_id: -1` to match the `AUDIT_SORT` sort of `{ timestamp: -1, _id: -1 }`.
+  - A TTL index on `{ timestamp: 1 }` with `expireAfterSeconds = retentionDays * DAY_SECONDS`. It also serves the unfiltered listing.
+- `applyAuditLogTransform`: calls `applySerialization` with `dropId: true` and `virtuals: false`. It converts `timestamp` to an ISO-8601 string.
+- `auditLogModel`: the compiled `'AuditLog'` model.
 
 ## Relationships
-- **`@infrastructure/observability/audit`**: supplies the `AuditEntry` type (imported type-only) and the enum constant arrays. Nothing here depends on the sink at runtime.
-- **`@infrastructure/persistence/serialize`**: provides `applySerialization`.
-- **`./config`**: `auditLogsConfig().NODE_AUDIT_RETENTION_DAYS` sets the TTL window, read once at import time.
-- **`@domain-primitives/time`**: provides `DAY_SECONDS`.
-- **`@types`**: provides `AUTHORIZATION_SCOPES`.
-- **`repository.ts`, `service.ts`, `index.ts`**: sibling module files that use this model. The tests in the neighbor list (repository, retention, schema-contract, service, incidents) cover it.
+- `@infrastructure/observability/audit` supplies `AuditEntry`, the role, outcome and level lists, and the related types. The import is type-only apart from the enum constants, so the sink is not a runtime dependency for the types.
+- `@infrastructure/persistence/serialize` provides `applySerialization`.
+- `./config` provides `auditLogsConfig().NODE_AUDIT_RETENTION_DAYS`, which is read once at import time.
+- `@domain-primitives/time` provides `DAY_SECONDS`.
+- `@types` provides `AUTHORIZATION_SCOPES`, the `AuditEntryItem*` enum types and `SameMembers`.
+- The repository, service and index in the same module, along with the module's tests, consume this model and schema. This page does not show how they use it.
 
 ## Notes
-- **Changing the retention window**: Mongo will not alter an existing TTL index's `expireAfterSeconds` in place. Changing `NODE_AUDIT_RETENTION_DAYS` and restarting fails the boot. Run `npm run db:sync` to drop and rebuild the index.
-- **`bufferCommands: false`**: offline writes fail immediately instead of queueing. Nothing waits on `auditLogService.record`, so buffering would only leave a pending timer per audited request.
-- **No `timestamps: true`**: the entry carries its own `timestamp`, set when the action happened. This avoids a second, near-identical `createdAt`.
-- **No `id` in the serialized output**: `_id`/`__v` are dropped rather than renamed to `id`, and `virtuals` is off so the free `id` virtual does not bring it back. Entries have no addressable endpoint, and none should be added.
-- **The unfiltered listing** is served by the TTL index on `timestamp`, which can be walked in either direction. That is why no separate `timestamp` index exists.
+- **Retention changes break boot.** Mongo will not alter an existing TTL index's `expireAfterSeconds`. Changing `NODE_AUDIT_RETENTION_DAYS` and restarting fails the boot, because `autoIndex` asks for conflicting options. `npm run db:sync` drops and rebuilds the index.
+- **No per-entry id.** `_id` and `__v` are dropped on purpose, and `virtuals` is off so the `id` virtual does not return. No `GET /observability/audit/:id` endpoint exists, and none should.
+- **Index coverage.** The four older indexes lack `_id` and still sort. They were not rebuilt.

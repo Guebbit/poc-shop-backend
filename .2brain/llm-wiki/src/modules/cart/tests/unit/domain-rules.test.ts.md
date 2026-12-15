@@ -1,40 +1,44 @@
 ---
 source: src/modules/cart/tests/unit/domain-rules.test.ts
-source_sha256: 1eecfba51566e61b31dacb444fc8c6e6110f6258b8753f9488b1617c04f0f6f2
+source_sha256: 7388d17c27917e7ed4c1bfef9b09059746f1eed3ef01ec4fa2955e2c2df8018b
 context_sha256: 1a313d87deb4ed1d5136153653934450320269880fabc5f8a91a8a791e867780
-generated_at: 2026-11-22T04:42:55.225353+00:00
+generated_at: 2026-12-14T12:27:09.869488+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/unit/domain-rules.test.ts
 
 ## Purpose
-Unit tests for the pure cart domain rules in `src/modules/cart/domain/rules.ts`. They use no mocks and no database. The mapping from verdicts to statuses is tested separately in `service.test.ts`.
+Unit tests for the pure cart domain rules in `src/modules/cart/domain/rules.ts`. They run with no mocks and no database. Mapping a verdict to an HTTP status is tested elsewhere, in `service.test.ts`.
 
 ## Key elements
-- `line(quantity, available?)`: helper that builds a `CartLineCandidate` with a precomputed `available` count. Omitting `available` leaves the product with no count.
-- `preorder(quantity, available)`: helper that builds a preorder line. Here `available` is what remains of the preorder allowance.
-- `shipped(requiresShipping?)`: helper that builds a joined line for the shipping tests.
-- `describe('evaluateCheckout')`: covers these verdicts:
-  - `empty`: an empty cart.
-  - `ok`: lines that resolved and fit, including a line that takes exactly the last units.
-  - `product-unavailable`: a `null`/`undefined` product (hard-deleted or absent), which is reported with no title. A hidden (`active: false`) or soft-deleted (`deletedAt`) product is reported with its title.
-  - `insufficient-stock`: the shortfall entries carry an `availability` of `insufficient_stock`, `out_of_stock` or `unavailable`.
-    - A shortfall is reported without the number of units left. Its `productId` and `title` are empty strings when the line has none.
-    - An off-sale product (`purchasable: false`) is reported as `unavailable`.
-    - A line whose units are all reserved (`available` of 0) is refused.
-    - A line with an absent `available` count is refused.
-    - Preorder lines are checked against their allowance.
-- `describe('basketWeight')`: sums weight × quantity per line. A missing weight or a null product counts as 0, and an empty basket weighs 0.
-- `describe('evaluateShippingRequirement')`: covers these outcomes:
-  - `ok`: a digital-only basket, a method that needs no address, or an address-requiring method that was given an address.
-  - `method-required`: a physical basket with no method chosen. One physical line is enough to need a method.
-  - `address-required`: the chosen method needs an address and none was given.
+- **`line(quantity, available?)`**: helper that builds a `CartLineCandidate` whose product already carries a computed `available` count. If `available` is omitted, the product is `{}`.
+- **`preorder(quantity, available)`**: helper that builds a preorder line (`productId: 'p-pre'`, title "Coming soon"). Its `available` is what remains of the preorder allowance.
+- **`shipped(requiresShipping?)`**: helper that builds a joined line for the shipping tests.
+- **`describe('evaluateCheckout')`** covers these cases:
+  - An empty cart returns `{ ok: false, reason: 'empty' }`.
+  - A cart whose lines all fit returns `{ ok: true }`. This includes a line taking exactly the last units, and a preorder within its allowance.
+  - A `null` or `undefined` product, or a hidden (`active: false`) or soft-deleted (`deletedAt`) product, returns `product-unavailable`. A hidden or soft-deleted product is named by its title. A `null` or `undefined` one has `title: undefined`.
+  - A requested quantity above `available` returns `insufficient-stock`. Each shortfall has `productId`, `title`, `requested` and `quantityAvailable`.
+  - An off-sale product (`purchasable: false`) is reported as `insufficient-stock` with `quantityAvailable: 0`, whatever `available` says.
+  - A line whose units are all reserved (`available: 0`) is refused.
+  - A missing `available` is treated as nothing to sell, so the line is refused.
+  - An unresolved product is reported before a stock shortfall.
+  - A hidden off-sale product is reported as `product-unavailable`, not as a stock refusal.
+- **`describe('basketWeight')`**: sums weight × quantity across lines. A missing weight or a null product counts as 0, and an empty basket gives 0.
+- **`describe('evaluateShippingRequirement')`**: takes lines, an optional method (`{ requiresAddress }`) and a has-address flag. Results:
+  - A digital-only basket (`requiresShipping: false`) returns `ok`.
+  - A physical basket with no method returns `method-required`.
+  - A method that needs an address, with none given, returns `address-required`.
+  - A method that needs no address returns `ok`.
+  - An address-requiring method with an address returns `ok`.
+  - A single physical line among digital ones is enough to require a method.
 
 ## Relationships
-Imports `evaluateCheckout`, `basketWeight`, `evaluateShippingRequirement` and the `CartLineCandidate` type from `src/modules/cart/domain/rules.ts`, and exercises them directly. The comments say the rule's caller resolves `available` through `@modules/products`'s `availableStock` before calling `evaluateCheckout`. The tests supply `available` as an already-computed value.
+Imports `evaluateCheckout`, `basketWeight`, `evaluateShippingRequirement` and the `CartLineCandidate` type from `src/modules/cart/domain/rules.ts` (`../../domain/rules`), and exercises them directly. The comments say the caller resolves `available` via `@modules/products`'s `availableStock` before calling `evaluateCheckout`. The tests supply `available` as a precomputed value instead.
 
 ## Notes
-- A missing `available` is treated as "nothing to sell", not as unconstrained.
-- A line that is unresolved or hidden takes precedence over a stock problem. A hidden off-sale product is reported as `product-unavailable`, not `unavailable`. An unresolved product is reported before an unavailable one.
-- Exact stock levels are withheld from shortfalls because only stock readers (`read:StockLevel`) may see them.
+- A missing `available` means refuse, not unconstrained. This is deliberate: not knowing the count is treated as nothing to sell.
+- The `null` product case matches a hard-deleted product, which the catalogue join resolves to `null`. Inactive and soft-deleted products still join, so their titles can be named in the refusal.
+- The checks run in this order: unresolved or hidden product (`product-unavailable`), then stock (`insufficient-stock`). A hidden product wins over an off-sale one.
+- The reservation model means `available` is the count a customer can buy, after holds. It is not the warehouse count.

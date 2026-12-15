@@ -1,30 +1,28 @@
 ---
 source: src/modules/sitemap/tests/contract/api.contract.test.ts
-source_sha256: 441c080edb57a5e0bb22a3b0f75d5291dfa9768f485608ca19a99791c734d2c8
-context_sha256: 44eedbbececcbd7727d0b1249280164404f52518d1b16cbaf09f5445a851e065
-generated_at: 2026-11-22T07:49:38.671906+00:00
+generated_at: 2026-12-14T14:17:54.378497+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/sitemap/tests/contract/api.contract.test.ts
 
 ## Purpose
-Contract tests for the `/sitemap` HTTP endpoints. Because the responses are XML, the spec only checks status code, media type, and declared headers. The contents of the files (entries, alternates, `lastmod`, splitting at the file limit) are covered by `src/modules/sitemap/tests/integration/sitemap.test.ts`, not here.
+Contract tests for the `/sitemap` HTTP endpoints. Sitemap files are XML, so the spec only checks status codes, media type and declared headers. File contents (entries, alternates, `lastmod`, splitting at the file limit) are covered by a separate integration test, `tests/integration/sitemap.test.ts`, not by this file.
 
 ## Key elements
-- `setupTestDb()` — called at module level to prepare the test database.
-- `GET /sitemap/index.xml` — expects 200, `content-type` starting with `application/xml`, and `cache-control: public, max-age=3600`.
-- `GET /sitemap/pages.xml` — same expectations as the index.
-- `GET /sitemap/products-{page}.xml`:
-  - After `createProduct()`, `products-1.xml` returns 200 with the same XML and cache headers (a run the index lists).
-  - `products-99.xml` returns 404 (a run the index does not list).
+- `setupTestDb()` call: sets up the test database for the suite.
+- `GET /sitemap/index.xml` test: expects 200, `content-type` starting with `application/xml`, and `cache-control: public, max-age=3600`.
+- `GET /sitemap/{source}-{page}.xml` tests:
+  - `pages-1.xml` (a run the index lists): expects 200, the same XML content type and the same cache header.
+  - `pages-99.xml` (a run the index does not list): expects 404.
+  - `nothing-1.xml` (a source nothing registered): expects 404.
 
 ## Relationships
-- `@tests/contract` (`tests/support/contract.ts`) — imported for its side effects to set up the contract-test environment.
-- `@tests/setup-test-db` (`tests/support/setup-test-db.ts`) — provides `setupTestDb()`.
-- `@tests/http` (`tests/support/http.ts`) — provides `api()`, the HTTP client used for every request.
-- `@modules/products/tests/factories` (`src/modules/products/tests/factories.ts`) — provides `createProduct()`, which seeds a product so that page 1 exists.
+- `tests/support/contract.ts`: imported for its side effects (`import '@tests/contract'`), which is presumably the contract-test setup.
+- `tests/support/setup-test-db.ts`: provides `setupTestDb`, called at module level.
+- `tests/support/http.ts`: provides `api()`, which the tests use to issue the GET requests.
+- `tests/support/api.ts`: not imported directly by this file. It is a graph neighbor only.
 
 ## Notes
-- The 404 test only asserts the status code, not headers or body.
-- The index and pages tests do not seed data. Only the products page test creates a product.
+- The 404 cases assert only the status, not the body or headers.
+- The `pages-1` case relies on a `pages` source with at least one run existing after the test DB setup.

@@ -1,38 +1,38 @@
 ---
 source: src/modules/delivery/services/tracking.ts
-generated_at: 2026-11-22T04:59:54.143784+00:00
+source_sha256: 5c89403ce331ccc9a8b9b12c2c722ced97a55e9ad28b9a97d6fd0dcff98566c1
+context_sha256: c2ab34d20569d4f447e8b8739853f16d0798080a0d60aa063edc9aaccaa6f76f
+generated_at: 2026-12-14T12:34:41.678599+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/tracking.ts
 
 ## Purpose
-Implements the admin operation that sets or corrects a shipment's tracking code. It works at any point after the shipment has left, including delivered and lost shipments, because the code is most useful later as evidence in "never arrived" disputes. Digital fulfillments have no carrier, so they are rejected. It audits each edit and mails the buyer when the code changed.
+Implements setting or correcting a shipment's tracking code. It is allowed at any time after the parcel has left, including delivered and lost shipments, because the code matters most later as evidence in "never arrived" disputes. Digital fulfillments have no carrier and so can't have a code. When the code changes, the buyer is emailed.
 
 ## Key elements
-- `editShipmentTracking(shipmentId, trackingCode, authContext, context)` is the only export. It returns `Promise<ResponseSuccess<Shipment> | ResponseReject>`.
-  - It returns 404 if the shipment is not found.
-  - It returns 409 with `ERROR_CODES.DELIVERY_NOT_PHYSICAL` if the shipment's `kind` is not `FulfillmentOrderKind.physical`.
-  - It returns 404 if the owning order is not found.
-  - If `trackingCode` is `undefined`, it writes nothing and returns the current shipment view. This is the "merge patch with no field" case.
-  - Otherwise it calls `shipmentRepository.setTrackingCode`, runs `afterEdited`, and returns the refreshed shipment view. It returns 404 if the write yields no document.
-- `afterEdited` (internal) records the audit entry and mails the buyer if the code changed.
-  - The audit entry uses the action `ADMIN_SHIPMENT_TRACKING_EDITED`, `targetType: 'order'` and the order id as `targetId`.
-  - It sends the mail only when the code actually changed. The notice is `'corrected'` if a code existed before and `'added'` if not.
-- `trackingAuditMetadata` (internal) returns `{ shipmentId }`. When the code changed, it also adds `changes.trackingCode` as a `fieldChange(before, after)`, so the trail records the previous value.
+- `editShipmentTracking(shipmentId, trackingCode, authContext, context)` is the only export. It returns `ResponseSuccess<Shipment> | ResponseReject`. The flow is:
+  1. Load the shipment with `shipmentRepository.findById`. If it is missing, reject with 404 (`delivery.shipment-not-found`).
+  2. If `kind` isn't `FulfillmentOrderKind.physical`, reject with 409 and `ERROR_CODES.DELIVERY_NOT_PHYSICAL`.
+  3. Load the order with `orderService.getById`. If it is missing, reject with 404 (`delivery.order-not-found`).
+  4. If `trackingCode` is `undefined` (a merge patch with no field), write nothing and return the current shipment view.
+  5. Otherwise call `shipmentRepository.setTrackingCode`. If it returns nothing, reject with 404. If it returns a shipment, run `afterEdited` and return the updated view.
+- `afterEdited` (private) records the audit entry, then mails the buyer if the code changed.
+- `trackingAuditMetadata` (private) returns `{ shipmentId }`. When the code actually changed, it also adds `changes.trackingCode` built with `fieldChange(before, after)`.
 
 ## Relationships
-- `./found`: `viewShipmentOf` builds the response view of the shipment, using the order and `authContext`.
-- `./notify`: `mailTrackingChanged` sends the "added" or "corrected" email.
-- `../repository`: `shipmentRepository.setTrackingCode` writes the tracking code. `ShipmentDocument` comes from `../model`.
-- `../audit`: supplies `deliveryAuditActions`.
-- `@infrastructure/observability/audit` and `audit-changes`: provide `recordAudit` and `fieldChange`.
-- `@modules/orders`: provides `orderService`, used to load the order the shipment belongs to.
-- `@infrastructure/http/response`: provides `generateSuccess` and `generateReject` and the response types.
-- `@infrastructure/i18n`: provides `t` for the localized error messages.
-- `@types`: provides `AuthContext`, `CallerContext`, `Shipment` and `FulfillmentOrderKind`.
+- `../repository` (`shipmentRepository`): reads the shipment and writes the new code.
+- `@modules/orders` (`orderService`): fetches the parent order, which is needed to build the view.
+- `./found` (`viewShipmentOf`): builds the returned shipment view from the shipment, the order and `authContext`. The view carries the response's `actions`.
+- `./notify` (`mailTrackingChanged`): sends the buyer notice.
+- `../audit` (`deliveryAuditActions`), `@infrastructure/observability/audit` (`recordAudit`) and `@infrastructure/observability/audit-changes` (`fieldChange`): audit logging.
+- `@infrastructure/http/response` (`generateSuccess`, `generateReject`) and `@infrastructure/i18n` (`t`): response envelopes and localized messages.
+- `../model` (`ShipmentDocument`) and `@types` (`AuthContext`, `CallerContext`, `Shipment`, `FulfillmentOrderKind`): types and the kind enum.
 
 ## Notes
-- Saving the same code again still writes an audit entry, but its metadata has no `changes`, and no email is sent.
-- The audit entry is recorded with `recordAudit` and is not awaited. Only the mail promise is chained.
-- The order lookup runs before the "no field supplied" shortcut, so a missing order returns 404 even when nothing would be changed.
+- An audit entry is recorded on every write, even when the code is unchanged. Only a changed code adds `changes` to the metadata and sends mail.
+- The notice variant depends on the previous code. A falsy previous code gives `'added'`, and any existing code gives `'corrected'`.
+- The audit entry targets the order (`targetType: 'order'`, `targetId: orderId`), not the shipment. The shipment ID is in the metadata.
+- There is no status check, so any status passes as long as the shipment is physical.
+- The 404 check after `setTrackingCode` covers a shipment that disappears between the read and the write.

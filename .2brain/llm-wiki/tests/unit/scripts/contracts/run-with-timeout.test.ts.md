@@ -1,28 +1,26 @@
 ---
 source: tests/unit/scripts/contracts/run-with-timeout.test.ts
-sha256: 3fb509edaa9662cb4be1a369748e353d31a35ad6e06d8c4efc7467b21fa9b66b
-generated_at: 2026-11-15T00:25:50.975623+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 3fb509edaa9662cb4be1a369748e353d31a35ad6e06d8c4efc7467b21fa9b66b
+context_sha256: fb89aeef9e7fceb1b6fbd9b61574032862e142ebfd63fd609752ae6102ac8030
+generated_at: 2026-12-14T16:41:44.590151+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/contracts/run-with-timeout.test.ts
 
 ## Purpose
-
-Unit tests for the `runWithTimeout` helper, verifying that it enforces a deadline on child processes and that it does not alter non-timeout failures.
+Unit tests for `runWithTimeout` from `scripts/contracts/run-with-timeout.ts`. They check that a hung child process is killed and reported with a descriptive timeout error, and that ordinary command failures are not disguised as timeouts.
 
 ## Key elements
-
-- **`describe('runWithTimeout')`** – Jest suite containing two focused cases.
-- **"kills a command that never exits and names it in the error"** – Spawns `node -e 'setInterval(…)'` with a 300 ms timeout; asserts the thrown error is a `CommandTimeoutError` and that its message includes the command string and the timeout value.
-- **"rethrows a non-timeout failure untouched"** – Spawns `node -e 'process.exit(3)'` with a generous 10 s timeout; asserts the original `Command failed` error propagates unchanged.
+- **`describe('runWithTimeout')`**: the only test suite in the file. It has two cases.
+- **Timeout case**: runs `node -e 'setInterval(() => {}, 1000)'`, which never exits, with a 300 ms timeout. It asserts that the call throws `CommandTimeoutError`. A second call asserts that the message matches `/node -e setInterval.*300 ms/`, so the error must contain the command line and the timeout value.
+- **Non-timeout failure case**: runs `node -e 'process.exit(3)'` with a 10,000 ms timeout. It asserts that the thrown error matches `/Command failed/`.
 
 ## Relationships
-
-- **`scripts/contracts/run-with-timeout.ts`** – The sole subject under test. This file imports `runWithTimeout` and the `CommandTimeoutError` class from it and exercises both the timeout-kill path and the passthrough-failure path.
+- Imports `CommandTimeoutError` and `runWithTimeout` from `scripts/contracts/run-with-timeout.ts`, the only module under test.
+- The tests call the function with the signature `(command, args, options, timeoutMs)`. The third argument is passed as `{}` in both cases.
 
 ## Notes
-
-- The "never exits" case uses a real `node` subprocess with `setInterval`, so the test depends on Node being on the PATH and is inherently timing-sensitive (300 ms window). CI slowness could cause flakes if the spawn itself exceeds the timeout.
-- The non-timeout case deliberately sets a 10 s timeout so the `exit(3)` path completes well before the deadline, isolating the passthrough behavior.
-- Error-message assertions are regex-based (`/node -e setInterval.*300 ms/`), so they are coupled to the exact formatting chosen in `run-with-timeout.ts`; refactoring that format will break these tests.
+- `runWithTimeout` is used synchronously. The tests wrap it in `expect(() => ...).toThrow`, with no `await`.
+- The tests spawn real `node` child processes rather than mocking them. The timeout test takes at least about 300 ms per call, and it makes two calls, so it takes roughly 600 ms or more.
+- The `/Command failed/` check in the second test doesn't assert the exit code (3). It only checks that the error is not a `CommandTimeoutError`-style message.

@@ -1,31 +1,36 @@
 ---
 source: tests/unit/infrastructure/observability/metrics-http.test.ts
-sha256: 0b253b1b7d6ce31495799f2f935119703d056ea7392449fd929530f551a5083f
-generated_at: 2026-11-08T10:21:06.915152+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 88466d0f10416c2fff8aff6498ec11f079e5c61546aa74cde59b1a8d19e73d10
+context_sha256: ed5c116b35df63fbc02df25139c739ee60ee56d8e0a14d5c381756964f44383f
+generated_at: 2026-12-14T16:28:00.336798+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/observability/metrics-http.test.ts
 
 ## Purpose
-
-Unit tests for the HTTP request-metrics module (`metrics-http`). They verify that route labels are bounded to a finite set (cardinality safety), that the Prometheus counters for requests, errors, and in-flight gauges are recorded correctly, and that unmatched or non-string routes collapse into a single `UNMATCHED_ROUTE` label rather than leaking arbitrary paths into the metric namespace.
+Unit tests for the HTTP metrics helpers in `metrics-http`. They check that route labels stay low-cardinality (bounded by the routes the app declares, not by whatever paths clients request) and that request and in-flight metrics are recorded and show up in the Prometheus output.
 
 ## Key elements
-
-- **`routed(baseUrl, path?)`** — local helper that wraps `asStub<Request>` to produce a minimal Express `Request` carrying a `route.path` (or no route). Simulates the post-routing state that `getRouteLabel` reads.
-- **`describe('getRouteLabel')`** — four test cases: template extraction from mounted routers, trailing-slash normalisation for router roots, unmapped paths → `UNMATCHED_ROUTE`, and rejection of array/regex route values.
-- **`describe('recordRequestMetric')`** — confirms that `http_requests_total` and `http_request_errors_total` (4xx only) appear in the Prometheus scrape output with the correct label values.
-- **`describe('incrementInflight / decrementInflight')`** — exercises the in-flight gauge pair and asserts `http_requests_in_flight` is present in the registry.
+- **`routed(baseUrl, path?)`**: Test helper. It builds a stub Express `Request` with `baseUrl` and, if `path` is given, `route: { path }`. This mimics a request after routing has run.
+- **`describe('getRouteLabel')`**:
+  - A matched route is labelled as the mounted template, e.g. `/orders` + `/:id` gives `/orders/:id`. Concrete ids never appear in labels.
+  - A router root drops its trailing slash: `/orders` + `/` gives `/orders`, and `''` + `/` gives `/`.
+  - Requests that matched no route all collapse to `UNMATCHED_ROUTE`. The examples are scanner-style paths such as `/wp-login.php` and `/vendor/phpunit/eval-stdin.php`.
+  - A route declared as an array or a RegExp also yields `UNMATCHED_ROUTE`.
+- **`describe('recordRequestMetric')`**:
+  - Output contains `http_requests_total` with `method` and `route` labels.
+  - Duration is recorded in seconds: `durationMs: 50` gives a `http_request_duration_seconds_sum` of `0.05`.
+  - `http_request_errors_total` is incremented for a 404 with `status_code="404"`.
+  - No error series is created for a 200.
+- **`describe('incrementInflight / decrementInflight')`**: After one increment and one decrement, `http_requests_in_flight` appears in the metrics output.
 
 ## Relationships
-
-- **`src/infrastructure/observability/metrics-http.ts`** — the module under test. The file imports `getRouteLabel`, `UNMATCHED_ROUTE`, `recordRequestMetric`, `incrementInflight`, and `decrementInflight` from it.
-- **`src/infrastructure/observability/metrics-registry.ts`** — imported solely for `getPrometheusMetrics()`, which serialises the registry so tests can assert on the exact text Prometheus would scrape.
-- **`tests/support/stub.ts`** — provides `asStub<T>`, the lightweight stub factory used to build fake Express `Request` objects without instantiating a real Express instance.
+- Tests `getRouteLabel`, `UNMATCHED_ROUTE`, `recordRequestMetric`, `incrementInflight` and `decrementInflight` from `src/infrastructure/observability/metrics-http.ts`.
+- Reads results through `getPrometheusMetrics()` from `src/infrastructure/observability/metrics-registry.ts`. It asserts on the text output rather than on counter objects.
+- Uses `asStub` (imported via the `@tests/stub` alias, which maps to `tests/support/stub.ts`) to build the partial `Request` objects.
 
 ## Notes
-
-- The tests assert against the **full Prometheus text exposition** (`metrics` string) rather than internal counter values, making them sensitive to label ordering and HELP/TYPE lines.
-- The `routed` helper intentionally omits most Express properties; it only sets `baseUrl` and `route.path` (or leaves `route` absent). Adding a new assertion that depends on another request property will require extending this stub.
-- Cardinality-bounding behaviour (unmatched → single label) is the primary correctness concern documented in the inline comment block; treat the `UNMATCHED_ROUTE` cases as load-bearing, not incidental.
+- The tests share the global registry and never reset it. Each test uses a distinct `route` value (`/test`, `/timed`, `/bad`, `/ok`) so their assertions don't collide.
+- The "not incremented for 2xx" and duration tests look for a specific line (by metric prefix and `route`/`status_code` labels) instead of a plain `toContain`.
+- The cardinality rationale is in the doc comment above `getRouteLabel`. prom-client never evicts series, so unbounded labels grow memory and slow scrapes. Scanners can send arbitrary paths, so normalizing the requested path is not enough.

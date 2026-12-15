@@ -1,40 +1,47 @@
 ---
 source: tests/unit/kernel/step-up.test.ts
-sha256: 6a4638f906550e563159cb9912d0025bb32d9f358b0cac7a92510d13cf70468c
-generated_at: 2026-11-08T10:28:16.205867+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 47287f69857cffb3dd2cc2c53c53f0eecccaa496085d84782c87f714f309410a
+context_sha256: 1e72e7e6b3f51885d00a552c7fed58b962109f1bb88604461175bde3e32cd714
+generated_at: 2026-12-14T16:33:42.057564+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/kernel/step-up.test.ts
 
 ## Purpose
-
-Unit tests for the step-up (re-authentication) path of `requirePermission` and `requireFreshAuth`. They verify two non-obvious invariants: (1) a caller who lacks the permission key is refused (403) *before* being challenged to re-authenticate (401), and (2) every step-up challenge is audited so the control can be proven to have fired.
+Unit tests for key-driven step-up authentication. `requirePermission` reads a `stepUp` demand from the generated authorization keys (`shared/authorization-keys.generated.yaml`), not from the route. The file asserts two properties: callers who could never take the action are refused (403) before being challenged, and every challenge that is demanded is audited. It requires the `users` module (`// requires-module: users`).
 
 ## Key elements
-
-- **`jest.mock('@infrastructure/observability/audit')`** – Replaces `emitAuditEvent` with a `jest.fn()` and *also* rewires `recordAudit` (which in production closes over the real `emitAuditEvent`) so assertions in this file can observe all audit emissions.
-- **`makeRequest(context)`** – Builds a stub Express `Request` carrying the given `AuthContext`, a scoped caller, and a fixed `DELETE /users/u1` path.
-- **`makeResponse`** – Alias for `makeResponseStub` from `@tests/express`.
-- **`auditedReason()`** – Helper that pulls `metadata.reason` off the first recorded audit event.
-- **`describe("a key that demands step-up")`** – Six tests covering: fresh session passes, stale session gets 401, tier window read per-request via `NODE_REAUTH_TIME_CRITICAL`, dual challenge dialects (`WWW-Authenticate` header + `REAUTH_REQUIRED` error code), audit emission with `security.reauth_required` / `permission: 'delete:User'`, and 403-forbidden (not 401) when the caller lacks the key entirely.
-- **`describe("a key that does not demand step-up")`** – Confirms an ancient session passes through `update:User` without a challenge.
-- **`describe("requireFreshAuth with no session on the request")`** – Two tests: an API-key caller gets 403 with audit reason `credential_cannot_step_up`; a request with no caller at all gets 401.
+- `emitAuditEvent` / `logAuditLine`: `jest.fn()` spies for the stored-row audit emitter and the log-only emitter.
+- `jest.mock('@infrastructure/observability/audit')`: keeps the real module but overrides `emitAuditEvent`. It also reroutes `recordAudit` (to `emitAuditEvent`) and `recordAuditLine` (to `logAuditLine`), each via `actual.buildAuditEvent`. The real `recordAudit` closes over its own module's `emitAuditEvent`, so the override alone would not catch it.
+- `NOW()`: current epoch seconds, matching token claim format.
+- `makeRequest(context)`: builds a stub `Request` with `authContext`, a tenant-scoped `caller`, path `/users/u1`, method `DELETE`.
+- `makeResponse`: alias of `makeResponseStub`.
+- `auditedReason()`: reads `metadata.reason` from the first `emitAuditEvent` call.
+- Test groups:
+  - **A key that demands step-up** (`delete:User`):
+    - a fresh admin passes to `next`;
+    - a day-old session gets 401, not 403;
+    - the `NODE_REAUTH_TIME_CRITICAL` override (60) is read per request, and the error `details` carry `{ maxAge: 60 }`;
+    - the challenge sets a `WWW-Authenticate` header containing `insufficient_user_authentication` and an envelope code `REAUTH_REQUIRED`;
+    - the audit records `security.reauth_required` with `outcome: 'failure'` and metadata `permission: 'delete:User'`, `tier: 'critical'`;
+    - a customer without the key gets 403 and a `security.forbidden` audit.
+  - **A key that does not demand step-up** (`update:User`): an admin with `authTime: 0` passes through.
+  - **`requireFreshAuth` with no session**:
+    - a request with an API key (`credentialId`) gets 403 `FORBIDDEN`, audited with reason `credential_cannot_step_up`;
+    - a request with no caller gets 401, is logged via `logAuditLine` only (no stored row), and `next` is not called.
 
 ## Relationships
-
-- **`src/kernel/middlewares/authorizations.ts`** – Source under test; provides `requirePermission` and `requireFreshAuth`.
-- **`src/kernel/permissions.ts`** – Supplies `callerInScope`, used to build the scoped caller on the request stub.
-- **`src/types/auth-context.ts` / `src/types/index.ts`** – Provide the `AuthContext` type imported for request construction.
-- **`tests/support/callers.ts`** – Provides `asAdmin` / `asCustomer` factory helpers for building auth contexts.
-- **`tests/support/environment.ts`** – Provides `withEnvironmentOverrides` to temporarily set `NODE_REAUTH_TIME_CRITICAL`.
-- **`tests/support/express.ts`** – Provides `makeResponseStub` used as the response object.
-- **`tests/support/stub.ts`** – Provides `asStub` to cast plain objects into typed middleware parameters.
+- `src/kernel/middlewares/authorizations.ts`: the code under test (`requirePermission`, `requireFreshAuth`).
+- `src/kernel/permissions.ts`: provides `callerInScope`, used to build the `caller` on stub requests.
+- `src/types/auth-context.ts` / `src/types/index.ts`: the `AuthContext` type imported from `@types`.
+- `tests/support/callers.ts`: `asAdmin` / `asCustomer` fixtures. It is imported by relative path, while the other support modules use the `@tests/*` alias.
+- `tests/support/express.ts`: `makeResponseStub`.
+- `tests/support/stub.ts`: `asStub` for typing partial stubs as `Request` / `NextFunction`.
+- `tests/support/environment.ts`: `withEnvironmentOverrides` for the per-request tier-window test.
 
 ## Notes
-
-- **Audit mock subtlety:** `recordAudit` in the real module closes over its *own* `emitAuditEvent` binding, so a plain `jest.mock` swap of `emitAuditEvent` is invisible to it. The mock explicitly re-implements `recordAudit` to call the *test's* `emitAuditEvent`. Omitting this wiring silently drops the challenge-path assertions.
-- **401 vs 403 is a security decision, not a convenience:** 401 tells the client "re-authenticate"; 403 tells the client "this action does not exist for you." The tests assert the *order* matters (refuse before challenge) so that a never-authorized caller never learns that step-up exists.
-- **`authTime` is never recomputed** – it is carried from the token's claim. Tests set it explicitly (`NOW() - 86_400`, `0`, etc.) to simulate elapsed time.
-- **Two response dialects are asserted simultaneously** because the API serves both OAuth-aware external clients (reading `WWW-Authenticate`) and the app's own SPA clients (reading `errors[].code`).
-- **`requireFreshAuth` with a `credentialId` but no session** is a distinct path from a normal stale session: it cannot step up because an API key has no interactive re-auth flow, hence the 403 rather than 401.
+- `beforeEach` clears only `emitAuditEvent`, not `logAuditLine`. The single `logAuditLine` assertion relies on being its first call in the file.
+- The `withEnvironmentOverrides` test callback returns `Promise.resolve()`.
+- `authTime` is carried straight from the token claim, never derived. `authTime: 0` stands for a maximally stale session.
+- The comments say 401 is used because it names the client's next move. 403 is used for callers without the key so that the challenge doesn't reveal permission-model facts they haven't earned.

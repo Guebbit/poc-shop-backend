@@ -1,67 +1,48 @@
 ---
 source: src/modules/payments/services/view.ts
-source_sha256: 93d8fec94e466d137ac48f0a8fa439b5141377d3b66b59aef938905ed1794ea7
-context_sha256: 8a4d1cd75fb853dc679ab11ac46018d7f35a37115146d5876f3b35f42118e8f9
-generated_at: 2026-11-22T06:54:35.435130+00:00
+generated_at: 2026-12-14T13:44:01.658390+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/view.ts
 
 ## Purpose
-Read side of the payments service. It fetches payments (by order, by id, or a single refund), presents them on the wire, and attaches an `actions` object, the contract's `PaymentActions`. The `actions` flags tell the caller what they may do next, in the same way `orders` publishes `OrderActions`.
+Read side of the payments service. It fetches payments (by order, by id, or a single refund), serializes them through the presenter, and attaches an `actions` object (`PaymentActions`) saying what the calling user may do next. This is the same pattern `orders` uses for `OrderActions`. The file's own doc says it serves the order page's payment panel.
 
 ## Key elements
-- `getForOrder(orderId, authContext?)`: the payment behind an order, for the order page's payment panel. It returns a 404 reject when none is visible.
-- `listForOrder(orderId, authContext?)`: backs `GET /orders/{id}/payments`. It reads the order first through `orderService.getForCaller`. If the caller can't see the order, the result is a 404 with the "order not found" message. Otherwise it returns `{ items }` holding zero or one payment.
-- `getById(paymentId, authContext?)`: one payment by its own id. A missing payment and another caller's payment get the same 404.
-- `getRefund(paymentId, refundId, authContext?)`: one refund, addressed through its payment. Missing payment, missing refund and another's payment all give the same 404.
-- `refundOf(payment, refundId, authContext?)`: finds one refund by id on an already loaded payment. This avoids picking whichever refund is newest when a racing request added another.
-- `orderIdOf(paymentId)`: the order id of a payment, read with no caller scope. It is used for notices such as the staff notice for a refund with an unknown outcome. It returns `undefined` if the payment is missing.
-- `withActions(payment, order, authContext?)`: presents a payment and adds `actions`:
-  - `pay`
-  - `sync`
-  - `refund`
-  - `settleRefundByHand` (a list of refund ids)
-  - `cancelRefund` (a list of refund ids)
-  - `syncRefunds`
-- `presentWithActions(payment, authContext?)`: for write responses (confirm, sync, intent). It loads the order, which is used for `pay` only, then calls `withActions`.
-- Private predicates behind the flags:
-  - `isPayerWithCheckout`
-  - `mayRefund`
-  - `mayPay`
-  - `maySync`
-  - `maySyncRefunds`
-  - `settleableByHand`
-  - `cancelableRefunds`
+- `getForOrder(orderId, authContext?)` returns the payment behind an order, with actions, or the payment-not-found reject.
+- `listForOrder(orderId, authContext?)` backs `GET /orders/{id}/payments`. It reads the order first through `orderService.getForCaller` and returns a 404 (the `orders.not-found` message) if the caller can't see it. Otherwise it returns `{ items }` holding zero or one payment.
+- `getById(paymentId, authContext?)` returns one payment by its own id, the address named in `Location` after `POST /payments`. A missing payment and another user's payment give the same 404.
+- `getRefund(paymentId, refundId, authContext?)` returns one refund through its payment. A missing payment, a missing refund and someone else's payment all give the same 404.
+- `refundOf(payment, refundId, authContext?)` finds a refund by id on an already-loaded payment. It looks it up by id so that a racing request can't make it return the newest refund instead.
+- `orderIdOf(paymentId)` returns the order id of a payment with no caller scope, or `undefined`. It is meant for notices such as the staff notice for a refund whose outcome is unknown.
+- `withActions(payment, order, authContext?)` is synchronous. It returns the presented payment plus `actions`: `pay`, `sync`, `refund`, `settleRefundByHand`, `cancelRefund`, `syncRefunds` and `recordLateTransfer`.
+- `presentWithActions(payment, authContext?)` is the async variant used for the response of a write that moved a payment (confirm, sync, intent). It reads the order through `orderService.getById`, scoped by `orderService.callerScope`, for `pay` alone. The visible content cuts off partway through this function.
+- Private permission and state predicates that feed the actions:
+  - `isPayerWithCheckout`: the caller owns the payment and holds `checkout` on `Cart`.
+  - `mayRefund`: the caller holds `create:Refund`.
+  - `mayPay`: the status is confirmable, or the payment is an open transfer and a provider is resolvable. The order must also be payable and the caller must be the payer.
+  - `maySync`: the status is in flight, the payment is not hand-recorded, and the caller is the payer.
+  - `maySyncRefunds`: the caller may refund, the payment status is the refundable one, the payment is not hand-recorded, and it has a `providerRef`.
+  - `settleableByHand` and `cancelableRefunds`: lists of refund ids, filtered through `mayBeSettledByHand` and `mayBeCanceled`.
 
 ## Relationships
-- **`../repository` (`paymentRepository`)**: `findByOrderId` and `findByIdScoped` do the lookups. Both take `callerScope(authContext)` from `./scope`.
-- **`../presenter`**: `presentPayment(payment, readsAllPayments(authContext))` builds the wire shape. The boolean controls the staff-only fields.
-- **`../domain`**: supplies the status sets (`CONFIRMABLE_PAYMENT_STATUSES`, `IN_FLIGHT_PAYMENT_STATUSES`, `REFUNDABLE_PAYMENT_STATUS`) and the predicates (`hasOpenChargeback`, `isHandRecorded`, `isOpenTransfer`, `mayBeSettledByHand`, `mayBeCanceled`).
-- **`../providers`**: `resolvePaymentProvider()` decides whether an open transfer can be taken over with a card.
-- **`../model`**: provides the `PaymentDocument` type.
-- **`@modules/orders`**: `orderService` (`getForCaller`, `getById`, `callerScope`) loads the order. `isPayable` checks that the order can still reach `paid`. `OrderDocument` is imported as a type.
-- **`@kernel/permissions` and `@kernel/ability`**: `callerForSubject(authContext, 'Payment')` together with `holds(...)` checks the abilities `checkout:Cart` and `create:Refund`.
-- **`@infrastructure/http/response`**: `generateSuccess` and `generateReject` build the responses.
-- **`@infrastructure/i18n`**: `t(...)` provides the translated "order not found" message for the 404.
-- **`./refund-settlement`**: `remainingOf` gives the refundable remainder.
-- **`./errors`**: `paymentNotFound()` produces the standard 404.
+- **`src/modules/payments/repository.ts`** (`paymentRepository`): `findByOrderId` and `findByIdScoped` do the reads, scoped by `callerScope(authContext)`.
+- **`./scope`** and **`./errors`** (sibling files, not in the neighbor list): `callerScope` and `readsAllPayments` control visibility and the staff-only fields. `paymentNotFound` builds the 404.
+- **`src/modules/payments/presenter.ts`**: `presentPayment(payment, readsAll)` produces the wire shape, and `withActions` extends it.
+- **`src/modules/payments/domain/index.ts`** and **`src/modules/payments/domain/lifecycle.ts`**: status sets (`CONFIRMABLE_PAYMENT_STATUSES`, `IN_FLIGHT_PAYMENT_STATUSES`, `REFUNDABLE_PAYMENT_STATUS`) and predicates (`isHandRecorded`, `isLateTransfer`, `isOpenTransfer`, `mayBeSettledByHand`, `mayBeCanceled`, `refundRefusalOf`) decide which actions are allowed.
+- **`src/modules/payments/providers/index.ts`**: `resolvePaymentProvider()` is called in `mayPay` to check that a provider exists before an open transfer can be taken over with a card.
+- **`src/modules/payments/model.ts`**: supplies the `PaymentDocument` type.
+- **`src/modules/orders/index.ts`**, **`src/modules/orders/model.ts`**, **`src/modules/orders/services/index.ts`** and **`src/modules/orders/domain/lifecycle.ts`**: `orderService` (`getForCaller`, `getById`, `callerScope`), `isPayable` and the `OrderDocument` type. The order's visibility and status gate `pay` and `recordLateTransfer`.
+- **`src/kernel/permissions.ts`** and **`src/kernel/ability.ts`**: `callerForSubject(authContext, 'Payment')` combined with `holds(...)` for the `checkout:Cart`, `create:Refund` and `create:Payment` checks.
+- **`src/infrastructure/http/response.ts`**: `generateSuccess` and `generateReject`.
+- **`src/infrastructure/i18n/index.ts`** and **`src/infrastructure/i18n/context.ts`**: the `t` translation function, used for the `orders.not-found` message.
 
 ## Notes
-- `pay` and `sync` are never both true. `maySync` covers only in-flight, provider-backed payments, while `pay` covers payments awaiting confirmation, declined payments, and open transfers.
-- `pay` needs all of these:
-  - a confirmable status, or an open transfer with a provider available;
-  - an order that is still payable;
-  - a caller who is the payer and holds `checkout:Cart`.
-- The `order` argument is optional. When it is absent, as for list rows or already succeeded payments, `pay` is `false`.
-- `refund` needs all of these:
-  - the caller holds `create:Refund`;
-  - the payment status equals `REFUNDABLE_PAYMENT_STATUS`;
-  - `remainingOf(payment) > 0`;
-  - there is no open chargeback.
-- `mayRefund` checks `create:Refund` by name on purpose. A moderator holds exactly that key, and a broader check would hide the action from them.
-- `cancelRefund` returns a subset of what `settleRefundByHand` returns, minus refunds that settled and later came back.
-- `syncRefunds` needs `create:Refund`, the refundable status, a non-hand-recorded payment, and a `providerRef`.
-- `isPayerWithCheckout` is `false` when there is no `authContext`, for another customer, and for a payment whose account was erased (`userId` missing).
-- `getById` and `getRefund` return the same 404 for "missing" and "not yours", so they don't reveal which payment ids exist.
+- Without an order, `pay` and `recordLateTransfer` are false. That is the case for list rows and for payments that can't be payable.
+- `pay` and `sync` are never both true. `maySync` is deliberately narrower than the sync route so that they don't overlap.
+- `refund` requires `create:Refund` and `refundRefusalOf(payment) === undefined`, so an open chargeback hides it.
+- `mayRefund` checks the exact `create:Refund` key, not something broader. A moderator holds exactly that key, so a broader check would have hidden the action from them.
+- An order has one payment row, so `listForOrder` returns at most one item.
+- Payments with no `userId`, such as those whose account was erased, never count as the caller's own payment.
+- `settleRefundByHand` and `cancelRefund` return refund ids, unlike the other actions, which are booleans.

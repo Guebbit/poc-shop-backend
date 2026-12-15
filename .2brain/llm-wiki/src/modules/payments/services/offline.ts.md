@@ -1,46 +1,40 @@
 ---
 source: src/modules/payments/services/offline.ts
-source_sha256: 7ce20bfe2eed7b2c208bae204db36910d67252db8a379d084aad007dc46ff46b
-context_sha256: 03d9f6071e031f81e34e91b16d5895f64d0e61d58adbc7004ac2446984021535
-generated_at: 2026-11-22T06:51:55.587186+00:00
+source_sha256: a3130fbef12bf91e888be9a5d6c3b13a044c4363a4c3bca26d915bcafaf0f52a
+context_sha256: 41505d869bf8a7b8bdbadc5927455811ce83b8849c429ae64418fd67289c0036
+generated_at: 2026-12-14T13:42:15.772493+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/offline.ts
 
 ## Purpose
-Records payments that never passed through the payment provider, such as cash at the counter or a phone order paid by transfer. It writes the payment row and then passes it to `settlePayment`, the same settlement path card payments use. The order moves `pending → paid`, stock commits, and the usual `ORDER_STATUS_CHANGED` and `PAYMENT_SUCCEEDED` events fire.
+Records payments that never went through the card provider, such as cash at the counter or a phone order paid by transfer. It writes the payment row and passes it to `settlePayment`, the same settlement path card payments use. The order moves `pending → paid`, stock commits, and the usual `ORDER_STATUS_CHANGED` and `PAYMENT_SUCCEEDED` events fire.
 
 ## Key elements
-- `OfflinePaymentInput`: the parsed request body. It holds `method` (any `PaymentMethod` except `'card'`), an optional `reference`, and an optional `receivedAt` ISO string.
-- `recordOfflinePayment(orderId, input, context)`: the only export besides the input type. It returns `ResponseSuccess<PaymentDocument> | ResponseReject`. Flow:
-  1. Reject with 422 if `receivedAt` is in the future (`payments.received-at-future`, attached to the `receivedAt` field).
-  2. Load the order by id through the orders service. If it is missing, return `orderNotFound()`.
-  3. Load the existing payment with `paymentRepository.findByOrderId`.
-  4. Refuse with `notPayable()` unless `isPayable(order.status)` is true or the case is a late transfer.
-  5. If a payment already exists, call `cancelOpenIntent` so any open card intent is closed at the provider. A `PaymentInFlightError` becomes a 409 with `ERROR_CODES.PAYMENT_IN_FLIGHT`. Any other error is rethrown.
-  6. Call `paymentRepository.upsertOffline` with the amount from `orderTotal(order)`, the order currency, the method, the reference and `receivedAt` (defaults to now). If it returns nothing, return `notPayable()`.
-  7. Call `settlePayment(payment, { status: 'succeeded' }, false, context)`. If the order was lost during settlement, return `settlementResponse(settlement)`, unless the case is a late transfer.
-  8. Write an audit record and emit an analytics event.
-  9. Return 201 if the row was newly created, otherwise 200.
+- `OfflinePaymentInput`: the parsed request body. It has `method` (any `PaymentMethod` except `'card'`), an optional `reference`, and an optional `receivedAt` ISO string.
+- `recordOfflinePayment(orderId, input, context)`: the only export besides the input type. It returns `ResponseSuccess<PaymentDocument> | ResponseReject`. Its steps are:
+  1. Reject with 422 if `receivedAt` is in the future.
+  2. Load the order unscoped through the order service. Return `orderNotFound()` if it is missing.
+  3. Look up any existing payment for the order. Compute `lateTransfer` with `isLateTransfer(existing, isPayable(order.status))`.
+  4. Return `notPayable()` if the order isn't payable and it isn't a late transfer.
+  5. If a payment already exists, call `cancelOpenIntent` so any open card intent is closed at the provider. A `PaymentInFlightError` becomes a 409 with `ERROR_CODES.PAYMENT_IN_FLIGHT`. Other errors are rethrown.
+  6. Call `paymentRepository.upsertOffline` with the order total, the order currency, the method, the reference, and `receivedAt` (defaulting to now). If it returns nothing, return `notPayable()`.
+  7. Call `settlePayment(payment, { status: 'succeeded' }, false, context)`. If the order was lost and this isn't a late transfer, return `settlementResponse(settlement)`.
+  8. Record an audit entry (`PAYMENT_RECORDED_OFFLINE`) and emit an analytics event, then return the settled payment.
 
 ## Relationships
-- **Orders** (`@modules/orders`): uses `orderService`, `buyerIdOf`, `orderTotal` and `isPayable`. The payability rule is delegated to the order lifecycle rather than compared against a literal status here.
-- **Access** (`@modules/access`): `ownOrderFlag(context, buyerId)` adds an `ownOrder` flag to the audit metadata when the admin records money on their own order.
-- **Payments siblings**:
-  - `../repository`: `findByOrderId` and `upsertOffline`.
-  - `./intent`: `cancelOpenIntent`.
-  - `./settlement`: `settlePayment` and `settlementResponse`.
-  - `./errors`: `notPayable` and `orderNotFound`.
-  - `../providers`: `PaymentInFlightError`.
-  - `../model`: the `PaymentDocument` type.
-- **Audit and analytics**: `recordAudit` from `infrastructure/observability/audit` is called with the offline-recorded action from `../audit`. `emitAnalyticsEvent` and `buildAnalyticsBase` from `infrastructure/observability/analytics` are called with the offline-recorded event from `../analytics`.
-- **Infrastructure**: `t` from i18n for messages, and `generateSuccess`, `generateReject` and `fieldError` from `http/response`. `ERROR_CODES` comes from `@api/error-codes`.
+- **Orders module** (`@modules/orders`, whose domain and service files are among the neighbors): supplies the order service lookup, `orderTotal`, `isPayable`, `buyerIdOf`, and `ownOrderFlag`. Payability is asked of the order lifecycle instead of being compared against a status literal here.
+- **Payments internals**:
+  - `../domain` (`isLateTransfer`).
+  - `./settlement` (`settlePayment`, `settlementResponse`).
+  - The payments audit and analytics modules (`../audit`, `../analytics`), which supply the action and event names.
+- **Audit and analytics**: `recordAudit` from `@infrastructure/observability/audit`, and `emitAnalyticsEvent`/`buildAnalyticsBase` from `@infrastructure/observability/analytics`.
+- **HTTP and i18n**: `generateSuccess`, `generateReject`, and `fieldError` from `@infrastructure/http/response`, and `t` from `@infrastructure/i18n` for the localized messages for a future `receivedAt` and for an in-flight payment.
 
 ## Notes
-- **Authorization**: the order lookup is unscoped. The file assumes `create:Payment` was already checked at the route, so this is an operator action and not a customer reading their own order.
-- **Late transfer**: if the existing payment is `canceled` with a `transferReference` and the order is no longer payable, the money is still recorded onto that payment. In this case the `notPayable` refusal and the `orderLost` refusal are both skipped, and the answer is the payment itself.
-- **Open card intents**: they are cancelled at the provider before the row is overwritten, so a later resolution there cannot charge with no local row to catch it.
-- **Upsert fields**: the fields are passed explicitly because `order` is a hydrated Mongoose document, and spreading it copies nothing.
-- **Status code**: 201 means a new row. 200 means an existing row, such as an unpaid card intent, was converted.
-- **Context**: `context` carries the admin's identity, so no separate `authContext` parameter is needed.
+- **Authorization**: the order lookup is unscoped. The function assumes `create:Payment` was already checked at the route. Recording money on the admin's own order is allowed, and the audit row gets an `ownOrder` flag.
+- **Late transfers**: a transfer that arrives after its order was canceled is still recorded onto the canceled transfer payment, which is then owed back. The function does not refuse it. In that case an `orderLost` settlement is not treated as a refusal.
+- **Status code**: the response is 201 when the payment row is newly created and 200 when an existing row, such as an unpaid card intent, was converted.
+- **Mongoose documents**: the amount and currency are passed as explicit fields because spreading a hydrated Mongoose document copies nothing. Its schema paths are prototype getters.
+- **Context**: `context` is the only identity parameter. It already carries the admin's identity, so there is no separate `authContext`.

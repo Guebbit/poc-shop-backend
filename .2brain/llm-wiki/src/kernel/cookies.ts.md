@@ -1,27 +1,27 @@
 ---
 source: src/kernel/cookies.ts
-source_sha256: 216ac1506e690d6bc3ecff05f174aa63b3695d70ad2858e5fee0174d78684d81
-context_sha256: 43f74179240b9cdac52ae7634fbfafa6e00682d1f8b13bce12112df66b72f5a7
-generated_at: 2026-11-22T03:12:36.242559+00:00
+source_sha256: 8332519f523d35f920fe8827cf90c84c7ce3172feeeccab7c1401ef194c9cec8
+context_sha256: f96ef10dc2727162d37983816f321502c0ed228acfe68adc997d1bada9505c95
+generated_at: 2026-12-14T11:19:54.491562+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/kernel/cookies.ts
 
 ## Purpose
-Defines the session cookie used by the account module and the SSE-only auth path in `src/kernel/middlewares/authorizations.ts`. It holds the cookie's name, the `Authorization: Bearer` header parser, and a reader for the session cookie on a request. Reading an arbitrary cookie is left to `@infrastructure/http/cookies`.
+Defines the session cookie's name and the helpers for reading it, plus the `Authorization: Bearer` parser. The session cookie is a sign-in module's own credential. It is also the SSE-only auth path in `src/kernel/middlewares/authorizations.ts`. Reading an arbitrary cookie is left to `src/infrastructure/http/cookies.ts`.
 
 ## Key elements
-- `SESSION_COOKIE`: the session cookie's name, taken from `cookieData.session.name` in the generated cookie data. It is one neutral name for both session modes. In `jwt` mode the cookie carries the refresh token, and in `cookie` mode it carries the session id.
-- `bearerOf(authorization)`: returns the token from an `Authorization` header that uses the `Bearer` scheme. It returns `undefined` if the header is absent or uses another scheme. The scheme match is case-insensitive (`/^bearer +(\S+)$/i`).
-- `readSessionCookie(request)`: returns the session cookie from an incoming request. It calls `cookieOf(request, SESSION_COOKIE)` and only needs `request.cookies`.
+- **`SESSION_COOKIE`**: the cookie name, taken from `cookieData.session.name` (a generated cookie-data import). One neutral name serves both session modes. In `jwt` mode the cookie carries the refresh token, and in `cookie` mode it carries the session id. The `__Host-` prefix makes browsers refuse the cookie unless it is `Secure`, has `Path=/` and has no `Domain`. A sibling subdomain therefore can't set or overwrite it.
+- **`bearerOf(authorization)`**: returns the token from an `Authorization` header that uses the `Bearer` scheme. It returns `undefined` if the header is absent or uses another scheme. The scheme word is matched case-insensitively (RFC 9110 §11.1, RFC 6750 §2.1) by the regex `/^bearer +(\S+)$/i`.
+- **`readSessionCookie(request)`**: reads `SESSION_COOKIE` from a request's `cookies` via `cookieOf`.
 
 ## Relationships
-- `src/infrastructure/http/cookies.ts`: provides `cookieOf`, the generic cookie reader that `readSessionCookie` wraps.
-- `src/kernel/middlewares/authorizations.ts`: the SSE-only auth path named in the module doc. It is a session-cookie consumer, and it is also where the guard that authenticates a request lives.
-- `src/modules/account/session/*` (`cookies.ts`, `cookie-strategy.ts`, `jwt-strategy.ts`) and the `get-oauth-callback.ts` and `get-refresh-token.ts` controllers: account-module code that deals with the session credential. The docs describe `SESSION_COOKIE` as the name every session-cookie read site consumes.
-- `src/modules/account/tests/factories.ts` and `tests/unit/kernel/bearer.test.ts`: test code in the neighbor list. The bearer test most likely covers `bearerOf`.
+- Depends on `src/infrastructure/http/cookies.ts` for the generic `cookieOf` reader.
+- `src/kernel/middlewares/authorizations.ts` is described as using the session cookie for SSE-only auth. It is also the guard that authenticates requests, so it is the intended consumer of the Bearer parser.
+- The account module's session code (`src/modules/account/session/cookie-strategy.ts`, `jwt-strategy.ts`, `cookies.ts`) and the controllers `get-oauth-callback.ts` and `get-refresh-token.ts` sit alongside this file in the graph. They are the session-cookie read sites that the `SESSION_COOKIE` doc comment refers to.
+- Tests: `tests/unit/kernel/bearer.test.ts` and the integration tests `cookie-json-forgery.test.ts` and `cookie-json-forgery-logout.test.ts`. `src/modules/account/tests/factories.ts` is also a neighbor.
 
 ## Notes
-- The `__Host-` prefix on the cookie name makes browsers refuse the cookie unless it is `Secure`, has `Path=/` and carries no `Domain`. A sibling subdomain therefore can't set or overwrite it.
-- `bearerOf` is meant to be the only Bearer parser. The authenticating guard and the logout that retires a credential must read the same one.
+- `bearerOf` is meant to be the only Bearer parser. The comment says the request guard and the logout that retires a credential must read the same one, so they cannot disagree about which token a request carries.
+- `readSessionCookie` accepts `Pick<Request, 'cookies'>`, so it works with any object that has a `cookies` property, not only a full Express request.

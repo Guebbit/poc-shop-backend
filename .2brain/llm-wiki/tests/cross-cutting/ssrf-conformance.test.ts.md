@@ -1,30 +1,30 @@
 ---
 source: tests/cross-cutting/ssrf-conformance.test.ts
-sha256: 09739a851d86a79c145c30c2a01f0f19ddc29306acca94d53d62c789ae387d31
-generated_at: 2026-11-08T09:32:56.595863+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 09739a851d86a79c145c30c2a01f0f19ddc29306acca94d53d62c789ae387d31
+context_sha256: f769d68363adf225e109cb3cc387fd30120bcc18099d77e52e0af91e671fa1a1
+generated_at: 2026-12-14T15:30:00.874357+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/ssrf-conformance.test.ts
 
 ## Purpose
-
-Conformance test that runs the shared SSRF case suite (`shared/cases/ssrf.cases.yaml`) against `resolveSafeOutboundTarget`, verifying that this TypeScript implementation answers every case identically to its PHP twin. All cases use literal IP addresses so no DNS resolution is involved.
+A conformance test that runs the shared SSRF cases in `shared/cases/ssrf.cases.yaml` against `resolveSafeOutboundTarget`. The PHP twin's outbound guard must answer the same cases identically, so this keeps the two implementations in agreement. Every host is a literal IP, so no case triggers DNS.
 
 ## Key elements
-
-- **`ssrfCase` (Zod schema)** — Discriminated union on `kind`: either an `address` case (literal IP + `expected: allowed|refused`) or a `url` case (full URL + free-form expected refusal reason).
-- **`outcomeOf(url)`** — Helper that calls `resolveSafeOutboundTarget` and normalises the result to either `'allowed'` or the `SsrfRefusedError.reason` string. Non-SSRF errors are re-thrown.
-- **`describeCases('ssrf', ssrfCase, …)`** — Main test block. For each case: clears exempt origins, then either asserts the exact URL outcome or wraps a literal IP in `https://[host]/` and asserts the binary outcome. Address refusals additionally assert the reason is `'unsafe-address'`.
+- `ssrfCase`: a zod discriminated union on `kind`, extending `caseBase`.
+  - `address` cases carry an `address` string and `expect` of `allowed` or `refused`.
+  - `url` cases carry a `url` string and `expect` as a free string (the expected refusal reason, or `allowed`).
+- `outcomeOf(url)`: calls `resolveSafeOutboundTarget`. It returns `'allowed'` on success, or the `SsrfRefusedError.reason` on refusal. Any other error is rethrown.
+- `describeCases('ssrf', ssrfCase, ...)`: registers one test per case. Each test calls `clearSsrfExemptOrigins()` first.
+  - **url cases:** the outcome must equal `expect` exactly.
+  - **address cases:** the address is wrapped in `https://<host>/`, with IPv6 addresses bracketed. The outcome is collapsed to `allowed` or `refused` and compared with `expect`. A refusal must have reason `unsafe-address`.
 
 ## Relationships
-
-- **`src/infrastructure/adapters/ssrf-guard.ts`** — Unit under test. Imports `resolveSafeOutboundTarget` (the function being exercised) and `SsrfRefusedError` (used to extract the refusal reason).
-- **`src/infrastructure/adapters/ssrf-exemptions.ts`** — Imports `clearSsrfExemptOrigins`, called at the top of every case to reset any registered exemptions so cases don't leak state into each other.
-- **`tests/support/cases.ts`** — Provides `caseBase` (shared Zod fields like `id`/`description`) and `describeCases` (the runner that loads the YAML file and drives `it` blocks).
+- `src/infrastructure/adapters/ssrf-guard.ts`: supplies `resolveSafeOutboundTarget`, the function under test, and `SsrfRefusedError`, whose `reason` is inspected.
+- `src/infrastructure/adapters/ssrf-exemptions.ts`: supplies `clearSsrfExemptOrigins`. It is called before every case so that no origin exemption changes the result.
+- `tests/support/cases.ts`: imported via the `@tests/cases` alias. It supplies `caseBase` (the shared case schema) and `describeCases` (the case loader and runner).
 
 ## Notes
-
-- IPv6 addresses are bracketed (`[::1]`) before being embedded in the URL; IPv4 are used as-is.
-- Address cases only assert binary `allowed`/`refused`; the URL cases assert the exact reason string. This asymmetry exists because a URL can be refused for a reason *other than* the address (e.g. scheme, port), while an address can only be refused for its range.
-- The test file does **not** import the YAML directly; `describeCases` handles loading from `shared/cases/ssrf.cases.yaml` internally.
+- For `address` cases, a refusal must come from the range check and nothing else. The constructed URL is well formed, so any reason other than `unsafe-address` fails the test.
+- `url` cases are the place to assert specific refusal reasons for malformed or otherwise disallowed URLs.

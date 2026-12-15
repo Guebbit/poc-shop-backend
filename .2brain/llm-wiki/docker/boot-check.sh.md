@@ -1,39 +1,36 @@
 ---
 source: docker/boot-check.sh
-source_sha256: 1f86e7ccf3d5603e74c9fff4c264a5db3db553171521ba1def66515aaa996150
+source_sha256: 4577663f09800a666adb6849b63983fffc7b8fcb9e819f8d8163b446107c9e53
 context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-11-22T01:29:19.208260+00:00
+generated_at: 2026-12-14T09:49:08.620936+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/boot-check.sh
 
 ## Purpose
-A smoke test for the production Docker image. It boots the image against a real MongoDB and checks two things a unit test cannot: the web and worker entries both start (including the fail-closed production config gate) and answer `/livez`, and the runtime `node` user cannot write under `src/` (the code must be root-owned). CI and developers run the same script, so the check cannot drift between them.
+A smoke test for the production Docker image. It starts the image against a real Mongo container and proves two things unit tests cannot: (1) the web entry and the worker entry both boot under the production (fail-closed) config and answer `/livez`, and (2) the runtime user (`node`) cannot write under `src/`, because the code is root-owned. CI (the `boot` job in `ci.yml`) and developers run the same script, so the check cannot drift.
 
 ## Key elements
-- **Usage**: `docker/boot-check.sh <image>`. The image argument is required. The header shows it being built with `docker build -f docker/Dockerfile --target runtime -t boot-check .`.
-- **`BOOT_CHECK_PORT`**: optional env var for the host port, default `3999`. It is bound to `127.0.0.1` and maps to container port 3000.
-- **Resource names**: a throwaway Docker network and `mongo`, `app` and `worker` containers, each suffixed with the shell PID (`$$`).
-- **`cleanup` (trap on `EXIT`)**: force-removes the three containers and the network, and deletes the temp secrets directory.
-- **Secrets setup**: creates one random base64 file for each of `token_access`, `token_refresh`, `totp`, `pii`, `webhook`, `pseudonym`, `metrics` and `device_cookie`. They are made world-readable (dir `755`, files `644`) because the container's `node` user is not the runner's uid.
-- **Mongo image resolution**: extracts the pinned `docker.io/library/mongo:...@sha256:...` reference from the first matching `image:` line in the compose file one directory above the script.
-- **`run_args` array**: the shared environment for app and worker. It sets the network and a read-only `/run/secrets` mount. It also sets `NODE_ENV=production`, the DB URI, URL/CORS settings, the `NODE_*_FILE` secret paths, and the legal, shop, VAT and support settings.
-- **App container**: runs the image's default command with `-p` publishing.
-- **Worker container**: runs `node --import tsx src/worker.ts` in the same image.
-- **Checks**:
-  1. Polls the app's `/livez` with `curl` from the host, up to 45 tries at 2 s intervals (about 90 s). On failure it prints the container log and exits 1.
-  2. Runs a `touch` of a marker file under the app's `src/` directory via `docker exec` as the runtime user. The script fails if the touch succeeds.
-  3. Polls the worker's `/livez` on `127.0.0.1:3000` from inside the container via `docker exec node -e fetch(...)`, with the same retry budget. On failure it prints the log and exits 1.
+- **Usage:** `docker/boot-check.sh <image>` (the image argument is required). The image is built beforehand with `docker build -f docker/Dockerfile --target runtime -t boot-check .`.
+- **`cleanup` (EXIT trap):** force-removes the app, worker and mongo containers, removes the network and deletes the temp secrets dir, whatever the outcome.
+- **Secrets setup:** writes a random 48-byte base64 file for each of eight secrets (`token_access`, `token_refresh`, `totp`, `pii`, `webhook`, `pseudonym`, `metrics`, `device_cookie`) into a temp dir. The dir is `chmod 755` and the files `644`, so the container's `node` user can read them.
+- **Mongo container:** runs on a per-run Docker network. Its image reference (pinned by digest) is extracted with `sed` from the first `docker.io/library/mongo:...@sha256:...` line of the repo's compose file.
+- **`run_args` array:** the shared environment and mounts for both containers. It mounts the secrets read-only at `/run/secrets`, sets `NODE_ENV=production`, `NODE_DB_URI`, the URL/CORS settings, the `NODE_*_FILE` secret paths, and the legal, shop and VAT settings.
+- **App container:** runs the image's default command, publishing `127.0.0.1:${BOOT_CHECK_PORT:-3999}` to container port 3000.
+- **Worker container:** runs the same image with `node --import tsx src/worker.ts`.
+- **Checks, in order:**
+  1. Poll the app's `/livez` with `curl` (up to 45 tries, 2 s apart, about 90 s). On failure, dump the container log and exit 1.
+  2. Run a `touch` of a scratch file under the app's `src/` directory inside the app container as the runtime user. The check fails if the touch succeeds.
+  3. Poll the worker's `/livez` on `127.0.0.1:3010` from inside the worker container (same retry budget), using a `node` `fetch` one-liner. On failure, dump the worker log and exit 1.
 
 ## Relationships
-No graph neighbors; it is a standalone script. It reads a compose file one directory above it for the Mongo image pin, expects an image built from `docker/Dockerfile`, and its header says it is run by a CI `boot` job.
+No graph neighbors. The script locates the compose file relative to its own directory to read the pinned Mongo image, and it expects an image built from the `runtime` target of `docker/Dockerfile`. Both are referenced in the script, not through the dependency graph.
 
 ## Notes
-- The app container deliberately omits `--read-only`, which production compose uses. That flag would make the write check pass trivially. The check is about file ownership, not the mount.
-- Queue and cache services are intentionally not started. They degrade gracefully, and `/livez` never touches them.
-- The worker has no broker configured, so it consumes nothing. Its check only proves it boots under the production config gate.
-- The worker is probed from inside the container because the image has no `curl`.
-- The script runs under `set -euo pipefail`. The Mongo image `sed` extraction depends on the compose file's line format.
-- The script assumes all mongo `image:` lines in the compose file are identical, so it uses the first.
-- The worker's `/livez` is checked only after the write-permission check.
+- Uses `set -euo pipefail`. Resource names carry the script's PID (`$$`) so concurrent runs don't collide.
+- Queue and cache are intentionally not started: they degrade gracefully, and `/livez` never touches them.
+- The app is deliberately run **without** `--read-only` (unlike the production compose). Otherwise the write check would pass because of the mount, not because of file ownership.
+- No broker is configured for the worker, so it consumes nothing. The check only shows that it boots under the production config gate.
+- The worker check runs through `docker exec` and `node` because the image has no `curl`. The worker port is the `NODE_WORKER_PORT` default of 3010, which the script does not set.
+- The Mongo image extraction relies on the `image:` line format in the compose file. The script's comment says the first `mongo:` line is taken because the three are identical.

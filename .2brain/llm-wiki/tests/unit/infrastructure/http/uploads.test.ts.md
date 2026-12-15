@@ -1,35 +1,45 @@
 ---
 source: tests/unit/infrastructure/http/uploads.test.ts
-sha256: 0c2831b60aeb7a6e5110f56e943d8d5f575df469952c6765fecb59174735cd9d
-generated_at: 2026-11-08T10:18:57.457301+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 44abab4b1506deec16561c66faacbb76b6fb2614e1590648839046d7ccb107a1
+context_sha256: c3aeed9b44bc82869d9148381b66fc80395a147258faa1ad6cd44fda81f6660e
+generated_at: 2026-12-14T16:25:56.531724+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/uploads.test.ts
 
 ## Purpose
-
-Unit tests for the upload-helper functions in `src/infrastructure/http/uploads.ts`. They verify the uniform return shapes of `getFormFiles`, the URL-resolution and cleanup semantics of `readUploadedImage` (including the pending-vs-promoted and body-string edge cases), and the claim/unclaim lifecycle of `writeWithUploadedImage`. The `imageStore` adapter is fully mocked so no filesystem path is ever exercised.
+Unit tests for the upload helpers in `src/infrastructure/http/uploads.ts`: `getFormFiles`, `readUploadedImage`, and `writeWithUploadedImage`. They check that controllers get a uniform view of an upload, that filesystem paths never leak into `imageUrl`, and that failed writes undo the right upload through the right image-store door.
 
 ## Key elements
-
-- **`uploaded(path)`** — tiny factory returning a minimal `Express.Multer.File` stub (only `path`).
-- **`requestWith(parts)`** — builds a partial `Request` stub with `body: {}` defaulted so `readUploadedImage`'s body-fallback branch never hits `undefined`.
-- **`withUpload(parts)`** — wraps `requestWith` and pre-sets `storedThumbnailUrls: undefined` for upload-focused cases.
-- **`store`** (`jest.mocked(imageStore)`) — typed handle on the mock, used to assert *which* store method (`remove` vs `removeQuarantined`) a cleanup opens.
-- **`describe('getFormFiles')`** — single-file → array, no-file → `undefined`.
-- **`describe('readUploadedImage')`** — stored URL passthrough, absolute-URL passthrough, first-of-many, no-upload → `undefined`, staged-path ignored, pending (quarantined) path with placeholders + `pendingImageKey`, promoted path with thumbnail, `deleteUpload()` calling the correct store door, body-string `imageUrl` dropped (undo touches nothing), body `null` preserved, upload beats body string/null, missing body safe.
-- **`describe('writeWithUploadedImage')`** — success claims the upload (`uploadClaimed = true`) and passes the image to the write; refusal/error leaves it unclaimed; PUT-fill `null` is passed when nothing uploaded; a real upload (promoted or pending) overrides the PUT-fill null.
+- **`getFormFiles` tests**: a single `request.file` is wrapped in an array of its path. With no upload the result is `undefined`.
+- **`readUploadedImage` (stored urls)**:
+  - It returns the first of `storedImageUrls` as `imageUrl`, and absolute CDN urls pass through unchanged.
+  - Extra urls beyond the first are ignored.
+  - With no upload, `imageUrl` is `undefined`.
+  - A staged `request.file` path is never used as a fallback.
+- **`readUploadedImage` (pending and promoted paths)**:
+  - A pending upload (`quarantinedImageKeys`) returns the configured placeholder image and thumbnail urls plus `pendingImageKey`. Its `deleteUpload()` calls `imageStore.removeQuarantined(key)` only.
+  - A promoted upload (`storedImageUrls` and `storedThumbnailUrls`) returns the stored urls and no pending key. Its `deleteUpload()` calls `imageStore.remove(url)` only.
+  - A body string `imageUrl` is dropped, and its `deleteUpload()` resolves `false` and touches no store door.
+  - A body `null` is kept, meaning the caller is removing the image.
+  - An upload beats both a body string and a body `null`, and the undo targets the upload, never the body value.
+  - A missing `body` does not throw.
+- **`writeWithUploadedImage` tests**:
+  - A successful write sets `request.uploadClaimed = true` and the result passes through. The write callback receives the upload's `imageUrl` and `pendingImageKey`.
+  - A refused result (`success: false`) is returned as the same object and the upload stays unclaimed.
+  - A thrown error is rethrown as the identical error and the upload stays unclaimed.
+  - When nothing was uploaded, the PUT fill `null` is passed as `imageUrl`.
+  - A promoted or pending upload (`it.each`) beats the PUT fill `null`.
+- **Local helpers**: `uploaded(path)` builds a multer file stub. `requestWith(parts)` builds a `Request` stub with `body: {}` by default. `withUpload(parts)` adds `storedThumbnailUrls: undefined`. `promoted()` builds a request with a promoted upload and `uploadClaimed: false`. `store` is `jest.mocked(imageStore)`.
 
 ## Relationships
-
-- **`src/infrastructure/http/uploads.ts`** — the module under test; all three exported helpers (`getFormFiles`, `readUploadedImage`, `writeWithUploadedImage`) are the SUTs.
-- **`src/infrastructure/adapters/image-store.ts`** — mocked at module level; tests assert against `imageStore.remove` and `imageStore.removeQuarantined` to verify cleanup targets the correct storage door.
-- **`src/infrastructure/http/config.ts`** — `uploadConfig()` is called for `NODE_PENDING_IMAGE_URL` and `NODE_PENDING_THUMBNAIL_URL` expected values in the pending-upload assertions.
+- **`src/infrastructure/http/uploads.ts`**: the module under test.
+- **`src/infrastructure/adapters/image-store.ts`**: `imageStore` is mocked in this file, exposing only `remove` and `removeQuarantined`. Tests assert which method the undo calls and never touch a disk.
+- **`src/infrastructure/http/config.ts`**: `uploadConfig()` supplies `NODE_PENDING_IMAGE_URL` and `NODE_PENDING_THUMBNAIL_URL`, which the pending-upload expectations compare against.
+- **`tests/support/stub.ts`**: `asStub` builds the partial `Request` and multer file objects.
 
 ## Notes
-
-- The mock replaces the entire `imageStore` object; tests never touch real disk or network.
-- `readUploadedImage` deliberately does **not** fall back to `request.file.path`; a test explicitly asserts a staged-but-uncommitted file yields `undefined` for `imageUrl`.
-- `writeWithUploadedImage` mutates `request.uploadClaimed` in-place; tests verify this flag transitions only on a successful write, not on 4xx refusions or thrown errors.
-- The `body.imageUrl` string case is a security-relevant scenario: the undo path must resolve to `false` without calling any store method, preventing accidental deletion of an unrelated image.
+- The test names and comments stress the security point: a staged temp path or a body-supplied `imageUrl` string must never reach the persisted `imageUrl`, and a body-supplied url must never be deleted.
+- `beforeEach` mocks `remove` and `removeQuarantined` to resolve `true` only in the pending/promoted `describe` block.
+- `writeWithUploadedImage` only marks the upload claimed on success. The tests here cover the unclaimed state but not the cleanup itself, which a close hook is said to handle.

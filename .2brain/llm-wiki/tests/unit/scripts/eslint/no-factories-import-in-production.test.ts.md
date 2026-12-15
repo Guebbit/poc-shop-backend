@@ -1,30 +1,25 @@
 ---
 source: tests/unit/scripts/eslint/no-factories-import-in-production.test.ts
-sha256: 169b2aa47a337d79b27033a9276df6b1693af1b3cbc436fc0a79917b04317ff3
-generated_at: 2026-11-08T10:36:58.955099+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T16:44:51.112462+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/eslint/no-factories-import-in-production.test.ts
 
 ## Purpose
-
-Verifies that the `no-restricted-imports` rule in `eslint.config.ts` correctly rejects any `factories.ts` import from production code (including a module's own `factories.ts`). It does so by writing a temporary probe file into `src/modules/users/`, invoking the **real** `eslint` CLI binary against it, and asserting the rule ID appears in the JSON output.
+A Jest test that checks the repo's real `eslint.config.ts` blocks production code from importing a `factories.ts` builder via `no-restricted-imports`. It runs the actual `eslint` binary as a subprocess instead of using `ESLint#lintFiles`, because the Node API's config loader needs `jiti` to read `eslint.config.ts`, and `jiti` does not resolve inside a Jest worker.
 
 ## Key elements
-
-- **`ESLINT_BIN`** — Resolved path to `node_modules/.bin/eslint` relative to repo root.
-- **`PROBE_PATH` / `PROBE_RELATIVE`** — Absolute and repo-relative paths of the temporary file written to `src/modules/users/__factories-import-probe.ts`.
-- **`lintProbe()`** — Runs `eslint --format json --no-warn-ignored <probe>` via `execFile`, parses stdout into a `ruleId` list. Treats a non-zero exit (i.e. a finding) as success; only a JSON parse failure rejects the promise.
-- **Test case** — Writes a one-line import of `./factories`, calls `lintProbe()`, asserts that `no-restricted-imports` is present in the messages.
+- `ESLINT_BIN`: path to the `eslint` executable, built as `node_modules/.bin/eslint` under `REPO_ROOT`.
+- `PROBE_PATH`: a temporary file in `src/modules/notes/`, named with `randomUUID()` (`__factories-import-probe-<uuid>.ts`) so runs don't collide.
+- `PROBE_RELATIVE`: the probe path relative to the repo root, which is how eslint reports it and what is passed on the command line.
+- `lintProbe()`: runs `eslint --format json --no-warn-ignored <probe>` with `cwd` set to the repo root. It parses stdout and resolves with the first file's `messages` array, or `[]` if there are none. A non-zero exit is expected and ignored. Only a failure to parse the JSON rejects.
+- The single test writes `import * as factories from './factories';`, lints it, and expects a message with `ruleId === 'no-restricted-imports'`. The test title says this holds even for the module's own `factories.ts`. An `afterEach` hook deletes the probe file.
 
 ## Relationships
-
-- **`tests/support/paths.ts`** — Imports `REPO_ROOT` to anchor all filesystem paths (binary, probe, cwd) to the repository root regardless of where jest resolves modules.
+- `tests/support/paths.ts` provides `REPO_ROOT`, imported through the `@tests/paths` alias. It is used to build the eslint binary path, the probe path, and the subprocess `cwd`.
 
 ## Notes
-
-- Shells out to the `eslint` binary instead of using the `ESLint` Node API because the flat config (`eslint.config.ts`) requires `jiti`, which does not resolve inside a jest worker.
-- The probe file is placed under `src/modules/users/` specifically so that `parserOptions.project` (TypeScript project reference) resolves against a real physical TS program.
-- Cleanup uses `rmSync(PROBE_PATH, { force: true })` in `afterEach`; if a test crashes mid-write the flag prevents a throw.
-- The `execFile` callback intentionally ignores `_error` (non-zero exit is the *expected* signal that ESLint found a violation) and only rejects on a `JSON.parse` failure of stdout.
+- The probe must be a real file under `src/modules/notes/`, because `parserOptions.project` resolves against the physical TypeScript program. The header says the sibling `self-barrel-import.test.ts` has the same constraint.
+- The probe exists on disk only briefly. `afterEach` removes it with `force: true`, so a missing file is not an error.
+- The test only asserts that `no-restricted-imports` fires. It does not check the message text or the number of findings.

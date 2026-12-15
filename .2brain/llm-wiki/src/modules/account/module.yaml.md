@@ -1,43 +1,49 @@
 ---
 source: src/modules/account/module.yaml
-sha256: 86929f4500dff558325047aea6b6be79141c63c1ce88d5c3679749c0e7c133b8
-generated_at: 2026-11-14T18:38:09.921148+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 9b031baf2caaa994e36f50ee45804e719aaf094cca924952902faa316f66314c
+context_sha256: 270fa87b0a20afb4e1689824dc3a36082794db543f1c91cc06d3bb43497e0566
+generated_at: 2026-12-14T11:32:29.688724+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/module.yaml
 
 ## Purpose
-
-Module manifest for the **account** subdomain (group `foundation`). It declares the module's dependencies, its full set of rate-limit budgets, and its scheduled jobs. Everything an operator or the runtime needs to understand what the account module *is*, what it *depends on*, and what it *enforces* lives here.
+Declarative manifest for the `account` module: the part of the system that answers "who is making this request" (signup, login, sessions, two-factor, OAuth and the account lifecycle). It declares the module's metadata, module dependencies, rate-limit budgets and scheduled jobs.
 
 ## Key elements
-
-- **`summary` / `subdomain` / `group`** — Identifies the module as the "who is making this request" layer (signup, login, sessions, 2FA, OAuth, account lifecycle) under the `foundation` group.
-- **`dependsOn`** — Declares hard dependencies on `access` (roles, promotion) and `users` (the shared `User` document).
-- **`rateLimits`** — The bulk of the file. Each entry defines a named budget (`name`, `namespace`, `environmentVariable`, `defaultMax`, `windowMs`) plus a `bounds` description of *what attack it defeats* and *who it protects*. Key groups:
-  - **Mail** (`mailRecipient`) — per-mailbox daily cap; bounds the victim, not the sender.
-  - **Credential guesses** — layered budgets per identity, device cookie, address, address block, and signed-in account. All 15-minute windows; lockouts escalate (×2 per repeat, max ×8). A familiar-device cookie exempts the owner from the per-account budget.
-  - **Password-strength checks** — debounced-keystroke sized, per-address and per-block.
-  - **Signup / reset** — spent on *success* (no account key exists yet); per-identity, per-address, per-block tiers.
-  - **MFA** — `mfaChallenge` and `mfaSend` (10-min window pinned to `MFA_CHALLENGE_DELIVERED_TTL_MS`); `mfaAccountSend` (1-hour window for signed-in deliveries).
-  - All budgets are `audited: true`.
-- **`jobs`** — Four scheduled tasks (all run 02:00–02:13 server time, except the hourly deletion sweep):
-  - `reapInactiveAccounts` (02:05) — minimise / warn / soft-delete / hard-delete inactive accounts.
-  - `reapPreviousEmails` (02:07) — purge lapsed previous-email undo links.
-  - `reapAccountExports` (02:09) — delete expired data-export files and rows.
-  - `reapScheduledDeletions` (every hour :13) — cascade-delete accounts past their grace period, send goodbye mail.
+- **Metadata**: `summary`, `subdomain: generic`, `tags: [tier:core]`.
+- **`dependsOn`**:
+  - `access`, for `rolesOf`/`assignRole`/`assignDefaultRole`.
+  - `users`, for the User document, described as the repo's one shared kernel.
+- **`rateLimits`**: named budgets. Each has `name`, `namespace`, an `environmentVariable` override, `defaultMax`, `windowMs`, a `bounds` description and `audited: true`.
+  - `mailRecipient`: 10 mails per day to one mailbox (`NODE_MAIL_RECIPIENT_RATE_LIMIT_MAX`). It bounds the victim of a mail bomb.
+  - Credential guesses, each with a 15-minute window:
+    - `credentialsIdentity`: 10 per account.
+    - `credentialsDevice`: 10 per address that presented an invalid device cookie.
+    - `credentialsAddress`: 30 per address.
+    - `credentialsBlock`: 100 per address block.
+    - `credentialsSignedIn`: 10 per signed-in account, for `/password` and `/reauth`.
+  - `passwordCheck` (20) and `passwordCheckBlock` (60): password-strength meter checks.
+  - Signup budgets, spent on success: `signupIdentity` (5), `signupAddress` (15), `signupBlock` (40).
+  - Password-reset budgets, spent on success: `resetIdentity` (5), `resetAddress` (15), `resetBlock` (40).
+  - MFA budgets:
+    - `mfaChallenge`: 5 guesses per live challenge, 10-minute window.
+    - `mfaSend`: 3 deliveries per login challenge, 10-minute window.
+    - `mfaAccountSend`: 5 deliveries per signed-in account, 1-hour window.
+- **`jobs`** (scheduled):
+  - `reapInactiveAccounts` (`reap:inactive-accounts`, daily 02:05): minimises inactive accounts. With deletion enabled, it warns, then soft-deletes, then hard-deletes.
+  - `reapPreviousEmails` (`reap:previous-emails`, daily 02:07): forgets the previous email once the undo link has lapsed.
+  - `reapAccountExports` (`reap:account-exports`, daily 02:09): deletes built data exports past their TTL.
+  - `reapScheduledDeletions` (`reap:scheduled-deletions`, hourly at :13, `staleAfter: 172800`): erases accounts whose deletion grace period has run out, then mails the goodbye.
 
 ## Relationships
-
-- **`shared/rules/rate-limits.yaml`** — Defines the shared rate-limit conventions this file references: the `shared` window value that several budgets resolve to, and the escalation/lockout semantics applied to the credential-guess budgets.
-- **`src/modules/account/asyncapi.internal.yaml`** — The internal API contract for the routes these budgets protect (login, 2FA send, password reset, signup, etc.). The `bounds` text in this file cites those route paths.
-- **`src/modules/account/module.ts`** — The TypeScript entry point that reads this manifest at module-load time to register dependencies, wire rate limiters, and schedule the `jobs` listed here.
+- `src/modules/account/module.ts` is the sibling module file. This page does not show how `module.ts` consumes the manifest.
 
 ## Notes
-
-- `windowMs: shared` is **not** a literal millisecond count; it resolves to the shared browsing window defined in `shared/rules/rate-limits.yaml` (1 minute by default). Credential-guess budgets deliberately override this with an explicit `900000` (15 min) because a per-minute window "bounds nothing."
-- MFA challenge/send budgets are pinned to `MFA_CHALLENGE_DELIVERED_TTL_MS` (the longer of two challenge tiers) so the window never expires before the challenge it protects. A test in `rate-limits.test.ts` enforces this.
-- Signup and reset budgets are *spent by success*, not failure, because those endpoints return 204 regardless to prevent account enumeration.
-- `credentialsSignedIn` is keyed on the **account**, not the address: a stolen session that exhausts it locks out the owner's other sessions until the window ends. A fresh sign-in or password reset clears all sessions.
-- The `bounds` fields are normative design rationale, not just comments — they explain *why* each budget is sized as it is and what attack vector it targets.
+- `windowMs: shared` means the budget uses the shared browsing window (a minute by default) instead of its own number. The credential and MFA budgets set their own windows because a guess budget that refills every minute bounds nothing.
+- Signup and reset budgets are spent by success, not failure. Neither has an account to key a failure budget on, and `postResetRequest` always answers 204 to prevent account enumeration.
+- Credential lockouts on the per-account budget double on repeat, up to 8x. A browser with the account's familiar-device cookie skips that budget, so an attacker cannot lock the owner out. A request that names no account is not counted there.
+- `credentialsSignedIn` has a trade-off. A stolen session that spends the budget refuses the owner's other sessions until the window ends.
+- The MFA challenge budgets bucket on the longer challenge tier, `MFA_CHALLENGE_DELIVERED_TTL_MS`. A window must never end before the challenge it bounds.
+- The address-block budgets are sized above the per-address ones because many honest callers can share a block (an office, CGNAT, an IPv6 allocation).

@@ -1,48 +1,37 @@
 ---
 source: src/modules/delivery/tests/integration/release-date-impact.test.ts
-source_sha256: 2d8b5aa47e9157f3b30a3da6adc4fc1fd451064eb8b94ac5eec2a50b7aed7bc7
-context_sha256: c1b1c4d6499f90049d580723192148fd8ed77965185ebe0aa79dd7289128cc36
-generated_at: 2026-11-22T05:02:46.945485+00:00
+source_sha256: 268b8eec0c6d917a6f74a4bd863cbefcbaf4ba40903f2728646f073b866a239d
+context_sha256: 516ff3eb442314876e7680cd7400420d7f246cea3f28fa74bbee627fd530c892
+generated_at: 2026-12-14T12:36:28.400079+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/tests/integration/release-date-impact.test.ts
 
 ## Purpose
-Integration test checking that the release-date preview (`deliveryService.previewDateImpact`) agrees with what actually happens when a product's release date is moved. For each case in a table, the preview's `notify` count must equal the number of distinct orders that receive `fulfillment_order.delayed` outbox events after the real save. It runs against real Mongo and a real outbox; only the mailer queue is mocked.
+Integration test checking that the delivery module's release-date preview (`previewDateImpact`) agrees with what actually happens when a product's release date is moved. For each case in a table, the previewed `notify` count must equal the number of distinct orders that get a `fulfillment_order.delayed` outbox event after the real save. It runs against real Mongo and a real outbox, with the mailer mocked at its queue. It references `docs/modules/delivery.md#preorders-and-a-moved-date`.
 
 ## Key elements
-- **`setupTestDb()`, `beforeEach`/`afterEach`**: set up the test DB. Each test resets domain events, subscribes `deliveryModule`, and calls `markDomainEventsWired()`. Teardown resets events and clears mocks.
-- **`jest.mock('@infrastructure/adapters/mailer')`**: replaces `enqueueEmail` with a `jest.fn()`.
-- **`inDays(days)`**: returns a date `days` from now.
-- **`moveDate(productId, to)`**: calls `productService.updateById` with `releaseDate` set to `shopDayOf(to)` (or `null`), then `settleOutboxNudges()` so the outbox is processed.
-- **`delayedEvents()`**: reads `fulfillment_order.delayed` rows from `outboxEventModel`, sorted by `_id`, and returns their payloads.
-- **`countOf(before)`**: counts distinct `orderId`s among events written after the first `before` events, returned as `{ notify }`.
-- **`preview(productId, to)`**: calls `previewDateImpact(productId, 'preorder', to ?? undefined)`. It throws if the result is not a success.
-- **`preorder(...dates)`**: creates one paid preorder order with one line per date, then creates its fulfillment orders.
-- **`currentDate(productId)`**: reads the product's current `releaseDate` via `findByIdRaw`.
-- **`describe('the preview matches what the save then does')`**: an `it.each` table of 11 cases, each with an expected `{ notify }`:
-  - later date, long slip, second slip
-  - earlier date
-  - next shop day, same shop day
-  - cleared date, cleared again
-  - unchanged date
-  - a group of two products moving later or earlier
-  
-  Each case checks that the preview writes no events, that it equals the expected value, and that it equals the count from the real move.
-- **`describe('the preview')`**: three tests.
-  - A missing product gives `{ success: false, status: 404 }`.
-  - An order with two fulfillment orders waiting on the same product counts once.
-  - The result has no `ask` or `answerBy` property.
+- **Setup**: `setupTestDb()`. Before each test, `resetDomainEvents()`, `deliveryModule.subscribe()` and `markDomainEventsWired()`. After each test, `resetDomainEvents()` and `jest.clearAllMocks()`. `@infrastructure/adapters/mailer` is mocked, with `enqueueEmail` as a `jest.fn()`.
+- **`moveDate(productId, to)`**: calls `productService.updateById` with `releaseDate` set to `shopDayOf(to)` (or `null`), then `settleOutboxNudges()`.
+- **`delayedEvents()`**: reads `fulfillment_order.delayed` events from `outboxEventModel`, sorted by `_id`, and returns their payloads.
+- **`countOf(before)`**: counts the distinct `orderId`s among events written after the `before` index and returns `{ notify }`.
+- **`preview(productId, to)`**: calls `deliveryService.previewDateImpact(productId, 'preorder', to ?? undefined)`. It throws if the result is not a success and returns `data` otherwise.
+- **`preorder(...dates)`**: creates one paid preorder order with one line per date, via `paidPreorderOrder`, then creates its fulfillment orders via `fulfillmentOrdersOf`.
+- **`currentDate(productId)`**: reads the stored `releaseDate` through `productService.findByIdRaw`.
+- **Test groups**:
+  - *The preview matches what the save then does*: an `it.each` table of 11 cases. They cover later, earlier, same-day, next-day, cleared, repeated-clear, unchanged and grouped moves, and a second slip after a prior move. Each case asserts that the preview causes no events, that it equals the expected count, and that it equals the count after the save.
+  - *The preview*: returns 404 for `MISSING_ID`. It counts an order with duplicated fulfillment orders only once. It returns only `{ notify }`, with no `ask` or `answerBy`.
+  - *The preview over HTTP*: as an admin, calls `GET /delivery/fulfillment-orders/{release|restock}-date-impact`. It does this once with the stored product id and once with the id upper-cased, for a preorder and a backorder. Both calls must return 200 with `{ notify: 1 }`.
 
 ## Relationships
-- `@modules/products` (`productService`) performs the real date change; `@modules/shop` (`shopDayOf`) normalizes dates to shop days.
-- `@modules/delivery/services` (`deliveryService`) provides the preview under test. `@modules/delivery/module` is subscribed so the move produces `delayed` events.
-- `@modules/delivery/tests/factories` provides `paidPreorderOrder` and `fulfillmentOrdersOf`. `@modules/delivery/model` (`fulfillmentOrderModel`) is used to duplicate a fulfillment order.
-- `@kernel/outbox` provides `outboxEventModel` and `settleOutboxNudges`. `@kernel/events` provides `resetDomainEvents` and `markDomainEventsWired`.
-- `@tests/setup-test-db`, `@tests/callers` (`testCallerContext`) and `@tests/ids` (`MISSING_ID`) are shared test support.
+- `@modules/delivery/services` (`deliveryService`), `@modules/products` (`productService`), `@modules/shop` (`shopDayOf`) and `@modules/delivery/model` (`fulfillmentOrderModel`) are the code under test, and the model is also used to duplicate a fulfillment order.
+- `@modules/delivery/module` supplies `subscribe()`, so the real delivery event handlers react to the product change.
+- `@kernel/events` (`resetDomainEvents`, `markDomainEventsWired`) and `@kernel/outbox` (`outboxEventModel`, `settleOutboxNudges`) provide event wiring, and the outbox is where the written events are read back.
+- `@modules/delivery/tests/factories` supplies `paidPreorderOrder`, `paidBackorderOrder` and `fulfillmentOrdersOf`.
+- `@tests/*` supply `setupTestDb`, `api` and `authenticateAs` (HTTP), `testCallerContext` and `MISSING_ID`.
 
 ## Notes
-- Cases are `[name, initial offsets, optional first move, target, expected]`. The target `'same'` means "reuse the product's current date" and `null` means "clear it". A first move of `null` clears the date before the measured move.
-- Only events written after the pre-move count (`before`) are counted, so an earlier slip does not affect the comparison.
-- The preview always uses the `'preorder'` mode.
+- A count of 0 is expected for earlier dates, the same shop day, and a clear when no date was set.
+- The HTTP test asserts that the product id changes when upper-cased, because a letterless id would prove nothing.
+- Preorder product ids come from `productIds[0]`. Backorder ids come from `productId`.

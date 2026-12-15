@@ -1,34 +1,39 @@
 ---
 source: src/modules/users/tests/integration/reencrypt.test.ts
-sha256: 8f468f418833edb40f2bb62be05e98d0c2474b30f46787829d4012b36cbca87a
-generated_at: 2026-11-08T08:56:07.653071+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 2863868ec6d61ec2c9904df7f324ef39d74c17707dfe08aeecfe9fdd78fe08ac
+context_sha256: 785ad4a1c138ff9cd909dc6c9fd5100e1f0c18e1a68c27be0000e80e5c25fe2f
+generated_at: 2026-12-14T14:45:42.145038+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/integration/reencrypt.test.ts
 
 ## Purpose
-
-Integration test for the `reencrypt` walk on the users module. It verifies that after a PII key rotation (v1 → v2), a phone field still stamped with the old key version is rewritten to the new version. The test reads the raw Mongo document—bypassing the repository's own decryption layer—to inspect the version stamp directly.
+Integration tests for the users module's `reencrypt` walk, which runs after a PII key rotation. A phone still stamped with the old key's label should be rewritten under the new key's label. The tests read documents raw from the collection, below the repository's own decrypt, so they can inspect the stamped key version.
 
 ## Key elements
-
-- **`ROTATED_PII_KEY`** – A composite key string (`v2:new-…,v1:test-…`) that simulates a deployment mid-rotation: the new v2 key is active, the old v1 test key is still present.
-- **`'moves a phone to v2'`** (test) – Creates a user, sets a phone via `userService.updateById`, then inside `withEnvironmentOverrides` pointing at the rotated key, calls `usersModule.reencrypt(false)`. Asserts `report.rewritten === 1` and that `keyVersionOf` on the raw `phone` field returns `'v2'`.
+- `setupTestDb()`: called at module level to set up the test database.
+- `ROTATED_PII_KEY`: a comma-separated key ring, `'new-pii-key-material,test-pii-encryption-key'`. It represents a deployment mid-rotation, with the new key in front and the worker's own test key behind.
+- `NEW_KEY`: the first entry from `parseVersionedKeyRing(ROTATED_PII_KEY)`. It supplies the expected `version` label.
+- Test `moves a phone to the new key`:
+  - Creates a user and sets a phone through `userService.updateById` as an admin caller.
+  - Overrides `NODE_PII_ENCRYPTION_KEY` with the rotated ring and runs `usersModule.reencrypt(false)`.
+  - Expects `report.rewritten` to be 1.
+  - Expects `keyVersionOf` on the raw stored phone to equal `NEW_KEY.version`.
+- Test `on a dry run, lists a phone the ring cannot open by account, and writes nothing`:
+  - Sets a phone and snapshots the raw document.
+  - Runs `reencrypt(true)` with the normal key and expects `unreadable` to be empty.
+  - Runs `reencrypt(true)` under an unrelated key (`'some-other-key-material'`). It expects `unreadable` to equal `[{ field: 'users.phone', documentId: user.id }]` and `rewritten` to be 0.
+  - Expects the stored phone to be unchanged afterwards.
 
 ## Relationships
-
-- **`tests/support/setup-test-db.ts`** – `setupTestDb()` bootstraps a real test database at module load.
-- **`tests/support/callers.ts`** – `callerContextAs('admin')` supplies the caller context for the `updateById` write.
-- **`tests/support/environment.ts`** – `withEnvironmentOverrides` temporarily swaps `NODE_PII_ENCRYPTION_KEY` so the reencrypt walk sees the rotated key, then restores it.
-- **`src/infrastructure/security/versioned-secret.ts`** – `keyVersionOf` extracts the version stamp from an encrypted value for the final assertion.
-- **`src/modules/users/module.ts`** – `usersModule.reencrypt(false)` is the system under test.
-- **`src/modules/users/model.ts`** – `userModel.collection.findOne` reads the raw document to inspect the stamp without going through the model's decrypt path.
-- **`src/modules/users/services/index.ts`** – `userService.updateById` writes the phone value that the reencrypt walk must subsequently rewrite.
-- **`src/modules/users/tests/factories.ts`** – `createUser` provides a fresh user record for each test.
+- `@infrastructure/security/versioned-secret`: supplies `parseVersionedKeyRing` and `keyVersionOf` for computing and checking key labels.
+- `../../module` (`usersModule`): the unit under test, via `reencrypt(dryRun)`.
+- `../../model` (`userModel`): its `collection` is used to read the raw stored document with `findOne`.
+- `../../services` (`userService`): `updateById` writes the phone through the normal path.
+- `../factories` (`createUser`): creates the test users.
+- `@tests/setup-test-db`, `@tests/callers` (`callerContextAs`), `@tests/environment` (`withEnvironmentOverrides`): the shared test DB setup, caller context, and environment override helpers.
 
 ## Notes
-
-- The test intentionally reads the **raw** collection document (`userModel.collection.findOne`) rather than using the model's typed getter, because the goal is to observe the version stamp that the repository layer would otherwise strip during decryption.
-- `reencrypt(false)` — the boolean argument appears to be a flag (likely "dry-run" or "skip-verify") passed to the walk; the test does not exercise the `true` path.
-- The composite key uses a comma separator between version-prefixed segments; the leading segment is the active write key.
+- The key rotation is simulated by overriding `NODE_PII_ENCRYPTION_KEY` for the duration of the callback only.
+- The dry-run test asserts that unreadable values are reported by `field` and `documentId`, not by their contents.

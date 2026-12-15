@@ -1,39 +1,47 @@
 ---
 source: src/modules/tasks/tests/integration/export.test.ts
-sha256: 16442f3a570f06081cd96362817a17a5a0973d1c93448e9cfbac3f54bc00c80d
-generated_at: 2026-11-14T22:14:46.258444+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 40df8b7e9bb34c2a60a663dbc4f8a17a061eea4d54446457f68d7567ef9a7eb7
+context_sha256: e2895e0ab8e8e18116a3ae324c568f8a023a6ad38479884cca9ac8496204e6c0
+generated_at: 2026-12-14T14:28:32.449534+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/export.test.ts
 
 ## Purpose
-
-Integration tests for the **tasks** section of a personal-data export (GDPR Art. 12(6)). Verifies the ownership rule — a person sees tasks filed under their account ID *or* under an address they have proven — and the redaction rules (no staff IDs, no dedup keys). Also covers the separate **systemTasks** subsection for account-related system tasks.
+Integration tests for the tasks module's contribution to a personal-data export. They check which tasks a person owns (by account id, or by address only once the account has proven that address), and what fields are exposed. The proof requirement exists so that signing up with a stranger's address can't be used to export that stranger's messages (GDPR Art. 12(6)).
 
 ## Key elements
+- `collect` / `collectSystem`: the two entries of `tasksModule.personalData`, the first for the tasks section and the second for the `systemTasks` section. The tests call them directly, the way the `account` module reaches them.
+- `subject(emailVerified)`: builds the export subject (`userId`, `victim@example.com`, and the given verified flag).
+- `fileTask(email, subjectId?, message)`: creates a task through `taskService.create`, optionally as a signed-in account.
+- `exportedMessages(emailVerified)`: collects the tasks section and returns the sorted `message` values.
+- `aboutAccount()`: creates a system task directly with `taskRepository.create`. It has a `subjectId`, an assignee, a note with an `authorId`, a link, and an `openKey`.
+- `admin`: a staff caller from `callerContextAs('admin')`, used to resolve tasks and add notes.
+- `ACCOUNT_ID` / `OTHER_ACCOUNT_ID`: fixed ObjectId strings, the second used to show that the id match is exact.
 
-- **`collect`** (destructured from `tasksModule.personalData[0]`) — the function under test for the tasks section; called with a subject object `{ userId, email, emailVerified }`.
-- **`collectSystem`** (destructured from `tasksModule.personalData[1]`) — the parallel function for the systemTasks subsection.
-- **`fileTask(email, subjectId?, message?)`** — helper that creates a task via `taskService.create`; `subjectId` simulates a signed-in account.
-- **`subject(emailVerified)`** — builds the subject object passed to `collect`, toggling the address-proof flag.
-- **`aboutAccount()`** — helper that inserts a `TaskSource.system` / `TaskKind.export_failed` task directly via `taskRepository.create` for the systemTasks tests.
-- **`describe('the tasks section…')`** — 7 cases covering: verified-address inclusion, pre-signup tasks, signed-in-by-id inclusion regardless of proof, exclusion while unproven, exclusion of other accounts/addresses, empty-array guarantee, and field fidelity (category, orderNumber, status, notes without `authorId`).
-- **`describe('the systemTasks section…')`** — 2 cases covering: notes/fields present while `assigneeId`/`openKey`/`authorId` are stripped, and exclusion of another account's tasks.
+### Covered behavior
+- **Tasks section**
+  - Includes tasks filed under the address, but only when the email is verified. This includes tasks filed anonymously before the account existed.
+  - Includes tasks filed while signed in with a different typed address, whether or not the email is verified.
+  - Excludes other accounts' and other addresses' tasks.
+  - Always returns an array, empty if there are no tasks.
+  - Exports `category` and `reference`.
+  - Exports `status`, `respondedAt`, and each note's `body` and `at`, but not the note's `authorId`.
+- **`systemTasks` section**
+  - Exports `kind`, `link` and notes (`body`).
+  - Omits `assigneeId`, `openKey` and any `authorId`.
+  - Is empty, never absent, and leaves out other accounts' tasks.
 
 ## Relationships
-
-- **`src/modules/tasks/module.ts`** — imported as `tasksModule`; this file destructures its `personalData` array to obtain the two collect functions (`collect`, `collectSystem`) that are the units under test.
-- **`src/modules/tasks/services/index.ts`** — provides `taskService` (create, resolve, addNote) used to set up test fixtures and exercise the resolve/annotate path.
-- **`src/modules/tasks/repository.ts`** — provides `taskRepository` for direct DB inserts of system tasks (bypassing the service layer).
-- **`src/types/index.ts`** — supplies `TaskKind`, `TaskLinkType`, `TaskSource` enums referenced in the systemTasks fixture.
-- **`tests/support/setup-test-db.ts`** — `setupTestDb()` initialises a clean in-memory DB before all tests run.
-- **`tests/support/callers.ts`** — `callerContextAs('admin')` builds a staff caller context passed to `resolve`/`addNote`.
+- `src/modules/tasks/module.ts`: supplies the `personalData` manifest whose `collect` functions are under test.
+- `src/modules/tasks/services/index.ts`: exports `taskService`, which the tests use to create tasks, resolve them and add notes.
+- `src/modules/tasks/repository.ts`: exports `taskRepository`, which the tests use to insert system tasks directly.
+- `src/types/index.ts`: provides the `TaskKind`, `TaskLinkType` and `TaskSource` enums.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` is called at the top of the file to provide the test database.
+- `tests/support/callers.ts`: `callerContextAs` supplies the admin caller.
 
 ## Notes
-
-- The `personalData` array is positional: index 0 = tasks section, index 1 = systemTasks section. The test relies on that ordering rather than a named export.
-- `exportedMessages` sorts the results before asserting, so test data order is irrelevant.
-- The empty-result contract (`[]`, never `null`/`undefined`) is asserted explicitly for both sections — a regression here would break downstream manifest assembly.
-- The `emailVerified` flag is the *only* switch that gates address-based ownership; account-ID ownership is always active, even when unproven.
-- System-task redaction is verified at three levels: top-level property absence (`assigneeId`, `openKey`) and a `JSON.stringify` scan for the substring `authorId` (catching nested note objects).
+- The test depends on the order of the `personalData` array: index 0 is the tasks section and index 1 is the `systemTasks` section.
+- Both sections must return `[]` rather than nothing when there are no tasks.
+- Staff identifiers and the dedup key (`openKey`) must never leak into an export.

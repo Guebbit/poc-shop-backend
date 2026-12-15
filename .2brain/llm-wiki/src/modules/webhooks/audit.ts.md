@@ -1,31 +1,27 @@
 ---
 source: src/modules/webhooks/audit.ts
-sha256: 1e1e47c20802b94e8ae1a4e1befdfac8eb18724efc7b44b6af3de62d74b36e6d
-generated_at: 2026-11-08T08:59:58.380761+00:00
-model: ollama:qwen3.8:27b
+generated_at: 2026-12-14T14:50:15.234249+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/audit.ts
 
 ## Purpose
-
-Declares the audit-action vocabulary for all webhook subscription and delivery mutations, and registers those actions into the app-wide `AuditActionMap` via TypeScript module augmentation. Every write to a subscription (including non-destructive ones like enabling or rotating a secret) is audited because the stored URL and signing secret are the kind of data a later data-protection question targets.
+Declares the audit action vocabulary owned by the webhooks module and registers it into the app-wide `AuditActionMap` type through TypeScript module augmentation. Every write against a webhook subscription (its `url` and secret ring) is audited, not only deletion, because data-protection questions may later be asked about them.
 
 ## Key elements
-
-- **`webhooksAuditActions`** – A `const` object of nine action strings (the only export). Seven are `admin.webhook_subscription.*` / `admin.webhook_delivery.*` actions; one is `system.webhook_subscription.auto_disabled`.
-- **`declare module '@infrastructure/observability/audit'`** – Augments the global `AuditActionMap` interface so that `webhooks` is a recognized key typed to the union of the values above. The file is a `@module` (no runtime side-effects beyond the constant).
+- `webhooksAuditActions`: a `const` object mapping action keys to dotted string values:
+  - `ADMIN_WEBHOOK_SUBSCRIPTION_CREATED`, `ADMIN_WEBHOOK_SUBSCRIPTION_UPDATED`, `ADMIN_WEBHOOK_SUBSCRIPTION_ENABLED`, `ADMIN_WEBHOOK_SUBSCRIPTION_DISABLED`, `ADMIN_WEBHOOK_SUBSCRIPTION_SECRET_ROTATED`, `ADMIN_WEBHOOK_SUBSCRIPTION_SECRET_REMOVED` and `ADMIN_WEBHOOK_SUBSCRIPTION_DELETED`, with values like `admin.webhook_subscription.created`.
+  - `ADMIN_WEBHOOK_DELIVERY_REPLAYED` (`admin.webhook_delivery.replayed`).
+  - `SYSTEM_WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` (`system.webhook_subscription.auto_disabled`), for actions with no caller behind them.
+- `declare module '@infrastructure/observability/audit'`: augments `AuditActionMap` with a `webhooks` entry typed as the union of all values in `webhooksAuditActions`.
 
 ## Relationships
-
-- **`src/modules/webhooks/services/attempt.ts`** – The in-file comment states that `attempt.ts` is the sole caller behind `SYSTEM_WEBHOOK_SUBSCRIPTION_AUTO_DISABLED`; it fires this action when a consecutive-failure streak crosses a threshold, using `actorUserId: 'system'` rather than attributing it to the worker process.
-- **`src/modules/webhooks/services/subscriptions.ts`** – The `admin.webhook_subscription.*` actions (created, updated, enabled, disabled, secret_rotated, secret_removed, deleted) correspond one-to-one with the lifecycle operations that `subscriptions.ts` exposes.
-- **`src/modules/webhooks/services/deliveries.ts`** – `admin.webhook_delivery.replayed` maps to the replay operation handled in `deliveries.ts`.
-- **`src/modules/webhooks/tests/integration/subscription-lifecycle.test.ts`** – Exercises the subscription action set end-to-end.
-- **`src/modules/webhooks/tests/integration/delivery.test.ts`** – Exercises the delivery-replay action.
+- `src/modules/webhooks/services/attempt.ts` is named in the source as the origin of the `system.` auto-disable action. Its consecutive-failure streak triggers it, not a request.
+- `src/modules/webhooks/services/subscriptions.ts` and `src/modules/webhooks/services/deliveries.ts` are neighbors in the dependency graph. The file's content shows no direct interaction with them. The `admin.` actions cover subscription lifecycle and delivery replay, which fit those services.
+- `src/modules/webhooks/tests/integration/delivery.test.ts` and `src/modules/webhooks/tests/integration/subscription-lifecycle.test.ts` are related in the graph. Nothing in this file refers to them directly.
+- The header comment points to `modules/account/audit.ts` for the rationale behind declaring actions by augmentation. That file is not a graph neighbor.
 
 ## Notes
-
-- The augmentation pattern (instead of a simple import) mirrors the convention established in `modules/account/audit.ts`; see that file's header comment for the rationale.
-- `SYSTEM_WEBHOOK_SUBSCRIPTION_AUTO_DISABLED` is deliberately namespaced under `system.` rather than `admin.` because no human request triggers it — the actor is always the literal string `'system'` in the audit record.
-- The file exports **only** `webhooksAuditActions`. All other consumers import this constant (or rely on the augmented type) rather than re-declaring action strings.
+- The `admin.` / `system.` prefix marks whether a request caller or the system initiated the action. For `system.` actions, `actorUserId: 'system'` is the intended actor value. This avoids attributing the action to whichever worker process ran the failing delivery.
+- The file has no runtime logic beyond the constants. The `AuditActionMap` augmentation is type-level only.

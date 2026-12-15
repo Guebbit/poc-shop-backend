@@ -1,32 +1,38 @@
 ---
 source: tests/cross-cutting/limiters-before-the-idempotency-key.test.ts
-sha256: eea82f5d9dc74da8ae5101cceb1fecf7baaab3d6d1494ef2d5e18da87d108bc0
-generated_at: 2026-11-14T23:03:59.751053+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5c7fe88e48377f9ee45e2c37e23f4881b60addba4ef38f5ccda9f8b70fbe94bd
+context_sha256: 0f7599a9ce77716817e52916c44a17a0aa075082f11a6a65e60f2620093e7a5d
+generated_at: 2026-12-14T15:25:36.358164+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/limiters-before-the-idempotency-key.test.ts
 
 ## Purpose
-
-Cross-cutting invariant test that enforces a single app-wide ordering rule: on every route, all rate-limiter middleware must be mounted **before** `idempotencyKey` / `requireIdempotencyKey`. If a limiter ran after the key was claimed, the ledger would store and replay a 429, and a retried client would receive the stale refusal indefinitely. The test reads the live route table, so any new keyed route or newly enabled module is covered automatically.
+An app-wide Jest rule check: no rate limiter may be mounted after `idempotencyKey` / `requireIdempotencyKey` on any route. The idempotency ledger replays whatever a keyed route answered for the retention window, so a limiter behind the key could store a 429 and replay that stale refusal to later retries. A second group of tests checks that the `Idempotency-Key` header declared in the OpenAPI spec matches the middleware actually mounted.
 
 ## Key elements
-
-- **`KEY_CLAIMS`** — `Set` of the two middleware names that claim an idempotency key in the ledger (`idempotencyKey`, `requireIdempotencyKey`).
-- **`keyedRoutes()`** — Flattens every module in `ROUTED_MODULES`, extracts `[routeLabel, guards[]]` tuples via `effectiveRouteTable` / `guardsOn`, and filters to only those routes whose guard list contains a key-claim. Returns mount-ordered guard names.
-- **`jest.mock('@infrastructure/http/middlewares/rate-limit')`** — Replaces every limiter factory with a stub tagged via `Object.assign(fn, { [Symbol.for('tests.routeLabel')]: 'limiter:<namespace>' })`, so `guardsOn` can identify a budget by the `limiter:` prefix without a hardcoded allow-list.
-- **`it('finds keyed routes to check')`** — Vacuity guard: fails if the route walker or the module registry stops producing keyed routes.
-- **`it('recognises at least one budget on a keyed route')`** — Vacuity guard: fails if the tagging mechanism is broken so the main sweep would pass vacuously.
-- **`it.each(keyedRoutes())`** — The actual sweep: for every keyed route, asserts that no guard with the `limiter:` prefix appears after the key-claim in mount order.
+- **Mocks** – `cache`, `route-flag` and `upload` middlewares are replaced with mocks from `@tests/routes` (`cacheMock`, `routeFlagMock`, `storageMock`). The `rate-limit` module starts from `securityMock()`. `buildRateLimiter`, `rateLimiter`, `apiKeyLimiter` and `uploadLimiter` are overridden with no-op functions tagged with the `Symbol.for('tests.routeLabel')` label `limiter:<namespace>`. A budget added later is recognised without a list to edit.
+- **`KEY_CLAIMS`** – set of the two key-claiming middleware names, `idempotencyKey` and `requireIdempotencyKey`.
+- **`keyedRoutes()`** – walks `ROUTED_MODULES`, reads each router's `effectiveRouteTable`, and returns `[label, guards]` pairs for routes with a key middleware. Guards come from `guardsOn`, in mount order.
+- **Describe "every budget refuses before the idempotency key is claimed"**
+  - Checks that keyed routes exist.
+  - Checks that at least one keyed route has a `limiter:` guard. This stops a vacuous pass.
+  - Checks per route that no `limiter:` guard appears after the key guard.
+- **`keyParity`** – for each route from `everyMountedRoute()`, converts `:param` to `{param}` and looks up the operation in `readSpec()`. It records whether the operation references `IdempotencyKeyHeader` or `RequiredIdempotencyKeyHeader`, and whether `idempotencyKey` or any key middleware is mounted.
+- **Describe "the Idempotency-Key header and the middleware agree"**
+  - Sanity checks: the optional ref and the optional mount each occur at least once, and a required ref exists exactly when a non-optional key is mounted somewhere.
+  - Per route: the optional header ref is declared if and only if `idempotencyKey` is mounted.
+  - Per route: any mounted key middleware has a declared key header, optional or required.
 
 ## Relationships
-
-- **`tests/support/routes.ts`** — Provides `effectiveRouteTable` and `guardsOn` (the route-table walker and guard-reader the test uses to enumerate routes and their middleware order) and the shared mock factories (`cacheMock`, `routeFlagMock`, `storageMock`, `securityMock`) that this file's module mocks delegate to.
-- **`tests/support/routed-modules.ts`** — Exports `ROUTED_MODULES`, the canonical registry of all enabled module routers. The test iterates this map, so adding a module there automatically extends coverage.
+- `tests/support/routes.ts` provides `effectiveRouteTable`, `guardsOn` and the mock factories (`cacheMock`, `routeFlagMock`, `storageMock`, `securityMock`). The tests read the route label symbol that these helpers use.
+- `tests/support/routed-modules.ts` provides `ROUTED_MODULES`, the enabled routers that `keyedRoutes()` iterates.
+- `tests/support/contract-routes.ts` provides `everyMountedRoute()`, the method, path and guards for the parity checks.
+- `tests/support/spec-walk.ts` provides `readSpec()`, the OpenAPI document that the parity checks read.
 
 ## Notes
-
-- Limiter recognition relies on the **tag prefix** `limiter:` attached via `Symbol.for('tests.routeLabel')` (a shared-registry `Symbol`). A new limiter added to the `rate-limit` middleware must go through `buildRateLimiter` (or be explicitly tagged) to be picked up; no separate list needs editing.
-- The two vacuity `it` blocks are intentional: without them, a regression that silently removes all keyed routes or breaks the tagging would turn the `it.each` sweep into a no-op that reports green.
-- The rate-limit mock spreads the real `securityMock()` export first, so any non-limiter middleware in that module still resolves to its standard mock.
+- The tests read the mounted route table, so a new keyed route is covered as soon as its module is enabled.
+- The required-header check is conditional: the required ref must exist exactly when some route mounts a key middleware other than the optional one. The inline comment says no core route does.
+- Spec paths are derived from route paths by replacing `:name` with `{name}` and stripping a trailing slash. A route with no matching spec operation yields no refs, so it fails the parity check if `idempotencyKey` is mounted on it.
+- The header comment says the required header is swept live in `tests/contract/request-contract.test.ts`; that file is not imported here.

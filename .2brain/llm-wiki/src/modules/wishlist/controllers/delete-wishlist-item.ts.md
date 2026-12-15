@@ -1,28 +1,35 @@
 ---
 source: src/modules/wishlist/controllers/delete-wishlist-item.ts
-sha256: 5f7259adae6f61c6dbb0d88b95995439d46ba6a87337f92d8cf75aabfcd4611e
-generated_at: 2026-11-08T09:11:50.729628+00:00
-model: ollama:qwen3.8:27b
+source_sha256: 5f7259adae6f61c6dbb0d88b95995439d46ba6a87337f92d8cf75aabfcd4611e
+context_sha256: 842e23a7f8fb1ffecf891b7169ae19c78511a7a75a58829a3b83caad740249e2
+generated_at: 2026-12-14T15:03:12.388570+00:00
+model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/controllers/delete-wishlist-item.ts
 
 ## Purpose
-Thin HTTP adapter for `DELETE /wishlist/items/:productId`. It extracts the authenticated user and product ID from the request, delegates to `wishlistService.remove`, and shapes the response (200 with the updated wishlist, or 404 / error) without containing business logic.
+Controller for `DELETE /wishlist/items/:productId`. It is a thin HTTP adapter over the wishlist service's `remove` call: it validates the product id, calls the service, and sends back the updated wishlist.
 
 ## Key elements
-- **`deleteWishlistItem(request, response)`** — the sole export. Validates the `productId` route param, calls `wishlistService.remove(userId, productId, callerContext)`, and returns a `200` with `WishlistResponse` on success. Handles two failure paths: a *refused* result (item not in this user's wishlist → 404, per `refused`) and a thrown error (→ `catchAs` serialises it).
+- `deleteWishlistItem(request, response)`: the exported Express handler.
+  - Reads the user id from `request.authContext!.id`.
+  - Validates `productId` with `requireId`, using the not-found key `wishlist.not-found` and the name `productId`. If validation fails it returns early, because `requireId` has already handled the response.
+  - Calls `wishlistService.remove(userId, productId, callerContextOf(request))`.
+  - If `refused(response, result)` reports the result was refused, the handler stops there.
+  - Otherwise it sends `successResponse<WishlistResponse>(response, result.data, 200)`.
+  - Rejections are handled by `.catch(catchAs(response, 'deleteWishlistItem'))`.
 
 ## Relationships
-- **`src/infrastructure/http/controller.ts`** — imports `catchAs` (uniform error serialisation in the `.catch` branch) and `refused` (detects the service's "not-found for this user" result so the controller can short-circuit with a 404).
-- **`src/infrastructure/http/ids.ts`** — imports `requireId` to validate the `productId` param; returns a 404 with i18n key `wishlist.not-found` and stops execution if the param is missing/invalid.
-- **`src/infrastructure/http/request.ts`** — imports `callerContextOf` to derive the caller context (locale, etc.) passed into the service call.
-- **`src/infrastructure/http/response.ts`** — imports `successResponse` to emit the JSON 200 body.
-- **`src/modules/wishlist/service.ts`** — imports `wishlistService` and calls its `.remove` method; this is the only business-logic dependency.
-- **`src/modules/wishlist/routes.ts`** — the route table that maps `DELETE /wishlist/items/:productId` to this controller (consumer side; this file does not import it).
-- **`src/types/index.ts`** — imports `WishlistResponse` as the generic type parameter for the success response shape.
+- `src/infrastructure/http/request.ts`: `callerContextOf` builds the caller context passed to the service.
+- `src/infrastructure/http/ids.ts`: `requireId` validates the `productId` route param.
+- `src/infrastructure/http/response.ts`: `successResponse` writes the 200 response.
+- `src/infrastructure/http/controller.ts`: `refused` handles refused service results. `catchAs` handles thrown errors.
+- `src/modules/wishlist/service.ts`: provides `wishlistService`, whose `remove` method does the actual removal.
+- `src/types/index.ts`: supplies the `WishlistResponse` type for the success payload.
+- `src/modules/wishlist/routes.ts` is a graph neighbor and presumably registers this handler, but the route wiring is not visible in this file.
 
 ## Notes
-- `request.authContext!.id` uses a non-null assertion — an upstream auth middleware is assumed to have populated it; this controller does not guard against a missing context.
-- The 404 contract is intentional: if the item is not in *this* user's wishlist the response is 404 (not 409 or a silent 200), mirroring the cart-remove semantics per the in-code comment.
-- The controller is a plain function (no class); it is wired via `routes.ts` rather than a framework controller decorator.
+- The handler assumes auth middleware has already set `request.authContext`. The non-null assertion `!` means it does not check this itself.
+- Per the doc comment, a line the caller cannot see returns 404. This is deliberate, so a caller with a stale view learns about it. It is the same contract the cart's remove keeps. The 404 itself comes from the id validation and service result handling, not from code in this file.
+- The handler returns `undefined` on early exits and a promise otherwise.

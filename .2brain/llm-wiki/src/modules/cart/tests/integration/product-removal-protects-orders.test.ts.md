@@ -1,38 +1,39 @@
 ---
 source: src/modules/cart/tests/integration/product-removal-protects-orders.test.ts
-generated_at: 2026-11-22T04:41:23.602721+00:00
+source_sha256: 726ed16911a6bf927dee19d9de2bc2cad2c97c84a79b6f3249c8095bdead6912
+context_sha256: 8d93fb2bff2807082cb6f7234ca97af852801c31ea5bebedf2948d2732f01c0f
+generated_at: 2026-12-14T12:25:35.229960+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/integration/product-removal-protects-orders.test.ts
 
 ## Purpose
-Integration test suite asserting that removing or deactivating a product *after* an order was placed does not disturb that order. A pending order stays `pending`, no email is sent, and card or offline payment still succeeds. It also checks that `inventory` drops the stock-level row only on a hard delete, and that a failed write never announces the deletion. It lives under `cart` because checkout is where the protected order is placed, and every module involved is one `cart` depends on, so their real `subscribe()` hooks run.
+Integration test suite asserting that removing or deactivating a product *after* an order was placed does not disturb that order. A pending order stays `pending`, no email is enqueued, and card and offline payments still succeed. It also checks that `inventory` drops the stock-level row only on a hard delete, and that a failed write never announces the deletion. It runs the real checkout flow and the real module `subscribe()` hooks, since the modules involved are ones `cart` depends on.
 
 ## Key elements
-- **`jest.mock` of `@infrastructure/adapters/mailer`**: replaces `enqueueEmail` with `mockEnqueueEmail`, so cases can assert which mail was enqueued.
-- **`placedMailSent()`**: polls with `eventually`, settling outbox nudges until the placed-order mail (carried by `order.created` through the outbox relay) lands on the mock.
-- **`placePendingOrder(product)`**: creates a user and address, adds one unit to the cart, sets shipping to `pickup`, and runs the real `cartService.orderConfirm`. It then waits for the placement email and clears the mock, so later assertions only see post-removal mail. It returns `{ user, orderId }`.
-- **Setup/teardown**: `setupTestDb()`, `registerCheckoutModules([paymentsModule])` and `mockEnqueueEmail.mockClear()` before each test. `resetDomainEvents()` and `jest.restoreAllMocks()` after each.
-- **Test groups**:
-  - *Hard delete* (`productService.removeById(id, true)`): the level row is removed (`stockLevelRepository.findByProductId` resolves to a null value). The order stays `pending` with no email. `paymentService.createIntent` and `recordOfflinePayment` (order becomes `paid`) still succeed.
-  - *Soft delete* (`removeById(id, false)`): the order stays pending and card-payable, with no email.
-  - *Deactivation* (`updateById(id, { active: false })`): the order stays pending, its stock hold remains, and card and offline payment still work.
-  - *Soft delete / restore*: the level row is left alone throughout.
-  - *Failed writes*: `productRepository.deleteOne` or `save` is mocked to reject once. `removeById` rejects with `mongo is down`, the cart line stays, and the product row is unchanged (for a soft delete, `deletedAt` stays unset).
+- **`mockEnqueueEmail`**: `jest.mock` of `@infrastructure/adapters/mailer`. Tests assert which mail was or wasn't enqueued.
+- **`placedMailSent()`**: uses `eventually` plus `settleOutboxNudges()` to wait for the placed-order mail, which rides `order.created` through the outbox relay.
+- **`placePendingOrder(product)`**: creates a user and address, adds one unit to the cart, sets `pickup` shipping, and runs `cartService.orderConfirm`. It then waits for the placement email and clears the mock, so later assertions only see post-removal effects. It returns `{ user, orderId }` and throws if checkout is refused.
+- **`beforeEach` / `afterEach`**: register checkout modules with `paymentsModule` and clear the mock. They call `resetDomainEvents()` and `jest.restoreAllMocks()` afterwards. `setupTestDb()` provides the database.
+- **Describe blocks**:
+  - *Hard delete* (`removeById(id, true)`): the order stays pending, no email is sent, and the stock-level row is deleted. `createIntent` and `recordOfflinePayment` (bank transfer, as admin) both succeed, and the offline payment moves the order to `paid`.
+  - *Soft delete* (`removeById(id, false)`): the order stays pending and is payable by card, with no email.
+  - *Deactivate* (`updateById` with `{ active: false }`): the order stays pending and its stock hold remains. Card and offline payments still work.
+  - *Soft delete or restore*: the stock-level row survives both.
+  - *Failed writes*: `productRepository.deleteOne` or `save` is mocked to reject once. `removeById` throws, the cart line remains, and the product is unchanged. This shows the event is emitted only after the write succeeds.
 
 ## Relationships
-- **`@infrastructure/adapters/mailer`**: mocked; the tests assert on `enqueueEmail` calls.
-- **`@kernel/outbox`**: `settleOutboxNudges` flushes the event relay so subscribers have run before assertions.
-- **`@kernel/events`**: `resetDomainEvents` clears listeners between tests.
-- **`cart` services and repository**: `cartService.orderConfirm` drives checkout, and `cartRepository.findByUserId` inspects the cart after failed writes.
-- **`products`**: `productService` (`removeById`, `updateById`, `restoreById`) is the system under test, with `productRepository` spied on for failure injection.
-- **`inventory`**: `stockLevelRepository` verifies the level row's presence or absence.
-- **`payments`**: `paymentsModule` is registered for checkout, and `paymentService` is used to attempt payment.
-- **Test factories**: `addresses`, `users`, `products` and `orders` factories supply `giveAddress`, `createUser`, `createProduct`/`readProduct` and `readOrder`.
-- **Shared test helpers**: `@tests/setup-test-db`, `@tests/callers`, `@tests/eventually` and `@tests/checkout-modules`.
+- `products` (`productService`, `productRepository`, product factories): the actions under test (`removeById`, `updateById`, `restoreById`), plus the repository methods spied on to simulate failures.
+- `cart` (`cartService`, `cartRepository`): used to build the order through checkout. The cart is also inspected in the failed-write cases.
+- `inventory` (`stockLevelRepository`, factories): checks whether the level row exists after each operation.
+- `payments` (`paymentService`, `paymentsModule`): the module is registered for checkout, and the service is called for card and offline payment attempts.
+- `orders` (`readOrder` factory): reads order status.
+- `@kernel/outbox` and `@kernel/events`: `settleOutboxNudges` flushes outbox-driven events, and `resetDomainEvents` clears listeners between tests.
+- `@infrastructure/adapters/mailer`: mocked to observe email enqueueing.
+- `addresses` factories supply the shipping address.
 
 ## Notes
-- Because the placement email is awaited and then cleared, `expect(mockEnqueueEmail).not.toHaveBeenCalled()` only reflects mail triggered after the removal or deactivation.
-- Hard-delete tests re-read the product with `readProduct` before calling `removeById`.
-- The failure tests rely on the event being emitted only after the repository write succeeds. `cart`'s own `PRODUCT_DELETED` listener drops the line unconditionally, so a surviving cart line shows the event never fired.
+- The `jest.mock` of the mailer is declared between import statements, so it sits mid-import block.
+- Most cases call `settleOutboxNudges()` after removal so that asynchronous event handlers run before the assertions. The deactivation tests do not.
+- The hard-delete tests read the product before deleting it. The failed-write tests rely on the event being emitted only after `deleteOne` or `save` succeeds.
