@@ -1,45 +1,47 @@
 ---
 source: src/modules/orders/services/purchase-hold.ts
-generated_at: 2026-12-14T13:26:36.027945+00:00
+source_sha256: bd4d7a5ae290e1349fc006df79a5eda4282ad644553e4dbd412dadf6f389bc59
+context_sha256: bcc84812f8cb7ff490302ed2736a1aab9871fb0607a5ad668cff1d1597dc32c1
+generated_at: 2026-12-15T06:22:17.462849+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/purchase-hold.ts
 
 ## Purpose
-Implements the shop's automatic response to repeated order cancellations. It reacts to the `order.canceled` event and counts a buyer's recent cancellations. Depending on the result, it either places a purchase hold, which closes the buyer's next checkout, or only flags the account for staff review. Every cancel is still processed normally. The rule only affects the next checkout or the account's review flag.
+Implements the shop's automatic response to repeated order cancellations. It reacts to the `order.canceled` event and counts a buyer's recent cancellations. Depending on the result, it either places a purchase hold, which closes the buyer's next checkout, or flags the account for staff review. Every cancel is still processed normally. The rule only affects what happens afterwards. Staff are notified when a pause is placed.
 
 ## Key elements
-- `considerPurchaseHold({ orderId, cause })` is the exported event handler.
-  - It ignores causes outside `COUNTED_CAUSES` (`customer`, `withdrawal`, `reservation_expired`).
+- `considerPurchaseHold({ orderId, cause })` is the only export and the event handler for `order.canceled`.
+  - It ignores causes other than `customer`, `withdrawal` and `reservation_expired`.
   - It loads the order and skips orders with no `userId`, such as walk-in orders or erased accounts.
-  - It runs `findingsFor`, then `actOn`.
-  - Errors are caught and logged with `logger.error`, so the returned promise never rejects.
-- `COUNTED_CAUSES` is the set of causes that can move either count. Staff, erasure and payment-mismatch causes are excluded.
-- `Findings` is the result shape: `pauseUntil` (a `Date` or `undefined`) and `review` (a boolean).
-- `findingsFor(userId, now)` counts cancellations since `purchaseHoldCountingSince`.
-  - It splits the buyer's canceled order ids into paid and unpaid with `orderRepository.findCanceledIdsOf`.
-  - It fetches cancel times for each group with `orderEventRepository.findBuyerCancelTimes`.
-  - It evaluates each group with `purchaseHoldUntil`, using the configured count and window.
-  - Unpaid cancels determine `pauseUntil`. Paid cancels determine `review`.
-- `actOn(userId, findings)` carries out the result.
-  - If `pauseUntil` is set, it calls `takeAutomaticPurchaseHold`. When a hold was actually taken, it emits `order.purchase_hold_placed` with `DEPLOYMENT_TENANT_ID`, `userId` and an ISO `until`.
-  - If only `review` is set, it calls `flagPurchaseHoldReview`, which does not pause the account.
-  - Otherwise it does nothing.
+  - It then runs the count and acts on the result.
+  - Any failure is caught and logged with `logger.error`. The returned promise never rejects.
+- `COUNTED_CAUSES` is the set of causes that can move either count. Staff, erasure and payment-mismatch cancels are excluded.
+- `Findings` has `pauseUntil` (a `Date` or `undefined`) and `review` (a boolean).
+- `findingsFor(userId, now)` finds the counting start with `purchaseHoldCountingSince`. It fetches the buyer's canceled order IDs, split into `paid` and `unpaid`, and gets the cancel times for each group from `orderEventRepository.findBuyerCancelTimes`. It passes each set of times to `purchaseHoldUntil` with the configured limit and window.
+  - Unpaid cancels (including expired reservations) can produce `pauseUntil`.
+  - Paid cancels can only produce `review`.
+- `actOn(userId, findings)` applies the result.
+  - If `pauseUntil` is set, it calls `takeAutomaticPurchaseHold`. If a hold was actually taken, it emits `ORDER_PURCHASE_HOLD_PLACED` with `tenantId`, `userId` and `until` as an ISO string.
+  - Otherwise, if `review` is set, it calls `flagPurchaseHoldReview` without pausing.
+  - Both calls use `systemCallerContext('PurchaseHold')`.
 
 ## Relationships
-- `../config` supplies `purchaseHoldCancelCount()` and `purchaseHoldWindowDays()`, the limit and window.
-- `../domain` supplies `purchaseHoldUntil`, the pure threshold and window calculation.
-- `../repository` supplies `orderRepository` (`findById`, `findCanceledIdsOf`) and `orderEventRepository` (`findBuyerCancelTimes`).
-- `./purchase-hold-records` handles the hold and flag writes (`takeAutomaticPurchaseHold`, `flagPurchaseHoldReview`) and the count baseline (`purchaseHoldCountingSince`).
-- `../events` defines `ORDER_PURCHASE_HOLD_PLACED`. `@kernel/events` provides `emitDomainEvent` and the `DomainEventMap` type, which types the `order.canceled` payload.
-- `@kernel/permissions` provides `systemCallerContext('PurchaseHold')`, the caller context for writes.
-- `@kernel/access/tenant` provides `DEPLOYMENT_TENANT_ID`.
-- `@infrastructure/adapters/logger` is used to log failures.
+- `src/modules/orders/config.ts` supplies `purchaseHoldCancelCount()` and `purchaseHoldWindowDays()`, the limit and the window.
+- `src/modules/orders/domain/index.ts` supplies `purchaseHoldUntil`, which decides whether a set of cancel times reaches the limit within the window and when a hold would end. `src/modules/orders/domain/purchase-hold.ts` is a related graph neighbor.
+- `src/modules/orders/repository.ts` supplies `orderRepository` (`findById`, `findCanceledIdsOf`) and `orderEventRepository` (`findBuyerCancelTimes`).
+- `src/modules/orders/services/purchase-hold-records.ts` supplies the persistence steps: `purchaseHoldCountingSince`, `takeAutomaticPurchaseHold` and `flagPurchaseHoldReview`.
+- `src/modules/orders/events.ts` supplies the `ORDER_PURCHASE_HOLD_PLACED` event name.
+- `src/kernel/events.ts` supplies `emitDomainEvent` and the `DomainEventMap` payload types.
+- `src/kernel/access/tenant.ts` supplies `DEPLOYMENT_TENANT_ID`, used in the emitted event.
+- `src/kernel/permissions.ts` supplies `systemCallerContext`.
+- `src/infrastructure/adapters/logger.ts` supplies `logger`, used to log failures.
+- `src/modules/orders/services/index.ts` is a neighbor in the graph. The file itself shows no interaction with it.
 
 ## Notes
-- **Paid vs. unpaid:** paid cancellations never pause an account, because cancelling before dispatch is a statutory withdrawal. They only set the review flag.
-- **Idempotency:** delivery is at-least-once. A taken hold restarts the count at its own `setAt`, and an already-set flag is left alone. The staff event is emitted only when a hold was actually taken.
-- **Errors:** errors are swallowed on purpose. The count is derived from state rather than kept as a counter, so the next cancel recovers. Rejecting here would also block the order's later events, such as the refund mail.
-- **Review-only flags:** an account flagged only for review does not emit an event. It is found through the held-accounts list.
+- The count is derived from the timeline rows rather than kept as a counter. A failed check is therefore harmless, because the next cancel finds the same cancels and acts then. Rejecting would hold back the order's later events, such as the refund mail.
+- Redelivery is safe (at-least-once). A taken hold restarts the count at its own `setAt`. A flag that is already set is left alone, so staff are not told twice.
+- Paid cancellations never pause an account, because cancelling before dispatch is a statutory withdrawal. They only flag the account for review. A flag alone is found through the held-accounts list. No staff event is emitted for it.
+- Cancels through the cancel button and through returns (withdrawal) count the same way.
 - Further background is in `docs/modules/orders.md#the-purchase-hold`.

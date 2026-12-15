@@ -1,45 +1,50 @@
 ---
 source: src/modules/delivery/services/lost.ts
-generated_at: 2026-12-14T12:33:03.723694+00:00
+source_sha256: b99cfc7adc47104e23036c8eaa5387cd6f954704f1f34ff7896b5783a72c8d50
+context_sha256: 13eed4b0848273f204bcbbe505d63c9e757ee2a8719ff7155e891348a8c638c3
+generated_at: 2026-12-15T06:13:13.179291+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/lost.ts
 
 ## Purpose
-Implements the staff act of reporting a shipment lost or damaged in transit. The shipment becomes `lost`, and its units are reopened on the same fulfillment order, so they ship again without a new order, invoice or revenue. The stock hold is topped up. Any quantity the shelf can't cover becomes a new owed fulfillment order on hold for stock. Everything commits in one transaction, together with the order's summary, its step back to `processing`, and `shipment.lost`.
+Implements the staff act of reporting a shipment lost or damaged in transit. The shipment becomes `lost`, and its units are open again on the same fulfillment order. They ship again through the ordinary flow, with no new order, invoice or revenue. The stock hold is topped up, and any quantity the shelf can't cover is owed through a new fulfillment order on hold for stock. All of this commits in one transaction, together with the order summary, the order's step back to `processing`, and the `shipment.lost` announcement.
 
 ## Key elements
-- `LostInput`: the request payload. It holds `reason` (`ShipmentLostReason`), an optional internal `note` (never mailed) and an optional buyer-facing `message` (mailed and shown on the order).
-- `refuseNotLosable` (private): throws a 409 `DELIVERY_NOT_LOSABLE` refusal (`delivery.not-losable`). Every "can't be reported" path shares it.
-- `lostAct` (private): the transactional body. In order, it:
-  - loads the shipment, the order and the origin fulfillment order, refusing with a missing-resource error if any is absent;
-  - checks `losable(found, canRecordArrival(order.status))`;
-  - calls `shipmentRepository.markLost`;
-  - calls `orderService.topUpStock`, and treats the lines with `owed > 0` as owed;
-  - reopens the lines with `withLoss` and recomputes the status with `statusOfLines`;
-  - applies both through `fulfillmentOrderRepository.claim`, using optimistic `revision` control (a failed claim is a 409 `DELIVERY_NOT_LOSABLE`);
-  - creates an owed fulfillment order via `promiseFor` and `createOwedFulfillmentOrder` when something is owed;
-  - runs `reportProgress`, then `orderService.reopenForFulfillment`;
-  - calls `announceLost`.
-- `markShipmentLost` (exported): the entry point. It runs `lostAct` through `runAct`, and on refusal returns the reject. On success it records an audit entry, refreshes the shelf for the shipment's products, re-reads the order, and returns the shipment view wrapped by `generateSuccess`.
+- `LostInput`: request shape with `reason` (`ShipmentLostReason`), an optional `note` (free text for colleagues, never mailed) and an optional `message` (a sentence for the buyer, mailed and shown on their order).
+- `markShipmentLost(shipmentId, input, authContext, context)`: the exported entry point. It runs `lostAct` through `runAct`. If the act is refused, it returns the rejection. On success it:
+  - records an audit entry (`ADMIN_SHIPMENT_LOST`, target type `order`);
+  - refreshes the shelf for the shipment's products;
+  - reloads the order;
+  - returns the shipment view wrapped with `generateSuccess`.
+- `lostAct` (internal): the transactional body. In order, it:
+  1. Loads the shipment, the order and the origin fulfillment order, refusing with a "missing" refusal if any is absent.
+  2. Checks `losable(shipment, canRecordArrival(order.status))`.
+  3. Marks the shipment lost via `shipmentRepository.markLost`.
+  4. Calls `orderService.topUpStock` and computes the `owed` quantities.
+  5. Reopens the origin order's lines with `withLoss` and recomputes the status with `statusOfLines`. It saves them with an optimistic `claim` on the revision.
+  6. If anything is owed, gets a `promiseFor` and calls `createOwedFulfillmentOrder`.
+  7. Calls `reportProgress`.
+  8. Calls `orderService.reopenForFulfillment`.
+  9. Calls `announceLost`.
+- `refuseNotLosable`: shared 409 refusal with `DELIVERY_NOT_LOSABLE` and the message key `delivery.not-losable`.
 
 ## Relationships
-- `src/modules/delivery/services/act.ts`: supplies `runAct` (the transaction wrapper), `refuse` and `refuseMissing`.
-- `src/modules/delivery/services/owed.ts`: supplies `promiseFor` and `createOwedFulfillmentOrder` for the part of the loss that stock can't cover.
-- `src/modules/delivery/services/announce.ts`: `announceLost` sends the buyer-facing notification, with owed items and expected date.
-- `src/modules/delivery/services/progress.ts`: `reportProgress` updates the order's progress summary within the same session.
-- `src/modules/delivery/services/found.ts`: `viewShipmentOf` builds the response view.
-- `src/modules/delivery/domain/index.ts`: the `../domain` import supplies the pure rules `losable`, `withLoss`, `statusOfLines` and the `ProductQuantity` type. `domain/fulfillment.ts` and `domain/lost.ts` are neighbors in the same domain layer, though the file's imports go through the index.
-- `src/modules/delivery/repository.ts`: `shipmentRepository` (`findInSession`, `markLost`) and `fulfillmentOrderRepository` (`findInSession`, `claim`).
-- `src/modules/delivery/model.ts`: `ShipmentDocument` type.
-- `src/modules/delivery/audit.ts` and `src/infrastructure/observability/audit.ts`: the delivery module's audit actions (the `ADMIN_SHIPMENT_LOST` action) and `recordAudit`.
-- `src/infrastructure/http/response.ts`: `generateSuccess`, `ResponseSuccess`, `ResponseReject`.
-- `@modules/orders` (not a listed neighbor): `orderService` (`readOrder`, `topUpStock`, `reopenForFulfillment`, `refreshShelf`, `getById`) and `canRecordArrival`.
-- `src/modules/delivery/services/index.ts` and `src/modules/delivery/tests/unit/fulfillment.test.ts` are graph neighbors. Nothing in this file shows how they use it.
+- `./act`: supplies `runAct` (the transaction wrapper), `refuse` and `refuseMissing`.
+- `./owed`: supplies `promiseFor` and `createOwedFulfillmentOrder` for the part the shelf can't cover.
+- `./announce`: `announceLost` sends the loss notification.
+- `./progress`: `reportProgress` updates the order's fulfillment summary.
+- `./found`: `viewShipmentOf` builds the response view.
+- `../domain`: provides the pure rules `losable`, `withLoss`, `statusOfLines` and the `ProductQuantity` type.
+- `../repository`: `shipmentRepository` and `fulfillmentOrderRepository` handle persistence.
+- `../model`: supplies the `ShipmentDocument` type.
+- `../audit`: supplies `deliveryAuditActions`.
+- `@infrastructure/observability/audit`: supplies `recordAudit`.
+- `@infrastructure/http/response`: supplies `generateSuccess`, `ResponseSuccess` and `ResponseReject`.
+- `@modules/orders`: `orderService` (`readOrder`, `topUpStock`, `reopenForFulfillment`, `refreshShelf`, `getById`) and `canRecordArrival`.
 
 ## Notes
-- All refusals are evaluated from the transaction's snapshot, before any write lands.
-- The audit entry is recorded only after the transaction commits. Its metadata holds `shipmentId` and `reason` only. The free-text `note` is deliberately kept out of the operator log.
-- Shelf refresh and the final order re-read happen outside the transaction. If the fresh order isn't found, the response falls back to the order read inside the act.
-- Titles for owed lines come from the shipment's lines, with `''` as the fallback.
+- The audit metadata holds only `shipmentId` and `reason`. The free-text `note` is deliberately kept out of the operator log.
+- Every failure to be reportable (wrong state, a lost write race on the shipment, a failed `claim`, or a failed order reopen) maps to the same 409 `DELIVERY_NOT_LOSABLE`. Missing records use separate "not found" refusals.
+- The audit entry, shelf refresh and view building happen after the transaction commits, not inside it.

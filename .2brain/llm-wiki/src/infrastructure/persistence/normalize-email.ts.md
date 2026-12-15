@@ -1,33 +1,32 @@
 ---
 source: src/infrastructure/persistence/normalize-email.ts
 source_sha256: 83e0f7ee7ab367730508836dd696e57eb0acd8d8267f6ad0591cbb7dab3a0d79
-context_sha256: ca11899358c942b5602e9fbc67bf7bc50d30adc74b98d88ad5e653f7cdeedef8
-generated_at: 2026-12-14T11:12:34.108990+00:00
+context_sha256: f4f4c2c9feadbda0f998214972ca6941c8efaa2e048306aa9a11a64426391b3a
+generated_at: 2026-12-15T06:05:56.547789+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/normalize-email.ts
 
 ## Purpose
-Defines the single normalisation applied to email addresses before they are stored, looked up or compared: trim, then lowercase. It is shared so that different casings of one address never look like two callers or two rows, whether the address is cast in a module schema, used as a key for an infrastructure budget, or used in a login lookup. It also provides a stricter "mailbox" canonicalisation meant only for budgets.
+Defines the single email normalisation used across the app (trim, then lowercase), so two casings of one address never look like two callers or two rows. It also provides a stricter "mailbox" canonicalisation used only for budgets and rate limits.
 
 ## Key elements
-- `normalizeEmail(email)`: returns `email.trim().toLowerCase()`. This is the normalisation used for storage, lookup and comparison.
+- `normalizeEmail(email)`: returns `email.trim().toLowerCase()`. This is the normalisation for storing, looking up and comparing emails.
 - `canonicalMailbox(email)`: returns the mailbox an address delivers to, as `local@domain`. It starts from `normalizeEmail`, then:
-  - drops a `+tag` from the local part, but only when the tag follows a non-empty local part (`+@x` is left unchanged);
+  - drops the `+tag` from the local part;
   - for `gmail.com` and `googlemail.com`, removes dots from the local part and rewrites the domain to `gmail.com`.
-  
-  If there is no `@`, or the `@` is at index 0, it returns the normalised string unchanged.
-- `DOT_INSENSITIVE_DOMAINS` (private): the set `gmail.com`, `googlemail.com`.
+- `DOT_INSENSITIVE_DOMAINS` (private): the set `gmail.com` and `googlemail.com`.
 
 ## Relationships
-The graph lists many consumers, including rate limiting, the job store, the account email, mail-budget, email-change, device-cookie and login-observability modules, orders, contact tasks, personal-data-subject, and Zammad handover. Two test files cover the file: a unit test and a cross-cutting conformance test. The file imports nothing. The source shows only its exports, so how each neighbour uses them is not visible here. The module doc says the helpers serve three purposes:
-- schema-level casts in modules;
-- infrastructure budgets keyed on a submitted address;
-- login lookups.
+The neighbor list gives no import direction, so the roles below are inferred from the file's own docs and the neighbors' names. I haven't confirmed them against the neighbors' code.
+- Its doc comment names these use cases: module schema-level casts, infrastructure budgets keyed on a submitted address, and other modules' email fields. The likely consumers are the neighbors in `src/infrastructure/http/middlewares/rate-limit.ts`, `src/infrastructure/persistence/job-store.ts`, and the `src/modules/account/*`, `tasks`, `users` and `zammad` files.
+- `tests/unit/infrastructure/persistence/normalize-email.test.ts` covers the functions directly.
+- `tests/cross-cutting/normalize-email-conformance.test.ts` is a cross-cutting conformance test for the same behavior.
 
 ## Notes
-- `canonicalMailbox` is for budgets only. Never use it for storage or uniqueness. Accounts may legitimately register `a@x` and `a+shop@x`, and rewriting a stored address would change the identity the account declares.
-- Because the budget key ignores tags and Gmail dots, minting a new `+tag` does not get around a per-mailbox budget.
-- Only the first `+` is used to find the tag. It must come after position 0 and before the last `@`.
-- Dot removal and the `gmail.com` rewrite apply only to the Gmail domains. Other domains keep their dots.
+- Use `canonicalMailbox` only for budgets, never for storage or uniqueness. Distinct accounts may legitimately register `a@x` and `a+shop@x`, and rewriting a stored address would change who the account says it is.
+- The point of `canonicalMailbox` is that `a+1@x`, `a+2@x` and `A@x` count as one inbox, so a budget can't be bypassed by minting new tags.
+- A tag is dropped only when the `+` comes after a non-empty local part and before the `@`. `+@x` is left unchanged.
+- An input with no `@`, or with `@` at position 0, is returned as just the normalised string.
+- Dot removal and the `googlemail.com` to `gmail.com` rewrite apply only to the two listed domains. Other domains keep their dots and their own domain.

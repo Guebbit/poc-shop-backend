@@ -1,37 +1,36 @@
 ---
 source: src/modules/zammad/services/profile-sync.ts
-generated_at: 2026-12-14T15:09:57.203275+00:00
+generated_at: 2026-12-15T06:36:07.135658+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/zammad/services/profile-sync.ts
 
 ## Purpose
-Keeps a Zammad customer's email address current when the mapped account's email changes. A `user.profile_changed` subscriber records one pending-sync row per account. A scheduled sweep later reads the account's *current* email and overwrites the Zammad customer's address with it. A burst of changes therefore becomes one call, and a stale event can't write stale data, because events carry field names and not values. Only the email is sent.
+Keeps a Zammad customer's email address in step with the account it is mapped to. A `user.profile_changed` subscriber records one pending-sync row per account. A scheduled sweep later reads the account's current email and overwrites the customer's address. Because the event carries only field names, never values, a stale event cannot write stale data, and a burst of changes collapses into one call. Only the email is sent.
 
 ## Key elements
-- `onProfileChanged(event)` — event subscriber. When Zammad is enabled and `event.changed` includes `'email'`, it looks up the account's customer mapping with `findCustomer`. If a mapping exists, it calls `requestProfileSync(userId)`. Otherwise it does nothing.
-- `sweepProfiles()` — the scheduled pass. It returns `0` when `zammadEnabled()` is false (the URL is unset). Otherwise it runs `drain(PASS_LIMIT)` and returns how many rows were handled.
-- `drain(remaining)` (internal) — claims due rows one at a time with `claimDueProfileSync`, syncs each with `syncOne`, and stops when no row is due or `remaining` reaches 0.
-- `syncOne(row)` (internal) — loads the user (`userService.getById`) and the customer mapping together. If both exist, it calls `updateCustomer(mapping.zammadUserId, user.email)` and then `finishProfileSync`. If the user is erased or the mapping is missing, it drops the row. Any error goes to `failed`.
-- `failed(row, error)` (internal) — error handling:
-  - A `ZammadRequestError` with status 422 (the address belongs to another customer) or 404 (the customer is gone) is logged as an error, and the row is dropped.
-  - Otherwise, once `row.attempts + 1` reaches `NODE_OUTBOX_MAX_ATTEMPTS`, the row is logged and dropped.
-  - Otherwise the row is rescheduled at `Date.now() + outboxBackoffMs(attempts)`.
-- `PASS_LIMIT` — 100 accounts per pass.
+- `onProfileChanged(event)`: event subscriber. If Zammad is enabled, the changed fields include `email`, and the account has a Zammad customer mapping (`findCustomer`), it calls `requestProfileSync`. Otherwise it does nothing.
+- `sweepProfiles()`: the scheduled pass. It returns `0` when Zammad is not enabled. Otherwise it drains up to `PASS_LIMIT` (100) rows and returns how many were handled.
+- `drain(remaining)` (internal): claims due rows with `claimDueProfileSync` and syncs them one at a time, recursing until no row is due or the limit is reached.
+- `syncOne(row)` (internal): loads the current user and the customer mapping. If both exist, it calls `updateCustomer(zammadUserId, user.email)` and then `finishProfileSync`. If the user is erased or the mapping is missing, it drops the row. Any error goes to `failed`.
+- `failed(row, error)` (internal): failure policy.
+  - HTTP 422 (the address belongs to another customer) or 404 (the customer is gone): log an error and `dropProfileSync`.
+  - Attempts at or above `NODE_OUTBOX_MAX_ATTEMPTS`: log an error and drop.
+  - Otherwise: log a warning and `rescheduleProfileSync` using `outboxBackoffMs(attempts)`.
 
 ## Relationships
-- `../repository` — all row persistence: `requestProfileSync`, `claimDueProfileSync`, `finishProfileSync`, `dropProfileSync`, `rescheduleProfileSync`, plus `findCustomer` for the account-to-customer mapping.
-- `../client` — `updateCustomer` makes the Zammad call. `ZammadRequestError` supplies the HTTP status that `failed` checks.
-- `../config` — `zammadEnabled()` gates both the subscriber and the sweep.
-- `../model` — `ZammadProfileSyncDocument` is the row type.
-- `@kernel/events` — `DomainEventMap['user.profile_changed']` types the event.
-- `@kernel/outbox` and `@kernel/config` — `outboxBackoffMs` and `outboxConfig().NODE_OUTBOX_MAX_ATTEMPTS` provide the retry timing and cap, reused from the outbox.
-- `@modules/users` — `userService` is imported from here, and `userService.getById` supplies the current email.
-- `@infrastructure/adapters/logger` — error and warning logs.
+- `../repository`: owns the persistence calls (`requestProfileSync`, `claimDueProfileSync`, `finishProfileSync`, `dropProfileSync`, `rescheduleProfileSync`, `findCustomer`).
+- `../client`: supplies `updateCustomer` and `ZammadRequestError`, whose `status` drives the failure policy.
+- `../config`: `zammadEnabled()` gates both the subscriber and the sweep.
+- `../model`: supplies the `ZammadProfileSyncDocument` row type.
+- `@modules/users` (`src/modules/users/index.ts`): provides `userService`, used to load the account's current email.
+- `@kernel/events`: the `DomainEventMap['user.profile_changed']` type for the subscriber.
+- `@kernel/outbox` and `@kernel/config`: `outboxBackoffMs` and `outboxConfig().NODE_OUTBOX_MAX_ATTEMPTS` reuse the outbox's retry timing and attempt cap.
+- `@infrastructure/adapters/logger`: logs drops and retries.
 
 ## Notes
-- Rows dropped on 422/404 are not retried. The source comment says staff move the tickets by hand and refers to a guide entry.
-- Rows are processed sequentially (recursive `drain`), not in parallel.
-- The sync always uses the user's email as read at sweep time, never a value from the event.
-- Further documentation is referenced at `docs/modules/zammad.md#profile-sync`.
+- Failures are handled in `failed` and do not propagate out of `syncOne`.
+- Dropped 422 and 404 cases are not retried. A code comment says staff move the tickets by hand, as described in a guide entry.
+- Rows are processed sequentially, not in parallel.
+- Related docs: `docs/modules/zammad.md#profile-sync`.

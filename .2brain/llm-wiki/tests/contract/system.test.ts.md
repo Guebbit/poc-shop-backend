@@ -1,33 +1,32 @@
 ---
 source: tests/contract/system.test.ts
-generated_at: 2026-12-14T15:20:23.391554+00:00
+generated_at: 2026-12-15T06:36:53.747155+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/system.test.ts
 
 ## Purpose
-Contract tests for the system HTTP routes (`/`, `/livez`, `/readyz`, and the well-known security-disclosure route) and the shared 404 error document. Each test calls the HTTP API and asserts the documented status, headers and body shape.
+Contract tests for the system routes (`/`, `/livez`, `/readyz`, and the `/.well-known/security.txt` route) and the shared 404 error document. It checks the HTTP status, content type and body of each route through the API test client.
 
 ## Key elements
-- `setupTestDb()` is called at module level to prepare the test database.
-- `describe('GET /')` expects 200 with `body.status === 'ok'` (the `HealthPing` contract).
-- `describe('GET /livez')` expects 200 (empty body per the test name).
-- `describe('GET /readyz')` is a single test that checks 503 while booting, calls `markServerListening()`, then checks 200.
-- `describe('GET /.well-known/…')` covers the security-disclosure route with three cases:
-  - Configured: 200, `text/plain` with `charset=utf-8`, and a body containing `Contact:` and a normalized `Expires: 2099-01-01T00:00:00.000Z`.
-  - Expired `NODE_SECURITY_EXPIRES` (2020) with a contact set: 404.
-  - Unconfigured: 404.
-  - An `afterEach` resets `NODE_SECURITY_CONTACT` and `NODE_SECURITY_EXPIRES` to `undefined`.
-- `describe('error envelopes')` requests an unmatched route and expects 404 with `application/problem+json`. The body must match `{ type: 'about:blank', title: 'Not Found', status: 404 }` and include an `errors` array.
+- **`GET /`**: expects 200 with `body.status === 'ok'`. The header comment says this is declared as `HealthPing`.
+- **`GET /livez`**: expects 200. The case title says the body is empty.
+- **`GET /readyz`**: a single test that expects 503 while booting. It then calls `markServerListening()` and expects 200. The case title says both bodies are empty.
+- **`GET /.well-known/security.txt`**: three cases.
+  - Configured: with `NODE_SECURITY_CONTACT` and `NODE_SECURITY_EXPIRES` set, expects 200, `text/plain` with `charset=utf-8`, a `Contact:` line, and an `Expires:` line normalized to `2099-01-01T00:00:00.000Z`.
+  - Expired: a past `Expires` returns 404 even though a contact is set.
+  - Unconfigured: returns 404.
+  - An `afterEach` resets both env vars to `undefined`.
+- **`error envelopes`**: an unmatched route returns 404 with `application/problem+json`. The body matches `{ type: 'about:blank', title: 'Not Found', status: 404 }` and has an `errors` array.
 
 ## Relationships
-- `tests/support/contract.ts` is imported for its side effects (`@tests/contract`), which presumably set up the contract checks.
-- `tests/support/setup-test-db.ts` provides `setupTestDb`.
-- `tests/support/api.ts` provides `api()`, the HTTP client used for every request.
-- `tests/support/environment.ts` provides `setEnvironment`, used to set and clear the security-contact env vars.
-- `src/infrastructure/runtime/readiness.ts` provides `markServerListening`, which moves the readiness phase from booting to ready.
+- `tests/support/contract.ts`: imported for its side effects (`import '@tests/contract'`). The page doesn't show what it sets up.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` is called once at module level.
+- `tests/support/api.ts`: `api()` supplies the request client used in every test.
+- `tests/support/environment.ts`: `setEnvironment()` sets and clears the security.txt env vars.
+- `src/infrastructure/runtime/readiness.ts`: `markServerListening()` moves the readiness phase from booting to ready.
 
 ## Notes
-- The readiness phase only moves forward, and `src/app.ts` auto-start never fires under `NODE_ENV=test`, so the process starts in "booting". The booting and ready checks therefore live in one test. Splitting them would pass only in file order.
-- The security-disclosure route tests rely on the `afterEach` cleanup to keep env state from leaking between cases. The unconfigured case depends on it.
+- The readiness test is deliberately one case. `src/app.ts`'s auto-start never fires under `NODE_ENV=test`, so the process starts in `booting`, and the phase only moves forward. Splitting it into separate cases would pass only in file order.
+- Since the phase never moves back, any test after `markServerListening()` in this file sees a ready server.

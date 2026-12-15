@@ -20,7 +20,7 @@ flowchart LR
     m_docs_modules["docs/modules/<br/>64 files"]
     m_docs_understand["docs/understand/<br/>88 files"]
     m_scenarios["scenarios/<br/>57 files"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_scripts_contracts["scripts/contracts/<br/>47 files"]
     m_shared["shared/<br/>52 files"]
     m_src["src/<br/>46 files"]
@@ -125,7 +125,7 @@ _102 lower-traffic connection(s) hidden to keep the diagram readable._
 - [[target-repo_docs_modules|docs/modules/]] — 64 files, 1 connected module
 - [[target-repo_docs_understand|docs/understand/]] — 88 files, 8 connected modules
 - [[target-repo_scenarios|scenarios/]] — 57 files, 20 connected modules
-- [[target-repo_scripts|scripts/]] — 123 files, 16 connected modules
+- [[target-repo_scripts|scripts/]] — 124 files, 16 connected modules
 - [[target-repo_scripts_contracts|scripts/contracts/]] — 47 files, 8 connected modules
 - [[target-repo_shared|shared/]] — 52 files, 8 connected modules
 - [[target-repo_src|src/]] — 46 files, 25 connected modules

@@ -1,23 +1,23 @@
 ---
 source: tests/integration/create-app-extension.test.ts
-generated_at: 2026-12-14T15:35:58.716774+00:00
+generated_at: 2026-12-15T06:39:19.001054+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/create-app-extension.test.ts
 
 ## Purpose
-Integration test for the `extension` option of `createApp` in `src/app.ts`. It checks that a process can bolt on extra routes, and that an app built without an extension carries nothing extra. The demo profile's control surface is the only current user of the option.
+Integration test for the `extension` option of `createApp` in `src/app.ts`. It checks that an extension can add routes ahead of the 404 catch-all, and that an app built without one has nothing extra mounted. The only current user of the option is the demo profile's control surface. The header comment says the no-extension case is the one that matters for production.
 
 ## Key elements
-- **`describe('createApp({ extension })')`**: the single test suite, with two cases using `supertest`.
-- **Mounts routes ahead of the 404 catch-all**: passes `extension.install`, which registers `GET /__extension` returning `{ mounted: true }`. The test expects a 200 with that body, so the route is reachable before the 404 handler.
-- **Mounts nothing without an extension**: calls `createApp()` with no arguments and expects `GET /__extension` to return 404. This is the production-relevant property.
+- `describe('createApp({ extension })')`: the single suite, with two tests.
+- **Mounts extension routes test**: calls `createApp({ extension: { install } })`. `install` receives the Express app and registers `GET /__extension`, which returns `{ mounted: true }`. The test requests that path with supertest and expects status 200 and body `{ mounted: true }`. This shows the route is reachable and is not swallowed by the 404 catch-all.
+- **Mounts nothing test**: calls `createApp()` with no arguments and requests `/__extension`. It expects 404.
 
 ## Relationships
-- Imports `createApp` from `src/app.ts` and uses the `app` it returns, driven through `supertest`.
+- Imports `createApp` from `src/app.ts` and uses its returned `{ app }`. The tests exercise the `extension` option that `createApp` accepts, both with an extension and without one.
 
 ## Notes
-- `/__extension` is a test-only route path, used to probe whether the extension was mounted.
-- `extension.install` receives the Express-style app, here named `extended`, and registers routes on it directly.
-- The header comment says the `afterBoot` step, between boot and listening, is the demo's first scenario build, and that it is covered elsewhere (`scenarios/demo-restore.test.ts`), not by this file.
+- The tests send requests through supertest against the `app` object, so no server needs to be listening.
+- `/__extension` is a test-only path. The 404 in the second test shows that nothing registers it by default.
+- The tests don't cover `afterBoot`, the step between boot and listening. The header comment says that step is the demo's first scenario build and is covered by a separate test, `scenarios/demo-restore.test.ts`.

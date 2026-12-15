@@ -1,46 +1,42 @@
 ---
 source: src/modules/zammad/tests/integration/retention.test.ts
-generated_at: 2026-12-14T15:13:16.526507+00:00
+source_sha256: fd0e2647cfaa0bf74b2ae23d84a9263b4ff2b01cd74639a2c94f7a31947e9c62
+context_sha256: c710daffc5b6ee6e21469af85d0872c8768bbd7496c627bc9421d62b8272a310
+generated_at: 2026-12-15T06:36:15.602572+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/zammad/tests/integration/retention.test.ts
 
 ## Purpose
-Integration tests for the `reap:zammad-retention` job, the daily pass declared in `zammadJobs`. The tests run the job against a stubbed Zammad and check which GDPR-style deletion tasks (privacy tasks) it files. They cover tickets, customers, suspected-spam tickets, a Zammad that misreads searches, large backlogs, and the module being switched off.
+Integration tests for the `reap:zammad-retention` daily job. They check which Zammad tickets and customers the job files privacy-deletion tasks for, and which it leaves alone. The tests run the job through the declared `zammadJobs` entry against a stubbed Zammad.
 
 ## Key elements
-- `setupTestDb()` / `useZammad()`: set up the test DB and return an accessor for the stub of the running case. The stub provides `addUser`, `addTicket`, `privacyTasks`, `privacyTaskOutcome`, `searchQuirks` and `requests`.
-- `beforeEach` / `afterEach`: mock `logger.info` and call `markGroupsVerified(new Date())`, which simulates a completed `zammad:setup`. `jest.restoreAllMocks()` runs after each test.
+- `run()`: finds the job named `reap:zammad-retention` in `zammadJobs` and runs it. It throws if the job isn't declared.
+- `filed()`: returns `[deletable_type, deletable_id]` for every privacy task the stub recorded.
 - `daysAgo(days)` / `DAY_MS`: build ISO timestamps relative to now.
-- `run()`: finds the job named `reap:zammad-retention` in `zammadJobs` and calls `job.run()`. It throws if the job is not declared.
-- `filed()`: returns the `[deletable_type, deletable_id]` pairs of every task filed.
+- `zammad = useZammad()`: handle to the per-test stub (`addUser`, `addTicket`, `privacyTasks`, `privacyTaskOutcome`, `searchQuirks`, `requests`).
+- `beforeEach`: mocks `logger.info` and calls `markGroupsVerified(new Date())`, which simulates a completed `zammad:setup`.
 - Test groups:
-  - **tickets**:
-    - Deletion is based on the customer's last contact (`last_contact_customer_at`), not an agent's later reply, and it ignores ticket state.
-    - Without any contact, the ticket's creation date is used.
-    - A ticket that already has a queued task gets no second task.
-  - **before zammad:setup confirmed the groups**: after `zammadSetupModel.deleteMany({})`, no customers are reaped and the run rejects with an error matching `/zammad:setup/`. Due tickets are still filed.
-  - **customers**:
-    - A customer is deleted if they were created before the cutoff and have no ticket left.
-    - A reaped customer's `zammadCustomerModel` mapping is dropped, and a spared customer's mapping is kept (set up via `upsertCustomer` and `createUser`).
-    - Users with the Agent role, including those who are also Customers, are never deleted.
-  - **suspected spam**: a ticket tagged `suspected-spam` is deleted after 30 days. Younger tagged tickets and old untagged tickets are left alone.
-  - **a Zammad that misreads the search**:
-    - With `ignoreConditions`, the job re-checks age and tags itself rather than trusting the search results.
-    - With `ignorePaging`, the run fails with `'does not page'` for both tickets and users, and no tasks are filed for tickets.
-  - **a large backlog**: 250 stale tickets all get tasks, so paging has no cap and stops at a short page.
-  - **the module off**: with `NODE_ZAMMAD_URL` unset (via `setEnvironment`), the job makes no requests to Zammad.
+  - **tickets**: deleted by last customer contact (`last_contact_customer_at`, not an agent's later reply), falling back to creation date, whatever the state. A ticket already queued gets no second task.
+  - **before zammad:setup confirmed the groups**: no customers are reaped and the run rejects with an error matching `zammad:setup`. Due tickets are still filed.
+  - **customers**: a customer created before the cutoff with no tickets is filed for deletion. The local `zammadCustomerModel` mapping is dropped for reaped customers and kept for spared ones. Agents, admins and mixed-role users are never filed.
+  - **suspected spam**: a ticket tagged `suspected-spam` is filed after 30 days, and a younger one is not.
+  - **a Zammad that misreads the search**: with `ignoreConditions`, the job re-checks age and tags itself. With `ignorePaging` on tickets or users, the run rejects with `does not page`. On the ticket list, nothing is filed.
+  - **a large backlog**: 250 stale tickets are all read and filed, with no page cap.
+  - **the module off**: with `NODE_ZAMMAD_URL` unset, no requests are made.
 
 ## Relationships
-- `../../jobs`: supplies `zammadJobs`, the job under test.
-- `../../model`: `zammadCustomerModel` (account mapping) and `zammadSetupModel` (the setup confirmation) are queried and cleared.
-- `../../repository`: `markGroupsVerified` and `upsertCustomer` seed state.
-- `../harness`: `useZammad` provides the Zammad stub.
-- `src/modules/users/tests/factories.ts`: `createUser` creates local users for the mapping test.
-- `tests/support/setup-test-db.ts` and `tests/support/environment.ts`: provide DB setup and the `setEnvironment` override.
-- `src/infrastructure/adapters/logger.ts`: its `logger` is imported so `logger.info` can be spied on and silenced.
+- `../../jobs` supplies `zammadJobs`, the job under test.
+- `../../model` supplies `zammadCustomerModel` (checked for mapping removal) and `zammadSetupModel` (cleared to simulate the unconfirmed setup).
+- `../../repository` supplies `markGroupsVerified` and `upsertCustomer`, used to seed state.
+- `../harness` supplies `useZammad`, the stubbed Zammad server.
+- `@modules/users/tests/factories` supplies `createUser`, which creates the local users for the account-mapping test.
+- `@tests/setup-test-db` supplies `setupTestDb()`, the test database.
+- `@tests/environment` supplies `setEnvironment`, used to switch the module off.
+- `@infrastructure/adapters/logger` supplies the logger whose `info` is silenced.
 
 ## Notes
-- Test users default to the Customer role. Only tests that need other roles pass `roles` explicitly.
-- Failure cases assert that the run rejects, not that it completes partially.
+- `jest.restoreAllMocks()` runs in `afterEach`, so the logger spy is recreated for each test.
+- Retention-window tests use ages of 800 to 900 days, and the spam threshold is 30 days. The exact window comes from the job's configuration, not from this file.
+- Several tests assert that the job never trusts Zammad's search results. It re-checks ages and tags, and it fails the run instead of acting on a list it couldn't read in full.

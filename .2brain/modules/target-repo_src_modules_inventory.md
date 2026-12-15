@@ -6,48 +6,67 @@ tags:
 type: module
 module: src/modules/inventory/
 files: 70
-updated: 2026-12-14T16:57:22.226762+00:00
+updated: 2026-12-15T06:51:16.911948+00:00
 ---
 
 # src/modules/inventory/
 
 ## Purpose
 
-The inventory module owns the shop's stock: the on-hand, reserved and backordered counters, the reservation (hold) lifecycle for orders, and an append-only stock-movement ledger. It exposes a staff-only admin API for stock boards, receipts, adjustments and preorder limits. It also serves public availability reads under the catalogue's `/products` URLs. Counters change only together with a ledger row, and each hold transition is applied exactly once through a conditionally claimed status.
+The inventory module owns stock for the shop. It keeps the per-product counters (`onHand`, `reserved`, `backordered`), the stock-movement ledger and the order reservation (hold) lifecycle. Every stock change is applied as a conditional write together with a ledger row, so each transition happens exactly once. The HTTP API is staff-only. Shoppers see stock only through the public availability reads, which are served under the catalogue's `/products` URLs.
 
 ## Key parts
 
-- **Persistence**: `model.ts` defines the three Mongoose collections (stock levels, movements ledger, reservations). `repository.ts` wraps them and applies every stock write as a conditional update.
-- **Domain rules** (`domain/`): pure, database-free logic. `transitions.ts` maps a movement reason and quantity to counter changes, and `hold-lines.ts` does the arithmetic for adding or removing hold lines.
-- **Services** (`services/`): business flows, exposed as one `inventoryService` object from `services/index.ts`, all going through `applyTransition`.
+- **Manifest and public surface**
+  - `module.ts` mounts routes, registers jobs, figures and the config slice, and subscribes to domain events from `products` and from inventory itself.
+  - `index.ts` is the only surface sibling modules may import. It hides the repositories, models and counter primitives, so siblings request a named transition and get a boolean back.
+- **Data layer**
+  - `model.ts` defines three Mongoose collections: stock level, stock-movement ledger and reservation.
+  - `repository.ts` wraps them and applies every stock write as a conditional update.
+- **Domain rules** (`domain/`)
+  - `transitions.ts` is the single place that maps a movement reason and quantity to counter changes.
+  - `hold-lines.ts` holds the arithmetic for removing or adding hold lines.
+  - Both are pure, with no database access, so they can be tested in isolation.
+- **Services** (`services/`)
   - `reserve.ts`: all-or-nothing hold taking.
-  - `holds.ts`: commit, ship, release and extend.
-  - `allocate.ts`: gives new stock to paid preorders.
+  - `holds.ts`: commit, ship, release, extend and cache refresh.
+  - `allocate.ts`: gives newly arrived stock to paid preorders, oldest payment first.
   - `returns.ts`: restocks returned goods.
-  - `admin.ts`: receipts, adjustments and backorder limits.
+  - `admin.ts`: receipts, adjustments and the backorder limit.
   - `levels.ts`: stock and preorder boards and level lookups.
-  - `availability.ts`: shopper-facing reads with a Redis cache (60s TTL).
-  - `orphan-counter.ts`: the counter behind the `PaidOrderWithoutHold` alert.
-- **HTTP layer**: `routes.ts` is the staff-only route table, with permissions split between `manager` (read) and `warehouse` (move stock). `availability-routes.ts` is the public router mounted at `/products`. `controllers/` holds thin handlers, many built with the shared list-controller factory. `presenter.ts` shapes counters into the `InventoryLevel` and `PreorderLevel` wire types.
-- **Module wiring**: `module.ts` is the manifest. It mounts routes, registers jobs, figures and config, and subscribes to domain events. `index.ts` is the public barrel. `config.ts` holds the hold time and low-stock mark. `jobs.ts` declares the stale-hold sweep job. `events.ts` and `audit.ts` declare the module's event names and audit actions.
-- **Contracts and ops (YAML)**:
-  - `openapi.yaml` and `asyncapi.domain-events.yaml` are the API and event contracts.
-  - `authorization.yaml` and `authorization-roles.yaml` define permissions and role grants.
-  - `alerts.yaml` and `alerts.test.yaml` hold the Prometheus alert rules and their promtool tests.
-  - `metrics.ts` declares the scrape-time gauges.
-  - Per the file headers, `npm run regenerate` merges the authorization, alert and alert-test files into the shared or root files.
+  - `availability.ts`: public availability reads with a Redis cache (60s TTL).
+  - `index.ts` exposes these as `inventoryService`. Per its header, stock counters only change together with a ledger row, both inside `applyTransition`.
+- **HTTP layer**
+  - `routes.ts` is the staff-only route table, split by permission. `manager` can read levels. `warehouse` moves stock through `create:StockMovement`.
+  - `controllers/` has thin handlers for levels, preorders, movements, receipts, adjustments, the reservation sweep and product availability.
+  - `availability-routes.ts` is the public router mounted at `/products`.
+  - `presenter.ts` turns counters into the `InventoryLevel` and `PreorderLevel` wire shapes.
+- **Background and config**
+  - `jobs.ts` declares the stale-hold sweep job.
+  - `config.ts` has the hold time and low-stock mark, read on each call.
+- **Events, audit, metrics**
+  - `events.ts` declares the event names.
+  - `asyncapi.domain-events.yaml` describes their payloads and is merged into the shared contract.
+  - `audit.ts` registers the module's five audit actions by module augmentation.
+  - `metrics.ts` defines gauges computed at scrape time.
+  - `services/orphan-counter.ts` is the counter behind the `PaidOrderWithoutHold` alert.
+- **Declarative contracts**
+  - `openapi.yaml` is the admin API contract.
+  - `authorization.yaml` and `authorization-roles.yaml` hold the permission vocabulary and role grants.
+  - `alerts.yaml` and `alerts.test.yaml` hold the Prometheus rules and their tests.
+  - `npm run regenerate` merges these into the shared or root files.
 
 ## How it connects
 
-- **`products`**: the module subscribes to `products` domain events, and `module.ts` listeners create and erase a product's level row. Product title and release date are read by the services and passed to the presenter as plain facts. What a customer may buy is `availableStock` in `@modules/products`, not inventory.
-- **`cart`, `payments`, `orders`, `returns`**: these callers ask for transitions by name through the `index.ts` barrel and get a boolean back. The module's audit comments name checkout, payment and cancellation as the callers that audit hold transitions. `returns.ts` restocks returned goods inside a transaction the caller owns. `availability-routes.ts` follows the pattern of `src/modules/payments/order-routes.ts`. `orphan-counter.ts` is kept apart from `src/modules/cart/metrics.ts`.
-- **`src/infrastructure/`**: the module registers its gauges on the shared `metricsRegistry`, uses Redis for the availability cache, and relies on shared list-controller and audit machinery.
-- **Shared contracts and rules (repo root)**: the OpenAPI, AsyncAPI, authorization and alert YAML files are merged into the files under `shared/` and `docker/` by `npm run regenerate`.
+- **`products`**: inventory subscribes to product events, and `services/levels.ts` has helpers that create and erase a product's level row. Product titles and release dates are read by services and passed to the presenter as plain facts. What a customer may actually buy is `availableStock` in `@modules/products`. The availability routes sit at the catalogue's `/products` URLs.
+- **`cart`, `payments`, `orders`, `returns`**: these callers drive the hold lifecycle (reserve, commit, release, expire) through the public barrel and audit those transitions themselves. `returns` hands received goods to `services/returns.ts`. The availability router follows the pattern of `src/modules/payments/order-routes.ts`. The orphan counter is kept apart from `src/modules/cart/metrics.ts` on purpose. `delivery` and `invoicing` are also connected in the dependency graph, but the provided evidence doesn't describe how.
+- **`src/infrastructure/`**: it supplies the shared `metricsRegistry`, the list-controller factory used by the controllers, and the Redis cache used for availability.
+- **Repository root and shared files**: the module's YAML fragments (OpenAPI, AsyncAPI, authorization, alert rules) are merged into shared contracts and the root observability files by `npm run regenerate`. `docker/crontab` schedules the sweep job.
 
 ## Where to start
 
-- `index.ts`: shows the module's public surface and what is deliberately kept internal.
-- `services/index.ts`, then `domain/transitions.ts`: the first states the rule that counters and ledger rows change together, and the second is the single table of what each transition does to the counters.
+- `services/index.ts`: it lists every flow in the module and states the central rule that counters change only with a ledger row, in `applyTransition`.
+- `domain/transitions.ts`: it is the single table of what each stock movement does to the counters. Read it with `index.ts`, which shows what other modules can call.
 
 ## Connected modules
 ```mermaid
@@ -129,10 +148,10 @@ flowchart LR
 - `src/modules/inventory/tests/contract/availability.contract.test.ts` — Contract tests for the availability reads under `/products`. They cover the single-product read, the batch read, the batch size bound, the rule for omitting products, and who may see a hidden product. The rule that turns settings and counts into an availability value is tested in the products unit suite, not here.
 - `src/modules/inventory/tests/factories.ts` — The test-side entry point into the `inventory` module's storage, for tests in sibling modules. Those modules' import boundaries forbid reaching `../repository` or `../model` directly. This file lets them read stock rows and force stock state without breaking that boundary.
 - `src/modules/inventory/tests/integration/availability-cache.test.ts` — Integration test for the per-product availability cache (60-second TTL) behind `GET /products/:id/availability`. It checks that every change to a product's availability reaches the next reader. That means the right key is cleared, an unrelated product's entry is left alone, and the next read shows the new answer. Without this, a sold-out product could be served as `in_stock` for up to a minute.
-- `src/modules/inventory/tests/integration/backorder-arrivals.test.ts` — Integration test suite verifying that whenever a unit becomes sellable, it is first allocated to a paid buyer waiting on a backorder, within its own transaction. This applies to every write that frees or adds stock (stocktake, returned parcel, expired or canceled hold, remainder cancel), not only receipts. The module doc links to `docs/modules/inventory-reservations.md#preorders`.
-- `src/modules/inventory/tests/integration/backorder-spill.test.ts` — Integration tests for reserving an order line that may "spill" past on-hand stock. The shelf portion is reserved as stock, the remainder is claimed against the product's backorder cap, and the resulting hold records which units are which kind. The tests check that this happens atomically. See `docs/modules/inventory-reservations.md#preorders`.
-- `src/modules/inventory/tests/integration/backorder-unlimited.test.ts` — Integration tests for the inventory module's backorder cap semantics. They cover an unlimited cap (`backorderLimit: null`), a closed cap (`0`), and a stock-level row that lacks the `backorderLimit` field entirely. The last case must behave as closed, not unlimited. The file's `@see` points to `docs/modules/inventory-reservations.md#preorders`.
-- `src/modules/inventory/tests/integration/cache-invalidation.test.ts` — Integration tests that pin down what stock writes do to the cache. A stock write (receipt, adjustment, sweep, return restock) must not clear the `products` cache tag, because the product response carries no stock. A write must delete the per-product availability cache entry of every product it moved, including every line of a multi-line checkout.
+- `src/modules/inventory/tests/integration/backorder-arrivals.test.ts` — Integration tests for the rule that every write that makes a unit sellable first serves paid buyers waiting on a backorder, in the write's own transaction. The module doc lists the triggers: a stocktake that finds units, a returned parcel, an expired or canceled hold, and a remainder cancel. A plain receipt is not the only trigger. It links to `docs/modules/inventory-reservations.md#preorders`.
+- `src/modules/inventory/tests/integration/backorder-spill.test.ts` — Integration tests for reserving an order line that "may spill": units available on the shelf are reserved as stock, and any remainder is claimed against the product's backorder cap. All of this happens in one transaction. The tests check the stock-level counters and the per-item `kind` recorded on the hold. See `docs/modules/inventory-reservations.md#preorders`.
+- `src/modules/inventory/tests/integration/backorder-unlimited.test.ts` — Integration tests for the inventory module's backorder cap semantics. They cover three states. `backorderLimit: null` is unlimited, so claims have no ceiling. `0` is a closed cap that refuses claims. A stock-level document with no `backorderLimit` field at all is treated as closed, not unlimited. The file references `docs/modules/inventory-reservations.md#preorders`.
+- `src/modules/inventory/tests/integration/cache-invalidation.test.ts` — Integration test asserting what stock writes do to the cache. A stock write (receipt, adjustment, sweep, return restock) must not clear the products response cache, because the product answer carries no stock. A write must delete the per-product availability entry of every product it moved, including every line of a multi-line checkout.
 - `src/modules/inventory/tests/integration/figures.test.ts` — Integration test for the two figures the `inventory` module contributes to the observability overview. It pins the exact figure keys, because the overview names no shop figure and a renamed key would otherwise go unnoticed. It also checks the values each figure computes against a real test database.
 - `src/modules/inventory/tests/integration/hold-crash-window.test.ts` — Integration tests for the inventory hold lifecycle. They check that a failure partway through a hold operation leaves no half-finished state. The hold's status claim and the per-line counter moves happen in one transaction. If a write throws, the claim is undone too. A retry can then claim the hold again and finish, instead of finding it closed and reporting "already done" while the counters never moved. After the failed call and after the retry, the stock level must agree with the hold's status.
 - `src/modules/inventory/tests/integration/ledger.property.test.ts` — A property-based integration test (fast-check) asserting that replaying a product's stock-movement ledger reproduces its stored `onHand` and `reserved` counters for any generated sequence of inventory operations. It runs against a real Mongo database rather than mocks, with a fixed seed for reproducibility.
@@ -140,10 +159,10 @@ flowchart LR
 - `src/modules/inventory/tests/integration/multi-line-race.test.ts` — Integration test for a race between two multi-line holds on the same two products, listed in opposite order. It checks that `reserveForOrder` (which takes lines in canonical, product-id-sorted order) lets exactly one order succeed instead of both being refused. The interleaving is forced deterministically with a barrier rather than relying on scheduler timing.
 - `src/modules/inventory/tests/integration/multi-line-reserve.property.test.ts` — A property-based integration test (fast-check, real seeded Mongo) that checks the inventory stock level stays consistent with open reservations across arbitrary sequences of multi-line holds, shipments, releases and expiries. It states two invariants over generated sequences instead of hand-picked examples:
 - `src/modules/inventory/tests/integration/opening-stock.test.ts` — Integration test verifying that the inventory module's `PRODUCT_CREATED` listener is idempotent under the outbox's at-least-once delivery. A redelivered event must find the existing stock level, change nothing, and never book a movement.
-- `src/modules/inventory/tests/integration/preorder.test.ts` — Integration test suite for the inventory module's preorder allowance, run end to end through the service layer. It covers claiming against `backorderLimit` (not the shelf), payment stamping the queue key, a stock receipt allocating to paid holds oldest-payment-first, and what release or expiry gives back. It documents itself with `@see docs/modules/inventory-reservations.md#preorders`.
+- `src/modules/inventory/tests/integration/preorder.test.ts` — Integration test suite for the inventory module's preorder allowance, exercised end to end through the service layer (`inventoryService`, `productService`) against a real test DB. It covers claiming against `backorderLimit` (not the shelf), payment stamping the queue key, receipts allocating oldest payment first, and what release or expiry gives back. It references `docs/modules/inventory-reservations.md#preorders`.
 - `src/modules/inventory/tests/integration/repository.test.ts` — Integration tests for `stockLevelRepository`'s aggregate reads against a real Mongo instance. They cover the empty-collection answers (where `$group`/`$facet` pipelines return no row, so the `.at(0)` guard is asserted) and the way the two stock gauges count different populations. The transition path (`applyDelta`, `insertIfAbsent`) is deliberately left to the transition service's own tests.
-- `src/modules/inventory/tests/integration/service.test.ts` — Integration tests for the inventory module's own service edges: the exactly-once claims on holds, the two admin transitions and their refusals, and the sweep. It runs against a real Mongo instance, since every guarantee under test is a conditional write. Cross-module lifecycle is covered elsewhere (`src/modules/cart/tests/integration/stock.test.ts`), and the replay invariant by `ledger.property.test.ts`.
-- `src/modules/inventory/tests/integration/top-up.test.ts` — Integration tests for topping up an order's stock hold after a parcel was lost. They cover three behaviors of `inventoryService.reserveMoreForOrder`. Free shelf units are reserved, and units held for another order are never taken. Units the shelf can't cover are claimed outside the backorder cap. A hold that already ended is reopened as `committed` and keeps its place in the paid queue. They also check that `releaseTopUpForOrder` ends the hold `shipped`, not `released`. The file's header links to `docs/modules/inventory-reservations.md#owed-after-a-loss`.
+- `src/modules/inventory/tests/integration/service.test.ts` — Integration tests for the inventory module's service, run against a real Mongo database because every guarantee under test is a conditional write. The cross-module lifecycle (`src/modules/cart/tests/integration/stock.test.ts`) and the ledger replay invariant (`ledger.property.test.ts`) are covered elsewhere. This file covers the module's own edges: exactly-once claims, the two admin transitions and their refusals, and the sweep.
+- `src/modules/inventory/tests/integration/top-up.test.ts` — Integration tests for topping up an order's stock hold after a parcel was lost. They cover `inventoryService.reserveMoreForOrder` and `releaseTopUpForOrder` against a real test database. The tests pin down these rules:
 - `src/modules/inventory/tests/unit/hold-lines.test.ts` — Unit tests for the pure hold-line arithmetic in the inventory domain: `takeFromHold` (removing lines from a hold, as in a partial shipment or a canceled remainder) and `withAdded` (adding lines to a hold). No I/O or mocks are involved; every test is plain input/output.
 - `src/modules/inventory/tests/unit/presenter.test.ts` — Unit tests for the wire form of the inventory stock counters. They pin down one rule: a stored `null` backorder cap is serialized as an absent key, never as `null`, while a cap of `0` is still reported.
 - `src/modules/inventory/tests/unit/routes.test.ts` — Unit tests for the inventory module's route table. They check that every route is staff-only: each sits behind the identity guard (`getAuth` plus an auth-or-credential check) and a `requirePermission` guard. There is no customer-facing inventory route, because shoppers see stock through `available` on the product page. The tests fail if a route is mounted above the guard or loses its permission check.

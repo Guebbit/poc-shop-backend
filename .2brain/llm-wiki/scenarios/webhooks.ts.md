@@ -1,32 +1,38 @@
 ---
 source: scenarios/webhooks.ts
-generated_at: 2026-12-14T10:11:30.225096+00:00
+source_sha256: e17e2f553eddab00aa48b7a2bd36c045786f99a5430c81491c45f15f57cc7ddb
+context_sha256: 1f629a22e6dfbe1826155fb48cb09b4670c0e5f0441d186325138314935b5df6
+generated_at: 2026-12-15T05:55:04.452729+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/webhooks.ts
 
 ## Purpose
-Supplies the webhooks module's slice of the demo dataset: a single demo webhook subscription pointing at a local webhook sink (`webhook-tester`). It is inert by default: it seeds nothing unless `NODE_WEBHOOK_DEMO_SINK_URL` is set, so developers who don't enable the `integrations` profile don't get a dead subscription that auto-disables in their logs.
+Supplies the webhooks module's slice of the demo dataset. It seeds one demo webhook subscription that points at a local sink (`webhook-tester`, or the frontend's Cypress listener). By default it seeds nothing: it only acts when `NODE_WEBHOOK_DEMO_SINK_URL` is set. This keeps developers who never enable the `integrations` compose profile from getting a dead subscription that auto-disables in their logs.
 
 ## Key elements
-- `seedWebhooksCollection()`: reads `demoSinkConfig().NODE_WEBHOOK_DEMO_SINK_URL`. If it is unset, it resolves to `[]`. Otherwise it builds one subscription fixture and inserts it with `insertIfAbsent`, resolving to a one-element `SeedOutcome[]`.
-- `moduleFixture`: `{ seed: seedWebhooksCollection }`, this module's entry in the `shop` fixture table.
-- `WEBHOOK_SUBSCRIPTION_ID`: fixed `_id`, so re-seeding is a no-op.
-- `WEBHOOK_SESSION_ID`: fixed UUID appended to the sink URL. `webhook-tester`'s `AUTO_CREATE_SESSIONS=true` creates the session on the first POST, so nobody has to open the UI first.
-- `WEBHOOK_DEMO_SECRET_ID` and `WEBHOOK_DEMO_SECRET`: a fixed ring-entry id and a fixed `whsec_…` plaintext secret. It base64-decodes to "demo-webhook-secret-do-not-use-in-production".
-- The fixture itself has tenant `DEPLOYMENT_TENANT_ID`, event types `['*']`, `consecutiveFailures: 0`, the description "Demo sink (webhook-tester)", and a URL of the sink base (trailing slashes stripped) plus `/<session id>`. It carries one ring secret whose ciphertext comes from `encryptRingSecret`.
+- `seedWebhooksCollection()` reads `demoSinkConfig().NODE_WEBHOOK_DEMO_SINK_URL`.
+  - If the URL is unset, it returns `Promise.resolve([])`.
+  - Otherwise it builds one subscription fixture and runs it through `insertIfAbsent`, returning `[outcome]`.
+  - The fixture has a fixed `_id`, the `DEPLOYMENT_TENANT_ID` tenant, a description of "Demo sink (webhook-tester)", `eventTypes: ['*']`, `consecutiveFailures: 0`, and one ring secret.
+  - The URL is the sink base URL, with trailing slashes stripped, plus `/<session id>`.
+- `moduleFixture` is `{ seed: seedWebhooksCollection }`. It is this module's entry in the `shop` fixture table.
+- `WEBHOOK_SUBSCRIPTION_ID`, `WEBHOOK_SESSION_ID` and `WEBHOOK_DEMO_SECRET_ID` are fixed constants. Fixed ids make re-seeding a no-op.
+- `WEBHOOK_DEMO_SECRET` is a fixed plaintext secret in the Standard-Webhooks `whsec_…` format. Its base64 half decodes to "demo-webhook-secret-do-not-use-in-production".
 
 ## Relationships
 - `scenarios/config.ts`: provides `demoSinkConfig()`, the source of `NODE_WEBHOOK_DEMO_SINK_URL`.
-- `scenarios/seed.ts`: provides `insertIfAbsent` and the `SeedOutcome` type. The seed runs as part of the furnished seed, which is also behind `shop`.
-- `src/kernel/access/tenant.ts`: provides `DEPLOYMENT_TENANT_ID`, used as the subscription's tenant.
+- `scenarios/seed.ts`: provides `insertIfAbsent` and the `SeedOutcome` type, which handle the idempotent upsert.
+- `src/kernel/access/tenant.ts`: provides `DEPLOYMENT_TENANT_ID`, used as the fixture's tenant.
 - `src/modules/webhooks/repository.ts`: `webhookSubscriptionRepository` is the target of the insert.
-- `src/modules/webhooks/secrets.ts`: `encryptRingSecret` encrypts the demo plaintext for the ring entry. The file's docs also refer to `mintRingSecret` and `generatePlaintextSecret` there.
-- `tests/integration/scenarios/webhooks-seed.test.ts`: the integration test for this seed.
+- `src/modules/webhooks/secrets.ts`: `encryptRingSecret(plaintext, id)` produces the ring entry's `ciphertext`. The docblock also notes that a minted secret's plaintext exists only in the response that minted it.
+- `tests/integration/scenarios/webhooks-seed.test.ts`: the integration test that covers this seed.
 
 ## Notes
-- The secret is fixed rather than minted because a minted plaintext exists only in the response that minted it, so this file could never hand it to `webhook-tester` for signature checks. It is demo-only and never a real secret.
-- The URL is `https://` so the edit form can save it. It is reachable only because the development doubles (`scenarios/support/doubles/webhook-sink.ts`) register the sink's origin with the SSRF guard, which lets that one loopback origin through. The sink's certificate comes from the test CA.
-- `createdAt` is set explicitly to satisfy the ring entry's type. Mongoose keeps a supplied `createdAt`, so that value is the one stored.
-- `moduleFixture` is picked up by `npm run regenerate` (which generates `scenarios/module-fixtures.generated.ts`), so deleting this file removes the fixture entry.
+- The secret is fixed rather than generated by `mintRingSecret()`. A minted plaintext exists only in the response that minted it, so it could not be handed to `webhook-tester` for signature checks. The secret is demo-only and documented in `.env-example` beside `NODE_WEBHOOK_DEMO_SINK_URL`.
+- The URL is `https://`, so the edit form can save it. The sink is on loopback, so it is reachable only because the development doubles register its origin with `@infrastructure/adapters/ssrf-guard`. The sink's certificate comes from the test CA.
+- The session id is fixed because `webhook-tester`'s `AUTO_CREATE_SESSIONS=true` creates a session on the first POST. No one has to open the UI first.
+- `createdAt: new Date()` on the ring entry satisfies the type. Mongoose keeps a supplied `createdAt`, so this value is the one stored.
+- `moduleFixture` is picked up by `npm run regenerate`, which regenerates the generated module-fixtures table. Deleting this file therefore removes the entry. The seed runs in the furnished seed, which is also behind `shop`.
+- The module docblock points to `docs/modules/webhooks.md#seeing-it-work` for how to see the demo working.

@@ -1,29 +1,31 @@
 ---
 source: src/modules/orders/services/announce.ts
 source_sha256: 34380f86c12626ad367871f82328bab69cebe8ddf0c4b639349600c8e7b9965a
-context_sha256: de4002d70cecc75acabba8cc3eee2838a23cb9e2316fac9f9a69c874b8f0a1ba
-generated_at: 2026-11-22T06:18:37.027346+00:00
+context_sha256: 965cfc577d5880d4db8f6843c7cb1aa7398786c368bae3a907dde28ec73c3753
+generated_at: 2026-12-15T06:21:15.049005+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/announce.ts
 
 ## Purpose
-Builds the order events that ride the transactional outbox. Each status write passes one of these announcements to `announceInTransaction`, so the event row commits together with the write or not at all. The file only constructs `OutboxAnnouncement` objects. It does no I/O itself.
+Builds the order events that go through the transactional outbox. Each order status write passes one of these announcements to `announceInTransaction`, so the event row commits together with the write or not at all. The file holds only small pure factory functions, one per event type.
 
 ## Key elements
-- `statusChangedEvent(orderId, from, to)` builds the `ORDER_STATUS_CHANGED` announcement with payload `{ orderId, from, to }`.
-- `createdEvent(orderId)` builds the `ORDER_CREATED` announcement with payload `{ orderId }`.
-- `statusOverriddenEvent(orderId, from, to, at)` builds the `ORDER_STATUS_OVERRIDDEN` announcement. Its payload is `{ orderId, from, to, at, mode: 'status' }`, with `at` serialised via `toISOString()`. It is written beside the matching `order.status_changed` so `delivery` can bring its shipments in step at the override's own instant.
-- `billingCorrectedEvent(orderId)` builds the `ORDER_BILLING_CORRECTED` announcement with payload `{ orderId }`.
+- `statusChangedEvent(orderId, from, to)` builds an `order.status_changed` announcement with payload `{ orderId, from, to }`.
+- `createdEvent(orderId)` builds an `order.created` announcement with payload `{ orderId }`.
+- `statusOverriddenEvent(orderId, from, to, at)` builds an `order.status_overridden` announcement. Its payload is `{ orderId, from, to, at, mode: 'status' }`, where `at` is serialised with `toISOString()`.
+- `billingCorrectedEvent(orderId)` builds an `order.billing_corrected` announcement with payload `{ orderId }`.
+
+Every factory returns an `OutboxAnnouncement<...>` typed by its event-name constant, and every one sets `aggregateId` to the `orderId`.
 
 ## Relationships
-- **`src/kernel/outbox.ts`**: provides the `OutboxAnnouncement` type that every builder returns.
-- **`src/modules/orders/events.ts`**: provides the event name constants (`ORDER_CREATED`, `ORDER_STATUS_CHANGED`, `ORDER_STATUS_OVERRIDDEN`, `ORDER_BILLING_CORRECTED`). Each builder uses one as the announcement `name` and as its type parameter.
-- **`src/types/index.ts`**: provides the `OrderStatus` type for the `from` and `to` parameters.
-- **`billing.ts`, `override.ts`, `place.ts`, `status.ts`** (sibling services): these are graph neighbors, so they presumably call these builders. The file itself shows no import or call from them, so check those files to confirm which builder each one uses.
+- `../events` supplies the event-name constants `ORDER_CREATED`, `ORDER_STATUS_CHANGED`, `ORDER_STATUS_OVERRIDDEN` and `ORDER_BILLING_CORRECTED`.
+- `@kernel/outbox` (`src/kernel/outbox.ts`) supplies the `OutboxAnnouncement` type. The file imports it as a type only.
+- `@types` (`src/types/index.ts`) supplies the `OrderStatus` type.
+- The sibling services `place.ts`, `override.ts` and `billing.ts` are graph neighbors. Going by the event names and the module doc, they are the likely callers. `place.ts` would use the created and status-changed events, `override.ts` the overridden event, and `billing.ts` the billing-corrected event. The file itself doesn't show these call sites.
 
 ## Notes
-- Every event sets `aggregateId` to the order id. Per-order ordering therefore holds across `created`, `status_changed` and `canceled`.
-- The doc comment on `statusChangedEvent` mentions a `canceled` event, but this file defines no builder for it.
-- `statusOverriddenEvent` hardcodes `mode: 'status'` in its payload.
+- Using the order id as `aggregateId` for every event keeps per-order ordering across `created`, `status_changed` and `canceled`. No `canceled` factory is defined in this file.
+- The override event is meant to be written beside its `order.status_changed` event. Its doc says `delivery` uses it to bring shipments in step at the override's own instant, hence the `at` field.
+- See `docs/understand/outbox.md#using-it` for how the outbox is used.

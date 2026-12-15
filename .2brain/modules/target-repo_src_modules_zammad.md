@@ -6,49 +6,52 @@ tags:
 type: module
 module: src/modules/zammad/
 files: 40
-updated: 2026-12-14T16:59:56.077779+00:00
+updated: 2026-12-15T06:53:38.458544+00:00
 ---
 
 # src/modules/zammad/
 
 ## Purpose
 
-The `zammad` module is an optional integration that hands contact-form messages over to a self-hosted Zammad help desk as tickets. It also keeps Zammad's copy of a customer consistent with the site's erasure, export and profile rules. The module owns delivery and bookkeeping only. Replies, ticket status and customer history live in Zammad. While `NODE_ZAMMAD_URL` is unset the module is inert, and the basic mode (support mailbox plus contact to-do) applies.
+The Zammad module is an optional help-desk integration behind the contact form. When `NODE_ZAMMAD_URL` is unset, the module is inert and the app uses basic mode (the support mailbox plus the contact to-do). When it is set, contact messages are accepted with a `202`, handed to a self-hosted Zammad as tickets by background sweeps, and fall back to basic mode if Zammad will not take one. The module owns delivery and personal-data compliance only. Replies, status and customer history live in Zammad.
 
 ## Key parts
 
-- **Manifest and wiring** (`module.yaml`, `module.ts`, `index.ts`, `config.ts`): declare the module, its dependencies and its jobs. `config.ts` holds the typed settings, all keyed on `NODE_ZAMMAD_URL`. `index.ts` re-exports only `zammadService`.
-- **Adapter** (`client.ts`): the only file that speaks HTTP to Zammad. It uses a hard timeout, Zod validation of every answer, and one error type that says whether the outcome is unknown. It is called from sweeps, never inside a request.
-- **Persistence** (`model.ts`, `repository.ts`): five Mongoose collections for contacts, customers, profile syncs, erase jobs and setup. These are delivery and erasure bookkeeping, not ticket data. Sweeps claim rows with a lease token so two runners never process the same row.
-- **Services** (`services/`): one file per use case, assembled into `zammadService` in `services/index.ts`.
+- **Manifest and config**: `module.yaml` and `module.ts` declare the module, its dependencies and its jobs. `config.ts` holds the settings and typed accessors. `index.ts` exports only `zammadService`.
+- **Adapter**: `client.ts` is the only file that speaks HTTP to Zammad. It applies a hard timeout, validates every answer with Zod, and raises one error type that says whether the outcome is unknown. It is only called from sweeps, never inside a request.
+- **Data layer**: `model.ts` defines five Mongoose collections for bookkeeping, not ticket data. They are queued contacts, customer mapping, profile-sync queue, erase jobs and a setup marker. `repository.ts` is the only access layer. It claims rows with a lease token so two runners never send the same message.
+- **Services** (`services/`, assembled into `zammadService` by `services/index.ts`):
   - `handover.ts`: accepts a message, sends it as a ticket, retries with backoff, and falls back to basic mode after the last retry.
+  - `profile-sync.ts`: keeps the Zammad customer's email in step with the account.
   - `erase-job.ts`: deletes an erased account's customer through Zammad's Data Privacy task.
-  - `profile-sync.ts`: pushes the current email to the mapped customer.
-  - `retention.ts`: the daily pass that files deletion tasks for expired data.
+  - `retention.ts`: the daily pass that files Data Privacy tasks for expired data.
+  - `export-section.ts`: builds the Zammad part of the account data export by reading Zammad live. It fails the whole export if Zammad cannot be read.
+  - `personal-data.ts`: the export and hard-delete hooks.
   - `setup.ts`: the `zammad:setup` task that creates ticket fields and settings.
-  - `personal-data.ts` and `export-section.ts`: the export and erasure hooks. The export reads Zammad live and fails entirely if Zammad cannot be read.
-- **Jobs and observability** (`jobs.ts`, `metrics.ts`, `alerts.yaml`, `alerts.test.yaml`): the scheduled sweeps and retention pass. Four gauges are computed from the database at scrape time. The `zammad.rules` alerts and their promtool tests cover stuck or fallen-back hand-overs and failed or stuck erasures.
-- **Audit and API contract** (`audit.ts`, `openapi.yaml`): `audit.ts` adds the restoration-log action, written when erasures are replayed after a Zammad restore, to the app-wide audit action type by declaration merging. `openapi.yaml` serves no routes. It only contributes the Zammad section of the `POST /account/export` response.
-- **Tests** (`tests/`): `tests/harness.ts` and `tests/integration/` run against a Zammad stub and a real test database. They cover hand-over, de-duplication, fallback, erasure, replay, export, retention, setup and spam routing. `tests/real-zammad/` runs against a booted Zammad via `npm run test:zammad`. `tests/unit/config.test.ts` covers the settings boot check.
+- **Jobs and observability**: `jobs.ts` declares the scheduled sweeps (hand-over, profile sync, erase, daily retention). `metrics.ts` exposes four gauges computed from the database at scrape time, because the sweeps run in a cron container that Prometheus does not scrape. `alerts.yaml` and `alerts.test.yaml` hold the `zammad.rules` alert group and its tests. `npm run regenerate` joins both into the root observability files.
+- **Contracts**: `openapi.yaml` serves no routes. It only adds the Zammad section to the `POST /account/export` response. `audit.ts` registers the restoration-log audit action, which is written when erasures are replayed after a Zammad restore.
+- **Tests** (`tests/`):
+  - `integration/` runs against a stubbed Zammad and a real test database. `tests/harness.ts` provides the stub and setup.
+  - `real-zammad/` runs against a booted Zammad via `npm run test:zammad`.
+  - `unit/` covers the config boot check.
 
 ## How it connects
 
-- **`tasks`**: the module installs a port in `tasks` and the contact submission flows through it. When Zammad is enabled the message is accepted and handed over instead of becoming a to-do. After the last retry the fallback creates the to-do and a link-only mail. Nothing in `tasks` imports the module. The integration tests drive it through `POST /tasks` and the tasks submit service.
-- **`account`**: `audit.ts` follows the augmentation pattern documented in `src/modules/account/audit.ts`. The module contributes to the account data export and takes part in hard account deletion through the personal-data hooks.
-- **`users`**: `profile-sync.ts` subscribes to the `user.profile_changed` event. The sweep then reads the account's current email.
-- **`delivery`**: the fallback sends its link-only mail. Retries reuse the outbox's backoff and the `NODE_OUTBOX_MAX_ATTEMPTS` limit.
-- **`src/infrastructure/`, `scripts/`, root and `src/`**: the kernel registry runs the job declarations, and `npm run regenerate` joins the alert rules, alert tests and OpenAPI section into the root files.
+- **`tasks`**: the module installs a port in `tasks` and listens to an event, so nothing needs to import it. The integration tests drive the hand-over through `POST /tasks` and the tasks submit service. Basic mode is the to-do plus mail flow.
+- **`delivery`**: the fallback sends a link-only mail, and the hand-over retries use the outbox's backoff and `NODE_OUTBOX_MAX_ATTEMPTS`.
+- **`users` and `account`**: `user.profile_changed` events trigger profile sync. The erase and export hooks run as part of hard account delete and account export. `audit.ts` follows the declaration-merging pattern from `src/modules/account/audit.ts`.
+- **`src/infrastructure/`, `scripts/` and the repo root**: these are the shared kernel pieces the module builds on. These include the job registry that runs `jobs.ts`, the `zammad:setup` task, and the observability files that `npm run regenerate` assembles.
 
 ## Where to start
 
-- `services/handover.ts`: the core flow of accepting a message, sending it and falling back. It shows the lease and retry pattern the other sweeps share.
-- `client.ts`: the only boundary to Zammad. Read it to see the error semantics, in particular the "outcome unknown" case, that the services rely on.
+- `module.ts` (with `module.yaml`) shows what the module is, when it is active, and what it declares.
+- `services/handover.ts` is the core flow: accept, nudge, sweep, retry, fall back. `client.ts` shows how Zammad is actually called.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_zammad["src/modules/zammad/"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_src["src/<br/>46 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
     m_src_modules_account["src/modules/account/<br/>221 files"]
@@ -86,7 +89,7 @@ flowchart LR
 - `src/modules/zammad/services/handover.ts` — Implements the "hand-over" of a contact message to Zammad as a ticket, so the visitor's request never waits on Zammad. `accept` stores a pending row and nudges. A sweep (and the nudge) claims a row, sends it, and either deletes it (the ticket exists) or reschedules it using the outbox's backoff. After the last retry the message falls back to basic mode: a to-do plus a link-only mail. See `docs/modules/zammad.md#the-hand-over`.
 - `src/modules/zammad/services/index.ts` — Barrel file that assembles the Zammad module's services into one object, `zammadService`. Each use case lives in its own file, and this file re-exposes them through a single surface. The module's jobs, port and hooks call through that surface.
 - `src/modules/zammad/services/personal-data.ts` — Implements the Zammad module's personal-data hooks: collecting what the module holds about a person for a data export, and erasing it during a hard account delete. The module holds three things about a person: pending contact messages not yet handed over, the Zammad customer id their account maps to, and Zammad's own copy, which is read live for the export.
-- `src/modules/zammad/services/profile-sync.ts` — Keeps a Zammad customer's email address current when the mapped account's email changes. A `user.profile_changed` subscriber records one pending-sync row per account. A scheduled sweep later reads the account's *current* email and overwrites the Zammad customer's address with it. A burst of changes therefore becomes one call, and a stale event can't write stale data, because events carry field names and not values. Only the email is sent.
+- `src/modules/zammad/services/profile-sync.ts` — Keeps a Zammad customer's email address in step with the account it is mapped to. A `user.profile_changed` subscriber records one pending-sync row per account. A scheduled sweep later reads the account's current email and overwrites the customer's address. Because the event carries only field names, never values, a stale event cannot write stale data, and a burst of changes collapses into one call. Only the email is sent.
 - `src/modules/zammad/services/retention.ts` — The daily retention pass for Zammad. Zammad has no retention of its own, so this file measures each window itself and asks Zammad to delete expired data by filing Data Privacy tasks, the same mechanism the erase job uses. It covers three rules: old tickets, ticketless customers, and suspected spam.
 - `src/modules/zammad/services/setup.ts` — Implements the `zammad:setup` task. It idempotently creates or updates the ticket fields this app needs in Zammad, because Zammad silently drops fields it does not know. It also sets the system setting that retention's "last contact" clock depends on, and grants the integration role group access. A technician runs it once with an ADMIN token that is used only for that run. The runtime token has no `admin.object` permission and does not need it.
 - `src/modules/zammad/tests/harness.ts` — Shared setup for the Zammad integration tests. It starts a Zammad stub server for each test case, points the module at it through environment variables, registers the enabled modules, and tears everything down so any in-flight hand-over finishes before the database is wiped.
@@ -100,7 +103,7 @@ flowchart LR
 - `src/modules/zammad/tests/integration/personal-data.test.ts` — Integration tests for how the Zammad module handles personal data. They check two things through the real service entry points. The account export lists what the module holds about a person. A hard user delete removes that data as part of the erasure transaction.
 - `src/modules/zammad/tests/integration/profile-sync.test.ts` — Integration tests for the Zammad module's profile sync. When a user's email changes, the mapped Zammad customer receives the current address and nothing else. There is one pending sync row per account, and a refusal that Zammad would repeat forever is logged and dropped. The tests run against a stubbed Zammad server and a real test database.
 - `src/modules/zammad/tests/integration/replay.test.ts` — Integration tests for the replay of Zammad erasures, the recovery path used after Zammad alone is restored from a dump. Erase jobs completed since the dump go back to pending, and the same worker files the privacy tasks again. A customer the restored Zammad doesn't hold counts as done, and a restoration-log audit row is written.
-- `src/modules/zammad/tests/integration/retention.test.ts` — Integration tests for the `reap:zammad-retention` job, the daily pass declared in `zammadJobs`. The tests run the job against a stubbed Zammad and check which GDPR-style deletion tasks (privacy tasks) it files. They cover tickets, customers, suspected-spam tickets, a Zammad that misreads searches, large backlogs, and the module being switched off.
+- `src/modules/zammad/tests/integration/retention.test.ts` — Integration tests for the `reap:zammad-retention` daily job. They check which Zammad tickets and customers the job files privacy-deletion tasks for, and which it leaves alone. The tests run the job through the declared `zammadJobs` entry against a stubbed Zammad.
 - `src/modules/zammad/tests/integration/setup.test.ts` — Integration tests for `zammadService.setupTicketFields`, the `zammad:setup` routine. They run it against a stubbed Zammad that starts with no fields and check the following: ticket-field creation and update, when the migration is sent, the last-contact setting, and the integration role's group permissions.
 - `src/modules/zammad/tests/integration/spam-routing.test.ts` — Integration test suite for how suspected spam is routed when Zammad integration is enabled. An email-check catch (disposable address) is filed in Zammad already closed, tagged `suspected-spam`, with notifications suppressed, and creates no local to-do. A honeypot catch stays local as a closed spam to-do, as in basic mode. Per the module doc, both reach the visitor as an ordinary `202`.
 - `src/modules/zammad/tests/real-zammad/adapter.contract.test.ts` — Contract test suite that runs the Zammad adapter against a real, booted Zammad instance. The sibling `../integration/*` tests use a stub that models assumed Zammad behavior. This file covers only the questions a real server can answer, such as whether custom fields are kept, whether the `request_ref` condition search works, how `customer_id: "guess:<email>"` behaves, and whether notification suppression works. It needs the three `NODE_TEST_ZAMMAD_*` variables from `./support.ts` and is run with `npm run test:zammad`.

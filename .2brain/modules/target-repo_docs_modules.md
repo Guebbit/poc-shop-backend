@@ -6,33 +6,52 @@ tags:
 type: module
 module: docs/modules/
 files: 64
-updated: 2026-12-14T16:54:49.022651+00:00
+updated: 2026-12-15T06:48:51.445755+00:00
 ---
 
 # docs/modules/
 
 ## Purpose
 
-This directory is the "vertical" cut of the codebase's documentation: one page per domain module, with a few domains split into sub-pages. `start.md` is the index. The directory follows one rule: a module page owns a *decision*, and a horizontal page elsewhere in the docs owns a *mechanism*. Each page documents a module under `src/modules/`. It states what the module owns, what it depends on, and what breaks if you change it.
+This directory is the "Modules" section of the docs site: one page per domain module in the codebase (`src/modules/<name>/`). It is the vertical cut through the code. Each page says what a module owns, what it depends on and what breaks if you change it. The rule is that a horizontal page owns a mechanism and a module page owns a decision. Deleting a module should remove exactly one page from the site. Every page is `type: concept` and written for developers.
 
 ## Key parts
 
-- **Index and map**: `start.md` explains which docs section answers which question. It also holds a generated module dependency diagram and table. `npm run regenerate` rebuilds that diagram from the `dependency-cruiser` graph, and `npm run check` fails if it has drifted.
-- **Identity and access**: `account*.md` covers signup, login, sessions (cookie, JWT, step-up), two-factor, OAuth, and proof and export. `access.md` covers the tenant and membership model behind role checks. `users.md`, `api-keys.md`, `addresses.md`, `antibot.md` and `audit-logs.md` sit alongside them.
-- **Commerce flow**: `products*.md`, `cart*.md`, `inventory*.md` (reservations, preorders and backorders, orphaned holds), `orders*.md` (creation and exports, status and timeline, withdrawal and hold), `invoicing.md`, `delivery*.md` and `returns*.md`.
-- **Payments**: `payments.md` plus sub-pages for the provider port, offline payments, refunds, settlement, disputes and adapters, and staff and retention.
-- **Shop and operator**: `shop.md` covers time zone, currency, shipping countries and return destinations. `site.md` covers the operator identity published on `GET /config`. `locales.md`, `stats.md` (read on demand, nothing stored) and `sitemap.md` are also here.
-- **Tasks, messaging and integrations**: `tasks*.md`, `shop-tasks*.md`, `notifications.md`, `notes.md`, `webhooks*.md`, `stock-alerts.md`, `wishlist.md`, `zammad.md`, `browser.md` and `observability.md`.
-
-Each page follows the same shape. It has an "At a glance" box (**Owns**, **Depends on**, **Breaks if you change**) and a generated "neighbourhood" graph. Longer topics are split into `<module>-<topic>.md` sub-pages.
+- **`start.md`** is the section index. It has a table of which docs section answers which question, plus a generated dependency map. `npm run regenerate` produces the map from the `dependency-cruiser` graph. `npm run check` fails if the map has drifted from the imports.
+- **Identity and access:**
+  - `access` holds the tenant and membership model that role checks read.
+  - `account` covers signup, login, sessions, two-factor, OAuth, export and deletion. Its sub-pages are `account-oauth*`, `account-sessions*`, `account-two-factor` and `account-proof-and-export`.
+  - `users` is admin-side user management, and `addresses` is the address book.
+  - `api-keys` holds long-lived credentials, and `antibot` holds the human-challenge endpoints.
+- **Catalogue and shop setup:** `products` (with `products-states`), `shop`, `site`, `locales`, `sitemap`, `wishlist`, `stock-alerts` and `notes`.
+- **Order flow:**
+  - `cart` and `cart-checkout` cover the cart and the checkout transaction.
+  - `orders` has sub-pages for creation and exports, status and timeline, and withdrawal and hold.
+  - `payments` has sub-pages for the provider port, refunds, settlement, offline payments, disputes and adapters, and staff and retention.
+  - `inventory` has sub-pages for reservations, orphaned holds, and preorders and backorders.
+  - `delivery` has sub-pages for records, acts, and lost and replaced shipments.
+  - `invoicing` issues invoices and credit notes, and `returns` has sub-pages for remedies, statuses and cancellation, and withdrawal.
+- **Operations and support:**
+  - `tasks` and `shop-tasks` have sub-pages for lifecycle, notices and to-dos.
+  - `notifications` is the per-user inbox, and `webhooks` (with `webhooks-delivery`) sends outbound events.
+  - `zammad` is an optional help-desk integration, and `stats` covers sales numbers.
+  - `audit-logs` and `observability` cover the audit trail and the operator-facing health, metrics and SSE surface.
+  - `browser` is the headless Chromium used for PDF rendering.
 
 ## How it connects
 
-The modules directory sits inside the wider `docs/` site. `start.md` links out to the sibling sections: Demo Shop (`use-the-shop`), Theory (`understand`), Tools, the API contracts page in `build`, and the Files reference in `reference`. Module pages link back to `understand` for general mechanisms. For example, `account.md` links to the data-retention page for the erasure ledger, and `start.md` links to `audit-logs.md#audit-events` for audit actions. The module pages also link to each other. Those links follow the real cross-module imports. For example, `orders.md` names `access`, `inventory`, `products`, `shop` and `users` as dependencies.
+The only dependency in the graph is the parent `docs/` tree. The pages link out to other docs sections, such as `../understand/data-retention.md` and the "Demo Shop", "Theory", "Tools", "API" and "Files" sections named in `start.md`. Within this directory the pages link to each other, and each page's "Depends on" line mirrors the real cross-module imports in the code, which go through each module's `index.ts`. For example:
+
+- `access` and `antibot` depend on nothing.
+- `account` depends on `users`.
+- `orders` depends on `access`, `inventory`, `products`, `shop` and `users`.
+- `payments` depends on `orders` and `shop`.
+- `cart` depends on more modules than any other.
 
 ## Where to start
 
-Read `start.md` first. It gives the reading rule for the whole docs site and the generated dependency map, which shows which modules are leaves and which sit on top. Then read one representative page, such as `orders.md` or `account.md`, to see the "At a glance" format that every module page follows.
+- **`start.md`:** read it first for the section's conventions and the dependency map.
+- **`cart.md`, then `orders.md`:** these follow the main shop flow, and the "At a glance" boxes on `cart.md` and `orders.md` show how every page is laid out.
 
 ## Connected modules
 ```mermaid

@@ -1,34 +1,36 @@
 ---
 source: scripts/contracts/personas-assembly.ts
-generated_at: 2026-12-14T10:19:48.571335+00:00
+generated_at: 2026-12-15T05:57:57.586649+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/contracts/personas-assembly.ts
 
 ## Purpose
-Builds the text of `shared/scenarios/personas.generated.yaml` by splicing per-module `personas.yaml` fragments into a root file. It is pure (reads files, returns data, writes nothing), so tests can run it against a scratch tree. The script that writes the output files is `./personas-bundle`. Splicing is done as text rather than by parsing and re-serializing, so authored comments and Prettier's layout of the `state:` maps are preserved.
+Builds the text of `shared/scenarios/personas.generated.yaml` by splicing per-module `personas.yaml` fragments into the root file. It is pure (reads files, writes nothing), so a test can run it over a scratch tree. The script that writes the output files is `./personas-bundle`. Splicing is done as text rather than by parsing and re-serializing, so every authored byte survives, including comments and Prettier's layout of the `state:` maps.
 
 ## Key elements
-- `assemblePersonas({ rootFile, modulesRoot })`: the main function. Reads the root file, then for each module that has a `personas.yaml` (found via `modulesWith`), inserts each account block directly after the account named by its `after:` line. It prepends `GENERATED_HEADER`, parses the result with `yaml` to get account names, and returns an `AssembledPersonas`.
-- `PersonaSources`: input type with `rootFile` (header, shared TOTP secret, accounts no module owns) and `modulesRoot` (a `src/modules` dir or a test scratch tree).
-- `AssembledPersonas`: output type with `text` (the generated YAML), `names` (all accounts in file order, which is the demo seeding order) and `moduleNames` (accounts that came from modules, in file order).
-- `PERSONA_NAMES_FILE`: constant, `scenarios/persona-names.generated.ts`, documented as the generated list of account names relative to the repo root. It is only exported here, not used in this file.
-- `accountBlocks(lines)`: internal helper. Finds accounts by the `ACCOUNT_LINE` regex (4-space indent, name, bare colon) and returns each one's `[start, end)` line range. The last block stops before trailing blank lines.
-- `GENERATED_HEADER`, `ACCOUNT_LINE`, `AFTER_LINE`: the "do not edit" notice and the two regexes that locate account and `after:` lines.
+- `PERSONA_NAMES_FILE`: constant `'scenarios/persona-names.generated.ts'`, the generated list of account names, relative to the repo root.
+- `PersonaSources`: input type with `rootFile` (the root YAML) and `modulesRoot` (a `src/modules` directory, real or scratch).
+- `AssembledPersonas`: result type with `text` (the merged file), `names` (every account in file order, which is the demo's seeding order) and `moduleNames` (the accounts that modules contributed, in file order).
+- `assemblePersonas({ rootFile, modulesRoot })`: the main function.
+  - It reads the root file into lines.
+  - For each module that has a `personas.yaml`, it finds each account block and reads the `after: <account>` line that must open the block.
+  - It inserts the block, minus its `after:` line, at the end of the anchor account's block.
+  - It prepends `GENERATED_HEADER`, parses the result with `yaml`, and returns the account names.
+- `accountBlocks` (internal): finds each account by matching a 4-space-indented `name:` line. Each block is a `[start, end)` line range that ends where the next block starts. The last block stops before trailing blank lines.
+- `ACCOUNT_LINE`, `AFTER_LINE`, `GENERATED_HEADER` (internal): the two line-matching regexes and the "do not edit" notice at the top of the output.
 
 ## Relationships
-- `./personas-bundle` is the caller: it uses this module's output to write the generated files. `tests/unit/scripts/contracts/personas-bundle.test.ts` covers that script.
-- `../modules-on-disk` supplies `modulesWith(modulesRoot, 'personas.yaml')`, which lists the modules that have a fragment. A module removed from the tree drops out with its fragment, so nothing lists modules by hand.
-- `scripts/prune-stray-generated.ts` and its test are graph neighbors. This file does not import them, and its code shows no direct interaction.
+- `./personas-bundle` is the caller that writes the generated files. `tests/unit/scripts/contracts/personas-bundle.test.ts` covers it.
+- `../modules-on-disk` supplies `modulesWith(modulesRoot, 'personas.yaml')`, which lists the modules that have a fragment. A deleted module drops out with its fragment, so no list is kept by hand.
+- `../prune-stray-generated` and its test are graph neighbors of this file. The visible code does not show how they interact with it.
 
 ## Notes
-- A fragment is `accounts:` with one block per account. Each block must open with `after: <account>` on the line right after the account name, at an 8-space indent. That line places the block and is dropped from the output.
-- It throws an `Error` naming the fragment file when:
-  - a block lacks `after:`;
-  - an account name is already declared, whether in the root or in an earlier fragment;
-  - the `after:` target is not declared anywhere.
-- Fragments are processed in the order `modulesWith` returns them. A block can anchor on an account an earlier fragment added, because the block list is recomputed on each lookup.
-- The regexes assume the Prettier layout, with accounts at 4 spaces and `after:` at 8. Other indentation is not recognized.
-- The `as` cast on the `parseYaml` result narrows its `any`. The structure is not validated beyond that.
-- `parseYaml` is also the only check that the spliced text is valid YAML.
+- Errors are thrown with a `[personas] <file>:` prefix in three cases:
+  - a block does not open with `after:`;
+  - an account name is declared twice;
+  - an `after` target is not declared by anyone.
+- Each fragment block is inserted after the blocks already merged. A later block can therefore anchor on an account that an earlier module added, but only if that module was processed first.
+- The `after:` line is expected at exactly 8 spaces of indent, on the line right after the account name. The line is dropped from the output.
+- The final `parseYaml` call checks that the merged text is valid YAML. Its `as` cast narrows the `any` result to the shape the root file has, with no runtime validation of that shape.

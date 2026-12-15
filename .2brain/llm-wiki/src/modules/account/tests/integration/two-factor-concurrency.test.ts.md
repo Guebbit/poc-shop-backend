@@ -1,55 +1,45 @@
 ---
 source: src/modules/account/tests/integration/two-factor-concurrency.test.ts
-generated_at: 2026-12-14T11:55:47.250806+00:00
+source_sha256: 03972dbe1e9b377065aaca023775ef366e25d05db830d1b5f1d317d0c576bae8
+context_sha256: 0d6425a35d4f192f02c2db20352e749034387030c0dc33a1fdc663b1ce0279e3
+generated_at: 2026-12-15T06:10:57.823965+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/tests/integration/two-factor-concurrency.test.ts
 
 ## Purpose
-Integration tests, run against the real app and a test database, that check one-time two-factor secrets are spent at most once and failure counters count every miss when requests run in parallel. Each assertion is written to hold under every interleaving of the racing requests, not only when one request happens to win.
+Integration tests, run against the real app and a test database, that check one-time two-factor secrets are spent exactly once and failed-attempt counters count every miss when requests run in parallel. Each assertion is written to hold under every request interleaving, not just one winning order.
 
 ## Key elements
-- **`mockOutbox` and the `enqueueEmail` mock**: `jest.mock` replaces `enqueueEmail` from the mailer adapter and records `{ template, data }` into `mockOutbox`. This is the only place a delivered code exists in the clear. The other mailer exports stay real. `beforeEach` clears the outbox and sets `NODE_MAIL_TRANSPORT: 'outbox'`.
-- **`mailedCode(template)`**: returns the code from the newest queued mail of that template. It throws if none was queued.
-- **`signedIn()`**: creates a verified user, logs in through `/account/login`, and returns the user and a bearer token.
-- **`armedAccount()`**: `signedIn()` plus TOTP setup and confirm. It returns the backup codes that confirm handed out.
-- **`challengeFor(userId)`**: builds a fresh login challenge at the service level with `buildLoginChallenge`, so each racing request gets its own.
-- **`loginWith(userId, code)`**: `POST /account/login/2fa` with a fresh challenge.
-- **`storedCodes(userId)`**: reads the stored backup-code digests.
-- **`confirmEmail(bearer, code)`**: `POST /account/2fa/methods/email/confirm`.
-- **`oauthOnlySession()`**: creates a password-less verified user and signs them in with `startSession(..., ['google'])` and `createAccessToken`.
-- **`reauthWith(bearer, code)`**: `POST /account/reauth` with the `email` method.
-- **Test groups**:
-  - *Backup code in parallel*:
-    - The same code sent twice succeeds once.
-    - Two different codes both succeed and leave 8 stored.
+- `mockOutbox` / `jest.mock('@infrastructure/adapters/mailer')`: replaces `enqueueEmail` so queued mails are captured in memory. The captured mail is the only place a delivered code appears in plaintext. The variable has a `mock` prefix because `jest.mock` is hoisted.
+- `beforeEach`: sets `NODE_MAIL_TRANSPORT=outbox` through `setEnvironment` and clears the outbox. `setupTestDb()` sets up the database.
+- `mailedCode(template)`: returns the code from the newest queued mail of a template, and throws if there is none.
+- `signedIn`, `armedAccount`, `oauthOnlySession`: set up a logged-in user, a user with TOTP armed (returning the backup codes), and a passwordless user whose session came from OAuth.
+- `challengeFor`, `loginWith`: mint a fresh login challenge with `buildLoginChallenge` and call `POST /account/login/2fa`. Each racing request gets its own challenge.
+- `confirmEmail`, `reauthWith`, `storedCodes`: request and read helpers.
+- Test groups:
+  - **Backup code spent in parallel**:
+    - The same code sent twice succeeds once and leaves 9 stored digests.
+    - Two different codes both succeed and leave 8.
     - A login racing a regeneration leaves exactly the regenerated set.
-  - *Mailed 2FA code*:
+  - **Mailed 2FA code in parallel**:
     - The same code sent twice succeeds once.
-    - `DELIVERED_CODE_MAX_ATTEMPTS + 3` parallel wrong guesses make the later correct code fail with 422.
-  - *Step-up (reauth) code*:
-    - The same code sent twice succeeds once.
-    - The wrong-guess ceiling holds, with a 422 on the correct code.
+    - Wrong guesses beyond `DELIVERED_CODE_MAX_ATTEMPTS` are all counted, so the later correct code gets 422.
+  - **Step-up (reauth) code in parallel**:
+    - The same behaviors as the mailed 2FA code.
     - Sending and spending a code leaves the account `versionOf` unchanged.
-  - *First backup-code set*: confirming TOTP and email in parallel stores one set, and every handed-out code matches a stored hash.
+  - **First backup-code set**: confirming TOTP and email in parallel stores one set, and every code handed out matches a stored hash.
 
 ## Relationships
-- **`tests/support/*`**:
-  - `http`'s `api()` makes the requests.
-  - `setup-test-db` provides the database.
-  - `environment` provides `setEnvironment`.
-  - `totp`'s `codeFor` generates TOTP codes.
-  - `session-epoch`'s `forgetSessionEpoch` is called after login or confirm steps.
-  - `callers`' `testCallerContext` is passed to `twoFactorService.sendLoginCode`.
-- **`users/tests/factories`**: supplies `createUser`, `PLAIN_PASSWORD` and `userRepository`, which is used to read credentials and create users.
-- **`account/services`**: exports `twoFactorService`, whose `sendLoginCode` is called to mail a login code.
-- **`services/two-factor-challenge`**: `buildLoginChallenge` mints challenges.
-- **`account/two-factor`**: provides `DELIVERED_CODE_MAX_ATTEMPTS` and `hashBackupCode`, which is used to compare handed-out codes with stored digests.
-- **`account/session/jwt`**: `startSession` and `createAccessToken` build the OAuth-style session.
-- **`persistence/versioning`**: `versionOf` checks that reauth does not bump the account version.
+- `@tests/*` support modules (`http`, `setup-test-db`, `environment`, `totp`, `session-epoch`, `callers`) provide the HTTP client, DB lifecycle, env overrides, TOTP code generation (`codeFor`), session-epoch reset (`forgetSessionEpoch`), and caller context.
+- `@modules/users/tests/factories` supplies `createUser` and `PLAIN_PASSWORD`. It also supplies `userRepository`, which the tests use to read credentials and stored backup-code digests directly.
+- `@modules/account/services` (`twoFactorService`) is used at the service level to send a login code before the racing logins.
+- `@modules/account/services/two-factor-challenge` (`buildLoginChallenge`) mints the login challenges.
+- `@modules/account/two-factor` supplies `DELIVERED_CODE_MAX_ATTEMPTS` and `hashBackupCode`, used to check stored digests.
+- `@modules/account/session/jwt` (`startSession`, `createAccessToken`) builds OAuth-style sessions.
+- `@infrastructure/persistence/versioning` (`versionOf`) is used to check that the account version doesn't change.
 
 ## Notes
-- `mockOutbox` must keep the `mock` prefix because `jest.mock` is hoisted and may only close over variables with that prefix.
-- The tests call a few endpoints through the HTTP API and mint login challenges directly, so each parallel login has its own challenge.
-- The "first backup-code set" test expects one response to carry the stored set and the other to carry none.
+- The tests call `forgetSessionEpoch(bearer)` after steps that change 2FA state. The file doesn't say why, so check that helper before removing the calls.
+- Race outcomes are asserted by counting status codes (for example, exactly one 200) rather than by which request wins.

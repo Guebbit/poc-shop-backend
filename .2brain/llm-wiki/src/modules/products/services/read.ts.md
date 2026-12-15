@@ -1,38 +1,41 @@
 ---
 source: src/modules/products/services/read.ts
-generated_at: 2026-12-14T13:53:38.490309+00:00
+source_sha256: d606ddf5149745761646fe0228ac671ce530135b3b34aa5ef6e2d17c280e9233
+context_sha256: a6e3e67d0a4a1619618ef6f0d1b0f2b52bf601441c885dffa9b491513430435c
+generated_at: 2026-12-15T06:29:30.589649+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/services/read.ts
 
 ## Purpose
-Single-product read paths for the products module. It builds the caller's read scope, fetches one product, presents it in the wire shape, resolves it to the request's language, and (for permitted callers) attaches every translation, the source text, and action flags.
+Single-product read paths for the products module. It builds the caller's read scope, fetches one product, and presents it as the wire shape in the request's language. For callers allowed to read translations, it also attaches every language's text. It exists so reads and write-route responses share one definition of "the product as this caller sees it".
 
 ## Key elements
-- `callerScope(caller?)`: returns the filter of products the caller may read, via `accessibleFilterFor(caller, 'Product')`. `{}` means unrestricted. Everyone else gets the published catalogue. It takes `request.caller`, so sessions and API keys behave the same.
-- `getById(id, scope?)`: fetches a product by id with the scope applied and returns it resolved to the request locale. It returns `undefined` for a falsy id, without touching the DB, and `null` when nothing matches. Its result is the wire shape, not a hydrated document.
-- `getByIdForCaller(id, scope, context)`: backs `GET /products/:id`. It does the same lookup, then presents the product with the caller's translations and actions. It uses the read standing (`standingOnRead(callerScope, context.caller)`), so the result is safe for the shared cache.
-- `presentForCaller(product, caller?)`: presents an already-loaded document the way the GET route would. It uses `standingOn(caller)`, which is the caller's own keys, so write routes can return it. A missing caller sees no translations.
-- `resolveToLocale` (private): runs `presentProduct`, then `applyTranslations('product', ...)`.
-- `presentWithStanding` (private): `resolveToLocale`, then `withTranslations`, then `withActions(visible, standing)`.
-- `withTranslations` (private): if `canSeeTranslations(caller)`, adds `translations` and `source` and keeps the version via `carryVersion`. Otherwise it returns the resolved product unchanged.
+- `callerScope(caller?)`: returns the filter for which products a caller may read, via `accessibleFilterFor(caller, 'Product')`. The filter is `{}` for an unrestricted caller and the published catalogue for everyone else. It takes `request.caller`, so sessions and API keys behave the same.
+- `getById(id, scope?)`: returns the product resolved to the request's locale. It returns `undefined` for a falsy id, with no DB call, and `null` when nothing matches. It runs `presentProduct` first and then translation resolution.
+- `getByIdForCaller(id, scope, context)`: backs `GET /products/:id`. It uses the read standing (`standingOnRead(callerScope, context.caller)`) and adds `translations`, `source` and `actions` as the caller is entitled to them. Its `undefined`/`null` behavior matches `getById`.
+- `presentForCaller(product, caller?)`: presents an already-loaded document the same way, using `standingOn(caller)`, which is keyed to the caller's own keys. Write routes use it so a write's response body is the product's own read.
+- Private helpers:
+  - `resolveToLocale`: presents the document, then runs `applyTranslations('product', ...)`.
+  - `presentWithStanding`: resolves the locale, then `withTranslations`, then `withActions`.
+  - `withTranslations`: for callers who pass `canSeeTranslations`, adds `translations` (from `translationsOf`) and `source` (from `sourceOf`). It uses `carryVersion` to keep the version info on the new object.
 
 ## Relationships
-- **`../repository`**: `productRepository.findByIdScoped(id, scope)` is the only data access. The repository is called with the id and scope.
-- **`../presenter`**: `presentProduct` converts the document to the wire shape.
-- **`@kernel/translation`**: `applyTranslations` resolves the product to the request's language.
-- **`@kernel/access/query`**: `accessibleFilterFor` supplies the scope.
-- **`./lookups`**: `translationsOf` and `sourceOf` supply the translation rows and the stored default-language text.
-- **`./translation-view`**: `canSeeTranslations` gates who gets `translations` and `source`. The doc comments tie this to the `read:Translation` permission.
-- **`./actions`** and **`../domain/actions`**: `standingOn`, `standingOnRead` and `withActions` attach action flags. `ProductStanding` is the standing type.
-- **`@infrastructure/persistence/versioning`**: `carryVersion` carries the version over to the extended object.
-- **`../model`** and **`@types`**: `ProductDocument`, `Product`, `Caller` and `CallerContext`.
-- `./index` and `./search` are graph neighbors, but this file doesn't use them. Nothing here references them.
+- `../repository`: `productRepository` loads the document with the scope applied in the query.
+- `@kernel/access/query` (`accessibleFilterFor`): produces the scope. Applying it in the read, not after, is explained there.
+- `../presenter` (`presentProduct`): converts the document to the wire shape.
+- `@kernel/translation` (`applyTranslations`): resolves the request's language.
+- `./lookups` (`translationsOf`, `sourceOf`): supplies the other-language rows and the stored default-language text.
+- `./translation-view` (`canSeeTranslations`): decides whether the caller gets translations.
+- `./actions` (`standingOn`, `standingOnRead`, `withActions`) and `../domain/actions` (`ProductStanding` type): compute and attach the per-caller `actions` flags.
+- `@infrastructure/persistence/versioning` (`carryVersion`): preserves the version when the translated copy is built.
+- `../model` (`ProductDocument`) and `@types` (`Product`, `Caller`, `CallerContext`): types, with `@types` resolving to `src/types/index.ts`.
 
 ## Notes
-- Order matters: `presentProduct` must run before translation resolution. Resolution is a plain-object overlay and would lose presenter-computed fields (`available`, `_id` to `id`, ISO dates).
-- Top-level `title` and `description` stay in the request's language even when `translations` is present. `source` holds the stored default-language text.
-- `getByIdForCaller` is kept separate from `getById` because many callers (tests, other services) have no `CallerContext`.
-- Reads don't report product views. The doc comment says the response cache hides most reads, so Umami's pageview counts them.
-- Per its doc comments, `orders` and `users` `getById` return Mongoose documents, unlike this one.
+- Presenting must come before translation resolution. Resolution is a plain-object overlay, so it would otherwise lose presenter-computed fields such as `available`, `id` and ISO dates.
+- Top-level `title` and `description` always use the request's resolved language, even when `translations` is present. `source` holds the stored default text for editor forms.
+- `getByIdForCaller` is separate from `getById` because most callers, such as unit tests and other services, have no `CallerContext`.
+- `getByIdForCaller` does not report a product view. The response cache hides most reads, so Umami's pageview counts them.
+- Reads use the read standing for the shared cache. Write responses use the caller's own keys, so they are never served from the shared cache.
+- Unlike the `orders` and `users` `getById`, which return Mongoose documents, this `getById` returns the wire shape.

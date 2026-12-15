@@ -1,31 +1,31 @@
 ---
 source: src/modules/payments/services/scope.ts
 source_sha256: 4696f2a6b339313b64ac86ff58dbb4f0654cf39880b278a82e05271f75ade43f
-context_sha256: f4fed7b7940ba64eae516847cf249a9b1fc123f7a2211ced61cff79a37523509
-generated_at: 2026-11-22T06:53:37.273326+00:00
+context_sha256: 09352b3a6d878d8aa8457093df69bef2de35d88b66eb8b02708eba8d9f6e9a03
+generated_at: 2026-12-15T06:27:25.450258+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/scope.ts
 
 ## Purpose
-Defines the row-scoping rules for the payments collection. Every other payments service reads through these helpers to decide which payments, orders, and fields a caller may touch. It separates the broad READ scope from the narrower, owner-only scope used for money-moving steps.
+Defines row scoping for the payments collection: which payments, and which orders, a caller may read or act on. Other files in the payments services read through these rules instead of building their own filters. It separates the broad READ scope from the narrower scopes for the customer's own money steps.
 
 ## Key elements
-- `callerScope(context?)`: the READ scope. Returns `accessibleFilter(context, 'Payment')`. Payments are never soft-deleted, so ownership is the only axis, unlike orders' "own AND still there".
-- `payerScope(context?)`: the scope for CONFIRM and SYNC. With a caller, it returns the payment repository's owner scope for that caller's id, so only their own payments match. With no caller, it falls back to `callerScope(undefined)`, the anonymous read scope, which matches nothing.
-- `buyerOrderScope(context?)`: the orders a caller may open a payment intent on. With a caller, it returns the orders service's own-live scope for that caller's id, so only their own live orders match. With no caller, it falls back to the orders service's anonymous caller scope.
-- `readsAllPayments(context?)`: returns true only when a context exists and the caller's rules for `Payment` hold `display:Payment`. It is used to decide whether the provider's own ids and a refund's failure reason may be sent.
+- `callerScope(context?)` – READ scope for payments. It returns `accessibleFilter(context, 'Payment')`. The module's comments say this is the same rule `orderService.callerScope` applies to orders. Payments are never soft-deleted, so ownership is the only axis.
+- `payerScope(context?)` – scope for confirming or syncing a payment: the caller's own payments only. With a context it returns the payment repository's `ownerScope(context.id)`. Without one it returns `callerScope(undefined)`, the anonymous read scope, which matches nothing.
+- `buyerOrderScope(context?)` – scope for the orders a caller may open a payment intent on: their own live orders. With a context it returns the order service's `ownLiveScope(context.id)`. Without one it returns the order service's `callerScope(undefined)`, which matches nothing.
+- `readsAllPayments(context?)` – boolean. It is true only when a context exists and the caller's held rules for the `Payment` subject include `display:Payment`. The gate decides whether the caller may be sent the provider's own ids and a refund's failure reason.
 
 ## Relationships
 - `src/kernel/access/query.ts` supplies `accessibleFilter`, which `callerScope` wraps.
-- `src/kernel/permissions.ts` (`callerForSubject`) and `src/kernel/ability.ts` (`heldRules`) are used by `readsAllPayments` to check the held rules.
-- `src/modules/orders/index.ts` exposes the `orderService` used by `buyerOrderScope`. `callerScope` mirrors the orders rule over this module's collection.
-- `src/modules/payments/repository.ts` supplies `paymentRepository`, used by `payerScope` to build the owner scope.
-- `src/types/auth-context.ts` and `src/types/index.ts` relate to the `AuthContext` type, which is imported from `@types`.
-- The sibling services (`intent`, `refunds`, `external-refunds`, `settlement`, `list`, `view`) sit next to this file in the dependency graph. The file's own header says all of them read through it, but their exact usage isn't visible here.
+- `src/kernel/permissions.ts` (`callerForSubject`) and `src/kernel/ability.ts` (`heldRules`) are used together in `readsAllPayments`.
+- `src/modules/orders/index.ts` supplies `orderService`, which `buyerOrderScope` uses for its own-live-orders scope and its anonymous scope.
+- `src/modules/payments/repository.ts` supplies `paymentRepository`, which `payerScope` uses for the owner scope.
+- `src/types/auth-context.ts` (re-exported through `src/types/index.ts`) supplies the `AuthContext` type.
+- The sibling services in this module (`intent`, `refunds`, `external-refunds`, `list`, `view`) are listed as graph neighbors. The file's own comments describe it as the rule "every other file here reads through." Their exact call sites aren't visible in this file.
 
 ## Notes
-- Do not use `callerScope` for confirm or sync. A role holding `display:Payment` would widen it to everyone's payments, which is why `payerScope` exists. `buyerOrderScope` follows the same reasoning for `display:Order`.
-- `readsAllPayments` checks the key name `display:Payment` in the held rules, not the `holds` helper. `holds` would also return true for `read:Payment`.
-- Every helper accepts an optional context. Without one, the result is the anonymous scope, which matches nothing, so the default is deny.
+- Confirm and sync, and opening an intent, deliberately do not use `callerScope`. A role holding `display:Payment` would otherwise get access to everyone's payments, so `payerScope` and `buyerOrderScope` stay owner-only.
+- `readsAllPayments` checks the rule by key name (`display:Payment`) rather than using `holds`, because `holds` would also return true for `read:Payment`.
+- Every scope function treats a missing context as anonymous and returns a scope that matches nothing.

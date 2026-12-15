@@ -1,32 +1,44 @@
 ---
 source: scripts/mutation/pull-report.ts
-generated_at: 2026-12-14T10:26:55.247398+00:00
+generated_at: 2026-12-15T05:59:40.852951+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/mutation/pull-report.ts
 
 ## Purpose
-CLI script (`npm run mutation:pull`) that downloads the newest merged mutation-testing report from the GitHub sweep and installs it locally. It then folds the mutation baseline from that report, the same way the sweep does, so the report and baseline cannot disagree. The user reviews the baseline diff and commits it. It requires the GitHub CLI (`gh`), logged in.
+CLI script (`npm run mutation:pull`) that downloads the newest mutation-testing sweep report from GitHub Actions and installs it locally. It then folds the baseline from that report, the same way the sweep does in CI. The report is the single source, so the baseline and report can't disagree. Requires the GitHub CLI to be logged in (`gh auth login`).
 
 ## Key elements
-- `run`: promisified `execFile`. Arguments are passed as a list, never through a shell.
+- `run`: `promisify(execFile)`. Arguments are passed as a list and never go through a shell.
 - `REPORT_DIRECTORY`: the directory of `REPORT_PATH`, which is where a local run writes its report. Pulled files go to the same place.
-- `PULLED_FILES`: the report JSON (`mutation.json`) and the page (`index.html`). The artifact's summary file is not copied.
+- `PULLED_FILES`: the report JSON (`mutation.json`) and the HTML page (`index.html`). The rest of the artifact (its run-page summary) is not copied.
 - `listArtifacts()`: runs `gh api repos/{owner}/{repo}/actions/artifacts?name=<REPORT_ARTIFACT>&per_page=100` and returns the parsed `artifacts` array.
 - `download(runId, directory)`: runs `gh run download <id> --name <REPORT_ARTIFACT> --dir <directory>`.
-- `install(artifact)`: downloads into a temp dir, creates `REPORT_DIRECTORY` if needed, copies the two files, and always removes the temp dir. It then logs which run and timestamp it pulled from.
-- `foldBaseline()`: synchronously runs `npx tsx scripts/mutation/check-baseline.ts --merge --merge-dir=<REPORT_DIRECTORY>` with inherited stdio. It returns the exit status, or 2 if the status is null (killed by a signal).
-- `missingMessage(reason, artifacts)`: builds an actionable error for each `MissingReason`: `none-uploaded`, `none-from-main`, and the expired case (the fall-through, which reports the newest `created_at`).
-- The module-level promise chain at the bottom runs the flow: list artifacts, pick with `newestReport`, install, fold the baseline, then print a "review and commit" hint.
+- `install(artifact)`: downloads into a temp directory, creates `REPORT_DIRECTORY`, and copies the two files into it. The temp directory is always removed afterwards. It logs the run id and creation time.
+- `foldBaseline()`: runs `npx tsx scripts/mutation/check-baseline.ts --merge --merge-dir=<REPORT_DIRECTORY>` with inherited stdio. It returns the exit code, or 2 if the status is null.
+- `missingMessage(reason, artifacts)`: builds an actionable error for each `MissingReason`:
+  - `none-uploaded`
+  - `none-from-main`, which lists the other branches that have artifacts
+  - expired artifacts, which reports the newest `created_at` and says to re-run the sweep
+- The top-level promise chain does the following:
+  1. List the artifacts.
+  2. Pick one with `newestReport`.
+  3. Install it.
+  4. Fold the baseline.
+  5. Set `process.exitCode`.
+  6. Print a reminder to review the baseline's diff and commit it.
 
 ## Relationships
-- `./baseline`: supplies `REPORT_PATH`, which fixes where the report is written.
-- `./github-artifacts`: supplies the `GitHubArtifact` and `MissingReason` types, the `REPORT_ARTIFACT` name, and `newestReport`, which chooses the artifact or returns a `missing` reason.
-- `tests/unit/scripts/mutation/ci/waves.test.ts`: this file has no visible direct interaction with it.
+- `./baseline`: supplies `REPORT_PATH`, which determines where files are written.
+- `./github-artifacts`: supplies the `GitHubArtifact` and `MissingReason` types, the `REPORT_ARTIFACT` name, and `newestReport`. `newestReport` picks the artifact or returns `{ missing: reason }`.
+- `tests/unit/scripts/mutation/ci/waves.test.ts` is a graph neighbor. The file content shows no direct interaction with it.
+- The baseline merge itself is done by a separate check script that runs as a subprocess. It is not imported.
 
 ## Notes
-- The script runs on import. There is no exported API and no `main()` guard.
-- The baseline step is a subprocess (`check-baseline.ts` in the same directory), not an import. It uses `--merge`, not `--update`. A file the sweep could not measure keeps its recorded score, and a score is never lowered.
-- Exit code 1 means no report was found, GitHub could not be reached, or any other thrown error. Otherwise the exit code is the one returned by the baseline check, which is 1 when the sweep measured a file below its baseline.
-- The artifact is chosen from the newest 100 listed. `{owner}/{repo}` is resolved by `gh` from the current checkout's remote.
+- `--merge` is used instead of `--update`. A file the sweep could not measure keeps its recorded score, and merging never lowers a score.
+- The exit code is 1 on any failure: no artifact found, GitHub unreachable, or a download error. It is also 1 when the ratchet finds a file measured below its baseline. A signal-killed ratchet gives 2.
+- The script runs on import. The chain executes at module top level, so nothing is exported.
+- Only artifacts from `main` count as candidates. Whether an artifact is from `main` or expired is decided in `newestReport`, not in this file.
+- The baseline is not committed automatically. The user must review the diff and commit it.
+- The header comment points to the "github-sweep" section of the project's mutation-testing docs.

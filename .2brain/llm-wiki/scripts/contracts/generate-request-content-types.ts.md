@@ -1,32 +1,32 @@
 ---
 source: scripts/contracts/generate-request-content-types.ts
-generated_at: 2026-12-14T10:17:24.774089+00:00
+generated_at: 2026-12-15T05:57:05.273601+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/contracts/generate-request-content-types.ts
 
 ## Purpose
-A build-time script that reads the bundled `openapi.yaml` and generates two backend files under `api.generated/`. The first is the request media-type table, which lists the content types each write operation accepts. The second, written beside it, lists the methods and owning module of each contract path. Per the header comments, HTTP middlewares read these tables to refuse bodies in undeclared types (415) and to answer a wrong method on a known path with 405 + `Allow`. It is run through `npm run gen:api` and supports `--check`.
+A `tsx` script, run as part of `npm run gen:api`, that reads the bundled `openapi.yaml` and generates two backend-only files under `api.generated/`. The file named by `--out` lists which request media types each write operation accepts. A second file, `operation-routes.ts`, is written in the same folder and lists each path's methods and owning module. Runtime middleware reads both, so no matcher is built at boot. With `--check` it writes nothing and exits 1 if the files on disk differ.
 
 ## Key elements
-- `INPUT` / `OUTPUT` / `document`: `openapi.yaml` under `REPO_ROOT`, the `--out` path (via `requiredPath`), and the parsed contract.
-- `compileTemplate(template)`: turns a path template such as `/products/{id}/restore` into a case-insensitive regex literal (`/^\/products\/[^/]+\/restore$/i`). It escapes regex characters, replaces each `{param}` with `[^/]+`, and returns the literal plus `parameterCount`. A param may sit inside a segment.
-- `renderRows()`: one row per write-method operation (`WRITE_METHODS`) with `method`, `pattern`, `parameterCount` and `types`. A write operation with no `requestBody` gets `types: []`, so any body is refused. Rows are sorted by fewest params, then by key.
-- `renderRouteRows()`: one row per path with `pattern`, `parameterCount`, `module`, `methods` and `securityOpenMethods`. `module` is the first `x-module` found across the methods, or `null`. Rows are sorted by fewest params, then by route.
-- `output` / `routesOutput`: the full text of the two generated files. They export `RequestContentType` / `REQUEST_CONTENT_TYPES` and `OperationRoute` / `OPERATION_ROUTES`, each with a "DO NOT EDIT" header.
-- The final two `writeOrCheck` calls write `OUTPUT` and the sibling routes file (named `operation-routes.ts` in the same folder as `--out`), or compare them with disk under `--check`.
+- `INPUT` / `OUTPUT` / `document`: `INPUT` is `openapi.yaml` at the repo root. `OUTPUT` comes from the required `--out` argument. `document` is the parsed contract.
+- `compileTemplate(template)`: turns a path template such as `/products/{id}/restore` into the source text of a case-insensitive regex literal. It escapes the literal text, replaces each `{param}` (including ones inside a segment) with `[^/]+`, and returns `{ literal, parameterCount }`.
+- `renderRows()`: builds the `REQUEST_CONTENT_TYPES` rows. It has one row per write operation (`WRITE_METHODS`) and gives each `{ method, pattern, parameterCount, types }`. A write with no `requestBody` gets `types: []`, so any body is refused.
+- `renderRouteRows()`: builds the `OPERATION_ROUTES` rows, one per path. Each row holds `pattern`, `parameterCount`, `module` (the first `x-module` found on the path's operations, or `null`), `methods`, and `securityOpenMethods`.
+- `output` / `routesOutput`: the full text of the two generated files. Each has a "do not edit" header and an exported interface (`RequestContentType` or `OperationRoute`). Each also has an exported const array (`REQUEST_CONTENT_TYPES` or `OPERATION_ROUTES`).
+- The final `writeOrCheck` calls write both files, or compare them under `--check`.
 
 ## Relationships
-- `./generated-file`: provides `writeOrCheck`, which does the write or the `--check` comparison (exit 1 on mismatch).
-- `./openapi-document`: provides `parseOpenApi`, `HTTP_METHODS`, `WRITE_METHODS` and `securityOpenMethods`.
-- `../cli`: provides `requiredPath`, which reads `--out`.
-- `../modules-on-disk`: provides `REPO_ROOT`.
-- `tests/cross-cutting/contract-error-declarations.test.ts` is a graph neighbor, but the file's content shows no direct interaction with it.
+- `scripts/contracts/openapi-document.ts`: supplies `parseOpenApi`, `HTTP_METHODS`, `WRITE_METHODS`, and `securityOpenMethods`.
+- `scripts/contracts/generated-file.ts`: supplies `writeOrCheck`, which handles writing and the `--check` comparison.
+- `scripts/cli.ts`: supplies `requiredPath`, which parses `--out`.
+- `scripts/modules-on-disk.ts`: supplies `REPO_ROOT`, used to resolve `openapi.yaml` and `--out`.
+- `tests/cross-cutting/contract-error-declarations.test.ts` is a graph neighbor. Nothing in this file shows how the two interact.
 
 ## Notes
-- Rows are sorted so static segments such as `/products/search` are tried before `/products/{id}`. Ties are broken by key so regenerations give stable diffs.
-- Patterns are emitted as regex literals, so the guard compiles nothing at boot. They are case-insensitive to match Express routing.
-- The script does everything at module top level (parse, render, write), so importing it has side effects and `--out` is required.
-- It is backend only; the frontend has no server to guard.
-- The routes file is always written into the same folder as `--out`.
+- Both tables are sorted by fewest path parameters first, then by key. A static path such as `/products/search` is therefore tried before `/products/{id}`, and regenerating gives a stable diff.
+- Regexes are case-insensitive to match Express routing.
+- The script does its work at module load. There are no exported functions, and the parse and write happen as soon as it is run.
+- `DELETE` is among the write methods, so a body-less `DELETE` is listed with no accepted types.
+- The header comment says the generated tables are read by the 415 content-type guard and the 405 method-not-allowed handler in the HTTP middlewares.

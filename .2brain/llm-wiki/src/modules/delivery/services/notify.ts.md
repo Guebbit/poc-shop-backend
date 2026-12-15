@@ -1,35 +1,39 @@
 ---
 source: src/modules/delivery/services/notify.ts
-generated_at: 2026-12-14T12:33:21.140129+00:00
+source_sha256: 4ed169987aef5cc280a304922275ce18e08a9cd17542884f5aab4d35ff2d4b6b
+context_sha256: 14d33454f97243bb3126464951e387864d54eb64f3f53a06ae484a103e125a17
+generated_at: 2026-12-15T06:13:31.012344+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/services/notify.ts
 
 ## Purpose
-Builds and enqueues the buyer-facing emails that the delivery module sends. Each email is triggered by a listener on its own domain event (`shipment.shipped`, `shipment.delivered`, `fulfillment_order.delayed`, etc.). Because the listeners cover every path that announces an event, a crash after the commit still sends the mail. A mail that fails never undoes the act that caused it.
+Holds the buyer-facing emails for the delivery module. Each email is sent by a listener on its own domain event. Because the listeners react to events, every path that announces an event (staff action, the status override's follow-up, the daily sweep) sends the mail. A mail still goes out if the process crashes after the commit. A failed mail never undoes the act that caused it.
 
 ## Key elements
-- `mailShipped(payload)`: handles `shipment.shipped`. It loads the shipment and sends the "on its way" email with lines, tracking code and `remainingUnits`. It also logs an info line. It does nothing when `remainingUnits` is undefined, which is the case for digital fulfillments. Errors are logged and swallowed.
-- `mailTrackingChanged(shipment, variant)`: sends the shipped email again with its own subject when a tracking code is `added` or `corrected`. It always passes `remainingUnits: 0`. Failures are logged as warnings.
-- `mailDelivered(payload)`: handles `shipment.delivered`. It sends the arrival email. It includes `withdrawUntil` only when the order's status is `OrderStatus.delivered`. Errors are logged and swallowed.
-- `mailLost(lost)`: handles `shipment.lost`. It sends a lost or damaged notice with the reason, the lines, the units still owed, an optional `expectedAt`, the staff message and the order URL. It is always sent, with no switch to turn it off. Errors are logged and swallowed.
-- `mailDelayed(delayed)`: handles `fulfillment_order.delayed`. It sends the late-preorder notice with titles, `agreedAt`, an optional `expectedAt`, the reason and the order URL.
-- `mailHoldNoticed(held)`: handles `fulfillment_order.hold_noticed`. It sends the hold notice, which carries the notice, the message and the order URL.
+- `mailShipped(payload)`: handles `shipment.shipped`. It loads the shipment and sends the "on its way" email with lines, tracking code and `remainingUnits`. It also logs an info line. If `remainingUnits` is `undefined` (a digital fulfillment), it sends nothing.
+- `mailTrackingChanged(shipment, variant)`: sends the shipped email again with its own subject when the tracking code changes. `variant` is a `TrackingVariant`: `added` for a first code, `corrected` for a replacement that apologises. It is best effort: it logs a warning on failure and passes `remainingUnits: 0`.
+- `mailDelivered(payload)`: handles `shipment.delivered`. It sends the arrival email. It includes `withdrawUntil` only when the order's status is `OrderStatus.delivered`.
+- `mailLost(lost)`: handles `shipment.lost`. It sends a fixed text per reason, with the lines, the units owed, an optional `expectedAt`, staff's message and an order URL. It is always sent, with no switch.
+- `mailDelayed(delayed)`: handles `fulfillment_order.delayed`. It tells the buyer a preorder is late or has no stock. It asks the buyer for nothing and includes an order link.
+- `mailHoldNoticed(held)`: handles `fulfillment_order.hold_noticed`. It tells the buyer about an address to check or a staff message.
 - `emailLines` (private): maps a shipment's lines to `{ title, quantity }`.
 
 ## Relationships
-- **`src/modules/orders/index.ts`** (`@modules/orders`): every sender goes through `orderService.mailBuyerOfOrder(orderId, cb)`, which supplies the order, the locale and the buyer's name. `orderFrontendLink` builds the order URL for the lost, delayed and hold mails.
-- **`src/modules/delivery/emails.ts`**: provides the template builders (`shipmentShippedEmail`, `shipmentDeliveredEmail`, `shipmentLostEmail`, `fulfillmentDelayedEmail`, `holdNoticeEmail`) and the `TrackingVariant` type.
-- **`src/modules/delivery/repository.ts`**: `shipmentRepository.findById` loads the shipment for `mailShipped`, `mailDelivered` and `mailLost`.
-- **`src/modules/delivery/events.ts`, `src/kernel/events.ts`**: supply the payload types (`DomainEventMap[...]`, `FulfillmentOrderDelayed`, `FulfillmentOrderHoldNoticed`).
-- **`src/modules/delivery/model.ts`**: supplies `ShipmentDocument`.
-- **`src/infrastructure/adapters/mailer.ts`**: `enqueueEmail` queues each message.
-- **`src/infrastructure/adapters/logger.ts`**: logs failures and the shipped line.
-- The unit tests `fulfillment.test.ts` and `lost.test.ts` are among its graph neighbors. Their contents are not visible here.
+- `../emails` (`src/modules/delivery/emails.ts`): supplies the template builders (`shipmentShippedEmail`, `shipmentDeliveredEmail`, `shipmentLostEmail`, `fulfillmentDelayedEmail`, `holdNoticeEmail`) and the `TrackingVariant` type.
+- `@modules/orders` (`src/modules/orders/index.ts`): provides `orderService`, whose `mailBuyerOfOrder` resolves the order, the buyer's locale and name for every mail, and `orderFrontendLink`, which builds the order page link.
+- `@infrastructure/adapters/mailer`: `enqueueEmail` queues each message.
+- `@infrastructure/adapters/logger`: logs failures and the shipped info line.
+- `../repository` (`src/modules/delivery/repository.ts`): `shipmentRepository` is used to load the shipment for the shipped, delivered and lost mails.
+- `@kernel/events` (`DomainEventMap`) and `../events` (`FulfillmentOrderDelayed`, `FulfillmentOrderHoldNoticed`): provide the payload types.
+- `../model` (`ShipmentDocument`): the shipment type.
+- The delivery `tests/unit` files `fulfillment.test.ts` and `lost.test.ts` are graph neighbors, so they likely cover these mails. The file content doesn't show what they assert.
+- `src/modules/delivery/services/index.ts`, `src/modules/delivery/services/tracking.ts` and `src/modules/orders/services/index.ts` are graph neighbors. Their interaction isn't visible here, though `mailTrackingChanged` suits a tracking-code update.
 
 ## Notes
-- `enqueueEmail` is called with `void`. The code comments say it never rejects, because it logs its own failure.
-- `mailDelayed` and `mailHoldNoticed` have no `.catch` of their own. `mailShipped`, `mailDelivered`, `mailLost` and `mailTrackingChanged` do.
+- Every mail is enqueued with `void enqueueEmail(...)`. An ESLint comment says `enqueueEmail` never rejects because it logs its own failure.
+- Error handling differs by function. `mailShipped`, `mailDelivered` and `mailLost` catch failures and log them at `error`. `mailTrackingChanged` logs at `warn`. `mailDelayed` and `mailHoldNoticed` have no `.catch` of their own, so they rely on `mailBuyerOfOrder` to log and swallow failures, as the module doc says it does.
+- If the shipment can't be found, `mailShipped`, `mailDelivered` and `mailLost` do nothing.
 - `mailDelivered` reads the order's `withdrawUntil` fresh. The listener runs after the act's transaction has written it.
-- The error-logging blocks in `mailShipped`, `mailDelivered` and `mailLost` are wrapped in Stryker mutation-testing disable comments.
+- `Stryker disable` comments exclude some logging from mutation testing.

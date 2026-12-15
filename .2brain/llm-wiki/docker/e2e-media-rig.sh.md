@@ -1,44 +1,37 @@
 ---
 source: docker/e2e-media-rig.sh
-generated_at: 2026-12-14T09:50:53.900416+00:00
+generated_at: 2026-12-15T05:50:22.114418+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/e2e-media-rig.sh
 
 ## Purpose
-A live end-to-end rig for the S3 image path. It starts Garage as the bucket, a Caddy dev edge on `:3000`, and the backend on `:3001` with `NODE_MEDIA_DRIVER=s3`. It then runs the paired frontend's Cypress image specs against that stack. The compose stack proves this path on its own. This script proves it against the frontend's journeys.
-
-Usage:
-- `bash docker/e2e-media-rig.sh` runs the five default image specs.
-- `E2E_SPEC=<glob> bash docker/e2e-media-rig.sh` runs other specs.
+A live end-to-end rig for the S3 image path. It starts Garage as the bucket, a Caddy dev edge on `:3000`, and the backend behind it on `:3001` with `NODE_MEDIA_DRIVER=s3`. It then runs the paired frontend's Cypress image specs. The compose stack proves this path on its own. This script proves it against the frontend's journeys. It is meant to run alone, because it takes over the live stack's ports.
 
 ## Key elements
-- **Config resolution**: `ENGINE` is `CONTAINER_ENGINE`, defaulting to `podman`. `FRONTEND` comes from `FRONTEND_PATH`, then `.env`, then `../boilerplate-vue-frontend`. `E2E_APP_PORT` comes from the environment, then `.env`, then 8085, and is exported. `LOGS` is `E2E_MEDIA_RIG_LOGS` or a temp dir.
-- **`SPECS`**: the default five specs are a product upload, a user picture upload, and three journeys (browse the catalogue, buy again, my details/picture). `E2E_SPEC` overrides them.
-- **`image_in`**: reads the pinned image for a given name from a compose file with `sed`.
-- **`teardown`** (trapped on `EXIT`): kills the backgrounded process groups, then force-kills them. It then runs `rm -f -v` on the fixed container names and prints the logs location.
-- **`die`** and **`wait_for`**: `die` prints `E2E MEDIA RIG FAILED` and exits 1. `wait_for` retries a command once per second up to N seconds.
-- **Port check**: uses `ss` to refuse to start if any required port is already listening.
-- **Backing services**: Mongo (initiated as replica set `rs0`), Redis, RabbitMQ and Mailpit, all as `boilerplate-e2e-media-*` containers bound to 127.0.0.1.
-- **Garage**: `--single-node --default-bucket` creates the `media` bucket and a dev key from env vars. It mounts `docker/garage.toml`.
-- **Exported env**: points the backend, workers and frontend reset at the S3 driver, RabbitMQ, Redis rate limiting, SMTP to Mailpit, and the frontend URL/CORS.
-- **Fixture sync**: `npm run host -- db:sync-media` uploads `public/images/system/*` into the bucket.
-- **Edge**: Caddy on the host network, using `docker/proxy/edge.dev.Caddyfile`, bound to loopback.
-- **Backend and workers**: `e2e:live`, `e2e:worker` and `e2e:worker:heavy` run via `npm run host` under `setsid`. The script waits up to 300s for `/livez` through the edge.
-- **Proof step**: fetches `/images/system/pending.png` through the edge, using the fixture `public/images/system/pending.png`, and checks that:
-  - it returns 200 and is byte-identical to `public/images/system/pending.png`;
-  - it has no `x-request-id` header, which means Garage served it and not the app;
-  - the host's LAN address refuses connections on `:3000`.
-- **Frontend run**: `cd`s into the frontend, sets `LIVE_RESET_COMMAND` (restore and scenario via the edge), `MAILPIT_URL`, `E2E_PAYMENT_WEBHOOK_SECRET` and `E2E_SPEC`, then runs `npm run test:e2e:live`.
+- **Config and env**: `ENGINE` defaults to `podman` (override with `CONTAINER_ENGINE`). `FRONTEND` comes from `FRONTEND_PATH`, then `.env`, then `../boilerplate-vue-frontend`. `E2E_APP_PORT` comes from the environment, then `.env`, then 8085. `LOGS` defaults to a temp dir (`E2E_MEDIA_RIG_LOGS`). `SPECS` defaults to five image specs and is overridable with `E2E_SPEC`.
+- **`image_in`**: reads the pinned `docker.io/<name>:<tag>` image from a compose file with `sed`.
+- **`teardown`** (EXIT trap): kills the backend process groups, then force-removes the containers by exact name: `boilerplate-e2e-media`, `boilerplate-e2e-edge`, and the four `boilerplate-e2e-media-*` backing services. It never prunes.
+- **`die`**: prints `E2E MEDIA RIG FAILED: ...` and exits 1.
+- **`wait_for`**: retries a command once a second for up to N seconds.
+- **Port check**: refuses to start if any rig port is already listening (checked with `ss`).
+- **Startup sequence**:
+  1. Starts Mongo (replica set `rs0`, initiated via `mongosh`), Redis, RabbitMQ and Mailpit.
+  2. Starts Garage with `--single-node --default-bucket`, using dev keys, bucket `media`, and loopback-only ports 3900 and 3902.
+  3. Exports the `NODE_*` and `E2E_*` environment for the S3 driver, CORS and frontend URL, RabbitMQ, rate limits, SMTP and webhook settings.
+  4. Runs `npm run host -- db:sync-media` to copy the `public/images/system/*` fixtures into the bucket.
+  5. Starts Caddy on the host network, bound to `127.0.0.1:3000`.
+  6. Starts `e2e:live`, `e2e:worker` and `e2e:worker:heavy` under `setsid`, with logs in `$LOGS`. It waits up to 300s for `/livez` through the edge.
+- **Proof step**: fetches the `pending.png` fixture (`/images/system/pending.png` as a URL path) through the edge and checks that it is byte-identical to `public/images/system/pending.png`. It checks that the response has no `x-request-id` header, which shows the bytes came from the bucket and not the app. It also checks that the edge refuses connections on the host's LAN address.
+- **Frontend run**: `cd`s into the frontend, sets `LIVE_RESET_COMMAND` (restore and scenario endpoints through the edge), `MAILPIT_URL`, `E2E_PAYMENT_WEBHOOK_SECRET` and `E2E_SPEC`, then runs `npm run test:e2e:live`.
 
 ## Relationships
-This file has no graph neighbors. It is a standalone entry-point script, run by hand from the repo root. It drives the paired frontend repo through that repo's `test:e2e:live` script, and it calls the backend's npm scripts `host`, `db:sync-media`, `e2e:live`, `e2e:worker` and `e2e:worker:heavy`.
+No graph neighbors. The script is self-contained in the dependency graph. At run time it calls the backend's `npm run host -- ...` scripts and the paired frontend's `test:e2e:live` script, and it reads `.env` for `FRONTEND_PATH` and `E2E_APP_PORT`.
 
 ## Notes
-- Run it alone. It binds the live stack's ports: 27017, 6379, 5672, 15672, 1025, 8025, 3000, 3001, 3900, 3902, 3010, 3011 and the e2e app port. It aborts if any is busy.
-- Teardown removes only the exact container names, never a prune, so a storage suite's Garage can survive. Containers carry the label `crew=boilerplate`.
-- The script runs from the repo root (`cd "$(dirname "$0")/.."`) and then changes into the frontend for the final step.
-- Logs for each process (`sync-media.log`, `e2e-live.log`, etc.) go to `$LOGS`.
-- The Mongo replica set is initiated with host `127.0.0.1:27017`.
-- The proof step's `x-request-id` check is what distinguishes bucket-served from app-served images. The app would also return 200 from its `public/` copy.
+- All containers carry the label `crew=boilerplate` and are removed by exact name, including on failure. A separate storage suite's Garage may be running, and the rig must not touch it.
+- The Garage keys and secrets are throwaway dev values, the same ones the compose `media` service uses.
+- Everything binds to `127.0.0.1`. The edge uses host networking.
+- Logs for `sync-media`, `e2e:live` and the workers go to `$LOGS`, and the path is printed at teardown.
+- The script `cd`s to the repo root first and later into the frontend directory.

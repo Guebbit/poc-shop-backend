@@ -1,36 +1,39 @@
 ---
 source: src/modules/payments/services/announce.ts
 source_sha256: 73097ab29624e2e7980c9f8d16d9d61884033824cdeb8cf30ca0736963a9b577
-context_sha256: e0e21399798c7cf93c0d80dd74f101bb818a35e389d85b05df143fb198b01ace
-generated_at: 2026-11-22T06:49:11.772790+00:00
+context_sha256: 69e2b17c0ad64d8aea837224a5c8f78ccbf0715c399b03c996b4ca6c62cc7989
+generated_at: 2026-12-15T06:26:43.609091+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/announce.ts
 
 ## Purpose
-Records a declined payment and announces it. The `declined` status change, the order timeline entry, and the `PAYMENT_FAILED` outbox event are written in one transaction, so a decline that lands is always announced and one that loses its race never is. The success counterpart (`PAYMENT_SUCCEEDED`) lives in `./settlement.ts`.
+Announces a declined payment. It moves a payment to `declined` and writes the `PAYMENT_FAILED` event through the transactional outbox in the same transaction as the status change. The module comment says `PAYMENT_SUCCEEDED` is not handled here. `./settlement.ts` writes it inside the settlement's own transaction.
 
 ## Key elements
-- `recordDecline(orderId, extra, newAttempt = false)`: the only export.
-  - Calls `announceInTransaction` from `@kernel/outbox`.
-  - Inside the transaction, the payment repository moves the payment to `declined` and applies `extra` (e.g. the card's last four digits).
-  - If the update moved the payment, it appends a `payment_declined` timeline row (`{ paymentId }` only, with no provider wording) through the orders module.
-  - It then emits a `PAYMENT_FAILED` event with payload `{ paymentId, orderId }` and `aggregateId: orderId`.
-  - Returns the updated `PaymentDocument`, or `null` if this call did not move the payment.
+- **`recordDecline(orderId, extra, newAttempt = false)`** is the only export. It returns `Promise<PaymentDocument | null>`.
+  - It runs inside `announceInTransaction`.
+  - It calls `paymentRepository.updateStatusIfIn(orderId, allowedFrom, 'declined', extra, session)`.
+  - If the payment moved, it appends a `payment_declined` timeline entry to the order. The entry's data is `{ paymentId }` only, so the provider's wording is not copied. It uses the same session.
+  - It then emits `PAYMENT_FAILED` with payload `{ paymentId, orderId }` and `aggregateId: orderId`.
+  - It resolves to the updated payment, or `null` if the call did not move it. The `null` case writes no timeline row and no event.
+- **`extra`** is a `Partial<PaymentDocument>` applied with the status change, for example the card's last four digits.
+- **`newAttempt`** sets which statuses the move may start from:
+  - `true` is for a confirm, which is itself an attempt. The allowed set is all of `SETTLEABLE_PAYMENT_STATUSES`, so an already-`declined` payment can be declined again.
+  - `false` is for observers such as a webhook or sync. `declined` is filtered out of the set, so a repeat report of a decline already recorded does nothing.
 
 ## Relationships
-- `src/kernel/outbox.ts`: provides `announceInTransaction`, which runs the callback with a session and builds the event from its result.
-- `src/modules/orders/index.ts`: supplies the orders service used to append the timeline row, called with the same session.
-- `src/modules/payments/repository.ts`: supplies the payment repository that performs the conditional status write.
-- `src/modules/payments/domain/index.ts`: supplies `SETTLEABLE_PAYMENT_STATUSES`, the allowed source statuses.
+- `src/kernel/outbox.ts`: provides `announceInTransaction`, which supplies the `session` and writes the event row atomically with the status write.
+- `src/modules/payments/repository.ts`: exports `paymentRepository`, whose `updateStatusIfIn` method does the conditional status update.
+- `src/modules/payments/domain/index.ts`: supplies `SETTLEABLE_PAYMENT_STATUSES`. `src/modules/payments/domain/lifecycle.ts` is also a graph neighbor, but this file does not import it directly.
 - `src/modules/payments/events.ts`: supplies the `PAYMENT_FAILED` event name.
-- `src/modules/payments/model.ts`: supplies the `PaymentDocument` type.
-- `src/modules/payments/services/settlement.ts`: the sibling that writes `PAYMENT_SUCCEEDED` inside its own transaction.
-- `src/modules/payments/tests/integration/announce.test.ts` (and `timeline.test.ts`): integration tests for this behavior.
+- `src/modules/payments/model.ts`: supplies the `PaymentDocument` type, used as a type import only.
+- `src/modules/orders/index.ts`: exports `orderService`, whose `appendTimeline` method adds the timeline row in the decline's transaction. `src/modules/orders/services/index.ts` is also a graph neighbor, but this file does not import it directly.
+- `src/modules/payments/tests/integration/announce.test.ts` and `src/modules/payments/tests/integration/timeline.test.ts` are listed as neighbors. Their contents are not shown.
 
 ## Notes
-- `newAttempt` decides whether an already-`declined` payment can be declined again:
-  - `true`: a confirm, which is itself an attempt, so a second declined card counts as a new decline. `declined` stays in the allowed source statuses.
-  - `false` (default): a passive report such as a webhook or sync. `declined` is filtered out of the allowed statuses, so a repeat is a no-op returning `null`. This covers Stripe sending two events for one decline, and polls that repeat it.
-- A `null` return means no timeline row and no event were written. This keeps redelivered declines from telling `webhooks` the attempt happened twice.
+- Stripe sends two events for one decline, and a poll repeats it. The `newAttempt = false` default stops these duplicates from announcing the decline twice. A redelivered decline must not tell `webhooks` the attempt happened twice.
+- Because the event, the timeline row and the status change share one transaction, a decline that lost its race leaves no event and no timeline entry.
+- Only confirm-type callers should pass `newAttempt = true`.
+- The module doc points to `docs/understand/outbox.md#using-it`.

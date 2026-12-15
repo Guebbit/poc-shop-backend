@@ -50,7 +50,7 @@ flowchart LR
     m_docs_modules["docs/modules/<br/>64 files"]
     m_docs_understand["docs/understand/<br/>88 files"]
     m_scenarios["scenarios/<br/>57 files"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_shared["shared/<br/>52 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
     m_docs --- m_docs_modules

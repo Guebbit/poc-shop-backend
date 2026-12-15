@@ -1,28 +1,31 @@
 ---
 source: tests/cross-cutting/translatable-targets.test.ts
-generated_at: 2026-12-14T15:31:02.682883+00:00
+source_sha256: 06feee418ab60a9c9e0fcdcdddf9955a026b3a8264186c716d7472d9bc9c0e3a
+context_sha256: 2c8db1c9fd8a62a0dff4cab9d8cdacb676dc474883dc6b6e58ddbbdf27c0d2e8
+generated_at: 2026-12-15T06:38:52.042331+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/translatable-targets.test.ts
 
 ## Purpose
-A cross-cutting test that checks every `translatables` manifest entry declared by the enabled modules points at a real Mongoose collection and real fields on that collection's schema. Nothing else reads `collection`/`fieldRules` before the translation write path does, so a stale entry or renamed field would otherwise surface as a 500 on a user's first translation edit instead of as a failing test.
+A Jest/Vitest-style cross-cutting test that checks every entry in the `translatables` registry points at a real Mongoose collection and real schema fields. Nothing else reads `collection`/`fieldRules` before a translation write, so a typo or renamed field would otherwise only appear as a 500 on someone's first translation edit.
 
 ## Key elements
-- `translatables` — result of `resolveTranslatables(enabledModules)`, the registry of translatable targets.
-- `modelsByCollection` — `Map` of every registered Mongoose model, keyed by its actual `collection.name`.
-- `entries` — `Object.entries(translatables)`; may be empty if no deployed module owns translatable content.
-- Per-entry test, "names a collection an actual model owns" — asserts `modelsByCollection` has `target.collection`.
-- Per-entry test, "names fields the collection's schema actually declares" — for each key of `target.fieldRules.shape`, asserts `schema.path(field)` is defined on the model.
-- Canary test, "has an entry whenever a deployed module writes a `translatables` manifest field" — asserts the registry is non-empty exactly when at least one enabled module declares the field.
+- `translatables`: the result of `resolveTranslatables(enabledModules)`, a map of entity type to target.
+- `modelsByCollection`: a `Map` of every registered Mongoose model, keyed by its real collection name (`model.collection.name`).
+- `entries`: `Object.entries(translatables)`, which may be empty.
+- Per-entry test, "names a collection an actual model owns": asserts `target.collection` exists in `modelsByCollection`.
+- Per-entry test, "names fields the collection's schema actually declares": for each key in `target.fieldRules.shape`, asserts `schema.path(field)` is defined on the model.
+- Canary test, "has an entry whenever a deployed module writes a `translatables` manifest field": reads each enabled module's own module file from disk and matches `/^ {4}translatables:/m`. It then asserts that the registry is non-empty exactly when at least one module declares the field.
 
 ## Relationships
-- `src/kernel/registry.ts` — provides `resolveTranslatables`, which builds the registry under test.
-- `src/modules.ts` — provides `enabledModules`, the modules whose manifests are resolved and whose names drive the canary check.
-- `tests/support/paths.ts` — provides `MODULES_ROOT` (imported as `@tests/paths`), used together with each enabled module's name to locate its `module.ts` file for the canary check.
+- `src/kernel/registry.ts`: supplies `resolveTranslatables`, which builds the registry under test.
+- `src/modules.ts`: supplies `enabledModules`, the modules whose targets are resolved and whose module files are scanned.
+- `tests/support/paths.ts`: imported as `@tests/paths`; supplies `MODULES_ROOT`, used to locate each enabled module's file under `MODULES_ROOT/<name>/`.
 
 ## Notes
-- The two per-entry `it.each` blocks are wrapped in `if (entries.length > 0)` because `it.each` rejects an empty table.
-- The canary exists so an empty registry means "nothing translatable is deployed" rather than "the manifest stopped being read." It reads each enabled module's `<MODULES_ROOT>/<name>/module.ts` and matches the regex `/^ {4}translatables:/m` (exactly four-space indentation), so the check depends on that formatting.
-- The model checks rely on models being registered in Mongoose by the time the file's top-level code runs; no model loading happens in this file beyond the imports.
+- The two `it.each` checks are registered only when `entries.length > 0`, because `it.each` rejects an empty table.
+- The canary test guards against the empty case. An empty registry must mean no translatable content is deployed, not that the manifest stopped being read.
+- The canary detects the field with a regex that expects exactly four spaces of indentation, so a differently formatted `translatables:` declaration would not be counted.
+- The `modelsByCollection` map is built from `mongoose.modelNames()` at import time, so it only covers models already registered by then. The test file has no explicit model imports, so registration presumably happens as a side effect of importing `enabledModules`.

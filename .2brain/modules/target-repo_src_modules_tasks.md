@@ -6,67 +6,48 @@ tags:
 type: module
 module: src/modules/tasks/
 files: 69
-updated: 2026-12-14T16:59:20.547988+00:00
+updated: 2026-12-15T06:53:03.604448+00:00
 ---
 
 # src/modules/tasks/
 
 ## Purpose
 
-The `tasks` module handles "situations someone must take and close". These are either messages visitors send through the public contact form, or work the system opens for staff when something happens elsewhere. Staff who hold the matching permission set see these tasks in a queue and work them: assign, note, resolve, mark as spam, or reopen. The module also sends overdue and due-soon reminders. It owns the task collection, the lifecycle rules, the jurisdiction rules, and the personal-data export and erasure for tasks.
+The `tasks` module handles "situations someone must take and close." A task is either a visitor's contact-form message or a system-opened task that needs staff attention. Anyone can file a contact message. Staff who hold the matching permission set triage, assign, resolve, mark as spam, reopen, annotate and delete tasks. The module also contributes to personal-data export and erasure, and it sends overdue and due-soon reminders.
 
 ## Key parts
 
-- **Manifest and contracts**
-  - `module.ts` and `module.yaml` declare what the module mounts, configures, schedules, exports or erases as personal data, and subscribes to.
-  - `openapi.yaml` is the HTTP contract.
-  - `asyncapi.domain-events.yaml` declares the domain events, which travel over the `outbox` and carry only closed codes and ids, never visitor text.
-  - `frontend-links.yaml` lists the frontend routes tied to the module.
-- **Authorization**
-  - `authorization.yaml` defines permission rules and sets on `Task` subjects.
-  - `authorization-roles.yaml` assigns those permissions to roles.
-  - `access.ts` narrows which rows a caller can see, so route guards and queries agree.
-- **HTTP layer**
-  - `routes.ts` has one public route, `POST /tasks` (the contact form). Everything else sits behind a single auth gate, and each route states the one permission it needs.
-  - `controllers/` has one controller per endpoint: search and read, summary, assign and unassign, notes, delete, and the resolve, mark-spam and reopen doors.
-  - `presenter.ts` turns a stored task into the wire shape, adding `overdue`, `actions`, and the assignee's name.
-  - `rate-limits.ts` holds the contact-form budgets.
-- **Domain (`domain/`)** holds pure rules with no Express or Mongoose.
-  - `lifecycle.ts` covers the status doors.
-  - `actions.ts` works out which actions a caller may perform on a task.
-  - `routing.ts` decides which permission set has jurisdiction over a task.
-  - `system.ts` describes what each system situation opens as a task.
-  - `ownership.ts` defines which tasks belong to a person, and is used by both export and erasure.
-- **Services (`services/`)** are assembled into one `taskService` in `services/index.ts`.
-  - `contact.ts` creates contact tasks and screens for spam.
-  - `read.ts` does the jurisdiction-bounded reads.
+- **Contract and manifest**: `module.yaml` and `module.ts` declare the module to the kernel (dependencies, scheduled job, rate limits, personal data, event subscriptions). `openapi.yaml` is the HTTP contract. `asyncapi.domain-events.yaml` declares the events it emits on the `outbox`. `frontend-links.yaml` lists the frontend routes.
+- **Routes and controllers** (`routes.ts`, `controllers/`): one public route, `POST /tasks`, which answers `202`. Every other route sits behind a single auth gate, and each states its own permission. The controllers cover search/list, read one, summary counts, assign/unassign, notes, delete, and the resolve/mark-spam/reopen "doors".
+- **Domain rules** (`domain/`): pure functions with no Express or Mongoose.
+  - `lifecycle.ts` holds the status doors. Open is `new | in_progress`. Closed is `resolved | spam`.
+  - `actions.ts` works out which actions a caller may take on one task.
+  - `routing.ts` maps a task to the permission set that works it.
+  - `system.ts` defines what each system situation opens as.
+  - `ownership.ts` defines which tasks belong to a person.
+- **Services** (`services/`): one file per use case, assembled into `taskService`.
+  - `contact.ts` creates contact tasks. It screens for spam, announces `task.opened` on the outbox, and sends mail to the support mailbox.
+  - `read.ts` serves staff reads.
   - `overdue.ts` runs the reminder sweeps.
-  - `personal-data.ts` does the export and erasure.
-  - There are more use-case files beyond those listed here.
-- **Persistence**
-  - `model.ts` is the Mongoose schema, including the TTL retention indexes and the serialization rules.
-  - `repository.ts` adds conditional single-`findOneAndUpdate` status moves, sweep claims, system-task writes, and bulk erasure operations.
-- **Cross-cutting**
-  - `config.ts` sets closed-task retention and the contact response SLA.
-  - `audit.ts` registers audit actions, including reads, because task rows contain a stranger's email and free text.
-  - `events.ts` names the emitted events.
-  - `emails.ts` builds the operator mails.
-  - `jobs.ts` declares the reminder sweep job.
-  - `contact-delivery.ts` is the optional help-desk hook.
-- **`index.ts`** is the only surface sibling modules may import.
+  - `personal-data.ts` does export and erasure.
+- **Persistence** (`model.ts`, `repository.ts`, `presenter.ts`): the single Mongoose collection, including TTL retention indexes. The repository makes status moves with a single `findOneAndUpdate` filtered on the status the caller read, so concurrent changes cannot both win. The presenter builds the wire shape, adding per-reader fields such as `overdue` and `actions`.
+- **Access and permissions** (`access.ts`, `authorization.yaml`, `authorization-roles.yaml`): visitor tasks are open to anyone who passes the route's `Task` rule. System tasks are visible only to callers holding the task's route set, and administrators hold all of them. The permission sets and role grants are declared in the two YAML files.
+- **Cross-cutting declarations**: `audit.ts` registers audit actions through module augmentation, and reads are audited too. `events.ts`, `emails.ts`, `config.ts` (retention and response SLA), `rate-limits.ts` and `jobs.ts` (the reminder sweep) cover the rest.
+- **Extension point**: `contact-delivery.ts` is a port that lets another module take over a contact message when the support mailbox is a help desk. Without it, or if it declines, the default is a to-do plus a mail to `NODE_SUPPORT_EMAIL`.
 
 ## How it connects
 
-- **`notifications`**: it consumes the `task.*` events (opened, overdue, due soon) to produce staff work notices. `tasks` does not decide who gets notified.
-- **`zammad`**: the contact-delivery port lets an answering module take over a contact message when the support mailbox is a help desk. That module installs the port from its own `onRegistered`, so `tasks` never names it. This module is the likely implementer, but the evidence here doesn't confirm it. Without a port, or if the port declines, the default is a to-do plus a mail to `NODE_SUPPORT_EMAIL`.
-- **`account`**: `tasks` contributes to the account data export and erasure. Its emails follow the same language-as-argument rule as `@modules/account/emails`, and `audit.ts` points to `account/audit.ts` for the audit-augmentation approach.
-- **Producer modules** (the graph links `orders`, `invoicing`, `delivery`, `users`, `notes`): `module.ts` wires up system tasks that are opened and closed in response to other modules' events. Each opener names its own route set, so `domain/routing.ts` keeps no list of task kinds. Check `module.ts` for which events each module actually contributes.
-- **`src/infrastructure/` and shared factories**: the module builds on the shared CRUD repository, search-controller, and rate-limiter factories, plus the kernel registry, which schedules the job and reads the manifest.
+- **Other modules** should import only through `index.ts`, which is the module's public barrel.
+- **`notifications`** consumes the task events (`task.opened`, `task.overdue`, `task.due_soon`) to produce staff work notices. `tasks` only announces the events and does not decide who receives them.
+- **`zammad`** is the likely implementer of the help-desk contact-delivery port. The port is installed from the answering module's own `onRegistered`, so `tasks` never names it. The listing doesn't confirm that `zammad` is the module that installs it.
+- **`account`** shares its approach to emails (language passed as an argument, final text returned) and its audit-augmentation rationale. The module's `openapi.yaml` also contributes to the account data export.
+- **Producer modules**: `module.ts` wires up system tasks that open and close in response to other modules' events. The dependency graph lists `delivery`, `invoicing`, `orders`, `notes` and `users`, but the evidence here doesn't say which of them produce those events.
+- **`infrastructure`** supplies the shared factories used here: the CRUD repository, the search controller and the rate limiter.
 
 ## Where to start
 
-- `module.yaml` and `module.ts` give the quickest overview of what the module declares and which events it reacts to.
-- `domain/lifecycle.ts` and `domain/routing.ts` hold the core rules, the status doors and jurisdiction, that the rest of the module applies.
+- `module.yaml` and `module.ts`: they show what the module mounts, schedules, emits and subscribes to.
+- `domain/lifecycle.ts`: it holds the status rules that the service, presenter and controllers rely on.
 
 ## Connected modules
 ```mermaid
@@ -122,7 +103,7 @@ flowchart LR
 - `src/modules/tasks/domain/ownership.ts` — Defines the single rule for which tasks belong to a person. Both the data export and the erasure use it. The module is pure, so the two operations always agree on the set: export lists exactly what erase removes.
 - `src/modules/tasks/domain/routing.ts` — Defines jurisdiction for tasks: which permission set works (reads and routes) a given task. Contact messages always use one fixed set. System tasks use the set named by their opener (`SystemOpening.routeSet`), so this file keeps no list of task kinds. A module that adds a kind supplies its own set. Admin holds every set by construction, so no admin special case is needed.
 - `src/modules/tasks/domain/system.ts` — Defines, as pure data, what each system-owned situation opens as a task: the kind, the record it concerns, the permission set that works it, the staff-facing text, and the due date. A producer's event goes in and a task's first facts come out. The dedup key and the database write belong to other files. Each opener names its own route set, so this file needs no jurisdiction table of kinds.
-- `src/modules/tasks/emails.ts` — Builds the finished copy of every email the tasks module sends to operators. Language is an argument and the output is resolved text, following the same rule as `@modules/account/emails`. The mails go to the main mailbox (`NODE_SUPPORT_EMAIL`), so they render in `NODE_DEFAULT_LOCALE`. The customer's own words are left untranslated, and the shared `footer` partial is skipped.
+- `src/modules/tasks/emails.ts` — Builds the finished copy (subject, plain text, template data) for every email the tasks module sends. Language is an argument, and the output is final text, which is the same rule as `@modules/account/emails`. These mails go to the main support mailbox (`NODE_SUPPORT_EMAIL`), so callers pass `NODE_DEFAULT_LOCALE`. The customer's own words are left untranslated. The mails skip the shared `footer` partial.
 - `src/modules/tasks/events.ts` — Declares the domain event names the tasks module emits and a helper that builds the shared payload for task events. The events are defined in `./asyncapi.domain-events.yaml`, are internal only (no webhook carries them), and are consumed by `notifications` to produce staff work notices. Because of that, a task is never alerted twice (once from its producer event, once from here).
 - `src/modules/tasks/frontend-links.yaml` — Declarative configuration listing the frontend routes associated with the tasks module: public static pages and staff-facing page URL templates for linked entities.
 - `src/modules/tasks/index.ts` — Public barrel for the Tasks module. Its header comment states it is the only surface a sibling module may import, so other modules depend on `tasks` through this file rather than reaching into its internals.
@@ -157,7 +138,7 @@ flowchart LR
 - `src/modules/tasks/tests/integration/overdue.test.ts` — Integration tests, run against a real test database, for the overdue sweep (`remindOverdue`). They check that an open task past its due date is announced once as `task.overdue`, stamped so it is never announced again, and that closed, not-yet-due, or due-date-less tasks are left alone.
 - `src/modules/tasks/tests/integration/ownership.test.ts` — Integration tests for task ownership in the tasks module. They check that `POST /tasks` records the signed-in sender's account as `subjectId`. They also check that the tasks module's personal-data erase hook removes exactly the set of tasks that its export (`collect`) lists, and that erasure behaves correctly for system tasks about a person.
 - `src/modules/tasks/tests/integration/schema-contract.test.ts` — Integration test for the tasks Mongoose schema's own declared behaviour (defaults, `required` fields, `select: false` on credentials, per the module docblock). It runs against a real Mongo instance rather than a mock, because these are Mongoose behaviours and a mocked model would only assert the mock's idea of them. The only test currently in the file covers JSON serialisation.
-- `src/modules/tasks/tests/integration/service.test.ts` — Integration tests for `taskService` against a real test database. They pin the behavior of `create` (normalization, due dates, the `task.opened` announcement, the outbox row, the honeypot disposition), `mailMainMailbox`, and, per the header, the staff search and `removeById`. The doors (the entry points that call the service) are tested in their own file. The visible part of the file stops partway through the honeypot cases.
+- `src/modules/tasks/tests/integration/service.test.ts` — Integration tests for the task service (`taskService`) against a real test database. They cover task creation (normalization, due dates, the `task.opened` announcement, the outbox row, the honeypot spam disposition), `mailMainMailbox`, and, per the header comment, the staff search and `removeById`. The HTTP "doors" are tested in a separate file.
 - `src/modules/tasks/tests/integration/submission-rate-limit.test.ts` — Integration tests for `submissionLimiter`, the rate-limit budget on `POST /tasks`. They send real requests through `express-rate-limit`'s middleware and verify that the budget is spent on every request, including successful ones. This is the opposite of `credentialLimiters`, which use `skipSuccessfulRequests`. The guarded regression is mounting `credentialLimiters` on `POST /tasks`: abusive contact-form submissions return `201`, so none of them would be counted.
 - `src/modules/tasks/tests/integration/system-sources.test.ts` — Integration test for the engine that opens and closes system tasks, using the tasks module's own situation, a failed account export. It runs the way production does: real modules are registered, a producer's domain event is emitted with an outbox-style `eventId`, and the resulting task is read back from MongoDB. It pins what opens a task, what clears it, the dedup behavior, and that staff closing a task first wins.
 - `src/modules/tasks/tests/integration/workflow.test.ts` — Integration tests for the doors that move a task through its lifecycle: resolve, markSpam, reopen, assign, unassign, note, plus the staff badge. They pin the stamps each move owes (`closedAt`, `resolution`, `respondedAt`, the dedup `openKey`), the 409 returned on repeats, the reopen collision, jurisdiction (out-of-set tasks are 404), and the audit row each move writes.

@@ -1,31 +1,32 @@
 ---
 source: jest.config.mutation.js
-generated_at: 2026-12-14T09:57:29.560595+00:00
+source_sha256: 8125fe4f88f03c0a6fff70db26e41d06749af12a3e4edc198c943bd2ecf93117
+context_sha256: 8ea95f727d77948c02c8d90cb96666bb2427991c9f00ea2f2fd7d93634df776d
+generated_at: 2026-12-15T05:52:36.968804+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # jest.config.mutation.js
 
 ## Purpose
-A Jest config used only by Stryker (`npm run mutation`, `npm run mutation:full`). It takes `jest.config.js` and swaps ts-jest for `@swc/jest`, then collapses the worker pool to one. ts-jest type-checks, and its LanguageService cache grows with every mutant until the worker is OOM-killed. swc only transpiles, so it retains nothing. Types are still checked once by `npm run ts-check`. The file's header comment points to a mutation-testing doc under `docs/build/` for more detail.
+Jest config used only by Stryker (`npm run mutation`, `npm run mutation:full`). It takes `jest.config.js` and swaps ts-jest for `@swc/jest`, and it collapses the worker pool to one worker. ts-jest type-checks, and its LanguageService cache grows with every mutant until the worker is OOM-killed. swc only transpiles, so it retains nothing. `npm run ts-check` already checks types once. The file's own comments point to a mutation-testing doc under `docs/build/` for background.
 
 ## Key elements
-- **Export**: `{ ...baseConfig, ... }`, which is `jest.config.js` plus the overrides below.
-- `preset: undefined`: removes the ts-jest preset that installs the transform being replaced.
+- **Module export**: spreads the base config and overrides the fields below.
+- `preset: undefined`: removes the ts-jest preset, which is what installs the transform being replaced.
 - `testEnvironment`: an absolute path built with `path.join(__dirname, 'tests/support/test-environment.ts')`.
-- `maxWorkers: 1`: Stryker is already the pool, so the base config's `CPUs - 2` workers would be multiplied per Stryker process. `STRYKER_CONCURRENCY` in `.env` is the single knob for parallelism.
-- `workerIdleMemoryLimit: undefined`: dropped along with the pool, because a limit left on a one-worker run stops jest running in band.
-- `testTimeout: 120_000`: four times the base config's 30 s. Instrumented code under per-test coverage runs slower, and one timeout in Stryker's initial run fails the whole shard. A hanging mutant is still stopped by Stryker's own `timeoutMS`.
-- `transform`: spreads `baseConfig.transform` first, then replaces only the `^.+\.tsx?$` matcher with `@swc/jest`. The swc options are:
-  - parser syntax `typescript`
-  - target `es2022`
-  - module type `commonjs`
+- `maxWorkers: 1`: Stryker already runs `concurrency` full jests at once, so the base config's `CPUs - 2` would multiply the load. `STRYKER_CONCURRENCY` in `.env` is the single knob.
+- `workerIdleMemoryLimit: undefined`: dropped along with the pool.
+- `testTimeout: 120_000`: four times the base config's 30 s.
+- `transform`: spreads the base transforms, then replaces only the `^.+\.tsx?$` matcher with `@swc/jest`. That entry uses the TypeScript parser, `target: 'es2022'` and `module: { type: 'commonjs' }`.
 
 ## Relationships
-- `jest.config.js` is required and spread, so every setting not listed above is inherited from it. That includes the base `.js` transform entry (babel-jest, for the ESM-only `@scure`/`@noble`), which is deliberately preserved.
-- It overrides the base config's `testEnvironment` (`<rootDir>/tests/support/test-environment.ts`), which cannot resolve under Stryker.
+- Requires `jest.config.js` and inherits everything it doesn't override.
+- Keeps the `.js` transform entry that `jest.config.js` defines (babel-jest, for the ESM-only `@scure`/`@noble`) by spreading its `transform` first.
+- Replaces the `testEnvironment` that `jest.config.js` sets (a `<rootDir>`-relative path) with an absolute path to the same test-environment file.
 
 ## Notes
-- The `<rootDir>` token in the base `testEnvironment` doesn't resolve under Stryker. Its jest-runner reads the raw config with `readInitialOptions`, which doesn't run jest-config's `normalize()`, so the token reaches `require.resolve` as a literal. The absolute path avoids this.
-- Changes to `jest.config.js` flow into mutation runs automatically. Only the keys overridden here are decoupled from it.
-- `swc` does no type-checking, so type errors will not fail mutation runs.
+- The absolute `testEnvironment` is needed because Stryker's jest-runner reads config with jest-config's `readInitialOptions`, not the full `normalize()`. `<rootDir>` is therefore never expanded and reaches `require.resolve` as a literal.
+- `workerIdleMemoryLimit` must be unset, not just left in place. The base config only sets it for more than one worker, and a limit left on a one-worker run stops jest running in band.
+- The longer timeout is needed because instrumented code with per-test coverage runs slower, and one timed-out test in Stryker's initial run fails the whole shard. The file cites a generated-input property test of a money rule, measured 2026-10-07. Hanging mutants are still caught by Stryker's own `timeoutMS`, independently of this setting.
+- swc does no type-checking, so type errors will not surface in mutation runs.

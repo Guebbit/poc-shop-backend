@@ -1,46 +1,37 @@
 ---
 source: scripts/contracts/generate-shared-rule-schemas.ts
-generated_at: 2026-12-14T10:17:46.267041+00:00
+generated_at: 2026-12-15T05:57:24.384896+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/contracts/generate-shared-rule-schemas.ts
 
 ## Purpose
-A `tsx` script, run as part of `npm run regenerate`, that derives two kinds of committed artifacts from the shared rules files. It writes a JSON Schema for each rules file's Zod schema (so the PHP twin, which has no Zod, can validate with any JSON Schema library). It also writes `as const` TypeScript files so code imports the rules instead of reading YAML. With `--check`, a stale file is reported instead of rewritten. That flag is handled inside `writeOrCheck`, not in this file.
+A `tsx` script, run as part of `npm run regenerate`, that derives two kinds of committed artifacts from the shared rules files. It writes a JSON Schema for each Zod schema, so the PHP twin can validate without Zod. It also writes `as const` TypeScript for rules files that type a union or hold plain numbers. With `--check`, it reports stale files instead of rewriting them (that behavior is implemented in `writeOrCheck`).
 
 ## Key elements
-- `SHARED_DIRECTORY`: `<repo>/shared`, the root under which schemas are written.
-- `GeneratedSource`: interface `{ source, schema, spec }` describing a YAML file, the Zod schema it is validated against, and the `GenerateSpec` saying what TypeScript to write.
-- `SCHEMA_EXPORTS`: list of `[folder, name, schema]` tuples. It holds every `SHARED_RULES` entry (folder `rules`), plus `authorization-roles` (`rolesDocumentSchema`, folder `rules`) and `personas` (`personasSchema`, folder `scenarios`).
-- `writeSchemas()`: for each export, calls `z.toJSONSchema` (Zod 4) and writes `shared/<folder>/schemas/<name>.generated.schema.json`.
-- `loadModuleSource(moduleName)`: dynamically imports `src/modules/<m>/rules.schema.ts` and reads its `rulesSchema` and `rulesGenerate` exports.
-- `camelCaseOf`: converts a kebab-case folder name to camelCase.
-- `ModuleBlock` / `MODULE_BLOCKS`: table of blocks a `module.yaml` may carry as data. Current rows are `rateLimits` (exported as `<camel>RateLimitData`, written to a `rate-limits.generated.ts` file in the module's folder) and `jobs` (exported as `<camel>JobData`, written to a `jobs.generated.ts` file in the module's folder). Adding a block means adding a row.
-- `collectBlockSources(block)`: for each module with a `module.yaml` that contains the block's key, builds a `GeneratedSource`. It uses a loose object schema and a `verbatim` export.
-- `STEP_UP_SOURCE`: hand-listed source reading `shared/authorization-keys.generated.yaml` and generating the `stepUpWindowData` export into a `step-up.generated.ts` file under `src/kernel/`.
-- `collectSources()`: gathers all sources in this order: registry entries that have `generate`, module `rules.yaml` files, `STEP_UP_SOURCE`, then module blocks.
-- `writeGenerated(entry)`: parses the YAML, validates it with the schema, renders it, formats it with the repo's config, and writes or checks the result.
-
-The module-level tail runs `writeSchemas()`, then writes all generated sources in parallel. Any error goes to `failScript`.
+- `SHARED_DIRECTORY`: `<repo>/shared`, the root for the exported schemas.
+- `SCHEMA_EXPORTS`: the list of `[folder, name, schema]` triples to export. It contains every `SHARED_RULES` entry (folder `rules`), `authorization-roles` (`rolesDocumentSchema`, from the kernel) and `personas` (`personasSchema`, folder `scenarios`).
+- `writeSchemas()`: runs `z.toJSONSchema` (Zod 4) on each entry. It writes `shared/<folder>/schemas/<name>.generated.schema.json` through `writeOrCheck`.
+- `GeneratedSource`: `{ source, schema, spec }`. It describes one YAML file, the Zod schema that checks it, and the `GenerateSpec` saying what to emit.
+- `loadModuleSource(moduleName)`: dynamically imports `src/modules/<m>/rules.schema.ts` and reads its `rulesSchema` and `rulesGenerate` exports. The source is `rules.yaml`.
+- `camelCaseOf()`: converts a kebab-case folder name to camelCase.
+- `MODULE_BLOCKS`: a table of the data blocks a `module.yaml` may carry. There are two rows: `rateLimits` (written to a `rate-limits.generated.ts` file in the module's folder, export `<camel>RateLimitData`) and `jobs` (written to a `jobs.generated.ts` file in the module's folder, export `<camel>JobData`). Adding a block means adding a row.
+- `collectBlockSources(block)`: finds modules whose `module.yaml` has the block's key. It builds a `verbatim` spec with a loose object schema, `z.looseObject`, so the rest of the descriptor is ignored.
+- `STEP_UP_SOURCE`: a hand-listed source. It reads the `stepUp` field of `shared/authorization-keys.generated.yaml` and writes a generated step-up file under `src/kernel/` (spec `out`: `src/kernel/step-up.generated.ts`, export `stepUpWindowData`).
+- `collectSources()`: concatenates the sources in this order: registry entries that have `generate`, module `rules.yaml` sources, `STEP_UP_SOURCE`, then module block sources.
+- `writeGenerated(entry)`: parses the YAML and validates it with the schema. It renders with `renderGenerated`, formats with the repo's config, and writes or checks the result.
+- Module-level code: calls `writeSchemas()`, then generates all sources in parallel, with `failScript` as the error handler.
 
 ## Relationships
-- `src/infrastructure/config/shared-rules/registry.ts`: provides `SHARED_RULES` (schema, optional `generate` spec, optional `file`) for both the schema exports and the TS sources.
-- `generate-spec.ts`: provides the `GenerateSpec` type for what each generated TS file contains.
-- `jobs.ts`, `rate-limits.ts`, `step-up.ts`: provide `jobsBlockSchema`, `rateLimitsBlockSchema`, and `stepUpDocumentSchema`.
-- `src/kernel/permissions.ts`: provides `rolesDocumentSchema`.
-- `scenarios/personas-schema.ts`: provides `personasSchema`. It sits outside infrastructure because infrastructure must not import it.
-- `scripts/modules-on-disk.ts`: provides `MODULES_ROOT`, `REPO_ROOT`, and `modulesWith` for module discovery.
-- `scripts/contracts/generated-file.ts`: provides `writeOrCheck`, which does the write-or-compare.
-- `scripts/contracts/shared-rules-render.ts`: provides `renderGenerated`, which turns a document and spec into TS source text.
-- `scripts/scaffold/format-text.ts`: provides `formatWithRepoConfig`, applied to the rendered text before it is written.
-- `scripts/fail-script.ts`: provides `failScript`, the top-level error handler.
-- `tests/unit/scripts/contracts/personas-bundle.test.ts` is listed as a neighbor. Nothing in this file shows how it interacts with it.
-- `src/infrastructure/config/fields.ts` is also listed as a neighbor. This file does not import it directly.
+- `src/infrastructure/config/shared-rules/registry.ts` (`SHARED_RULES`) supplies the schemas and optional `generate` specs. `generate-spec.ts` supplies the `GenerateSpec` type.
+- `jobs.ts`, `rate-limits.ts` and `step-up.ts` (all under `src/infrastructure/config/shared-rules/`) supply `jobsBlockSchema`, `rateLimitsBlockSchema` and `stepUpDocumentSchema`. `src/kernel/permissions.ts` supplies `rolesDocumentSchema`. `scenarios/personas-schema.ts` supplies `personasSchema`.
+- `generated-file.ts` supplies `writeOrCheck`, which does the write-or-compare. `shared-rules-render.ts` supplies `renderGenerated`, which builds the TypeScript text.
+- `scripts/scaffold/format-text.ts` supplies `formatWithRepoConfig`. `modules-on-disk.ts` supplies `MODULES_ROOT`, `REPO_ROOT` and `modulesWith`. `fail-script.ts` supplies `failScript`.
+- `src/infrastructure/config/fields.ts` and `tests/unit/scripts/contracts/personas-bundle.test.ts` are graph neighbors, but this file doesn't import them directly.
 
 ## Notes
-- Modules are discovered on disk (`rules.yaml` + `rules.schema.ts`, and `module.yaml` blocks), not listed by hand.
-- The step-up source is the one source not in the registry. Its YAML lives in the permission keys document, not in `shared/rules/<name>.yaml`.
-- A registry entry's source path is `shared/rules/${entry.file ?? `${name}.yaml`}`.
-- A YAML syntax error throws from `yaml`'s `parse`, and Zod validation failure throws from `schema.parse`. Both end up in `failScript`.
-- Reference doc: `docs/understand/shared-rules.md#_3-·-layout`.
+- The personas and roles schemas are listed here instead of in the registry. Infrastructure must not import `scenarios/`, and the kernel loads the roles schema at boot.
+- Module `rules.schema.ts` files must export `rulesSchema` and `rulesGenerate`. The dynamic import is cast, not checked.
+- YAML syntax errors come from `yaml`'s `parse`, which names the line. Schema failures come from `schema.parse`. Both go to `failScript`.
+- `writeSchemas()` runs synchronously before the async generation starts.

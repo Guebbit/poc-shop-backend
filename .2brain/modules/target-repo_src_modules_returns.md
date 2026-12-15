@@ -6,64 +6,44 @@ tags:
 type: module
 module: src/modules/returns/
 files: 94
-updated: 2026-12-14T16:59:08.352856+00:00
+updated: 2026-12-15T06:52:52.145359+00:00
 ---
 
 # src/modules/returns/
 
 ## Purpose
 
-The `returns` module handles customer returns, including the EU withdrawal button, which is a return with `reason: withdrawal` rather than a separate endpoint. It also handles cancelling the unshipped remainder of a fulfillment order. It owns the `Return` record and its lifecycle (request, approve or decline, proof of sending, receive, close or cancel). It computes refunds and restock counts and sends the related emails and webhooks. A return is keyed by `orderId`, never `userId`, so erasing an account leaves a legal and accounting record with no personal link.
+The `returns` module handles customers sending goods back and the EU withdrawal button. A withdrawal is a return opened with `reason: withdrawal`, not a separate endpoint. It also covers cancelling the unshipped remainder of a fulfillment order. It owns the `Return` record, its lifecycle (request, approve or decline, receive, cancel, close), and the rules for what can be returned, restocked and refunded. It also owns the related notice emails and webhook and domain events. Returns are keyed by `orderId`, never `userId`, so erasing an account leaves the record without a personal link. It is kept as a legal/accounting record.
 
 ## Key parts
 
-- **Wiring and public surface**
-  - `module.ts` is the manifest. It declares routes, jobs, config, rate limits, public webhook events, event subscriptions, the data export, locales, templates and a dev scenario.
-  - `index.ts` is the only surface sibling modules may import. It exports the services, domain, events and emails, but only the model's types. The repository stays internal so every step goes through the services.
-- **HTTP layer**
-  - `routes.ts` puts every route behind authentication. Customer routes (open, list, read) need only a session and are scoped to the caller's own orders by the service. Staff routes require a permission key, and money-moving or legal-record paths also require a fresh session (step-up).
-  - `controllers/` has one controller per endpoint: open, list, read, options, approve/decline, proof of sending, receive, close and cancel.
-  - `openapi.yaml` is the HTTP contract, including error codes and the account data export section.
-  - `presenter.ts` converts stored documents into the `Return` contract type.
-  - `rate-limits.ts` limits `POST /returns`.
-- **Domain (`domain/`)**
-  - These are pure rules with no Express or Mongoose dependencies, so they are unit-testable without a database.
-  - `lifecycle.ts` is the status transition table. It backs the conditional writes that make each decision exactly-once.
-  - `quantities.ts`, `accounting.ts`, `restock.ts` and `reasons.ts` decide what can still be returned or cancelled, how many units go back on sale, and which reasons are still available from the two frozen deadlines (withdrawal and conformity).
-  - `refund-amount.ts`, `refund-due.ts` and `receipt.ts` do the money rules. Amounts use integer minor units. Due dates follow the EU withdrawal and conformity rules. A single rule decides whether a receipt refunds and closes.
-  - `statement.ts` and `status-projection.ts` set the request date and channel, and collapse an order's returns into one status shown by `orders`.
-- **Services (`services/`)**
-  - These implement the lifecycle operations, such as `cancel.ts` (approved return whose goods never arrived) and `cancel-remainder.ts` (unshipped remainder of a fulfillment order, recorded as a closed `kind: 'cancellation'` return). `cancel-right.ts` is a shared rule for who may cancel a remainder. The service layer also includes the read service that adds the caller's `actions`, and the options logic.
-- **Persistence**
-  - `model.ts` defines the `Return` record and a small internal lock model that serializes concurrent openings.
-  - `repository.ts` provides generic CRUD plus `claimStatus`, a conditional write, and the per-order reads used by quantity checks.
-- **Contracts and policy (declarative)**
-  - `asyncapi.domain-events.yaml` and `asyncapi.webhooks.yaml` are fragments merged into the shared contracts. The webhooks fragment declares `return.requested`, `return.received` and `return.closed`.
-  - `authorization.yaml` and `authorization-roles.yaml` define the `receive` action, the tenant-scoped rules and the role permissions.
-  - `audit.ts` registers audit actions through module augmentation.
-  - `events.ts` holds the event name constants.
-- **Supporting**
-  - `emails.ts` builds localized, pre-rendered notice emails that all use the `returns.notice` template.
-  - `jobs.ts` declares the free-text scrub job.
-  - `config.ts` sets the free-text retention window. The value is read on each call, not cached at import.
+- **Module wiring** (`module.ts`, `index.ts`, `routes.ts`, `jobs.ts`, `config.ts`, `rate-limits.ts`): `module.ts` is the manifest the kernel uses to wire in routes, jobs, config, rate limits, public webhook events, event subscriptions, data export, locales, templates and a dev scenario. `index.ts` is the only surface sibling modules may import. `routes.ts` puts every route behind authentication. Staff routes require permission keys, and money-moving or legal-record routes require a fresh session (step-up). `jobs.ts` declares the free-text scrub job, and `config.ts` holds the retention window for that free text.
+- **Controllers** (`controllers/`): thin Express handlers for opening a return (`POST /returns`), listing and reading returns, getting return options, and the staff actions (approve, decline, receive, close, cancel, record proof of sending). They delegate to the services.
+- **Services** (`services/`): the business flows, including opening returns, cancelling a remainder (`cancel-remainder.ts`), staff cancel (`cancel.ts`) and the options read. `cancel-right.ts` is a single "who may cancel a remainder" rule shared by the refusing and offering paths, so the UI never offers what the backend rejects. This directory has more files than the ones summarized here.
+- **Domain** (`domain/`): pure rules with no Express, Mongoose or tier dependencies, so they can be unit-tested without a database.
+  - Lifecycle table: `lifecycle.ts` defines the statuses each move may start from. It backs the conditional write that makes each decision exactly-once.
+  - Quantities and restock: `quantities.ts`, `accounting.ts` and `restock.ts`.
+  - Money: `refund-amount.ts` (integer minor units), `refund-due.ts` (legal due date) and `receipt.ts`.
+  - Reasons and statement: `reasons.ts` (the two deadlines) and `statement.ts`.
+  - Order status: `status-projection.ts` collapses an order's returns into one status word for `orders`.
+- **Persistence** (`model.ts`, `repository.ts`): the `Return` model plus a small internal lock model used when opening returns. The repository adds `claimStatus`, a conditional write for exactly-once status moves, and per-order reads for the quantity check.
+- **Presentation and messaging** (`presenter.ts`, `emails.ts`, `events.ts`, `audit.ts`): `presenter.ts` turns a stored document into the `Return` contract type. `emails.ts` builds localized notice content with a single template. `events.ts` declares the domain event name constants, and `audit.ts` registers audit actions through TypeScript module augmentation.
+- **Contracts and authorization** (`openapi.yaml`, `asyncapi.*.yaml`, `authorization.yaml`, `authorization-roles.yaml`): the HTTP contract and its error codes, the domain-event and webhook fragments (`return.requested`, `return.received`, `return.closed`), and the permission model. The permission model has a custom `receive` action, tenant-scoped rules on `Return`, and separate grants for seeing, deciding and receiving. The fragments and roles are merged into shared files, and the roles file during `npm run regenerate`.
 
 ## How it connects
 
-The provided evidence names these modules as dependencies but only describes some of the relationships.
+The dependency graph links this module to `orders`, `delivery`, `inventory`, `payments`, `invoicing`, `products` and `users`. Only some of the relationships are documented in the files above:
 
-- **`orders`**: Returns are keyed by order. `domain/status-projection.ts` produces the status word that `orders` shows beside its own status. The order freezes the withdrawal and conformity deadlines at delivery, and `reasons.ts` reads them. Returns exist because a shipped order can no longer be cancelled whole.
-- **`inventory`**: Receiving a return restocks units, and cancelling a remainder touches inventory.
-- **`payments`**: Receiving a return triggers the refund. If the provider refuses it, the return stays `received` for a later sweep. The refund amount computed here is the one `payments` sends.
-- **`delivery`**: Cancelling a remainder touches delivery, and shipping refunds follow whichever cancel or return takes the last unit.
-- **`invoicing`**: Cited only as the precedent for retaining the record as a legal or accounting record after account erasure.
-- **`webhooks`**: `asyncapi.webhooks.yaml` references the server and header schemas declared in `src/modules/webhooks/asyncapi.yaml`. `GET /webhooks/events` lists the returns events only while the module is registered.
-- **`users`, `products`**: The evidence does not describe these links. Do not assume anything beyond the dependency edge.
-- **`src/infrastructure/` and the kernel**: `module.ts` must satisfy `AppModule` and hands jobs, routes and rate limits to the kernel. `buildRateLimiter` is shared with other modules. The audit and authorization declarations feed shared registries and generated files.
+- **orders**: `status-projection.ts` produces the status word `orders` shows beside its own status. Returns are scoped to the caller's own orders, and the withdrawal deadlines are frozen on the order at delivery.
+- **inventory, delivery, payments**: cancelling a remainder touches delivery, inventory, the `Return` record and the refund. Receiving a return restocks units and refunds the customer, and the amounts quoted must match what `payments` sends. If the provider refuses a refund, the return stays `received` for a later sweep.
+- **Shared kernel** (`src/`, `src/infrastructure/`, `src/modules/`): the module satisfies `AppModule` and hands its jobs, rate limits and webhook events to shared registries. It uses the shared `buildRateLimiter` factory and merges its contracts into `shared/` files. The `webhooks` module's event catalogue is built from this module's `publicEvents`.
+
+The files shown don't spell out how `invoicing`, `products` or `users` are used, so this page makes no claim about them.
 
 ## Where to start
 
-- `module.ts`: shows everything the module registers in one place.
-- `domain/lifecycle.ts`: the status transition table that drives the whole workflow. Read it with `services/` to see how each move is applied.
+- `module.ts`: shows everything the module exposes and subscribes to in one place.
+- `domain/lifecycle.ts`: the status table that governs every return move and its concurrency guard. Then read `services/` for the flows that use it.
 
 ## Connected modules
 ```mermaid
@@ -98,7 +78,7 @@ flowchart LR
 
 ## Files
 - `src/modules/returns/asyncapi.domain-events.yaml` — An AsyncAPI fragment (not a full document) declaring the domain events the returns module emits. Per its header comment, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only. It documents each event's channel, operation and payload schema.
-- `src/modules/returns/asyncapi.webhooks.yaml` — AsyncAPI fragment declaring the returns module's outbound webhook events: `return.requested`, `return.received` and `return.closed`. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders`, which `src/modules/webhooks/asyncapi.yaml` declares. The bundler merges it into the `webhooks` section only while the module exists (`scripts/contracts/asyncapi-section-fragments.ts`). `GET /webhooks/events` lists these events only while the module is registered, so deleting the module removes them from the contract.
+- `src/modules/returns/asyncapi.webhooks.yaml` — Declares the returns module's outbound webhook events (`return.requested`, `return.received`, `return.closed`) as an AsyncAPI fragment. Each event is a Standard Webhooks envelope `{ type, timestamp, data }`. The file puts the events in the public contract only while the module exists.
 - `src/modules/returns/audit.ts` — Declares the audit action strings the returns module emits. It also registers them with the shared audit infrastructure through TypeScript module augmentation, not a shared enum. The header points to `src/modules/account/audit.ts` for the reasoning. The `admin.` prefix marks actions only staff can perform.
 - `src/modules/returns/authorization-roles.yaml` — Declares which permissions each role holds for the returns module. Its entries are merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. The header points to `docs/understand/authorization-model.md` for background.
 - `src/modules/returns/authorization.yaml` — Declares the authorization model for the `returns` module: one custom action (`receive`), three tenant-scoped rules on the `Return` subject, and three permission sets that bundle those rules for assignment. It splits "see returns", "decide returns" and "receive returned goods" into separate grants.
@@ -127,7 +107,7 @@ flowchart LR
 - `src/modules/returns/events.ts` — Declares the domain event name constants that the `returns` module emits. The events themselves are defined in `./asyncapi.domain-events.yaml`. Each constant is projected into the `webhooks` module's public event catalogue by `publicEvents` in `module.ts`.
 - `src/modules/returns/index.ts` — Public barrel for the Returns module. Per its header comment, it is the only surface a sibling module may import. It re-exports the service layer, domain, events and emails, and exposes the model as types only. `returnRepository` and the model's runtime stay internal. The comment gives the reason: returns should only be opened, decided or received through the service rules that make each of those steps exactly-once.
 - `src/modules/returns/jobs.ts` — Declares the scheduled jobs owned by the `returns` module. Currently it contains a single job: the free-text scrub, which removes or scrubs free-text data on returns. It exists so the module can hand its job declarations to the kernel's job registry.
-- `src/modules/returns/model.ts` — Defines the persisted `Return` record: a request to send goods back, or the cancellation of an unshipped remainder, and where it stands in its lifecycle. There is one document per request, keyed by `orderId` and never by `userId`. Erasing an account therefore leaves the record with no personal link, as a legal/accounting record (GDPR Art. 17(3)(b)/(e) retention exemption, as in `invoicing`). The file also defines a small internal lock model used to serialize concurrent openings.
+- `src/modules/returns/model.ts` — Defines the persisted `Return` — a request to send goods back (or to cancel an unshipped remainder) and where it stands. There is one document per request, keyed by `orderId` and never by `userId`. Erasing an account therefore leaves the record with no personal link, as a legal/accounting record kept under the Art. 17(3)(b)/(e) retention exemption. The file also defines a small internal lock model used when opening returns.
 - `src/modules/returns/module.ts` — Manifest entry for the `returns` module (customer returns and the EU withdrawal button). It declares everything the kernel needs to wire the module in: routes, jobs, config, rate limits, public webhook events, event subscriptions, personal-data export, locales, templates and a dev scenario. It is the default export and must satisfy `AppModule`.
 - `src/modules/returns/openapi.yaml` — OpenAPI 3.1 contract for the `returns` module. It defines the HTTP surface for sending goods back, including the EU "withdraw from contract" button, which is a return with `reason: withdrawal` rather than a separate endpoint. It also defines the module's error codes and its section of the account data export.
 - `src/modules/returns/presenter.ts` — Single place where a stored return document is converted into the `Return` contract type, plus a helper that builds a slim list row. The read service builds on this to add the `actions` a caller may take.

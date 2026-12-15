@@ -6,65 +6,69 @@ tags:
 type: module
 module: src/modules/users/
 files: 96
-updated: 2026-12-14T16:59:34.186786+00:00
+updated: 2026-12-15T06:53:16.594939+00:00
 ---
 
 # src/modules/users/
 
 ## Purpose
 
-The `users` module owns the user record: admin-facing search, read, create, update, soft delete, restore, activate/deactivate and staff role assignment. It also owns the pieces that go with that record: the Mongoose model, password hashing (argon2id), the audit, event, analytics and metrics vocabularies, and the module's API, event and alert contracts. Hard-deleting an account runs every module's `personalData.erase` hook in one transaction. Self-service flows such as signup and profile edits belong to the `account` module.
+The `users` module owns the user record and the admin-facing operations on it: search, read, create, replace/update, soft and hard delete, restore, activate/deactivate, and staff role assignment and revocation. Hard-deleting an account runs every module's `personalData.erase` hook in one transaction. It also owns the user model, password hashing (argon2id), and the audit, analytics, event, webhook and metric vocabulary for these actions. Self-service actions such as signup and a person editing their own account belong to the `account` module.
 
 ## Key parts
 
 - **Manifest and public surface**
-  - `module.ts` declares the module's routes, locales, webhook events, domain-event subscription, personal-data export sections, figures, re-encryption hook and config slice.
-  - `index.ts` is the only surface sibling modules may import. It exports services, events and model types, and keeps the repository and model runtime internal.
-- **HTTP layer**
-  - `routes.ts` defines the admin-only `/users` router and its middleware pipeline.
-  - `role-routes.ts` is a separate router for `assign-role` and `revoke-role`. It uses `isAuth` instead of `isAuthOrCredential` so API keys can never manage staff roles.
-  - `controllers/` holds thin controllers (get, list/search, create, update, delete, restore, activate/deactivate, role). Most are built on shared controller factories.
-  - `presenter.ts` is the single place that maps a stored account to the `Account`, `User` or `UserListItem` contract.
-- **Services** (`services/`)
-  - Business rules live here: `activation.ts` (deactivation acts as a ban and ends sessions), `create.ts` (admin creation, where the owner mails themselves a link to set a password), `cleared-account.ts` (the shared load, 404 and staff-403 opening step) and `actions.ts` (computes the `User.actions` flags per caller and account).
-  - `audit-changes.ts` builds the field-level audit diff. It records some fields by value and some only by name, because the audit collection is never scrubbed on erasure.
-  - Services own the 404, 403, 409 and 422 decisions and write the audit row.
-- **Persistence and security**
-  - `model.ts` holds the schema, with the password-hash hook next to the `select: false` on the hash.
-  - `repository.ts` builds the CRUD repository and adds the credential, token, 2FA, OAuth, sign-in and inactivity operations that `account` needs.
-  - `password-hash.ts` does the hashing. Its cost settings come from `rules.yaml` and `rules.schema.ts`, which `npm run regenerate` turns into a TypeScript file.
-  - `authenticatable.ts` defines "may this account authenticate?" once, as both a Mongo filter and a document predicate.
+  - `module.ts` declares routes, locales, webhook events, the domain-event subscription, personal-data export sections, figures, the re-encryption hook and the config slice.
+  - `index.ts` is the barrel, and the only surface sibling modules may import. It is wider than most barrels because `account` shares the user document with `users`.
   - `config.ts` declares the PII encryption key and the privacy-notice link.
-- **Friend doors** (`friends/`): `friends/account.ts` exposes `accountUserService` to `account`, and `friends/orders.ts` gives `orders` the shared staff-action opening for purchase holds. These functions trust the caller to have done its own checks.
-- **Vocabularies**: `audit.ts` (the module's audit actions, registered by module augmentation), `events.ts` (domain event names), `analytics.ts` (admin lifecycle events, sent as the acting admin), `metrics.ts` (a Prometheus counter that feeds the `UserPhoneUnreadable` alert), and `erasure-registry.ts` (erasers and minimisers injected once at boot).
-- **Contracts and declarative config**
-  - `openapi.yaml`: the admin API contract.
-  - `asyncapi.domain-events.yaml` and `asyncapi.webhooks.yaml`: the domain events and the `user.erased` and `user.updated` webhooks, which carry ids only.
-  - `authorization.yaml` and `authorization-roles.yaml`: the permissions and the role grants.
-  - `alerts.yaml` and `alerts.test.yaml`: the alert rules and their promtool tests.
-  - These files are fragments that `npm run regenerate` or the bundlers merge into root or shared files.
-- **Fixtures**: `factories.ts` builds user rows for seeds (`scenarios/users.ts`) and tests. It leaves schema defaults to `model.ts`.
+- **HTTP layer**
+  - `routes.ts` is the admin-only `/users` router. It sets the middleware pipeline for each route: auth, permission, rate limit, upload, fresh-auth and cache headers.
+  - `role-routes.ts` is a separate router for `assign-role` and `revoke-role`. It uses `isAuth` rather than `isAuthOrCredential`, so API keys can't manage staff roles.
+  - `controllers/` holds thin controllers: get, list/search, create, update (PUT/PATCH), delete, restore, activate/deactivate, and role changes. They validate input and shape responses.
+  - `openapi.yaml` is the contract for these endpoints.
+- **Services**
+  - `services/` holds the decisions. `userService` owns the 404/403/409/422 outcomes and the audit rows.
+  - Notable files: `create.ts` (admin creation, where the owner is mailed a link to set their own password), `activation.ts` (deactivation acts as a ban and ends sessions), `cleared-account.ts` (the shared load-and-check step for staff actions), `actions.ts` (computes the `User.actions` flags) and `audit-changes.ts` (field-level audit diff).
+- **Persistence and data**
+  - `model.ts` is the Mongoose schema, with the password-hash hook next to `select: false`.
+  - `repository.ts` builds the CRUD repository and adds the credential, token, 2FA, OAuth, sign-in and inactivity operations that `account` needs.
+  - `password-hash.ts` does argon2id hashing.
+  - `rules.yaml` and `rules.schema.ts` hold the hash cost as data, which the PHP twin also copies. A generated TypeScript rules file is produced by `npm run regenerate`.
+  - `authenticatable.ts` defines "may this account authenticate?" once, as both a Mongo filter and a predicate.
+  - `presenter.ts` maps stored accounts to the `Account`, `User` and `UserListItem` contracts.
+  - `factories.ts` builds user rows for tests and seeds.
+- **Cross-cutting declarations**
+  - `audit.ts` registers the module's actions into `AuditActionMap`, mostly `admin.`-prefixed.
+  - `analytics.ts` names admin lifecycle events, sent as the acting admin.
+  - `events.ts` and `asyncapi.domain-events.yaml` define the domain events.
+  - `asyncapi.webhooks.yaml` defines the `user.erased` and `user.updated` webhooks. They carry ids only.
+  - `metrics.ts` is the counter behind the `UserPhoneUnreadable` alert in `alerts.yaml`. `alerts.test.yaml` tests that alert.
+  - `authorization.yaml` and `authorization-roles.yaml` declare permissions and per-role grants. They are merged into shared files by `npm run regenerate`.
+  - `erasure-registry.ts` receives the personal-data eraser and minimiser lists, which the app tier injects at boot through setters.
+- **Friend doors**
+  - `friends/account.ts` exposes `accountUserService` to the `account` module. It does no checks of its own and trusts `account` to have verified the caller.
+  - `friends/orders.ts` gives `orders` the shared opening for staff actions, such as placing or lifting a purchase hold.
 
 ## How it connects
 
-- **`account`**: the closest partner. `account` reaches user documents through `friends/account.ts` and the repository operations built for it. `account` has its own audit vocabulary for self-service actions, and the users module's analytics events are the admin-side counterpart to its signup event. `account/controllers` is also in the dependency graph.
-- **`orders`**: uses `friends/orders.ts` for placing and lifting purchase holds on an account.
-- **`webhooks`**: the `user.erased` and `user.updated` fragments are merged into the webhooks contract only while that module exists.
-- **`observability`**: the module's alert rules, their tests and the metrics counter feed the shared Prometheus setup.
-- **`infrastructure` and `scripts`**: they supply shared factories (repository, controllers) and the regenerate and contract-bundling tooling that merge this module's fragments. `scenarios/` seeds accounts using `factories.ts`.
-- **Other `src/modules/*` siblings** (`cart`, `delivery`, `invoicing`, `notifications`, `payments`, `products`, `returns`, `tasks`, `zammad`): they appear as graph neighbours. The evidence shows them only as consumers of `index.ts`, never of its internals. `users` cannot import `src/modules/*` itself, so the app tier injects each module's erasers and minimisers through `erasure-registry.ts`.
+- **`account`**: the closest tie. `account` authenticates, registers, verifies and erases users through `friends/account.ts` and the wide `index.ts` barrel. Self-signup, `USER_SIGNED_UP` and owner self-edits live there. Admin counterparts live here. The audit-diff helper is shared by both.
+- **`orders`**: uses `friends/orders.ts` to run staff account actions with the same existence and staff-permission checks.
+- **`webhooks`**: `asyncapi.webhooks.yaml` is merged into the webhooks section only while the webhooks module exists.
+- **`observability`**: `metrics.ts` registers on the shared `metricsRegistry`. `alerts.yaml` and `alerts.test.yaml` are joined into the root Prometheus alert files by `npm run regenerate`.
+- **`src/infrastructure/`, `src/modules/`, `scripts/` and the root**: the generated shared files (authorization roles, AsyncAPI contracts, alert rules) are assembled from this module's fragments by `scripts/` and `npm run regenerate`. Seeds in `scenarios/users.ts` use `factories.ts`.
+- **Other listed modules** (`cart`, `delivery`, `invoicing`, `notifications`, `payments`, `products`, `returns`, `tasks`, `zammad`): they appear in the dependency graph. The evidence here doesn't show how each one connects, so check `index.ts` and the friend doors for the actual surface.
 
 ## Where to start
 
-- `module.ts`: the manifest, and the quickest map of what the module exposes and hooks into.
-- `services/` (begin with `cleared-account.ts` and `activation.ts`): where the access and state rules live. Then read `routes.ts` to see how requests reach them.
+- `module.ts`: the manifest shows everything the module registers.
+- `routes.ts`, then `services/`: follow a request from the middleware pipeline to the service that makes the decisions. `model.ts` is the next read if you need the data shape.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_users["src/modules/users/"]
     m_scenarios["scenarios/<br/>57 files"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_src["src/<br/>46 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
     m_src_modules["src/modules/<br/>267 files"]
@@ -104,7 +108,7 @@ flowchart LR
 - `src/modules/users/analytics.ts` — Declares the analytics event names the users module emits for administrative account lifecycle actions. It is the admin-facing counterpart to the `account` module's self-signup `USER_SIGNED_UP` event. Events are sent as the acting admin, not the subject user, because an event about another person belongs to the actor.
 - `src/modules/users/asyncapi.domain-events.yaml` — An AsyncAPI fragment (not a standalone document) declaring the domain events the `users` module emits. Per its header, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only. It defines channels, send operations, message wrappers, and payload schemas for five user lifecycle events.
 - `src/modules/users/asyncapi.webhooks.yaml` — AsyncAPI fragment declaring the users module's outgoing webhook events, `user.erased` and `user.updated`. It is not a standalone document. The bundler merges it into the `webhooks` section only while the webhooks module exists (`scripts/contracts/asyncapi-section-fragments.ts`). Each event uses the Standard Webhooks envelope `{ type, timestamp, data }` and carries ids only. A recipient already got the person's data through the API, so it holds the `userId` (GDPR Art. 19, `docs/understand/data-protection.md`).
-- `src/modules/users/audit.ts` — Declares the audit action vocabulary owned by the `users` module and registers it into the app-wide audit type system via module augmentation, instead of using a shared enum. Most actions are prefixed `admin.` because they are admin-facing writes to the user record. Actions a person performs on their own account belong to the `account` module's vocabulary.
+- `src/modules/users/audit.ts` — Declares the audit action vocabulary owned by the `users` module and registers it into the app-wide `AuditActionMap` type by module augmentation, instead of using a shared enum. Most actions are prefixed `admin.` because they are admin-facing writes to the user record. Actions a person takes on their own account belong to the `account` module's vocabulary.
 - `src/modules/users/authenticatable.ts` — Defines "may this account authenticate?" as a single specification, expressed two ways: a Mongo filter for queries and a predicate for documents already loaded. Both give the same answer for every account state, so query-based and check-based code paths cannot disagree about banned or soft-deleted accounts.
 - `src/modules/users/authorization-roles.yaml` — Declares which permissions each role holds from the users module. Its contents are merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`. Background is in `docs/understand/authorization-model.md`.
 - `src/modules/users/authorization.yaml` — Declares the authorization rules and rule sets for the `users` module. Each rule is an `action:subject` permission that governs what a caller may do to *other people's* user accounts. Sets bundle rules into named, assignable units.
@@ -122,7 +126,7 @@ flowchart LR
 - `src/modules/users/factories.ts` — Test/seed fixture builder for user rows. It is used by the seed accounts in `scenarios/users.ts` and by any test needing a person. It sets no schema defaults itself (`locale`, `active`, `verifiedAt` are filled by `./model`), so a seeded row reflects what the schema actually does.
 - `src/modules/users/friends/account.ts` — Defines the `users` module's "friend" door for the `account` module: a single object, `accountUserService`, that bundles every User-document operation `account` needs to authenticate, register, verify, apply 2FA, change and erase users. The functions it exposes do no checks of their own; they trust that `account` has already verified the caller.
 - `src/modules/users/friends/orders.ts` — This file is the "friend" entry point that lets the `orders` module call one step from `users`: the shared opening for staff actions on an account. Placing and lifting a purchase hold counts as a staff act on an account, so it needs the same opening as any other: the account must exist, and a caller with a staff role may manage it.
-- `src/modules/users/index.ts` — Public barrel for the `users` module and the only surface sibling modules may import. It re-exports the module's services, events, and model types, while keeping the repository and the model's runtime internal.
+- `src/modules/users/index.ts` — Public barrel for the `users` module. It is documented as the only surface a sibling module may import. It is wider than most barrels because `account` is the `users` end of the one domain-primitives relationship in the repo. `account` authenticates and co-administers the same document that `users` owns.
 - `src/modules/users/metrics.ts` — Defines the users module's Prometheus counter and registers it on the shared `metricsRegistry`. It exists to feed the `UserPhoneUnreadable` alert (configured in `./alerts.yaml`). Background is documented in `docs/modules/users.md#a-phone-that-cannot-be-read`.
 - `src/modules/users/model.ts` — Defines the Mongoose schema and TypeScript types for the user record. It is deliberately kept in one file so the password-hash hook stays next to the `select: false` that keeps the hash off every read. The module doc points to `docs/modules/users.md#the-pipeline`.
 - `src/modules/users/module.ts` — Manifest entry for the `users` module. It declares the module's routes, locales, public webhook events, domain-event subscription, personal-data export sections, figures, re-encryption hook and config slice. The module covers the user record: admin-facing search, read, write and soft delete. Hard-deleting an account runs every module's `personalData.erase` hook in one transaction.
@@ -132,7 +136,7 @@ flowchart LR
 - `src/modules/users/repository.ts` — The persistence layer for the user collection. It builds the standard CRUD repository from the shared factory, then adds the credential, token, 2FA, OAuth, sign-in and inactivity operations that the `account` module needs. The `userRepository` type is written out by hand because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
 - `src/modules/users/role-routes.ts` — Defines the Express router for the "role door": `POST /users/:id/assign-role` and `POST /users/:id/revoke-role`, the only way an existing account gains or loses a staff role. It is a separate router from `./routes` because it must use `isAuth` rather than `isAuthOrCredential`. The `assign:Role` permission is `credential: false`, so API keys must never manage staff roles.
 - `src/modules/users/routes.ts` — Defines the admin-only `/users` Express router: search, list, read, create, replace, update, soft/hard delete, restore, and activate/deactivate. It declares the middleware pipeline (auth, permission, rate limit, upload, fresh-auth, cache headers) for each route and delegates the work to controllers.
-- `src/modules/users/rules.schema.ts` — Defines the schema of the `rules.yaml` file for the users module and the spec for what `npm run regenerate` writes from it. Here, the rules data is the argon2id cost used for every new password hash. It keeps those numbers as data, so the PHP twin copies can use the same values.
+- `src/modules/users/rules.schema.ts` — Defines the schema of the users module's `rules.yaml` and the spec for what `npm run regenerate` writes from it. Per its header, the module holds numbers and lists that the PHP twin also copies, expressed as data. Here, that data is the argon2id cost used for every new password hash.
 - `src/modules/users/rules.yaml` — Holds the users module's password-hash cost settings as plain data, so the PHP counterpart can copy the same values. It is not read at boot. Running `npm run regenerate` generates a TypeScript rules file from it.
 - `src/modules/users/services/actions.ts` — Computes the `User.actions` block: a set of boolean flags describing what one caller may do to one account. Each flag combines the caller's held permission keys, the protection of staff accounts (`mayChangeAccount` from the `access` module) and the account's own state. This lets clients avoid offering moves the server would refuse. The presenter only maps the finished block.
 - `src/modules/users/services/activation.ts` — Implements switching a user account on or off: `activate` and `deactivate`. Deactivation currently acts as a ban, so it also ends every session the account holds in the same save and announces a `USER_DEACTIVATED` event. Without that, the `active` flag alone would let old tokens work again as soon as the account was reactivated. Each function refuses a repeat with a 409 instead of reporting success twice.
@@ -142,18 +146,18 @@ flowchart LR
 - `src/modules/users/services/credentials.ts` — The write side of the `account` end of the users shared kernel. It holds narrow, single-purpose mutations of credential-related user fields: password, session epoch, email verification and change, inactivity warning, and two-factor state. Each is a document-level operation that persists through `userRepository`. The calling flows (`account`) own the policy checks, such as weak-password checks, collision checks, and proving the second factor.
 - `src/modules/users/services/export-profile.ts` — Builds the `profile` section of a user's personal-data export (GDPR Art. 15). It returns the account as its holder sees it on the account page, plus the date an owner-scheduled deletion falls due.
 - `src/modules/users/services/image.ts` — Implements the pending-image hand-off for users. After a user is persisted, it queues the image digest job if that write carried a pending upload. It is a thin wrapper that runs the enqueue step after the commit.
-- `src/modules/users/services/index.ts` — Barrel and public surface of the users module's service layer. It assembles the User document's admin CRUD, search and a few sibling-facing reads into a single `userService` object. Controllers and sibling modules call through it rather than the per-flow files. Flows such as authenticate, register, verify, 2FA and erase belong to `account` and sit behind a separate `account` friend file (`../friends/account.ts`, relative to this file) that is not part of this barrel.
+- `src/modules/users/services/index.ts` — Barrel and public entry point for the users module's service layer. It collects the per-flow functions (read, create, update, role, activation, remove, lookups, credentials) into a single `userService` object. This object covers the User document's admin CRUD and search, plus the few reads sibling modules actually use. Flows that authenticate, register, verify, 2FA-protect or erase belong to `account` and sit behind `src/modules/users/friends/account.ts`.
 - `src/modules/users/services/lookups.ts` — The read side of the `account` end of the shared kernel. It exposes named, thin pass-through lookups over `userRepository`. Each function is named for the question it answers (login, OAuth link, email collision, and so on). It deliberately exposes no raw `save`, `build`, `create` or arbitrary-filter read, so a sibling module can't use the barrel as a general-purpose write handle.
 - `src/modules/users/services/own-account.ts` — Provides the "doors" through which the `account` module reaches the user record for cases the admin doors (`updateById`, `removeById`) can't serve: the owner editing their own profile, the owner's scheduled deletion (lock, restore, purge), the inactivity reaper's two deletes, and the ops erasure-ledger reapply. Each door narrows the raw `update` / `remove` / `erase`, which skip the ban check and staff protection and so stay `@internal`.
-- `src/modules/users/services/personal-data-subject.ts` — Builds the `PersonalDataSubject` that identifies who a data export or an erasure is about, derived from the stored user account. It centralizes this so the export (`account`) and the erasure cascade give every module the same subject.
+- `src/modules/users/services/personal-data-subject.ts` — Builds the `PersonalDataSubject` that identifies whom a data export or an erasure is about, read from the stored user account. Keeping this in one place means the export (`account`) and the erasure cascade (`remove`) pass every module the same subject.
 - `src/modules/users/services/read.ts` — Read-side service functions for the users module: admin search, single-document lookups, staff contact resolution, and conversion of user documents or rows into the contract shapes (`User`, `UserListItem`) returned to callers. It sits between the user repository, the access service (roles) and the presenter.
 - `src/modules/users/services/reaper.ts` — Provides the user-side reads for the inactivity reaper (`reap:inactive-accounts`), one per stage. Each read fetches candidate accounts from the user repository and then removes anyone who holds a staff role, so the reaper only ever acts on customer accounts. It also runs the personal-data minimisation stage.
 - `src/modules/users/services/reencrypt.ts` — Provides the `users` collection's part of key rotation: it re-encrypts the stored encrypted fields (the phone and the 2FA secrets) onto the newest key of their ring. It is run by the ops script `reencrypt` and delegates the actual work to `userRepository.reencrypt`. This file only says which documents to select and which fields to walk.
 - `src/modules/users/services/remove.ts` — Implements soft delete, hard delete (erasure), and restore for user accounts. A hard delete runs a transactional erasure cascade across every registered personal-data eraser, and the service also covers cancelling an owner-requested deletion during its grace period.
-- `src/modules/users/services/role-refusal.ts` — Translates a refused role grant into the HTTP response the client receives. A caller who isn't allowed to hand out roles gets a 403. A role name that can't be assigned gets a 422 on the `role` field. The admin create flow (`src/modules/users/services/create.ts`) and the role door (`src/modules/users/services/role.ts`) share it, so both return the same answers.
+- `src/modules/users/services/role-refusal.ts` — Turns a refused role grant into the HTTP answer. A caller who isn't allowed to hand out roles gets a 403. A role name that can't be given gets a 422 on the `role` field. The admin create flow (`src/modules/users/services/create.ts`) and the role door (`src/modules/users/services/role.ts`) share it, so both respond the same way.
 - `src/modules/users/services/role.ts` — The "role door" for users: `assignUserRole` and `revokeUserRole` are the only way an existing account is given or loses a staff role. Each is a state change with its own check and audit row, so a repeat yields a 409 rather than a second success. Authorization is judged by the `assign:Role` grant, not by `access`'s protection of staff accounts. Concurrent callers naming different roles both succeed and the last write wins, since there is no `If-Match` fencing.
 - `src/modules/users/services/sign-in-methods.ts` — Builds the `signInMethods` section of the account data export. It reports which ways into an account exist (linked OAuth providers and enrolled second factors) as facts about the account, never as secrets that could open it. It is a separate section because linked provider identities count as personal data for GDPR access requests (Art. 4(1), Art. 15), but they sit on the User document behind `select: false`, so the `profile` section does not include them.
-- `src/modules/users/services/signup.ts` — Account-creation service for the users module. It wraps `userRepository` with narrowly typed entry points for each way an account can come into existence (self-service signup, OAuth signup, an anti-automation decoy) and for linking/unlinking OAuth providers. The narrow field types are the point: each caller can set only the fields its flow is allowed to set.
+- `src/modules/users/services/signup.ts` — Account-creation helpers for the `account` flows: self-service signup, OAuth-vouched signup, the anti-automation decoy, and OAuth link/unlink. The functions are thin wrappers over `userRepository`. The file exists mainly to define a separate, narrowly typed field set for each entry point, so callers can't pass fields they shouldn't.
 - `src/modules/users/services/update.ts` — Admin-side user update. It assigns changed fields onto a loaded user document and saves it in a transaction. It also enqueues an outbox event when personal data was rectified, cleans up a replaced avatar, and writes an audit row. Every service here returns a result envelope (`ResponseSuccess | ResponseReject`) instead of throwing.
 - `src/modules/users/tests/contract/api.contract.test.ts` — Contract tests for the `/users` and `/account` HTTP endpoints. Its main job is to act as a credential-leak guard. `openapi.yaml`'s `User` schema declares `additionalProperties: false`, so any undeclared field on a user response (a password, an argon2 hash) fails here, including fields nobody thought to name.
 - `src/modules/users/tests/factories.ts` — Test helpers that persist users to the test database. They sit on top of the plain-payload builder in `../factories`, so there is only one `makeUser` and this file only saves what it returns. Passwords are plain text until the model hashes them on save, so tests authenticate with `PLAIN_PASSWORD`. Defaulted fields are left unset so `createUser()` uses the real schema defaults.
@@ -187,7 +191,7 @@ flowchart LR
 - `src/modules/users/tests/unit/actions.test.ts` — Unit tests for `userActionsFor`, treated as a pure table: caller role × account state → a set of action flags. The module comment says the same matrix over real routes is the users contract suite. Here each test names the permission key or account state that produces the result.
 - `src/modules/users/tests/unit/factories.test.ts` — Unit tests for the user fixture builder `makeUser` and for the shared password constants used across user-related tests. It guards the fixture contract (plaintext password, omitted defaults, override handling) and checks that each password constant still plays its intended role against the real signup password policy.
 - `src/modules/users/tests/unit/mark-sessions-ended.test.ts` — Unit tests for `markSessionsEnded`, the credentials service function that sets a user's `tokensValidAfter` epoch. The tests pin down two rules: the epoch is set on the loaded document, and it only ever moves forward.
-- `src/modules/users/tests/unit/password-hash-conformance.test.ts` — Conformance test that runs a shared set of cases against this module's argon2id verifier. The file's header comment says the PHP twin's password hashes must answer the same cases identically, so this keeps the two implementations in agreement.
+- `src/modules/users/tests/unit/password-hash-conformance.test.ts` — A conformance test that runs a shared set of cases against this module's argon2id verifier (`verifyPassword` from `src/modules/users/password-hash.ts`). The header comment names the cases file as `src/modules/users/cases/password-hash.cases.yaml`. The PHP twin's password hashes must answer those same cases identically, so both implementations stay in agreement.
 - `src/modules/users/tests/unit/password-hash.test.ts` — Unit tests for the `password-hash` module, which implements argon2id password hashing using `node:crypto`. The tests cover the properties the module's header comment lists: a hash/verify round trip, rejection of wrong passwords, no 72-byte limit (the bcrypt behaviour this replaced), a unique salt per hash, and refusal, rather than a throw, of stored values that are not argon2id strings.
 - `src/modules/users/tests/unit/presenter.test.ts` — Unit tests for how `presentAccount` handles a user's stored, encrypted phone number. They pin down that an undecryptable phone is dropped from the account view, logged without its value, and counted in a metric, so one bad phone does not break every account page.
 - `src/modules/users/tests/unit/public-events.test.ts` — Unit tests that pin down what webhook subscribers are told about a person. They check that the users module's manifest projects domain events into public events (event name plus payload) that carry ids only and never personal values.

@@ -6,49 +6,53 @@ tags:
 type: module
 module: shared/
 files: 52
-updated: 2026-12-14T16:55:42.487449+00:00
+updated: 2026-12-15T06:49:35.035249+00:00
 ---
 
 # shared/
 
 ## Purpose
 
-`shared/` holds the language-neutral source of truth that two sibling backends, `boilerplate-node-backend` and `boilerplate-php-laravel-backend`, keep byte-identical. It has three kinds of content. `rules/` holds declarative data: roles, cookies, defaults, rate limits, metrics, outbox policy and similar. `contracts/` holds the API contracts and the lint rules for them. `cases/` holds test-case tables that each implementation runs against its own code. The aim is for both backends to behave the same, not only to agree on rule outcomes.
+`shared/` is the language-neutral source of truth that lets two backends, `boilerplate-node-backend` and `boilerplate-php-laravel-backend`, behave identically. It holds declarative data (permissions, roles, cookies, defaults, rate limits, metrics, jobs, and similar), API contracts (OpenAPI and AsyncAPI), and shared test-case tables. Several of these files are committed byte-for-byte in both repos. Many are also generated, or feed generated code, through `npm run regenerate`.
 
 ## Key parts
 
-- **Authorization model**
-  - `authorization-keys.generated.yaml` is the single bundle of every permission rule and action. A role can only reference a rule declared here.
-  - `contracts/authorization-keys.root.yaml` and `contracts/authorization-keys.kernel.yaml` supply the app-level `core` rules and the `Translation` subject keys.
-  - `rules/authorization-roles.root.yaml` is the hand-written root of the role model. `rules/authorization-roles.generated.yaml` is the merged result that both seeders read.
-- **Generated vs. hand-written files**
-  - Files named `*.generated.*` are produced by `npm run regenerate`. They merge a `*.root.yaml` residual with per-module fragments (`src/modules/<name>/…`) and must not be edited by hand. Examples are `authorization-keys.generated.yaml`, `authorization-roles.generated.yaml`, `cookies.generated.yaml` and `frontend-links.generated.yaml`.
-  - `rules/schemas/*.generated.schema.json` are JSON Schemas for these rule documents.
-- **Rules (`rules/`)** — declarative data for things that don't belong to a single module:
-  - Access and safety: `audit-actions.yaml`, `cookies.root.yaml`, `log-redaction.yaml`, `images.yaml` (accepted raster formats by magic bytes, SVG excluded).
-  - Operations: `defaults.yaml`, `rate-limits.yaml`, `outbox.yaml`, `jobs.yaml` (generates TypeScript and `docker/crontab`), `metrics.yaml`.
-  - Links: `frontend-links.root.yaml` and its generated registry, also synced to the paired frontend.
-- **Contracts (`contracts/`)**
-  - OpenAPI: `openapi.root.yaml` holds the API-wide conventions and shared error codes. Modules add their own fragments, which a bundler merges.
-  - AsyncAPI: `asyncapi.root.yaml`, `asyncapi.workers.yaml` and `asyncapi.domain-events.yaml` cover the service preamble, the worker queues and unowned domain events.
-  - Spectral rulesets: `spectral.yaml` (the full OpenAPI contract), `spectral.modules.yaml` (single module fragments), `spectral.asyncapi.modules.yaml` and `spectral.asyncapi.names.yaml` (AsyncAPI sections and US-English names).
-- **Shared test cases (`cases/`)** — data tables that each backend checks against its own implementation:
-  - Security and access: authorization (mostly deny cases, with `allow` controls), SSRF policy, security headers, request headers (`If-Match`, `x-request-id`), rate-limit keys.
-  - Crypto: test vectors, with ciphertexts sealed by independent `node:crypto` code and TEST-ONLY keys.
-  - Values: money, env booleans, email-to-mailbox normalization, outbox backoff, permission-model version.
+- **`rules/`**: declarative project rules, kept as data instead of code.
+  - Authorization: `authorization-roles.root.yaml` is hand-written. `authorization-roles.generated.yaml` is merged from it plus each module's `authorization-roles.yaml`. Both backends' seeders read the generated file.
+  - Operational config: `defaults.yaml` (default numbers, each overridable by an env var), `rate-limits.yaml`, `outbox.yaml`, `jobs.yaml` (becomes generated TypeScript and `docker/crontab`), and `metrics.yaml`.
+  - Data protection and uploads: `cookies.root.yaml` and `cookies.generated.yaml`, `log-redaction.yaml`, `images.yaml` (magic-number image validation, SVG excluded), and `audit-actions.yaml`.
+  - Frontend links: `frontend-links.root.yaml` and `frontend-links.generated.yaml`, which are also synced to the paired frontend.
+  - `rules/schemas/`: JSON Schemas for the generated rule files.
+- **`authorization-keys.generated.yaml`**: the single bundle of every permission rule and action. It is spliced from per-module `authorization.yaml` fragments plus a root residual. Roles can only reference rules declared here.
+- **`contracts/`**: API and lint contracts.
+  - `openapi.root.yaml` holds the API-wide conventions and shared error codes.
+  - `asyncapi.root.yaml`, `asyncapi.domain-events.yaml` and `asyncapi.workers.yaml` cover events and job queues that belong to no module.
+  - `authorization-keys.root.yaml` and `authorization-keys.kernel.yaml` hold the root and `core` permission declarations. The kernel file covers the `Translation` subject.
+  - The `spectral.*.yaml` files are lint rulesets for the OpenAPI and AsyncAPI contracts, for whole documents, single module fragments, and US-English names.
+- **`cases/`**: data tables that each backend runs against its own implementation. Topics:
+  - authorization (mostly deny cases)
+  - crypto vectors (test-only keys)
+  - env booleans
+  - money
+  - email normalization
+  - outbox backoff
+  - permission-model version
+  - rate-limit keys
+  - request headers
+  - security headers
+  - SSRF policy
 
 ## How it connects
 
-- **`src/modules/`** (including `account`, `cart`, `delivery`): each module contributes fragments such as `authorization.yaml`, `authorization-roles.yaml`, `cookies.yaml`, `openapi.yaml`, `asyncapi*.yaml` and `module.yaml` (jobs, rate limits). `npm run regenerate` merges these with the `shared/` roots into the `*.generated.*` files.
-- **`scripts/`**: the regenerate and bundling tooling, along with the lint and `sync:frontend` commands, operates on these files.
-- **`src/infrastructure/`**: runtime code reads names and lifetimes from the rules, for example cookie names and lifetimes and the log scrubber's secret entries. Rate limits, outbox policy, jobs and metrics are also declared here as data, but their behavior stays in code.
-- **`docs/` and `docs/understand/`**: documentation links to these files. For example, `docs/understand/data-protection.md` links to the cookie catalogue.
-- **Paired frontend**: it receives `frontend-links.generated.yaml` and the public API contract. The backend-only domain-event contract is not sent.
+- **`src/modules/`** (including `account`, `cart` and `delivery`): each module contributes fragments such as `authorization.yaml`, `authorization-roles.yaml`, `cookies.yaml`, `openapi.yaml`, `asyncapi*.yaml` and `module.yaml`. These are merged with the `shared/` roots. Modules also declare their own jobs and rate limits in `module.yaml`.
+- **`scripts/`**: `npm run regenerate` and the lint commands produce the `*.generated.*` files and run the Spectral rulesets. `sync:frontend` copies files such as the frontend links to the paired frontend.
+- **`src/infrastructure/`**: runtime code reads names and lifetimes from these files. Examples are cookie settings, the log scrubber's secret list, and metrics and rate-limit definitions. Some files (`outbox.yaml`, `jobs.yaml`) are turned into generated TypeScript under `src/kernel/`.
+- **`docs/` and `docs/understand/`**: documentation links to these files, for example `data-protection.md` linking to the cookie catalogue.
 
 ## Where to start
 
-- `shared/contracts/authorization-keys.root.yaml` explains the permission vocabulary and scopes, and how the generated bundle is assembled. `shared/rules/authorization-roles.root.yaml` is its companion for roles.
-- `shared/cases/authorization.cases.yaml` shows what the cross-backend contract looks like in practice. It is a quick way to see the deny and allow behavior both implementations must match.
+- `shared/rules/authorization-roles.root.yaml` together with `shared/contracts/authorization-keys.root.yaml`: they show how permissions and roles are modelled as data and how the generated bundles are assembled.
+- `shared/cases/authorization.cases.yaml`: it shows how the "shared data, tested by each twin" pattern works in practice.
 
 ## Connected modules
 ```mermaid
@@ -56,7 +60,7 @@ flowchart LR
     m_shared["shared/"]
     m_docs["docs/<br/>79 files"]
     m_docs_understand["docs/understand/<br/>88 files"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
     m_src_modules["src/modules/<br/>267 files"]
     m_src_modules_account["src/modules/account/<br/>221 files"]
@@ -91,14 +95,14 @@ flowchart LR
 - `shared/contracts/asyncapi.domain-events.yaml` — AsyncAPI 3.0.0 contract for domain events that belong to no module. Currently it declares only the outbox's own `outbox.event_dead`. Every other event is declared by its emitting module in `src/modules/<module>/asyncapi.domain-events.yaml`, and the bundler merges those into this section. It is backend-only: it never reaches the public AsyncAPI document the paired frontend receives, because a domain event is not a promise to an API client (webhook events are).
 - `shared/contracts/asyncapi.root.yaml` — The preamble of the service's AsyncAPI 3.0.0 contract. It declares facts about the service itself (version, application `id`, `info` prose, tags, default content type) once, so domain modules don't restate them. It is the async twin of `openapi.root.yaml`.
 - `shared/contracts/asyncapi.workers.yaml` — A standalone AsyncAPI 3.0.0 document for the `worker.*` job queues that belong to no domain (e.g. sending email, digesting images). It sits beside the root contract rather than inside a module, because these queues make sense even in an app with no modules. Webhook delivery is deliberately excluded: it is webhooks' own queue (`src/modules/webhooks/asyncapi.internal.yaml`).
-- `shared/contracts/authorization-keys.kernel.yaml` — Declares the authorization keys (rules) and permission sets owned by the `core` module for the `Translation` subject. It lets any module that writes translatable content gate rewording behind a dedicated key, independent of whether the `locales` module is installed.
+- `shared/contracts/authorization-keys.kernel.yaml` — Declares the authorization keys (rules) and permission sets owned by the `core` module for the `Translation` subject. It makes translating an entity's fields a separately gated permission. A translator can reword content without gaining the ability to change the underlying entity's values.
 - `shared/contracts/authorization-keys.root.yaml` — The root residual of the generated authorization "bundle": the single declaration of every permission rule and permission set. `npm run regenerate` splices it together with one fragment per owning module; this file contributes the vocabulary, scopes, step-up tiers, and the app-level `core` rules. It is committed byte-identical in `boilerplate-node-backend` and `boilerplate-php-laravel-backend`, so both backends share one permission model.
 - `shared/contracts/openapi.root.yaml` — The root OpenAPI 3.1.0 document ("Boilerplate API", version `0.1.0`, AGPL-3.0-or-later) for a codegen-oriented contract meant for multi-project, multi-language use (client/server stubs, DTOs, SDKs). It holds the API-wide conventions (language negotiation, success shapes, error format) and the error codes that belong to no single module. Each module contributes its own `openapi.yaml` fragment, and a bundler merges those with this root.
-- `shared/contracts/spectral.asyncapi.modules.yaml` — A Spectral ruleset for linting a single section of the AsyncAPI contract on its own (`npm run lint:asyncapi:modules`). Each section (`src/modules/<name>/asyncapi.yaml`, `shared/contracts/asyncapi.workers.yaml`) is a complete AsyncAPI document but not a complete API, so the rules that ask for service-wide facts are turned off here. They stay enabled for the assembled bundles via `npm run lint:asyncapi`. It is the async counterpart of `spectral.modules.yaml`.
+- `shared/contracts/spectral.asyncapi.modules.yaml` — A Spectral ruleset (run by `npm run lint:asyncapi:modules`) for linting individual sections of the AsyncAPI contract on their own: each `src/modules/<name>/asyncapi.yaml` and `shared/contracts/asyncapi.workers.yaml`. Each section is a complete AsyncAPI document but not a complete API, so this ruleset turns off only the rules that ask a section to restate service-wide facts. It is the async counterpart of `spectral.modules.yaml`.
 - `shared/contracts/spectral.asyncapi.names.yaml` — A Spectral ruleset, run via `npm run lint:asyncapi:names`, that checks the machine-read names in the bundled AsyncAPI contract are spelled in US English. It is the AsyncAPI counterpart of the `names-in-us-english-*` rules in `spectral.yaml` (AIP-190, Zalando #103). Only names are checked. Prose is not.
 - `shared/contracts/spectral.modules.yaml` — A Spectral ruleset for linting a single module's OpenAPI fragment (`src/modules/<name>/openapi.yaml`) on its own, run via `npm run lint:openapi:modules`. Each module is a valid OpenAPI document but not a complete API, so this file switches off the rules that expect a document to describe the whole deployment.
 - `shared/contracts/spectral.yaml` — The main Spectral ruleset for the project's OpenAPI contract. It extends `spectral:oas` and adds house rules that enforce operation and schema naming, explicit security declarations, OpenAPI 3.1 correctness, problem-document error bodies, and request-string length limits. Each rule is set to `error` severity.
-- `shared/rules/audit-actions.yaml` — Declares the audit actions that belong to no single module. The guards emit them for requests refused before any domain saw them, so no module could own them. It is the source list for `CoreAuditAction`.
+- `shared/rules/audit-actions.yaml` — Declares the audit actions that belong to no single module. Guards emit them for requests refused before any domain code saw them, so no module could own them. The file is the source of truth for these action strings.
 - `shared/rules/authorization-roles.generated.yaml` — The merged, flat list of preset authorization roles every installation starts with. It is generated by `npm run regenerate` from `shared/rules/authorization-roles.root.yaml` plus every module's `authorization-roles.yaml`, and must not be edited by hand. It is committed byte-identical in the Node and PHP/Laravel backends, and both seeders read it. This makes the two backends produce the same roles, not just the same rule outcomes. Deployments may edit roles after seeding, so they are a starting point and not a schema.
 - `shared/rules/authorization-roles.root.yaml` — The hand-written root of the role model: it declares the preset staff and platform roles every installation starts with, plus the `audience` roles (`guest`, `unverified`, `customer`) that describe what a request is before any staff role is added. Modules extend it from their own `authorization-roles.yaml` (roles, grants, descriptions), and `npm run regenerate` merges everything into `shared/rules/authorization-roles.generated.yaml`. That generated file is committed byte-identical in the Node and PHP/Laravel backends, and both seeders read it. This keeps the two backends producing the same installation, not just agreeing on rules.
 - `shared/rules/cookies.generated.yaml` — A generated, read-only catalogue of every cookie the backend sets. The header says it is produced by `npm run regenerate` from `shared/rules/cookies.root.yaml` plus every module's `cookies.yaml`, so it must not be edited by hand. The code that sets each cookie reads its name and lifetime from here, and the log scrubber reads the `secret` entries. `docs/understand/data-protection.md` links to it.
@@ -109,7 +113,7 @@ flowchart LR
 - `shared/rules/images.yaml` — Declares which raster image formats an upload may be, identified by their leading bytes (magic numbers) rather than the client-supplied `Content-Type`. SVG is deliberately excluded because browsers execute it as XML. It is the source of truth for upload image validation.
 - `shared/rules/jobs.yaml` — Declares, as data, the kernel's scheduled jobs that belong to no module. A module's own jobs live in its `module.yaml` under `jobs:` with the same fields. The file is not read at boot. `npm run regenerate` turns it into generated TypeScript for the jobs and, together with module jobs, into `docker/crontab`. What each job runs, its lease and what it needs booted stay in code.
 - `shared/rules/log-redaction.yaml` — Declares which field names a log line or trace span must never carry in clear. Keys are compared after normalisation (lowercased, `_` and `-` dropped), so one entry covers every spelling (`new_password`, `newPassword`, `new-password`).
-- `shared/rules/metrics.yaml` — Declarative catalog of every infrastructure metric: its name, kind, help text, label names and (for histograms) buckets. Dashboards and alert rules are written against these names, so they are kept as data. Recording, `collect()` hooks and the registry remain code, and a module's own metrics stay in its `metrics.ts`.
+- `shared/rules/metrics.yaml` — Declarative catalogue of every infrastructure metric: its name, kind, help text, label names and (for histograms) buckets. Dashboards and alert rules are written against these names, so they are kept as data. Recording, `collect()` hooks and the registry remain code. A module's own metrics stay in its `metrics.ts`.
 - `shared/rules/outbox.yaml` — Declares the transactional outbox's retry-policy defaults as plain data. It is not read at boot: `npm run regenerate` generates a TypeScript file under `src/kernel/` from it, and the PHP twin copies the values from it, so both implementations share one source of truth.
 - `shared/rules/rate-limits.yaml` — Declares the kernel's rate-limit budgets as data: the browsing ("global") brake, the api-key brake and the image-upload brake. It is the single declarative source for their names, namespaces, env vars, default maximums, window and audit mode. A module's own budgets live in its `module.yaml` under `rateLimits:`, using the same fields.
 - `shared/rules/schemas/audit-actions.generated.schema.json` — A JSON Schema (draft 2020-12) describing the shape of a generated list of audit actions. The filename's `.generated` marker suggests it is produced by tooling rather than hand-edited. It validates that each action has a namespaced identifier and a human-readable description.

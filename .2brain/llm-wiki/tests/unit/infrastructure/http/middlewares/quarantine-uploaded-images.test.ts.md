@@ -1,40 +1,41 @@
 ---
 source: tests/unit/infrastructure/http/middlewares/quarantine-uploaded-images.test.ts
-generated_at: 2026-12-14T16:22:11.094097+00:00
+generated_at: 2026-12-15T06:43:41.075581+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/infrastructure/http/middlewares/quarantine-uploaded-images.test.ts
 
 ## Purpose
-Unit tests for the `quarantineUploadedImages` middleware in `upload.ts`. The middleware sits between multer writing a staged file and the API having an image. It turns the staged upload into a quarantined one. Whenever the queue isn't `ready` (no broker, unreachable, or still connecting), it also digests the image inline. The tests assert each failure mode. The image store, filesystem, queue and digest worker are all mocked, because the subject is the middleware's handling of them, not where bytes land or how they are re-encoded.
+Unit tests for the `quarantineUploadedImages` middleware. This middleware sits between multer writing a staged file and the API having an image. It quarantines the upload. When the queue state is not `ready`, it also digests the image inline. The tests cover each failure mode. The image store, filesystem, queue and digest pipeline are all mocked, so the tests check only how the middleware handles them.
 
 ## Key elements
-- **Module mocks** — `@infrastructure/adapters/image-store` (`quarantine`, `removeQuarantined`, `remove`), `.../filesystem` (`deleteFile`, `moveFile`), `.../queue` (`queueState`, `publishToQueue`) and `.../image.worker` (`digestQuarantinedImage`). The tests retrieve them with `jest.requireMock`.
-- **`uploaded(path)`** — builds a stub multer file object using `asStub`.
-- **`fakeResponse(statusCode)`** — an `EventEmitter` with a `statusCode`, so tests can `emit('close')` the way Node's response does.
-- **`run(request, response?)`** — calls the middleware and resolves with whatever it passed to `next` (asserted with `toBeUndefined` on success, or the error itself on failure).
-- **`broker ready` suite** (`queueState` returns `'ready'`)
-  - A single upload is committed through `imageStore.quarantine`, its key goes into `request.quarantinedImageKeys`, and no digest runs.
-  - A request with no file passes straight through.
-  - A rejected quarantine fails the request (the error reaches `next`) and deletes the staged file via `deleteFile`.
-  - `next()` is still reached when that cleanup itself rejects.
-- **`no broker ready` suite** (`'disabled'`, plus `'unavailable'` and `'connecting'` via `it.each`)
-  - The digest runs inline with `digestQuarantinedImage(key, stem)`. The request gets `storedImageUrls` and `storedThumbnailUrls`, and `quarantinedImageKeys` stays undefined.
-  - Only the final extension is stripped for the stem, so a key with dots in its stem (such as `a.b.png`) gives `a.b`.
-  - If the digest rejects, the request fails and `imageStore.removeQuarantined` is called.
-- **`unclaimed upload at close` suite** — covers the close hook.
-  - Closing with 400, 422 or 500 deletes a pending upload via `removeQuarantined`.
-  - An inline-digested upload is deleted via `imageStore.remove` with its promoted image URL.
-  - A 201 response keeps the upload.
-  - A request with `uploadClaimed = true` keeps it even on a 500.
+- **Module mocks**: `@infrastructure/adapters/image-store` (`quarantine`, `removeQuarantined`, `remove`), `.../filesystem` (`deleteFile`, `moveFile`), `.../queue` (`queueState`, `publishToQueue`) and `.../image.worker` (`digestQuarantinedImage`). They are retrieved with `jest.requireMock`.
+- **`uploaded(path)`**: builds a stub `Express.Multer.File` using `asStub`.
+- **`fakeResponse(statusCode)`**: an `EventEmitter` with a `statusCode`. Tests emit `close` on it to simulate Node's response closing.
+- **`run(request, response)`**: calls the middleware and resolves with whatever it passed to `next`. On success nothing is passed, so the promise resolves with no value. On failure it resolves with the error.
+- **Describe blocks**:
+  - *Broker ready* (`queueState` = `ready`):
+    - A single upload is quarantined and its key is recorded in `request.quarantinedImageKeys`. No digest runs.
+    - A request with no file passes straight through.
+    - If the store rejects, the request fails with that error and the staged file is deleted with `deleteFile`.
+    - `next()` is still reached when the cleanup `deleteFile` also rejects.
+  - *No broker ready* (`disabled`, `unavailable` or `connecting`):
+    - The digest runs inline with `digestQuarantinedImage(key, stem)`.
+    - `request.storedImageUrls` and `request.storedThumbnailUrls` are set, and `quarantinedImageKeys` is left unset.
+    - Only the final extension is stripped, so a key with dots in its stem, such as `a.b.png`, gives the stem `a.b`.
+    - If the digest rejects, the request fails and `removeQuarantined` is called.
+  - *Unclaimed upload at close*: the response `close` hook cleans up an upload that no write claimed.
+    - On status 400, 422 or 500 it calls `removeQuarantined`.
+    - For an inline-digested upload it calls `remove` with the promoted URL.
+    - It keeps the upload when the status is a success (201) or when `request.uploadClaimed` is true.
 
 ## Relationships
-- Imports `quarantineUploadedImages` from `src/infrastructure/http/middlewares/upload.ts`, the unit under test.
-- Imports `asStub` from `tests/support/stub.ts` (aliased `@tests/stub`) to build the typed partial multer file stubs.
+- Tests `quarantineUploadedImages` from `src/infrastructure/http/middlewares/upload.ts`. The file also relies on the request properties that middleware sets: `quarantinedImageKeys`, `storedImageUrls`, `storedThumbnailUrls` and `uploadClaimed`.
+- Uses `asStub` from `tests/support/stub.ts` (imported as `@tests/stub`) to build the typed multer file stub.
 
 ## Notes
-- The inline-digest owner argument is the key's stem, not the full key. The comments say `image-store.ts#promote` appends the digested mime's own extension, so passing the whole key would double it (`<hex>.png-<hash>.png`). The multi-dot test is regression coverage for this.
-- A broker that is configured but unreachable or connecting is treated like no broker. A pending key would answer the request before the file exists.
-- Cleanup of the staged file after a failed commit has no `.catch()` of its own. The test guards that the middleware's outer chain still calls `next()`, so the request does not hang.
-- `fakeResponse` extends `EventEmitter` on purpose, with an eslint disable for `unicorn/prefer-event-target`, because Node's `ServerResponse` is EventEmitter-based.
+- The inline digest is passed the key's stem rather than the whole key. Passing the whole key would double the extension, because the promote step appends the digested mime's extension. One test is a regression test for this.
+- The `unavailable` and `connecting` states deliberately take the same inline-digest path as `disabled`. The comments say a pending key in those states would answer before the file exists.
+- `deleteFile` is mocked to resolve `true` by default. The cleanup-failure test overrides it once with `mockRejectedValueOnce`.
+- The close-hook tests clear `imageStore.remove` and `removeQuarantined` in `beforeEach`. Some tests clear them again after `run` so that only the effect of `close` is asserted.

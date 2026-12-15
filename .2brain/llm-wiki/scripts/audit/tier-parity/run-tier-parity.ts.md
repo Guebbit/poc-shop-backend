@@ -1,24 +1,27 @@
 ---
 source: scripts/audit/tier-parity/run-tier-parity.ts
-generated_at: 2026-12-14T10:12:49.882006+00:00
+source_sha256: 714b68983bac382fcbdba0845b42b3828b74a47587d3339a0ee8eecb2eca3aca
+context_sha256: bf9618bc8517f4e587292ce6eeac8cf49f8e9bbfcb6adc3abf1bdeae4e42c593
+generated_at: 2026-12-15T05:55:18.371014+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/audit/tier-parity/run-tier-parity.ts
 
 ## Purpose
-Command-line entry point for the tier-parity check, run via `npm run audit:tier-parity` from the repo root. It prints the differences between neighbouring tiers that the tier-parity config does not explain. It is a report only: it exits 0 whatever it finds.
+Command-line entry point for the tier-parity check, run with `npm run audit:tier-parity` from the repo root. It prints the differences between neighbouring tiers that `tier-parity.yaml` does not explain. It is a report, so it exits 0 whatever it finds.
 
 ## Key elements
-- Single top-level statement: loads the config, runs the check, formats the result and logs it with `console.log`.
-- `loadConfig(...)`: reads the config file at `scripts/audit/tier-parity/tier-parity.yaml`, a path built from `process.cwd()`.
-- `tierParity(process.cwd(), config)`: runs the comparison, using the current directory as the repo root.
-- `formatReport(...)`: turns the result into the text that is printed.
-- Has no exports of its own. It is a `tsx` script (`#!/usr/bin/env tsx`).
+- Shebang `#!/usr/bin/env tsx`, so the file runs directly under `tsx`.
+- A single top-level statement that does the whole job:
+  1. `loadConfig` reads `scripts/audit/tier-parity/tier-parity.yaml`. The path is built from `process.cwd()`.
+  2. `tierParity(process.cwd(), config)` computes the differences.
+  3. `formatReport` turns the result into text, which goes to `console.log`.
+- It defines and exports nothing.
 
 ## Relationships
-- Imports `formatReport`, `loadConfig` and `tierParity` from `./tier-parity` (`scripts/audit/tier-parity/tier-parity.ts`), which holds all the logic. This file only wires them together.
+- Imports `formatReport`, `loadConfig` and `tierParity` from `./tier-parity`. That module holds all the logic, and this file only wires the three calls together and prints the result.
 
 ## Notes
-- The config path uses `process.cwd()` rather than `__dirname` or `import.meta`. The file is byte-identical in a CommonJS repo and an ESM repo, and each of those constructs exists in only one of the two. The script therefore has to be run from the repo root.
-- The exit code stays 0 even when differences are found. Only git's own error stops the script, for example when a tier's branch is missing locally.
+- Paths come from `process.cwd()`, not `__dirname` or `import.meta`. The file is byte-identical in a CommonJS repo and an ESM repo, and each of those two constructs exists in only one of them. Run it from the repo root or the config path won't resolve.
+- Exit 0 is intentional. The only thing that stops it is git's own error, for example when a tier's branch is missing in the local repo.

@@ -1,38 +1,40 @@
 ---
 source: src/modules/payments/services/disputes.ts
 source_sha256: 0f14e384598be98ee30306787804118d516210ba4b220d6f72f61a773a0df488
-context_sha256: b6d0afcd2af68971003f31bb676c2672297a6ec724696d26f8676e7ec3f7ad8e
-generated_at: 2026-11-22T06:49:38.457338+00:00
+context_sha256: cc44cf43bce0c5a452f8a8f73ef49acabd126df94956a7be14c5f054690ee991
+generated_at: 2026-12-15T06:27:00.709318+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/disputes.ts
 
 ## Purpose
-Handles disputes (chargebacks/inquiries) as reported by the payment provider. A verified delivery carrying a dispute's state is stored on its payment, a staff timeline row is written, and events are announced, all in one transaction. The provider's report is taken from the delivery body itself, and ordering is by the stored `observedAt`, not arrival order. A dispute is not a refund: it never touches `amountRefunded`, the order status or a credit note. It only changes what a refund may do (rules live in `src/modules/payments/domain/disputes.ts`).
+Applies provider dispute reports to a payment. A delivery carrying a dispute's state is stored on the payment, written to the order timeline, and announced through the outbox, all in one transaction. The dispute state is taken from the verified delivery body, not fetched from the provider. Ordering uses the stored `observedAt`, not arrival order. A dispute is not a refund: it never touches `amountRefunded`, the order status or a credit note.
 
 ## Key elements
-- `applyDisputeDelivery(payment, report)`: exported entry point. Converts the report to a record, stores it, and logs whether it was applied or ignored as stale.
-- `disputeStanding(paymentId)`: exported. Reads the payment unscoped and returns `{ open, currency }` (whether any dispute, an inquiry included, is still open), or `undefined` if the payment is missing.
-- `recordOf`: turns a `ProviderDisputeState` into a `DisputeRecord`: dates revived, `openedAt` and `observedAt` both set from `observedAt`, `closedAt` stamped for won/lost/accepted/closed (`CLOSED_DISPUTE_STATUSES`), optional `evidenceDueBy` and `dashboardUrl`.
-- `storeDispute`: runs `announceInTransaction`: `paymentRepository.recordDispute`, then timeline rows, then the refunds-owed computation. Returns `null` when the report was stale or repeated.
-- `timelineTypes` / `appendRows`: add `dispute_opened` on a first report and `dispute_closed` when the dispute newly reads closed (closed to closed adds none), written with the session.
-- `flipsToWon`, `owedOf`, `owedAfter`: work out which refunds are owed again. This happens on a newly closed dispute or a lost-to-won flip. `owedAfter` re-reads the payment inside the transaction. `owedOf` combines `refundsOwedAfterWin` and `refundsOwedAfterDispute`, marking the latter `followsFlip: true`.
-- `payloadOf` / `announcementsOf`: build outbox announcements: `PAYMENT_DISPUTE_OPENED` (first write) or `PAYMENT_DISPUTE_UPDATED`, plus one `PAYMENT_REFUND_OWED_AFTER_DISPUTE` event per owed refund. All use the order ID as `aggregateId`.
+- `applyDisputeDelivery(payment, report)` (exported): converts the report with `recordOf`, stores it with `storeDispute`, then logs either "applied" or "stale; ignored".
+- `disputeStanding(paymentId)` (exported): reads the payment with `findByIdScoped` and returns `{ open, currency }`, or `undefined` if the payment is missing. `open` comes from `hasOpenDispute`, so inquiries count as open.
+- `recordOf`: turns a `ProviderDisputeState` into a `DisputeRecord`. It parses dates, sets both `openedAt` and `observedAt` to the report's `observedAt`, and adds `closedAt` for the statuses in `CLOSED_DISPUTE_STATUSES` (won, lost, accepted, closed).
+- `storeDispute`: runs inside `announceInTransaction`. It calls `paymentRepository.recordDispute`, then `appendRows`, then `owedAfter`. It returns the `RecordedDispute`, or `null` if the report was stale or repeated.
+- `timelineTypes` / `appendRows`: write `dispute_opened` for a first report and `dispute_closed` when the dispute newly reads closed. Rows are written one after another, because a session can't take parallel operations.
+- `owedAfter` / `owedOf` / `flipsToWon`: work out which refunds the write left owed again. This only runs when the dispute newly closed or flipped from the bank keeping money to not keeping it (a late win). The payment is re-read inside the transaction. A flip combines `refundsOwedAfterWin` with `refundsOwedAfterDispute`, marking the latter `followsFlip: true`.
+- `announcementsOf` / `payloadOf`: build the outbox announcements. The first is the `PAYMENT_DISPUTE_OPENED` or `PAYMENT_DISPUTE_UPDATED` event. After it comes one `PAYMENT_REFUND_OWED_AFTER_DISPUTE` event per owed refund, each as its own outbox row. All use the order id as `aggregateId`.
 
 ## Relationships
-- `src/modules/payments/repository.ts` (`paymentRepository`): `recordDispute` does the conditional write, `findByOrderId` re-reads the payment in the session, `findByIdScoped` backs `disputeStanding`. `RecordedDispute` describes the write outcome.
-- `src/modules/payments/domain/index.ts`: `isOpenDispute`, `hasOpenDispute`, `bankKeptMoney`, `refundsOwedAfterDispute`, `refundsOwedAfterWin` and the `RefundOwedAfterDispute` type supply the dispute and refund rules.
-- `src/modules/payments/events.ts`: event name constants and `DisputeEventPayload`.
-- `src/kernel/outbox.ts`: `announceInTransaction` and `OutboxAnnouncement` give transactional announcement.
-- `src/modules/orders/index.ts`: `orderService`, used to write the timeline rows.
-- `src/modules/payments/model.ts` / `src/modules/payments/providers/index.ts`: `DisputeRecord`, `PaymentDocument`, `ProviderDisputeState` types.
-- `src/domain-primitives/money.ts`: `padDecimal` formats amounts for payloads and timeline data.
-- `src/infrastructure/adapters/logger.ts`: logs the outcome.
-- `src/types/index.ts`: `DisputeStatus` enum.
+- `../repository` (`paymentRepository`): `recordDispute` does the stale-aware write, `findByOrderId` re-reads the payment in the session, and `findByIdScoped` backs `disputeStanding`.
+- `../domain` (`disputes.ts`, `dispute-end.ts` via the index): the predicates and refund calculations `isOpenDispute`, `hasOpenDispute`, `bankKeptMoney`, `refundsOwedAfterDispute` and `refundsOwedAfterWin`. It also takes the `RefundOwedAfterDispute` type from there.
+- `../events`: provides the event names and the `DisputeEventPayload` type.
+- `../model`: provides the `DisputeRecord` and `PaymentDocument` types.
+- `../providers`: provides the `ProviderDisputeState` input type.
+- `@kernel/outbox`: `announceInTransaction` and `OutboxAnnouncement` give transactional event publishing.
+- `@modules/orders`: the file calls `orderService` from here to append the staff timeline rows.
+- `@domain-primitives/money`: `padDecimal` formats amounts for events and timeline data.
+- `@infrastructure/adapters/logger`: logs the outcome of each applied delivery.
+- `@types`: provides the `DisputeStatus` enum.
 
 ## Notes
-- Inside a transaction the timeline rows are appended one after another, because a session does not take parallel operations.
-- The refunds-owed check reads the payment again inside the transaction, because the snapshot from the delivery predates the write.
-- A report in a different currency from the payment's is stored like any other. Only the refund arithmetic skips it (see `lostToChargebacks`), and staff check its amount in the provider's dashboard.
-- The log call is wrapped in Stryker disable/restore comments, so mutation testing skips it.
+- A stale or repeated report produces no write, no timeline rows and no events.
+- A report in a different currency than the payment's is stored like any other. Only the refund arithmetic skips it (see `lostToChargebacks`), and staff check its amount in the provider's dashboard.
+- A late win (closed to closed) adds no timeline row.
+- The logging block is wrapped in `Stryker disable/restore` mutation-testing comments.
+- Further docs: `docs/modules/payments.md#disputes`.

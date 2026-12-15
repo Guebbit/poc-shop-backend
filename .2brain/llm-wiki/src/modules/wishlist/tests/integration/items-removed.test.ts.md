@@ -1,30 +1,33 @@
 ---
 source: src/modules/wishlist/tests/integration/items-removed.test.ts
-generated_at: 2026-12-14T15:05:49.222450+00:00
+source_sha256: c2157ea8d65d483f683bde65f360a65a395c3ae2ca7ee89ce1a94f53bfb38a2f
+context_sha256: 2a67f642979f8395f49f2cd2b115d145bf8719972bccfc3dd2fcc0a53fb2d278
+generated_at: 2026-12-15T06:35:53.997876+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/wishlist/tests/integration/items-removed.test.ts
 
 ## Purpose
-Integration test verifying that `wishlistService.removeByProductId` publishes a `WISHLIST_ITEMS_REMOVED` domain event listing the users whose wishlists held the removed product (plus the product's titles), and publishes nothing when no wishlist held it. This ensures the `notifications` module never writes a message about nothing.
+Integration test for `wishlistService.removeByProductId`. It checks that the service announces a `WISHLIST_ITEMS_REMOVED` domain event naming the users whose wishlists held the removed product, along with the product's titles. It also checks that the service announces nothing when no wishlist held the product. The module doc says this exists so `notifications` never writes a message about nothing.
 
 ## Key elements
-- `describe('productRemoveFromWishlistsById')` — the single suite; its `beforeEach` calls `resetDomainEvents()`, resets the `announced` mock, and subscribes it to `WISHLIST_ITEMS_REMOVED` via `onDomainEvent`.
-- `announced` — a `jest.fn()` used as the event listener.
-- Test 1, "announces whose wishlists held the product, with its names" — creates a user and a product, adds the product to the user's wishlist with `wishlistService.add(..., testCallerContext)`, then calls `removeByProductId(productId, { en: 'Blue mug' })`. It expects exactly one call with payload `{ userIds: [saver.id], productId, titles: { en: 'Blue mug' } }` and a second argument matched by `expect.anything()`.
-- Test 2, "announces nothing when no wishlist held it" — creates a product that is on no wishlist, calls `removeByProductId`, and expects the listener was not called.
+- `setupTestDb()`: called at module level to set up the test database.
+- `announced`: a `jest.fn()` subscribed to `WISHLIST_ITEMS_REMOVED`. `beforeEach` calls `resetDomainEvents()`, resets the mock, then re-subscribes it with `onDomainEvent`.
+- Test "announces whose wishlists held the product, with its names":
+  - Creates a user and a product, then adds the product to the user's wishlist with `wishlistService.add(..., testCallerContext)`.
+  - Calls `removeByProductId(productId, { en: 'Blue mug' })`.
+  - Expects exactly one call to the handler. The payload is `{ userIds: [saver.id], productId, titles: { en: 'Blue mug' } }`, and the second argument is `expect.anything()`.
+- Test "announces nothing when no wishlist held it": creates a product that no one wishlisted, calls `removeByProductId`, and expects the handler was not called.
 
 ## Relationships
-- `src/modules/wishlist/service.ts` — provides `wishlistService` (including the `add` and `removeByProductId` methods used here), the code under test.
-- `src/modules/wishlist/events.ts` — provides the `WISHLIST_ITEMS_REMOVED` event name.
-- `src/kernel/events.ts` — provides `onDomainEvent` and `resetDomainEvents`, used to capture and isolate events.
-- `src/modules/users/tests/factories.ts` — `createUser` supplies the saver.
-- `src/modules/products/tests/factories.ts` — `createProduct` supplies the product.
-- `tests/support/callers.ts` — `testCallerContext` is passed to `wishlistService.add`.
-- `tests/support/setup-test-db.ts` — `setupTestDb()` is called at module level to prepare the test database.
+- `wishlistService` (`../../service`): the unit under test, using its `add` and `removeByProductId` methods.
+- `WISHLIST_ITEMS_REMOVED` (`../../events`): the event the test subscribes to.
+- `onDomainEvent` and `resetDomainEvents` (`@kernel/events`): used to subscribe the mock and to clear handlers between tests.
+- `createUser` (`@modules/users/tests/factories`) and `createProduct` (`@modules/products/tests/factories`): create the fixtures.
+- `setupTestDb` (`@tests/setup-test-db`) and `testCallerContext` (`@tests/callers`): the shared test DB setup and the caller context passed to `add`.
 
 ## Notes
-- The `describe` title (`productRemoveFromWishlistsById`) doesn't match the method actually tested (`removeByProductId`).
-- `removeByProductId` takes the product titles as an argument; the test passes them in, and the event payload carries them through unchanged.
-- Product ids are converted with `String(product._id)`, while the user id is used as `saver.id` directly.
+- The describe block is named `productRemoveFromWishlistsById`, which doesn't match the method under test, `removeByProductId`.
+- `removeByProductId` takes the titles as an argument, and the event payload passes them through.
+- The handler's second argument is only asserted as `expect.anything()`, so its contents aren't checked here.

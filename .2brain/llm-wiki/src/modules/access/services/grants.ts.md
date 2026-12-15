@@ -1,39 +1,43 @@
 ---
 source: src/modules/access/services/grants.ts
-generated_at: 2026-12-14T11:23:54.425683+00:00
+source_sha256: 0331a580cc648cf8ffb84e48fd525ea7a5ef8787972accf55cb5e7da52c748d7
+context_sha256: f041ea93111874f8e6ef693dc74be966d46f2ac13c187d00edf66a212222f200
+generated_at: 2026-12-15T06:07:40.767198+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/access/services/grants.ts
 
 ## Purpose
-Defines the rules for who may hand out which role. A grant is refused if the role isn't a declared, assignable preset in the target scope, or if the granter lacks `assign:Role`. The rules are enforced by throwing or returning refusals, not left as documentation. The file only decides and audits. It writes no memberships.
+Defines the rules for who may hand out which role. A grant is refused when the role name isn't declared in the requested scope (or isn't assignable), or when the granter lacks the `assign:Role` permission. The rules are executed as refusals, not left as documentation. The file also provides the matching check for revoking a role.
 
 ## Key elements
-- `ASSIGN_RULE` (`'assign:Role'`): the permission that lets someone grant a staff role or change an account that holds one.
-- `AccessInvariantError`: extends `ConflictError`. The HTTP error interpreter maps it to 409 via `instanceof`.
-- `GrantRefusal`: `{ kind: 'not_granter' | 'unknown_role', message }`. `not_granter` maps to a 403 and `unknown_role` to a 422 on the `role` field. The message is internal only.
-- `checkGrant` (private): the non-throwing core, returning `{ lowered }` or `{ refusal }`. Its checks run in this order:
-  1. The granter must hold `assign:Role`. This runs first, so a non-granter learns nothing about which role names exist.
-  2. `findRole(lowered)` must return a role whose `scope` matches the requested scope.
-  3. The role must not have `assignable === false`.
-- `validateGrant(scope, roleName, granter)`: throws `AccessInvariantError` on a refusal. Otherwise it returns the lowercased role name.
-- `grantableRoles(scope, granter)`: returns the names of `PRESET_ROLES` in that scope that `checkGrant` would accept. Clients use it to build role pickers. It has no authority of its own, because the write path re-checks.
-- `assertCanGrant`: a dry run of `validateGrant` that returns nothing. Callers use it to validate before committing other state.
-- `grantRefusalAudited(scope, roleName, granter, context, userId?)`: returns the `GrantRefusal`, or `undefined` if the grant is acceptable. On a refusal it first writes a failure audit row for `ROLE_ASSIGNED`.
-- `assertCanRevoke(context)`: the revoke counterpart. It passes for the system actor or a holder of `assign:Role`, and otherwise throws `AccessInvariantError`.
+- `ASSIGN_RULE` is the `'assign:Role'` permission id that gates granting and revoking staff roles.
+- `AccessInvariantError` extends `ConflictError`. `databaseErrorInterpreter` maps it to HTTP 409 by `instanceof`.
+- `GrantRefusal` has the shape `{ kind: 'not_granter' | 'unknown_role', message }`. `not_granter` is meant to become a 403 and `unknown_role` a 422 on the `role` field. The message is internal only and is never sent to a client.
+- `checkGrant` (not exported) is the non-throwing core. It returns `{ lowered }` or `{ refusal }`, and checks in this order:
+  1. The granter holds `assign:Role`.
+  2. `findRole(lowercased name)` exists and its `scope` matches.
+  3. The role's `assignable` is not `false`.
+- `validateGrant(scope, roleName, granter)` calls `checkGrant`. It throws `AccessInvariantError` on refusal and otherwise returns the lowercased role name.
+- `grantableRoles(scope, granter)` returns the names of `PRESET_ROLES` in that scope that would pass `checkGrant`. Clients build role pickers from it, so the picker and the write path agree.
+- `assertCanGrant(scope, roleName, granter)` is a dry-run `validateGrant` that returns nothing. It lets callers check before committing other state.
+- `grantRefusalAudited(scope, roleName, granter, context, userId?)` returns the `GrantRefusal` instead of throwing. On refusal it first writes a failed `ROLE_ASSIGNED` audit entry through `auditRoleChange`. It returns `undefined` when the grant would be accepted.
+- `assertCanRevoke(context)` passes for the system actor or a caller where `holds(caller, 'assign', 'Role')`. Otherwise it throws `AccessInvariantError`.
 
 ## Relationships
-- `@kernel/permissions` supplies `findRole`, `PRESET_ROLES` and `PermissionRuleId`. These are the source of role scope and `assignable` data.
-- `@kernel/ability` supplies `holds`, used in `assertCanRevoke`.
-- `@kernel/access/tenant` supplies `DEPLOYMENT_TENANT_ID`. It is the tenant ID in the audit row when the scope is `tenant`.
-- `@infrastructure/http/errors` supplies `ConflictError`, which `AccessInvariantError` extends.
-- `../audit` supplies `accessAuditActions`. `./role-audit` supplies `auditRoleChange`. Both are used for the failed-grant audit.
-- `@types` supplies `AuthorizationScope` and `CallerContext`.
-- The doc comments say account create and update call `grantRefusalAudited`, and they point to `saveWithRole` in `users/services/update.ts` as a caller of the grant checks. The `assignRole` the comments refer to is not defined in this file. `src/modules/access/services/index.ts` is a neighbor, but this file's content doesn't show how it uses it.
+- `@kernel/permissions` (`src/kernel/permissions.ts`) supplies `findRole`, `PRESET_ROLES` and the `PermissionRuleId` type.
+- `@kernel/ability` (`src/kernel/ability.ts`) supplies `holds`, which `assertCanRevoke` uses.
+- `@kernel/access/tenant` (`src/kernel/access/tenant.ts`) supplies `DEPLOYMENT_TENANT_ID`. The audit row uses it for the `tenant` scope and `null` for other scopes.
+- `@infrastructure/http/errors` (`src/infrastructure/http/errors.ts`) supplies the `ConflictError` base class.
+- `../audit` (`src/modules/access/audit.ts`) supplies `accessAuditActions`.
+- `./role-audit` (`src/modules/access/services/role-audit.ts`) supplies `auditRoleChange`, which writes the failed-grant audit row.
+- `@types` (`src/types/index.ts`) supplies `AuthorizationScope` and `CallerContext`.
+- The source comments refer to `assignRole`, which this file does not define. They also name the `saveWithRole` caller, which validates a role change before saving the rest of the document.
 
 ## Notes
-- The `granter` argument is required. The code comments say a check that fails open on an omitted argument is no protection. Seeders write through `factories.ts` instead.
-- Audiences such as `customer`, `unverified` and `guest` are computed, never granted. Grants of those names are refused as `unknown_role`.
-- A role's permissions come only from the generated preset YAML, with no caller-supplied list. The file therefore doesn't re-validate permission keys. The comments say `tests/cross-cutting/authorization-keys.test.ts` covers that.
-- The role name is lowercased before lookup, and the audit row also records it lowercased.
+- `granter` is a required argument on purpose. An omitted argument would have to mean "no check", which would fail open. Seeders that have no one to escalate from write through `factories.ts` instead.
+- The permission is checked before the role name. A caller without `assign:Role` learns nothing about which role names exist.
+- Role names are lowercased before lookup.
+- Roles come only from the generated presets (`shared/rules/authorization-roles.generated.yaml`). There is no role editor, so declared permission keys are not re-checked on each grant. `tests/cross-cutting/authorization-keys.test.ts` covers that check once.
+- `customer`, `unverified` and `guest` are computed audiences and are never granted.

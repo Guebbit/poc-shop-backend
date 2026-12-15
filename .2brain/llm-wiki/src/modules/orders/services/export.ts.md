@@ -1,44 +1,40 @@
 ---
 source: src/modules/orders/services/export.ts
-source_sha256: de06ecc1ed089e1d01e000c96dfa5e71f0a91da6733a988b8fd71e1517d70196
-context_sha256: d3755d1a609f0de13afafacf95c2a923e8e097186213ae16f3e6d86d808c2364
-generated_at: 2026-11-22T06:20:18.165455+00:00
+source_sha256: 6a2af089ead972d13eb69b0f3a98a49deadde163c7db91ef3e8f3227439a36de
+context_sha256: cb6cd03f7065b89c66cde6d3221e5bbedc27b6ac4e82c98515f57e19a1c6ccc3
+generated_at: 2026-12-15T06:21:59.849174+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/export.ts
 
 ## Purpose
-Builds the orders CSV export as a stream. It reuses the order list's filters, counts the matching rows against a cap, and then returns a database cursor source plus a CSV writer for the caller to pipe into the HTTP response. Nothing is written to disk or mailed, because a stored file can be forgotten and a link can be forwarded (GDPR Art. 5(1)(e)). If the client disconnects, the caller's `pipeline` destroys the stream and the cursor with it.
+Streams the orders list as a CSV without writing to disk or mailing a link. The file reuses the list's filters, reads matching orders through a repository cursor, and returns a stream pair for the caller to pipe into the HTTP response. Nothing is stored or sent, which the file's header comment ties to GDPR Art. 5(1)(e). If the client disconnects, the caller's `pipeline` destroys the stream and the cursor with it.
 
 ## Key elements
-- `openOrderExport(search, authContext, context)`: the only export. It does the following, in order:
-  1. Applies `withFulfillmentFilter` and `callerScope` to get the filters and the read scope.
-  2. Counts matches. If the count exceeds `orderExportMaxRows()`, it returns a 422 reject with `ERROR_CODES.ORDER_EXPORT_TOO_LARGE` and a translated message, and no rows are read.
-  3. Otherwise it records an audit entry (`ADMIN_ORDERS_EXPORTED`, outcome `success`, target type `order`) with the filter and `rowCount`.
-  4. Returns `{ source, csv }`.
-- `OrderExport`: the interface of the result. `source` is an object-mode `Readable` of row objects and `csv` is a `Transform` that turns them into CSV text.
-- `csvRows` (internal): an async generator that streams the repository's matching orders and maps each one through `toOrderCsvRow`.
-- `orderCsvWriter` (internal): a `csv-stringify` writer with these options:
-  - header line
-  - UTF-8 BOM, so Excel reads accents correctly
-  - columns taken from `ORDER_CSV_COLUMNS`
-  - `escape_formulas: true`
-- `auditedFilter` (internal): copies the filter for the audit row but replaces `email` with `true`, so no personal data is stored.
+- **`openOrderExport(search, authContext, context)`**: the only export. It does the following:
+  1. Applies `withFulfillmentFilter` and `callerScope` to the search.
+  2. Counts matching rows. If the count exceeds `orderExportMaxRows()`, it returns a 422 `ResponseReject` with `ERROR_CODES.ORDER_EXPORT_TOO_LARGE` and a translated message (`orders.export.too-large`). No rows are read in that case.
+  3. Otherwise writes an audit record with `recordAudit` and returns `{ source, csv }`.
+- **`OrderExport`** (interface): `source` is an object-mode `Readable` of row objects. `csv` is a `Transform` that turns them into CSV text.
+- **`csvRows`** (private async generator): iterates `orderRepository.streamMatching(filters, scope)` and yields `toOrderCsvRow(order)`. `Readable.from` wraps it.
+- **`orderCsvWriter`** (private): a `csv-stringify` writer with `header`, `bom` (so Excel reads UTF-8), `columns` from `ORDER_CSV_COLUMNS`, and `escape_formulas`.
+- **`auditedFilter`** (private): copies the filters for the audit row. An `email` filter is replaced with `email: true`, so the address is never recorded.
 
 ## Relationships
-- `src/modules/orders/services/read.ts`: `withFulfillmentFilter` gives the export the same filter handling as the list.
-- `src/modules/orders/services/scope.ts`: `callerScope` turns the `AuthContext` into the read scope that bounds the file.
-- `src/modules/orders/repository.ts`: `orderRepository` provides the count that acts as the cap guard and the cursor stream of matching orders.
-- `src/modules/orders/config.ts`: `orderExportMaxRows()` supplies the row cap.
-- `src/modules/orders/domain/index.ts` (and `src/modules/orders/domain/export.ts`): provides `ORDER_CSV_COLUMNS` and `toOrderCsvRow`.
-- `src/modules/orders/audit.ts` and `src/infrastructure/observability/audit.ts`: `ordersAuditActions` supplies the action name and `recordAudit` writes the row.
-- `src/infrastructure/http/response.ts`: `generateReject` builds the 422 response.
-- `src/infrastructure/i18n/index.ts`: `t` translates the too-large message.
-- `src/types/index.ts`: supplies `AuthContext`, `CallerContext` and `SearchOrdersRequest`.
+- **`src/modules/orders/repository.ts`**: imports `orderRepository` and uses its `countMatching` for the pre-flight cap check and its `streamMatching` for the cursor behind the stream.
+- **`src/modules/orders/services/index.ts`**: a neighbor in the dependency graph. The file's content does not show how the two interact.
+- Other imports:
+  - `./read` (`withFulfillmentFilter`)
+  - `./scope` (`callerScope`)
+  - `../domain` (`ORDER_CSV_COLUMNS`, `toOrderCsvRow`)
+  - `../config` (`orderExportMaxRows`)
+  - `../audit` (`ordersAuditActions`)
+  - shared infrastructure for i18n, HTTP rejects, and audit
 
 ## Notes
-- The row count is the only guard. Paging in `search` is ignored, and the file holds the whole result.
-- The audit row is written when the export is handed over, before any row is streamed. It records the number of rows the export will carry, and a client that disconnects early does not change it.
-- `escape_formulas` does not cover `\0` or the full-width `＝＋－＠`. The source comments say this is documented and not handled.
-- The return type is `Promise<OrderExport | ResponseReject>`, so callers must check for a reject before piping.
+- The cap check is the only size guard. It costs one count query and happens before any stream is created.
+- The audit row records the filter (without the email value) and `rowCount`, never row data. It is written when the export is handed over, not when streaming finishes. A client that disconnects mid-stream still leaves a `success` audit entry.
+- Paging in `search` is ignored, and the file holds the whole result.
+- `escape_formulas` prefixes cells that start with `=`, `+`, `-`, `@`, tab or CR. The code comment says `\0` and the full-width `＝＋－＠` are not handled.
+- The audit and the stream use different filters. The audit records the original `search`, while the stream uses the filters after `withFulfillmentFilter`.

@@ -6,40 +6,62 @@ tags:
 type: module
 module: src/modules/products/
 files: 80
-updated: 2026-12-14T16:58:54.756472+00:00
+updated: 2026-12-15T06:52:39.690707+00:00
 ---
 
 # src/modules/products/
 
 ## Purpose
 
-The `products` module owns the shop's product catalogue: the product model, public storefront reads (list, search, facets, single product), admin writes (create, update, soft/hard delete, restore), and multilingual product text. It also holds the catalogue's own business rules, such as preorder, backorder and availability, as pure functions. It holds no stock; availability is computed from `inventory`'s counts.
+The `products` module owns the product catalogue: public, unauthenticated reads (browse, search, facets, single product), admin writes (create, update, soft delete, hard delete, restore), and product translations. It also holds the catalogue's own business rules: availability, preorder and backorder, stock quantities, and per-caller allowed actions. The product itself stores no stock. Availability combines the product's own settings with counts supplied by `inventory`.
 
 ## Key parts
 
-- **Manifest and wiring**: `module.ts` declares to the kernel what the module contributes (routes, config, locales, image targets, sitemap, translatable fields, scenario subjects). `index.ts` is the public barrel, and the only surface sibling modules may import. `model.ts`, `repository.ts` and `presenter.ts` are kept internal.
-- **HTTP surface**: `routes.ts` defines the router. Reads are public and cached where the answer doesn't depend on the caller, and writes are guarded per route. `controllers/` has thin controllers, mostly built on shared factories (`createSearchController`, `createItemController`, `createUpdateController`, `createDeleteController`, `createRestoreController`). `openapi.yaml` and `probes.ts` describe the contract and the hand-written requests the contract can't express.
-- **Services** (`services/`): `index.ts` assembles `productService` from per-flow files (`search`, `read`, `translated-write`, `remove`, `lookups`). `translated-write.ts` writes a product and its translation rows in one transaction. `remove.ts` handles delete and restore and writes the event through the transactional outbox in the same transaction. `lookups.ts` is the read door for sibling modules. `actions.ts` and `translation-view.ts` control what each caller sees.
-- **Domain rules** (`domain/`): pure logic with the clock passed in. It covers `availability`, `backorder`, `preorder`, `stock` and per-action permission flags (`actions`). `cases/availability.cases.yaml` is the table of fixtures for the availability rules.
-- **Data and persistence**: `model.ts` holds the Mongoose schema, the Zod validation and the serialization transform that stamps `currency` and `actions`. `repository.ts` adds public-visibility scoping, facets, sitemap paging and image writeback.
-- **Events and audit**: `events.ts` holds the event name constants. `asyncapi.domain-events.yaml` declares the channels and payloads and is merged into `shared/contracts/asyncapi.domain-events.yaml`. `audit.ts` registers write-only audit actions via TypeScript module augmentation.
-- **Authorization**: `authorization.yaml` declares rules and rule sets. `authorization-roles.yaml` maps them to roles and audiences, and is merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`.
-- **Config and tax**: `config.ts` declares the two VAT rates and the product-page path template. They are read per call, so a rate change reaches production only after a restart. `resolveTaxRate` in `tax` is the only reader of the rates.
-- **Frontend, SEO and fixtures**: `frontend-links.yaml` declares the product page URL patterns and static pages. `sitemap.ts` lists the active, non-deleted products. `factories.ts` builds catalogue rows for the `shop` scenario and for tests.
+- **Manifest and public surface**
+  - `module.ts` declares what the module contributes to the kernel registry: routes, config, locales, image targets, sitemap entries, translatable fields and scenario subjects.
+  - `index.ts` is the only surface sibling modules may import. It exports the service layer, events, selected config/tax helpers, and domain and model types. The model's runtime pieces (repository, schema, model) are kept internal.
+- **HTTP layer**
+  - `routes.ts` defines the Express router. Reads are public and cached where the response doesn't depend on the caller. Writes need authentication and permissions. Static paths (`/search`, `/facets`) are declared before `/:id`.
+  - `controllers/` has thin controllers, mostly wired onto shared factories (`createSearchController`, `createItemController`, `createUpdateController`, `createDeleteController`, `createRestoreController`). They cover list/search, get, facets, create, PUT/PATCH, delete and restore.
+- **Domain rules (`domain/`)**
+  - Pure, I/O-free logic with the clock passed in: `availability.ts`, `preorder.ts`, `backorder.ts`, `stock.ts` and `actions.ts` (permissions and soft-delete state to `ProductActions` flags).
+  - `cases/availability.cases.yaml` is the fixture table that specifies the availability outputs. These map to Google Merchant's `availability` and `availability_date` and to Shopify's `quantityAvailable`.
+- **Services (`services/`)**
+  - `index.ts` assembles `productService` from `search`, `read`, `translated-write`, `remove` and `lookups`.
+  - `translated-write.ts` and `crud.ts` write a product and its translation rows in one transaction.
+  - `remove.ts` handles soft delete, hard delete and restore, and announces each through the transactional outbox.
+  - `translation-view.ts` limits the full `translations` view to callers holding `read:Translation`.
+  - `actions.ts` stamps `actions` onto a product for the caller.
+  - `lookups.ts` is the read door for sibling modules.
+- **Data and presentation**
+  - `model.ts` holds the Mongoose schema, the Zod request validation and the serialization transform that stamps the derived `currency` and `actions`.
+  - `repository.ts` is the data-access layer, with public-visibility scoping, facets, a sitemap page query and image writeback.
+  - `presenter.ts` is the single place a product document becomes the `Product` contract.
+- **Events, audit, config**
+  - `events.ts` holds the typed event-name constants. `asyncapi.domain-events.yaml` declares them and is merged into `shared/contracts/asyncapi.domain-events.yaml`.
+  - `audit.ts` registers write-only audit actions through TypeScript module augmentation.
+  - `config.ts` holds the two VAT rates and the product page path template. `tax` (`resolveTaxRate`) is the only reader of the rates.
+- **Declarative contracts and config**
+  - `openapi.yaml` is the HTTP contract, and `probes.ts` holds hand-written requests for cases the contract can't describe.
+  - `authorization.yaml` and `authorization-roles.yaml` define rules, rule sets and per-role grants. They are merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`.
+  - `frontend-links.yaml` and `sitemap.ts` cover product page URLs and sitemap entries.
+- **Test support**
+  - `factories.ts` builds catalogue fixture rows for the `shop` scenario and for tests.
 
 ## How it connects
 
-- **inventory, cart, orders, wishlist**: these call `productService` and the lookup functions through the `index.ts` barrel rather than reading the products collection. Stock lives in `@modules/inventory`, and the availability domain logic combines the product's terms with the counts that inventory supplies. The availability logic itself imports no other module.
-- **Events**: the module emits `product.created` and `product.deleted` instead of importing siblings. Other modules react to these through the shared domain-events contract.
-- **scenarios/**: `factories.ts` feeds the `shop` scenario's catalogue (`scenarios/products.ts`).
-- **locales**: translated product fields and language resolution depend on the locale setup that the manifest declares.
-- **infrastructure and the kernel**: the module uses shared factories, the transactional outbox, the sitemap machinery and the audit type system. The shared `shared/` contract and rule files are generated from fragments in this module.
-- Modules such as `account`, `delivery`, `invoicing`, `payments`, `returns` and `users` are listed as graph neighbours. The module material provided doesn't show direct interactions with them.
+- **`inventory`, `cart`, `orders`, `wishlist`:** these modules read product data through `services/lookups.ts` and the `index.ts` barrel, not by querying the products collection. Per the module docs, cart, orders and stock conform to the product model. Stock is not exported here, and availability combines the product's terms with `inventory`'s counts. The domain layer imports no other module, so the counts are passed in.
+- **`locales`:** products supply translatable fields and translation rows, and reads resolve text in the caller's locale chain.
+- **`scenarios/`:** `factories.ts` feeds the `shop` scenario's catalogue (`scenarios/products.ts`).
+- **`src/infrastructure/` and the kernel registry:** `module.ts` registers routes, config and sitemap sources. The services also use the shared repository/controller factories, the transactional outbox and the audit type system.
+- **Events:** the module emits `product.created` and `product.deleted` instead of importing sibling modules. Per the module doc, it reads only `shop`.
+- **`users` and `account`:** these appear in the dependency graph. The files here show only that writes depend on caller authentication and permission keys, defined in `authorization*.yaml`. I did not confirm any direct code-level link.
+- **`delivery`, `invoicing`, `payments`, `returns`:** the dependency graph lists these, but nothing in the supplied files shows how they relate.
 
 ## Where to start
 
-- `module.ts`: shows everything the module contributes and its boundaries (reads only `shop`, emits events).
-- `services/index.ts`: shows the `productService` surface that controllers and sibling modules use. Then read `domain/availability.ts` for the core catalogue rule.
+- `module.ts`: the manifest shows everything the module contributes in one place.
+- `routes.ts`, then `services/index.ts`: these trace a request from the HTTP surface through `productService`. After them, read `domain/availability.ts` and its `cases/availability.cases.yaml` for the core catalogue rules.
 
 ## Connected modules
 ```mermaid
@@ -104,16 +126,16 @@ flowchart LR
 - `src/modules/products/index.ts` — Public barrel for the products module, and the only surface sibling modules may import. It re-exports the service layer, events, selected config/tax helpers, domain types, and model types. The model's runtime pieces (`productRepository`, `productSchema`, `applyProductTransform`, `productModel`) are deliberately kept internal. Stock isn't here either; it lives in `@modules/inventory`.
 - `src/modules/products/model.ts` — Defines the product Mongoose schema and its Zod request validation. The schema also holds the serialization transform that stamps the derived `currency` and `actions` fields. The product holds no stock. Availability is read from `inventory`.
 - `src/modules/products/module.ts` — Manifest for the `products` module: the product catalogue, with public reads, admin writes, and soft delete with restore. It declares to the kernel registry what the module contributes (routes, config, locales, image targets, sitemap entries, translatable fields, scenario subjects). Other contexts (cart, orders, stock) conform to this model. The module reads only `shop` and emits `product.deleted` and `product.created` events instead of importing sibling modules.
-- `src/modules/products/openapi.yaml` — OpenAPI 3.1.0 contract for the `products` module (version `0.1.0`). It describes the catalogue's HTTP operations: listing, searching, creating and managing products and their images. The `Products` tag (family `Catalogue`) groups them.
+- `src/modules/products/openapi.yaml` — OpenAPI 3.1.0 contract for the `products` module (version `0.1.0`). It describes the catalogue endpoints: browsing, searching and managing products and their images. It is the module's source of truth for paths, parameters, request and response schemas, security requirements and error codes.
 - `src/modules/products/presenter.ts` — Single place where a product document becomes the `Product` contract. Every read path that builds from a document (including `getById` in the products read service) uses it instead of a hand-written `.toJSON() as Product` cast. The product carries no stock: availability is `inventory`'s own read, so the only derived fields are the live `currency` and `actions`.
 - `src/modules/products/probes.ts` — Defines the products module's "probes": hand-written HTTP requests for cases the OpenAPI contract cannot describe (invalid payloads, headers applied globally, optional query filters, visibility edge cases). The header defers to `scripts/contracts/client-collections-bundle.ts` for what a probe is, where probes are emitted, and which `{{seedToken}}` placeholders they may use.
 - `src/modules/products/repository.ts` — Defines `productRepository`, the data-access layer for the product catalogue. It extends the generic repository from `createRepository` with product-specific query rules: public-visibility scoping, scoped id lookups, a sitemap page query, category/tag facets, translatable-column metadata and the image writeback. The exported type is written out explicitly because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
-- `src/modules/products/routes.ts` — Defines the Express router for the product catalogue. Reads are public (storefront, anonymous-friendly) and cached where the answer doesn't depend on the caller. Writes are guarded per-route. Static segments (`/search`, `/facets`) are declared before `/:id` so they aren't swallowed by it.
+- `src/modules/products/routes.ts` — Defines the Express router for the product catalogue. Reads are public (storefront, anonymous callers allowed) and writes need authentication plus permissions. Responses that don't depend on the caller are cached. Route order matters: static segments (`/search`, `/facets`) are declared before `/:id` so they aren't matched as ids.
 - `src/modules/products/services/actions.ts` — Stamps an `actions` field onto a product for the caller reading it, so clients don't re-derive permission rules. The rules themselves live in `src/modules/products/domain/actions.ts`. This file reads the caller's permission keys and applies the result to the product.
 - `src/modules/products/services/crud.ts` — Holds the transaction steps of a product write: what the product document stores and what each write announces. `./translated-write` composes these steps into the create and update entry points.
 - `src/modules/products/services/index.ts` — Barrel for the products module's service layer. It assembles the per-flow service files (`search`, `read`, `translated-write`, `remove`, `lookups`) into a single `productService` object. Controllers and sibling modules call this object and nothing else in the service layer.
 - `src/modules/products/services/lookups.ts` — The products module's read and cache "door" for sibling modules (`inventory`, `orders`, `cart`, `wishlist`, sitemap). Other modules call these functions instead of reaching into the products collection themselves. The file wraps `productRepository` reads and assembles translated product names and text.
-- `src/modules/products/services/read.ts` — Single-product read paths for the products module. It builds the caller's read scope, fetches one product, presents it in the wire shape, resolves it to the request's language, and (for permitted callers) attaches every translation, the source text, and action flags.
+- `src/modules/products/services/read.ts` — Single-product read paths for the products module. It builds the caller's read scope, fetches one product, and presents it as the wire shape in the request's language. For callers allowed to read translations, it also attaches every language's text. It exists so reads and write-route responses share one definition of "the product as this caller sees it".
 - `src/modules/products/services/remove.ts` — Implements soft delete, hard delete and restore of products, and announces each through the transactional outbox. The delete and its event are written in one transaction, so the event exists only if the delete committed.
 - `src/modules/products/services/search.ts` — Product catalogue search for the products service layer. A free-text search is locale-aware. It returns products whose own columns match, plus products whose translated rows match in the caller's locale chain. The file also exposes the public catalogue facets.
 - `src/modules/products/services/translated-write.ts` — Implements the product module's multilingual write doors. `create` and `updateById` write a product and its translation rows in a single transaction. The product's own `title`/`description` are the default language. The translation rows hold the other languages. Each row is stamped with the digest of the text the save left on the product.

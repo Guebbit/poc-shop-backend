@@ -1,37 +1,36 @@
 ---
 source: tests/cross-cutting/production-topology.test.ts
-generated_at: 2026-12-14T15:28:09.916055+00:00
+generated_at: 2026-12-15T06:38:29.333945+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/cross-cutting/production-topology.test.ts
 
 ## Purpose
-A guard test that asserts the production deployment's security posture by reading `compose.production.yaml` and the `build`/`runtime` stages of `docker/Dockerfile`. These properties (writable root, published ports, leftover `--inspect`, postinstall scripts, mis-mounted secrets) break nothing in tests, types or lint, but silently weaken production. The test reads the files on every push instead of relying on a reviewer. It is deliberately narrow: each `describe` covers a property that was actually reasoned about, not a census of every compose key.
+A guard test that reads `compose.production.yaml` and the `build` and `runtime` stages of `docker/Dockerfile` and asserts the production deployment's security posture. These properties are invisible to tests, types and lint. Examples are a writable root filesystem, a published data port, a leftover `--inspect` flag, or a dependency postinstall running during the image build. The test is deliberately narrow. Each `describe` covers a property that was actually reasoned about, not an inventory of every compose key.
 
 ## Key elements
-- **`ComposeFile` / `PortMapping`**: types for the subset of compose fields read here (hardening, ports, secrets, networks with `ipam`, healthcheck, logging, `depends_on`, and so on). `PortMapping` covers both the short string and long `host_ip` spellings.
-- **`isComposeFile`**: type guard. The module throws at load if the YAML doesn't parse to an object with `services`.
-- **`compose`**: `compose.production.yaml` parsed with `yaml` using `merge: true` and `maxAliasCount: 1000`.
-- **`wholeDockerfile`, `stageOf(name)`, `dockerfile`**: `stageOf` slices one `FROM … AS <name>` stage and throws if it is missing. `dockerfile` joins only the `build` and `runtime` stages, because the dev stage runs lifecycle scripts on purpose.
-- **`OWN_CODE_SERVICES`**: `app`, `worker`, `worker-heavy`, `cron`, `setup`. They share one image and one hardening verdict.
-- **`BACKING_SERVICES`**: `database`, `cache`, `limits`, `queue`, `prometheus`, `alertmanager`, `loki`, `alloy`. These hold data or expose unauthenticated UIs.
-- **`hostInterfaceOf(port)`**: returns the host interface a port mapping binds, or `undefined` if none is named (which means all interfaces).
-- **Visible test groups**:
-  - Log bounding: every service uses driver `${CONTAINER_LOG_DRIVER:-json-file}` with `max-size: 10m` and `max-file: 5`.
-  - Own-code hardening: `read_only: true`, `cap_drop: [ALL]` and `no-new-privileges:true`.
-  - Data-service hardening: `database`, `mongo-rs-init`, `cache`, `limits` and `queue` drop ALL capabilities, add back only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID`, and set `no-new-privileges`.
-  - No data ports: backing services map no ports. Every published port, including `app`'s, must bind an explicit host interface, `127.0.0.1`.
-  - Database wire TLS: starts a check on the `database` command (names a CA file, keeps client certificates optional).
-  - The visible content ends partway through this last group.
+- `PortMapping` / `ComposeFile`: types for the slice of compose YAML the test reads. They cover services (`read_only`, `cap_drop`, `cap_add`, `security_opt`, `ports`, `command`, `secrets`, `networks`, `logging` and others), top-level `secrets` and `networks` (ipam).
+- `isComposeFile`: type guard on the parse result. The module throws at load time if the YAML is not an object with `services`.
+- `compose`: the compose file parsed with `yaml` using `merge: true` and `maxAliasCount: 1000`.
+- `wholeDockerfile`, `stageOf(name)`, `dockerfile`: `stageOf` extracts one `FROM … AS <name>` stage and throws if it is missing. `dockerfile` is the `build` and `runtime` stages joined. The dev stage is excluded because it runs lifecycle scripts on purpose.
+- `OWN_CODE_SERVICES`: `app`, `worker`, `worker-heavy`, `cron`, `setup`. They share one image and one hardening verdict.
+- `BACKING_SERVICES`: `database`, `cache`, `limits`, `queue`, `prometheus`, `alertmanager`, `loki`, `alloy`. These are data stores and unauthenticated UIs.
+- `hostInterfaceOf(port)`: returns the bound host interface from either the string or the long `host_ip` port syntax. It returns `undefined` when none is named, which means every interface.
+- `describe` blocks visible in this excerpt:
+  - **Logs bounded:** every service uses the `${CONTAINER_LOG_DRIVER:-json-file}` driver with `max-size: 10m` and `max-file: 5`.
+  - **Own-code hardening:** `read_only: true`, `cap_drop: [ALL]` and `no-new-privileges:true`.
+  - **Data-service hardening:** `database`, `mongo-rs-init`, `cache`, `limits` and `queue` drop all capabilities and add back only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID`. They also set `no-new-privileges`.
+  - **No data ports:** backing services map no ports. Every published port must bind an explicit host interface, and the test expects `127.0.0.1` for each published service, with `app` required to be among them.
+  - **Database TLS:** the `database` command must name a CA file and keep client certificates optional. This reflects mongod 8.3's requirement of a chain of trust (SERVER-72839).
 
 ## Relationships
-- `@tests/paths` (`tests/support/paths.ts`): supplies `REPO_ROOT`, used to locate `compose.production.yaml` and `docker/Dockerfile`.
-- `@tests/compose-image` (`tests/support/compose-image.ts`): imports `composeImage`. The visible portion doesn't show how it is used.
+- `tests/support/paths.ts` (imported as `@tests/paths`) supplies `REPO_ROOT`, which is used to locate `compose.production.yaml` and `docker/Dockerfile`.
+- `tests/support/compose-image.ts` (imported as `@tests/compose-image`) supplies `composeImage`, which is imported. Its use is not visible in the shown portion of the file.
+- It also depends on the `yaml` package and on `node:fs`, `node:path` and `node:net` (`BlockList`). The shown portion does not use `BlockList`.
 
 ## Notes
-- `merge: true` is load-bearing. Without it, `<<: *hardening` stays an ordinary key and every service looks unhardened, so the whole file would go red after a refactor that changed nothing.
-- The raised `maxAliasCount` is intentional, because many services alias the shared logging, hardening and Zammad blocks.
-- The published-port test asserts that `app` is among the published services, so it cannot pass vacuously. Failures are keyed by service name.
-- Mongo's `--tlsCAFile` requirement is tied to SERVER-72839 (mongod 8.3 refuses `requireTLS` without a chain of trust).
-- `BlockList` from `node:net` is imported, but its use isn't visible in the shown portion.
+- `merge: true` is load-bearing. The compose file factors shared blocks into `x-hardening` and `x-app-env` and merges them with `<<: *hardening`. Without merge keys applied, every service would look unhardened.
+- The default alias limit of 100 is too low, because many services alias the shared logging, hardening and Zammad blocks.
+- The port test guards against passing vacuously by asserting that `app` publishes a port. It compares an object keyed by service name, so a failure names the offending service.
+- Parsing and Dockerfile slicing run at module load, so a missing file, missing stage or malformed YAML fails the whole file.

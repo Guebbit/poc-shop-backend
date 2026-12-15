@@ -6,63 +6,72 @@ tags:
 type: module
 module: src/modules/observability/
 files: 44
-updated: 2026-12-14T16:58:18.544398+00:00
+updated: 2026-12-15T06:52:02.726467+00:00
 ---
 
 # src/modules/observability/
 
 ## Purpose
 
-The `observability` module is the operator-facing view of the running service. It exposes health, a metrics overview, a live Server-Sent Events (SSE) stream, a Prometheus scrape endpoint, and an incident audit feed. It also owns the module's alert rules, its one `dependency_up` gauge, and its OpenAPI and AsyncAPI contracts. The Prometheus registry and shared HTTP counters stay in `infrastructure/observability`, because every module registers onto that registry.
+The `observability` module is the operator-facing view of the running service. It exposes health, a JSON metrics overview, a live Server-Sent Events (SSE) stream, a Prometheus scrape endpoint, and an incident audit feed, all under `/observability`. It also owns the module's Prometheus alert rules, its authorization declarations, and its API contracts. The Prometheus registry and shared HTTP counters stay in `infrastructure/observability`, because every module registers onto that registry.
 
 ## Key parts
 
-- **Wiring and declarations**
+- **Routing and wiring**
   - `module.ts` is the manifest entry.
-  - `routes.ts` mounts the router at `/observability` and picks guards per route.
-  - `config.ts` holds the scrape credential and the telemetry sink (Loki, Faro) settings.
-  - `audit.ts` registers the module's audit action, a wrong-bearer scrape attempt, by augmenting infrastructure's `AuditActionMap`.
-  - `index.ts` is the public barrel and the only surface sibling modules may import from.
-- **Controllers (`controllers/`)**
-  - One controller per endpoint: `health`, `metrics` (the Prometheus scrape), `metrics/overview`, `events` (the SSE stream) and `audit`.
-  - They stay thin. The `metrics-overview` controller reads domain counters from the shared prom-client registry by metric name, so the module doesn't import the domains it reports on.
-- **Services (`services/`)**
-  - `health.ts` builds the health payload from `dependency-health.ts` (in-memory readiness of database, cache and queue), `job-health.ts` (last outcome per job, read from `leases` documents) and `parked-jobs.ts` (live dead-letter depth per queue).
-  - `stream.ts` runs the SSE stream.
+  - `routes.ts` is the route table, mounted at `/observability`. Guards are chosen per route. `/events` and `/metrics` use their own auth because a browser `EventSource` and a Prometheus scraper can't carry the admin JWT. The other three routes use the standard admin auth chain.
+  - `index.ts` is the public barrel. It publishes the readiness and telemetry services, though nothing outside the module imports them today.
+- **Controllers** (`controllers/`): one per endpoint.
+  - `get-observability-health.ts`
+  - `get-observability-metrics-overview.ts`
+  - `get-observability-metrics.ts`
+  - `get-observability-events.ts`
+  - `get-observability-audit.ts`
+  - They are thin and shape the HTTP response. The metrics controller returns a 500 in the exposition content type when collection fails.
+- **Services** (`services/`): the readers behind the health payload and the stream. `services/index.ts` gathers them into `observabilityService`.
+  - `health.ts` builds the health payload.
+  - `dependency-health.ts` reads in-memory readiness of database, cache and queue, and does no I/O.
+  - `job-health.ts` reads each job's `leases` document.
+  - `parked-jobs.ts` reads dead-letter depth from the broker.
   - `process-snapshot.ts` gives consistent memory and uptime numbers.
-  - `figures.ts` is the registry of totals other modules contribute to the overview.
-  - `services/index.ts` bundles these into `observabilityService`.
+  - `stream.ts` runs the SSE stream.
+  - `figures.ts` is a registry of totals that other modules contribute to the overview.
 - **Metrics helpers**
-  - `metrics.ts` defines the `dependency_up` gauge. It backs the `DependencyUnavailable` alert, which is needed because the job and outbox gauges go blind when Mongo is down.
-  - `http-readback.ts` turns the shared HTTP metrics into request and error totals and approximate p50/p95 latency.
-  - `metrics-scraper.ts` is the static-bearer guard for `/observability/metrics`, since Prometheus cannot hold a session.
-- **Contracts and rules (YAML)**
-  - `openapi.yaml` and `asyncapi.yaml` describe the HTTP and SSE surfaces.
-  - `authorization.yaml` and `authorization-roles.yaml` define the single platform-scoped `read:ObservabilitySnapshot` permission and its role grants.
-  - `alerts.yaml` and `alerts.test.yaml` hold the Prometheus alert rules and their promtool-style tests.
-  - `npm run regenerate` merges the authorization and alert files into root-level generated files. `asyncapi.yaml` is a standalone slice that a bundler merges into the root contracts.
-- **Tests (`tests/`)**
-  - `contract/` pins the HTTP response shapes and the 401/403 refusal bodies.
-  - `integration/` covers session-cookie auth for the event stream.
-  - `unit/` covers the readiness fold, the `dependency_up` mapping, figures, job health, http-readback, the metrics overview and the scraper guard.
+  - `metrics.ts` defines the `dependency_up` gauge used by the `DependencyUnavailable` alert.
+  - `http-readback.ts` turns the shared HTTP metrics into overall totals and approximate p50/p95 latency.
+  - `metrics-scraper.ts` guards `/observability/metrics` with a static bearer credential.
+- **Configuration and security**
+  - `config.ts` holds the scrape credential and the Loki/Faro sink settings.
+  - `audit.ts` registers the audit action for a wrong-bearer scrape by augmenting infrastructure's `AuditActionMap`.
+  - `authorization.yaml` defines the single platform-scoped permission to read an `ObservabilitySnapshot`.
+  - `authorization-roles.yaml` grants it to roles.
+- **Contracts and alerts**
+  - `openapi.yaml` is the HTTP contract.
+  - `asyncapi.yaml` is the SSE contract. It can be linted standalone and is merged into the root contracts.
+  - `alerts.yaml` and `alerts.test.yaml` hold the alert rules and their promtool-style tests.
+- **Tests** (`tests/`)
+  - `contract/` checks response shapes against the spec.
+  - `integration/` covers session-cookie auth on the event stream.
+  - `unit/` covers the services, scraper, overview and readback.
 
 ## How it connects
 
-- **`audit-logs`**: declared in `module.ts`. `GET /observability/audit` reads the platform's incident events through it, which is the only place the module reads beyond its own process snapshot. This module doesn't appear in the dependency list above.
-- **`src/infrastructure/`**: supplies the Prometheus registry and HTTP metrics that `http-readback.ts` and the controllers read. `audit.ts` extends infrastructure's `AuditActionMap`.
-- **`src/modules/` siblings (including `account` and `users`)**: contribute totals through the `figures` registry (`AppModule.figures`). The overview also reads domain counters from the shared registry by name, so no sibling is imported. The `metrics-overview` tests reference the `account` counters.
-- **Repo root, `scripts/` and `scripts/contracts/`**: `npm run regenerate` joins the module's alert and authorization YAML into root-level generated files. The contract tooling lints and bundles the module's AsyncAPI slice. `scripts/run-script.ts` writes the `leases` documents that `job-health.ts` reads.
+- **`audit-logs`**: `module.ts` declares the dependency, and `get-observability-audit.ts` is the only place the module reads beyond its own process snapshot. It lists operator-visible incidents with pseudonymised addresses.
+- **`src/infrastructure/`**: the module reads the shared HTTP metrics and the prom-client registry. It also takes each backing service's state and extends `AuditActionMap` from `audit.ts`.
+- **`account` and other domain modules**: the overview reads their counters from the shared registry by metric name, not by import. Modules contribute totals through `figures.ts`, and the module imports no sibling for this. A renamed or missing counter reads as zero.
+- **`scripts/` and `scripts/contracts/`**: `npm run regenerate` joins `alerts.yaml`, `alerts.test.yaml` and `authorization-roles.yaml` into the generated files under `docker/observability/` and `shared/rules/`. The AsyncAPI slice is merged into the root contracts by the bundler. The job-health reader depends on `leases` documents written by `scripts/run-script.ts`.
 
 ## Where to start
 
-- `module.ts` shows what the module is, what it depends on and which endpoints it serves.
-- `routes.ts` shows how each route is guarded. The scrape endpoint, the SSE stream and the standard admin routes each authenticate differently.
+- `routes.ts`: shows every endpoint and which guard protects it.
+- `services/health.ts`: shows how the health payload is assembled from the dependency, job and queue readers.
+- `module.ts` gives the manifest and dependency view.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_observability["src/modules/observability/"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_scripts_contracts["scripts/contracts/<br/>47 files"]
     m_src["src/<br/>46 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
@@ -124,7 +133,7 @@ flowchart LR
 - `src/modules/observability/tests/unit/metrics-scraper.test.ts` — Unit tests for `isMetricsScraper`, the credential guard on `GET /observability/metrics`. This guard is the only credential check that bypasses the JWT middleware (Prometheus cannot log in). The tests pin three properties: deny by default, a required `Bearer` scheme, and no throw on length mismatches.
 - `src/modules/observability/tests/unit/parked-jobs.test.ts` — Unit tests for `queueHealth`, the queue half of `GET /observability/health`. They check that `queueHealth` passes the result of `parkedCounts()` straight through with no transformation. The behavior of `parkedCounts` itself (channel handling, broker calls) is tested elsewhere, in `tests/unit/infrastructure/adapters/queue.test.ts`. This file covers only the wiring.
 - `src/modules/observability/tests/unit/routes.test.ts` — Unit tests for the observability route table. They pin down which endpoints are mounted, in what order, and which guard chain protects each one. They also cover the worker process's separate router, which serves only the metrics scrape.
-- `src/modules/observability/tests/unit/stream.test.ts` — Unit tests for the SSE metrics stream in `src/modules/observability/services/stream.ts`. They check behavior that is only visible from outside the module and fails silently: the SSE wire format, teardown on disconnect (timers cleared, connection `Set` entry removed), and absorption of errors inside interval callbacks. `getHttpRequestCounters` is mocked and Jest fake timers are used, so frames are deterministic.
+- `src/modules/observability/tests/unit/stream.test.ts` — Unit tests for the SSE metrics stream in `src/modules/observability/services/stream.ts`. They check behavior that is only visible from outside the module and that fails silently: the SSE wire format, teardown on disconnect, and absorption of errors inside interval callbacks. `getHttpRequestCounters` is mocked and the clock is faked, so frames are deterministic.
 - `src/modules/observability/worker-routes.ts` — Defines the Express router served by the worker process for the `observability` module. It exposes only the Prometheus scrape endpoint. Two alert counters (`queue_jobs_dead_lettered_total`, `webhook_delivery_attempts_total`) are updated only in the worker, so without this route nothing would be able to read them.
 
 ---

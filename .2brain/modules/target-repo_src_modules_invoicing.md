@@ -6,77 +6,72 @@ tags:
 type: module
 module: src/modules/invoicing/
 files: 59
-updated: 2026-12-14T16:57:35.116143+00:00
+updated: 2026-12-15T06:51:29.556359+00:00
 ---
 
 # src/modules/invoicing/
 
 ## Purpose
 
-The `invoicing` module issues and serves the legal sales documents for orders: tax invoices and credit notes. It freezes them from facts that `orders` and `payments` have already recorded, numbers them in gap-free yearly series, and renders them as PDFs on demand. It also handles buyer-data retention, the buyer's-address encryption, correction of an invoice after a billing change, and the money figures used by stats. No route creates a document. Issuing happens only in event listeners.
+The `invoicing` module issues and serves the legal sales documents for paid orders: tax invoices and credit notes. It freezes each document from the order or refund facts that `orders` and `payments` have already recorded, and numbers it in a gap-free yearly series. It renders the documents as PDFs on demand. No route creates an invoice or a credit note. They are issued only by event listeners.
 
 ## Key parts
 
 - **Wiring and public surface**
-  - `module.ts` registers the module with the kernel. It wires the listeners that issue documents: `ORDER_STATUS_CHANGED` to `paid` issues an invoice, `PAYMENT_REFUNDED` issues a credit note, and `order.billing_corrected` triggers a correction.
-  - `index.ts` is the only surface siblings may import. It keeps the repository and the models' runtime code private, so nothing outside the module can write a document.
-- **Issuing services (`services/`)**
-  - `issue-invoice.ts` and `issue-credit-note.ts` freeze and number the documents. `issue-invoice.ts` is idempotent.
-  - `correct-invoice.ts` cancels a live invoice and reissues it to the corrected buyer. `figures.ts` supplies the amounts it shares with credit notes.
-  - `numbering.ts` allocates gap-free `{year}-{sequence}` numbers inside the insert transaction.
-  - `credit-breakdown.ts` computes the VAT for partial credit notes.
-- **Read and render services**
-  - `for-caller.ts` provides caller-scoped reads, so a stranger gets the order's own 404.
-  - `render.ts` turns a frozen document into PDF bytes. It is the only place that reaches the provider.
-  - `stats.ts` computes invoiced and credited money per currency and time bucket.
-  - `personal-data.ts` supplies the `POST /account/export` section.
-- **Retention and PII**
-  - `retention.ts` and `jobs.ts` run the scheduled sweeps. One reaps stored PDFs past their window. The other blanks buyer blocks whose tax retention has ended.
-  - `pii.ts` encrypts the buyer address.
-  - `services/reencrypt.ts` moves stored addresses onto the newest key.
-- **Domain (`domain/`)**
-  - Pure rules with no Express, Mongoose or tier imports. They cover credit-line shares, invoice remainder after earlier credits, the retention date, and the mapping of frozen lines to tax items.
+  - `module.ts` registers the module with the kernel. It also wires the listeners that issue invoices (on `ORDER_STATUS_CHANGED` to `paid`), issue credit notes (on `PAYMENT_REFUNDED`) and correct invoices (on `order.billing_corrected`).
+  - `index.ts` is the only surface siblings may import. It keeps the repository and the models' runtime code private, so nothing outside can write a document.
 - **Persistence**
-  - `model.ts` holds the frozen invoice and credit-note schemas plus their numbering counters.
+  - `model.ts` holds the Mongoose schemas for `Invoice` and `CreditNote`, plus their yearly numbering counters. Both documents are frozen at issue.
   - `repository.ts` is a hand-written write-once, read-by-`orderId` layer.
+  - `pii.ts` encrypts the buyer address with the `NODE_PII_ENCRYPTION_KEY` ring.
+- **Services (`services/`)**
+  - `issue-invoice.ts` and `issue-credit-note.ts` freeze and number the documents. Issuing an invoice is idempotent.
+  - `numbering.ts` allocates numbers inside the insert transaction, so the series has no gaps.
+  - `correct-invoice.ts` cancels an invoice and reissues it to a corrected buyer. It uses `figures.ts`, so both agree on every cent.
+  - `credit-breakdown.ts` computes the VAT for partial credit notes.
+  - `render.ts` turns a frozen document into PDF bytes.
+  - `for-caller.ts` holds the caller-scoped reads and the credit-note visibility rule.
+  - `retention.ts`, `reencrypt.ts`, `personal-data.ts` and `stats.ts` cover buyer-data erasure, key rotation, the account export section and the revenue figures.
+  - `index.ts` gathers all of these into one `invoicingService` object.
+- **Domain (`domain/`)**
+  - Pure rules with no Express, Mongoose or sibling-module imports: `credit-shares.ts` (partial credit lines per VAT rate), `remainder.ts` (what is left after earlier credits), `retention.ts` (the retention due date) and `tax-items.ts` (frozen lines mapped to the shape the tax functions expect).
 - **HTTP layer**
-  - `routes.ts` mounts three downloads under `/orders`: the invoice, the credit-note list, and a single credit note.
-  - `controllers/` holds the handlers and the shared `send-pdf.ts`.
-  - `rate-limits.ts` applies one budget to both PDF downloads, because each can launch Chromium.
-  - `presenter.ts` is the one place where frozen documents become JSON, for the account export and the credit-note list.
-  - `openapi.yaml` is the module's API contract fragment.
-- **PDF providers (`providers/`)**
-  - `index.ts` defines the e-invoicing port and the registry, selected by `NODE_EINVOICING_PROVIDER`.
-  - `pdf.ts` is the only shipped implementation. It uses an EJS template and headless Chromium.
-  - `document-store.ts` is the on-disk PDF cache. It is a regenerable copy, not the record.
+  - `routes.ts` defines three download routes, mounted at `/orders`: the invoice, the credit-note list and a single credit note.
+  - `controllers/` has one controller per route. `send-pdf.ts` is the shared PDF response writer.
+  - `rate-limits.ts` applies a single budget to both PDF endpoints, because each spawns a Chromium render.
+  - `openapi.yaml` is the contract fragment, and `tests/contract/` checks the routes against it.
+- **Providers (`providers/`)**
+  - `index.ts` defines the e-invoicing port and the registry that picks the provider via `NODE_EINVOICING_PROVIDER`.
+  - `pdf.ts` is the only shipped provider. It uses an EJS template and headless Chromium.
+  - `document-store.ts` is an on-disk cache of rendered PDFs. It is a regenerable copy, not the record.
 - **Other**
-  - `config.ts` holds issuance and storage settings.
-  - `audit.ts` declares the module's audit actions.
-  - `emails.ts` resolves document copy into finished strings.
-  - `templates/documents/` holds the template assets.
-  - `tests/` includes contract tests for the routes.
+  - `config.ts` sets how documents are issued and where PDFs are stored.
+  - `emails.ts` resolves the document copy into strings.
+  - `presenter.ts` is the only place frozen documents become JSON.
+  - `jobs.ts` declares the scheduled jobs that reap expired stored PDFs and erase due buyer blocks.
+  - `audit.ts` declares the audit actions, registered by TypeScript module augmentation.
+  - `templates/documents/` holds the document template assets.
 
 ## How it connects
 
-- **`orders`**: invoicing reacts to order status changes and billing corrections. It shares the `/orders` route prefix with the orders router. It uses `orders`' tax extraction in `credit-breakdown.ts`, follows its email and PII codec conventions, and reuses the same Chromium PDF pipeline as the order receipt. The `orders` model documents the retention exemption that `personal-data.ts` cites.
-- **`payments`**: refunds trigger credit notes through the `PAYMENT_REFUNDED` listener. The e-invoicing provider registry is modeled on `payments/providers`.
-- **`account`**: invoicing supplies a section of the personal-data export, and its audit actions follow the pattern explained in `src/modules/account/audit.ts`.
-- **`src/infrastructure/`**: invoicing registers its audit actions with the infrastructure audit system. Its re-encryption builds on `@infrastructure/security/reencrypt`.
-- **`site`**: the seller's identity is configured there, and invoicing requires it at boot. `site` is not in the dependency list above.
-
-I found no evidence in the provided files of direct relationships with `cart`, `delivery`, `inventory`, `products`, `returns`, `tasks` or `users`.
+- **`orders` and `payments`:** these are the sources of the facts invoicing reacts to (paid orders, refunds, billing corrections). Invoicing reuses `orders`' tax functions in `credit-breakdown.ts`. It follows `@modules/orders/emails` for naming, and its `pii.ts` is the twin of the orders PII codec. `routes.ts` shares the `/orders` prefix with the `orders` router, and `providers` is modeled on `payments/providers`.
+- **`account`:** `audit.ts` points to `src/modules/account/audit.ts` for the reasoning behind its audit registration. `personal-data.ts` provides invoicing's section of the `POST /account/export` export. It has no erase step, because documents are keyed only by `orderId` and `orders` already detaches the user.
+- **`src/infrastructure/`:** this supplies the audit system, the generic PII re-encryption machinery and the rate-limit building blocks. The kernel's job registry picks up `jobs.ts`.
+- **`@modules/browser`:** `pdf.ts` calls `renderHtmlToPdf` from it.
+- **`site`:** the seller's identity (legal name, VAT number, address) lives here, not in invoicing config, and invoicing requires it at boot.
+- The dependency graph also lists `cart`, `delivery`, `inventory`, `products`, `returns`, `tasks` and `users`. The supplied evidence doesn't describe any direct relationship with them.
 
 ## Where to start
 
-- `module.ts`: it shows what triggers issuing and how the module is wired into the kernel.
-- `services/issue-invoice.ts`: it is the clearest example of freezing, numbering and idempotency. Read it before `issue-credit-note.ts` and `correct-invoice.ts`.
+- `module.ts`: it shows what triggers issuance and which collections and listeners the module owns.
+- `services/issue-invoice.ts`: it shows the core pattern of freezing a document, allocating a gap-free number in a transaction and staying idempotent. The other services follow it.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_invoicing["src/modules/invoicing/"]
     m_scenarios["scenarios/<br/>57 files"]
-    m_scripts["scripts/<br/>123 files"]
+    m_scripts["scripts/<br/>124 files"]
     m_src["src/<br/>46 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
     m_src_modules["src/modules/<br/>267 files"]
@@ -138,11 +133,11 @@ flowchart LR
 - `src/modules/invoicing/routes.ts` — Defines the Express router for invoicing's three download routes: the order invoice, the list of credit notes, and a single credit note. The router is mounted at `/orders` and shares that prefix with the `orders` module's own router (see `./module.ts`).
 - `src/modules/invoicing/services/correct-invoice.ts` — Cancels an order's live invoice and reissues it to the corrected buyer after staff change the billing address. It issues a credit note and a replacement invoice with identical figures, so no money moves and the books net to zero. It is the work done by the `order.billing_corrected` listener in `module.ts`.
 - `src/modules/invoicing/services/credit-breakdown.ts` — Computes the VAT figures for a partial credit note. It is the single place where the split credit lines meet the tax function from the `orders` module. It lives in `services/` rather than `src/modules/invoicing/domain/credit-shares.ts` because the tax extraction is `orders`' rule, and a domain folder may not import from a sibling module.
-- `src/modules/invoicing/services/figures.ts` — Derives the money a document stands for from an invoice: what a full credit note mirrors, and what a correction cancels and reissues. It is shared by `issue-credit-note.ts` and `correct-invoice`, so a cancelled invoice and its replacement agree to the cent. The file header points to `docs/modules/invoicing.md#correcting-the-buyer`.
-- `src/modules/invoicing/services/for-caller.ts` — Provides the three reads behind the invoice and credit-note routes, each answering a *caller* rather than a bare id. The order is first read through the caller's own scope, so a stranger gets the order's own 404. The rule for who may see credit notes lives here, next to the lookup it guards. The controller keeps only request-bound work: the staff-read audit and the PDF bytes.
+- `src/modules/invoicing/services/figures.ts` — Computes the monetary figures a document stands for, derived from an invoice. It covers what a full credit note mirrors and what a correction cancels and reissues. Both callers (`issue-credit-note.ts` and `correct-invoice`) share it, so a cancelled invoice and its replacement agree on every cent.
+- `src/modules/invoicing/services/for-caller.ts` — Provides the three reads behind the invoice and credit-note routes. Each one answers a caller rather than an id. The order is first read through the caller's own scope, so a stranger gets the order's own 404. The credit-note visibility rule sits here with the lookups it guards. The controller keeps the request-only work: the staff-read audit and the PDF bytes.
 - `src/modules/invoicing/services/index.ts` — Barrel file for the invoicing module's service layer. It gathers every invoicing operation into a single `invoicingService` object so controllers, event listeners, sibling modules and tests all reach the module through one entry point.
 - `src/modules/invoicing/services/issue-credit-note.ts` — Freezes and numbers a credit note for a refund. It is the work behind this module's `PAYMENT_REFUNDED` listener in `module.ts`. One credit note is issued per refund. A full refund mirrors the original invoice's lines and totals. A partial refund carries only the refunded share, so an order refunded in parts gets one note per part.
-- `src/modules/invoicing/services/issue-invoice.ts` — Freezes a paid order into its invoice. It is the one write the invoicing module makes in response to `ORDER_STATUS_CHANGED` (`to: 'paid'`), and `module.ts`'s listener delegates to it. It is idempotent. If an event is redelivered, or two settlements race on the same order, only one invoice is created. The loser's duplicate-key error aborts its transaction, so its number is released, and it then reads the winner's row.
+- `src/modules/invoicing/services/issue-invoice.ts` — Freezes a paid order into its invoice. It is the one write the invoicing module makes in response to `ORDER_STATUS_CHANGED` (`to: 'paid'`), called from `module.ts`'s listener. It is idempotent. Redelivered events and racing settlements can both attempt issuance, and only one invoice survives. The invoice number is allocated and the invoice inserted in a single transaction. If the insert hits a duplicate-key error, the transaction aborts, the number is released, and the loser reads the winner's invoice.
 - `src/modules/invoicing/services/numbering.ts` — Turns each invoicing series' atomic yearly counter into its printed number, formatted `{year}-{sequence}` (the same format as order numbers, via `formatYearlySequence`). Unlike order numbers, these series must be gap-free (VAT Directive Art. 226(2); a credit note counts as an invoice under Art. 219). Allocation therefore happens inside the transaction that inserts the document, so a lost race aborts and gives the number back.
 - `src/modules/invoicing/services/personal-data.ts` — Provides the invoicing module's section of the `POST /account/export` personal-data export (wired in via `personalData` in `module.ts`). It gathers every invoice and credit note issued for an account's orders. It has no `erase` counterpart, because neither collection stores `userId`. Both are keyed only by `orderId`. Once `orders`' `detachUserId` has broken the link on the order itself, there is nothing left to unlink here. The file cites the Art. 17(3)(b)/(e) retention exemption, as documented in `src/modules/orders/model.ts`.
 - `src/modules/invoicing/services/reencrypt.ts` — Moves the buyer address (`billingAddress`) frozen on every invoice and credit note onto the newest `NODE_PII_ENCRYPTION_KEY`. It is the invoicing-side implementation behind the ops script `reencrypt`; the generic re-encryption machinery lives in `@infrastructure/security/reencrypt`.
@@ -154,11 +149,11 @@ flowchart LR
 - `src/modules/invoicing/tests/factories.ts` — Test helpers for the invoicing module. Invoices are frozen by a fire-and-forget `ORDER_STATUS_CHANGED` listener, so tests can't read them synchronously. This file gives tests a way to wait for the invoice and re-exports the credit-note issuer so sibling modules can freeze credit notes directly.
 - `src/modules/invoicing/tests/integration/correct-invoice.test.ts` — End-to-end integration test for staff correcting the buyer on an invoiced order. `orders` writes the new billing address and announces it. `invoicing` then cancels the live invoice with a credit note and issues a replacement. Tests go through `orderService.correctBillingAddress` and the real `module.ts` subscription, so the event wiring is covered too. The one exception is the redelivery test, which calls the listener's function directly, twice, with one event id.
 - `src/modules/invoicing/tests/integration/credit-note-catch-up.test.ts` — Integration test, run against real Mongo, for what happens when a "dead" invoice event is revived. After the invoice step is lost, replaying the paid event must issue the invoice and then one credit note per settled refund, oldest first and never twice. A refund that has not settled gets no note. The flow goes through `payments`' public service and the real `module.ts` subscription to the order-paid event.
-- `src/modules/invoicing/tests/integration/download.test.ts` — Integration test suite for `GET /orders/{id}/invoice` (and, per the module doc, `/credit-notes`) exercised over real HTTP. It covers the 404 for an order that hasn't been invoiced, the 200 PDF once it has, ownership scoping consistent with other order reads, admin access and audit logging, render-queue overload, stored-PDF caching, and the `actions.invoice` flag on `GET /orders/{id}`.
+- `src/modules/invoicing/tests/integration/download.test.ts` — Integration test suite for the invoice download endpoint `GET /orders/{id}/invoice` (and, per the module doc, `/credit-notes`) over real HTTP. It covers the 404 for an order that has not been invoiced, the 200 once it has, ownership scoping consistent with other order reads, and the stored-PDF behaviour.
 - `src/modules/invoicing/tests/integration/issue-credit-note.test.ts` — End-to-end integration test for credit-note issuance in the invoicing module. A credit note is only ever frozen when a refund settles on a `succeeded` payment, so the tests drive the real `payments` flow (`refundForOrder` / `refundOrderPayment`) and the real `PAYMENT_REFUNDED` subscription in `src/modules/invoicing/module.ts`. `issueCreditNote` is called directly only for edge cases (idempotency, races, year numbering, seller snapshot, failure rollback).
 - `src/modules/invoicing/tests/integration/issue-invoice.test.ts` — Integration tests for invoice issuance, end to end. An order's `pending → paid` transition is the only thing that freezes an invoice. Most tests reach it through `orders`' own `markPaid` and the real `src/modules/invoicing/module.ts` subscription. They never call `issueInvoice` directly, so the event wiring is tested too. The tests that do call `invoicingService.issueInvoice` directly are the race, idempotency and failure cases.
 - `src/modules/invoicing/tests/integration/reencrypt.test.ts` — Integration test for the invoicing module's `reencrypt` operation. It checks that the buyer billing address frozen on an invoice is rewritten from the old PII key to the newest key in a rotated key ring. It also checks that the data still decrypts under the invoice's own id, and that a second run changes nothing.
-- `src/modules/invoicing/tests/integration/retention.test.ts` — End-to-end integration test for the `reap:invoices` retention job. It checks that invoices and credit notes lose their buyer block (`billingAddress`) at the end of their tax retention period. Everything else on the document stays, the cached PDF is deleted, and a second run is a no-op. The test drives this through `eraseDueBuyers(now)` on the invoicing service.
+- `src/modules/invoicing/tests/integration/retention.test.ts` — End-to-end integration test for the `reap:invoices` retention job. It checks that an invoice or credit note loses its buyer block (`billingAddress`) once its tax retention period ends, keeps all other data, has its cached PDF deleted, and is unaffected by a second run.
 - `src/modules/invoicing/tests/unit/config.test.ts` — Unit test for the invoicing module's boot-time configuration check. It verifies that the app refuses to start unless the operator's legal identity is set. This identity is optional in `site`, and every invoice prints it as the seller. The check only reads environment variables, so a unit test is enough.
 - `src/modules/invoicing/tests/unit/credit-breakdown.test.ts` — Unit tests for `creditBreakdownOf` (from `services/credit-breakdown`) fed by `creditShares` (from the invoicing `domain`). They check that the figures of a partial credit note add up: VAT is extracted once per rate, and the gross reconciles to the refunded amount to the cent.
 - `src/modules/invoicing/tests/unit/credit-shares.test.ts` — Unit tests for `creditShares`, the domain function that spreads a refunded amount across an invoice's VAT rates and returns credit-note lines. It uses pure in-memory data, with no database and no tax function, so it pins the arithmetic only. The module doc says other test files cover that the figures add up and the real refund flow.

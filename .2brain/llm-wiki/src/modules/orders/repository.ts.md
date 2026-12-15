@@ -1,54 +1,39 @@
 ---
 source: src/modules/orders/repository.ts
-source_sha256: 6fbfc962d935dec0cbedae30a501b33786509daac1dcd1c20e93137757ed5fbe
-context_sha256: b52323b87b17823b41cbc5f1ce1bf57dd6ae1f9ea4bb913dfe600c088f2fc750
-generated_at: 2026-12-14T13:23:46.879551+00:00
+source_sha256: 3ae672b3a5bdcca5a9c8919b2fd7e8003d6ed6f38441c26552f2ae460827f8fc
+context_sha256: fe4357db2d5438dfccab02f3fc282b9a74edba8c04e66ea25c51996b688d59dd
+generated_at: 2026-12-15T06:21:09.310052+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/repository.ts
 
 ## Purpose
-Order repository. It wraps the Mongoose order model with the shared repository factory, which supplies plain CRUD. Unlike the other collections, it overrides `search` to read orders through the aggregation framework. An order embeds a product snapshot, so filtering on `items.product._id` is a pipeline concern.
+Data-access layer for orders. It builds on the shared `createRepository` factory for plain CRUD, then adds an aggregation-based `search` (needed because filtering on the embedded product snapshot, `items.product._id`, is a pipeline concern), encrypted inserts, scoped reads, and conditional status updates.
 
 ## Key elements
-- `base`: the `createRepository<OrderDocument, Order>` instance. It declares the searchable spec:
-  - object ids: `id`, `userId`, and `productId` (mapped to `items.product._id`)
-  - exact fields: `email`, `status`, `paymentMethod`, `orderNumber`
-  - `deletedAt` soft delete
-  - date ranges on `createdAt` and `paidAt`
-  - the sortable map
-- `ORDER_SORTABLE`: maps the wire sort fields `createdAt`, `status`, `email`, `payBy` and `paidAt` to columns. `totalPrice` is derived at serialisation, so it is not sortable.
-- `create(data, session?)`: the single write path for a new order. It assigns `_id` if absent, because `_id` is part of the AAD. It encrypts PII with `encryptOrderPii` before delegating to `base.create`.
-- `aggregate(pipeline, collation?)`: runs a pipeline on `orderModel`, with optional collation.
-- `withNormalizedEmailFilter` / `withProjectionFilters`: `$match` does not cast the way `find()` does. The first lowercases or normalises the `email` filter. The second builds the declared `$match` with `base.buildWhere`. It then `$and`s in the derived `paymentStatus` and `returnStatus` filters, so their keys cannot overwrite each other.
-- `search(filters, scope)`: an `async` function that runs a count and then a page as two aggregations. It returns `{ items, meta }` using `normalizePagination`, `buildPaginatedMeta` and `base.normalize`.
-- `countMatching(filters, scope)`: counts with the same `$match` as `search`. It exists so an export can be refused before any rows are read.
-- `streamMatching(filters, scope)`: an async generator. It reads the same match and sort through a server-side cursor (`batchSize: 500`) and yields normalized orders.
-- `findByIdScoped(id, scope)`: a single `findOne({ _id, ...scope })`. The scope is in the same query as the id, so ownership is not checked after the read.
-- `ownerScope(userId)`: returns `{ userId: ObjectId }`. A raw string silently matches nothing inside `$match`.
-- A conditional-status update is documented in the visible text. The atomic status move only applies from expected statuses, with the condition in the filter and scope and session support. Its definition is cut off in the visible content.
+- **`ORDER_SORTABLE`**: maps wire sort fields (`createdAt`, `status`, `email`, `payBy`, `paidAt`) to columns. `totalPrice` is derived at serialisation, so it is not sortable.
+- **`base`**: the `createRepository` instance. It declares the searchable spec: object-id fields (`id`, `userId`, `productId` → `items.product._id`), exact fields (`email`, `status`, `paymentMethod`, `orderNumber`), soft delete via `deletedAt`, and date ranges for `createdAt` and `paidAt`.
+- **`create(data, session?)`**: the single write path for new orders. It assigns `_id` if absent (the id is part of the AAD) and encrypts PII with `encryptOrderPii` before inserting.
+- **`aggregate(pipeline, collation?)`**: runs a pipeline on `orderModel`, with optional collation.
+- **`withNormalizedEmailFilter` / `withProjectionFilters`**: normalise the email filter, then build the `$match` from `base.buildWhere`. Derived `paymentStatus` and `returnStatus` filters are combined with it through `$and`.
+- **`search(filters, scope)`**: builds the `$match` with `withScope`, sorts by the chosen sort or `DEFAULT_SORT`, then runs a `$count` aggregate and a `$skip`/`$limit` page aggregate. It returns normalized `items` plus pagination `meta`. It is `async`, so a malformed id becomes a rejection.
+- **`countMatching(filters, scope)`**: counts orders with the same `$match` as `search`. It is used to refuse an export before reading rows.
+- **`streamMatching(filters, scope)`**: an async generator that streams matching orders through a server-side cursor (`batchSize: 500`). It uses the list's sort order and normalizes each row like a list row.
+- **`findByIdScoped(id, scope)`**: `findOne({ _id, ...scope })`. The scope is in the same query as the id, and the function is `async`.
+- **`ownerScope(userId)`**: returns `{ userId: ObjectId }`, because a raw string silently matches nothing in `$match`.
+- **`updateStatusIfIn(id, from, …)`**: an atomic status transition whose expected-status condition (and optional `scope`/`session`) is part of the filter. The loser of a race gets `null`. The file excerpt cuts off in the middle of this function.
+
+The imports also show that the file works with order events, purchase holds, order-number counters, yearly counters, outbox announcements, re-encryption, address/billing types, anonymization and delete/versioning helpers. The excerpt does not show their implementations.
 
 ## Relationships
-- `@infrastructure/persistence/create-repository`: provides `createRepository`, `toObjectId`, `withScope`, and the `Repository`, `AppendOnlyLedger` and `Wire` types.
-- `@infrastructure/persistence/search`: provides pagination, `DEFAULT_SORT`, `sortOf`, `sortCollation` and the meta types.
-- `@infrastructure/persistence/normalize-email`: `normalizeEmail`, used on the email filter.
-- `@infrastructure/persistence/conditional-status`: imported as `sharedUpdateStatusIfIn`, for the atomic status transition.
-- `@infrastructure/persistence/changes`: `setAndUnset` is imported.
-- `@infrastructure/persistence/versioning`: `checkedDelete` and `DeleteOutcome` are imported.
-- `@infrastructure/persistence/mongo-errors`: `isDuplicateKey` is imported.
-- `@infrastructure/persistence/yearly-counter`: `incrementYearlyCounter` is imported. `orderNumberCounterModel` is imported alongside it.
-- `@infrastructure/security/reencrypt`: `reencryptOf` and the `ReencryptSpec` and `ReencryptReport` types are imported.
-- `@kernel/outbox`: `announceInTransaction` is imported and is used with `ORDER_REDACTED` from `./events`.
-- `./domain`: provides `paymentStatusFilter` and `returnStatusFilter` for the derived-status filters, plus the timeline, fulfillment and stamped-status types.
-- `./domain/anonymization`: provides `ANONYMIZED_EMAIL`.
-- `./pii`: provides `encryptOrderPii`.
-- `./model`: provides the order, order-event, hold and counter models, plus the transform functions.
-- `src/infrastructure/adapters/logger.ts` and `src/modules/orders/domain/fulfillment.ts` are listed as graph neighbors. No use of them is visible in the shown portion.
-- `src/modules/cart/tests/integration/stock.test.ts` is a graph neighbor. No interaction is visible in the shown portion.
+- Imports the `orderModel`, `orderEventModel`, `purchaseHoldModel` and `orderNumberCounterModel` models and their transforms from `./model`. It imports the `paymentStatusFilter` and `returnStatusFilter` helpers and related types from `./domain`. It imports `encryptOrderPii` from `./pii`, and `ORDER_REDACTED` from `./events`.
+- Builds on the shared persistence helpers: `create-repository`, `search`, `normalize-email`, `conditional-status`, `changes`, `versioning`, `mongo-errors` and `yearly-counter`. It also uses `@infrastructure/security/reencrypt` and `@kernel/outbox`.
+- The `services/*` neighbors (`place`, `crud`, `cancel`, `actions`, `address`, `billing`, `digest`, `export`, `fulfillment`, `guarantee`, `order-numbering`, `override`, `purchase-hold`, `purchase-hold-records`) are the order services that depend on this repository. The visible code names `placeOrder` and the admin create as callers of `create`, and the export flow as the user of `countMatching` and `streamMatching`. It also describes a cancel that moves status, hold and stock in one transaction. The other service-to-function links are not visible in the excerpt.
+- `src/modules/cart/tests/integration/stock.test.ts` is a related integration test.
 
 ## Notes
-- Every read path takes a `scope` and combines it with the filters through `withScope`, not a spread. This stops a client filter on `userId`, or on a scope `$or`, from overriding the authorization boundary.
-- Sorting always falls back to `DEFAULT_SORT`, which has a tiebreaker. Count and page are separate `aggregate()` calls, so ties would otherwise duplicate or skip orders across pages.
-- `search`, `findByIdScoped` and similar functions are `async`. A synchronous throw from `buildWhere` or `toObjectId` on a malformed id then becomes a rejection instead of bypassing the caller's `.catch()`.
-- The same collation is applied to both the count and the page.
+- The scope is the authorization boundary. It is merged with `withScope`, not a spread, so a client filter cannot overwrite the scope's keys or its `$or`.
+- `$match` does not cast ids or emails the way `find()` does. Ids are coerced with `toObjectId`, and emails are normalised first.
+- `search` always falls back to `DEFAULT_SORT` for a deterministic tiebreak. The count and the page are separate queries, so ties would otherwise duplicate or skip orders across pages.
+- Status transitions put the expected-from-status condition in the filter. This avoids read-then-write races.

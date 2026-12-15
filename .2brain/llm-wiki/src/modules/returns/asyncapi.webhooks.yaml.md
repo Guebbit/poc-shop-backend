@@ -1,38 +1,35 @@
 ---
 source: src/modules/returns/asyncapi.webhooks.yaml
-generated_at: 2026-12-14T13:58:46.565080+00:00
+generated_at: 2026-12-15T06:29:45.387047+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/asyncapi.webhooks.yaml
 
 ## Purpose
-AsyncAPI fragment declaring the returns module's outbound webhook events: `return.requested`, `return.received` and `return.closed`. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders`, which `src/modules/webhooks/asyncapi.yaml` declares. The bundler merges it into the `webhooks` section only while the module exists (`scripts/contracts/asyncapi-section-fragments.ts`). `GET /webhooks/events` lists these events only while the module is registered, so deleting the module removes them from the contract.
+Declares the returns module's outbound webhook events (`return.requested`, `return.received`, `return.closed`) as an AsyncAPI fragment. Each event is a Standard Webhooks envelope `{ type, timestamp, data }`. The file puts the events in the public contract only while the module exists.
 
 ## Key elements
-- **Channels** `return.requested`, `return.received`, `return.closed`:
-  - Each has an `address` equal to its name, the `x-read-rule: read:Return` extension, and the `subscriberEndpoint` server.
-  - Each carries one message.
-- **Operations** `webhookReturnRequested`, `webhookReturnReceived`, `webhookReturnClosed`. All three use `action: send`. Each is one-to-one with the domain event of the same name and points to the service that fires it (`src/modules/returns/services/create.ts`, `receive.ts`, `close.ts`).
-- **Messages** `ReturnRequestedEvent`, `ReturnReceivedEvent`, `ReturnClosedEvent`: headers are `WebhookHeaders`, and the payload is the matching envelope.
-- **Envelopes** `Return{Requested,Received,Closed}Envelope`: the Standard Webhooks shape `{ type, timestamp, data }`. `type` is a single-value enum, and `additionalProperties` is false.
-- **Payloads**:
-  - `ReturnRequestedPayload`: `returnId`, `orderId`, `reason`, `requestedAt`, and optional `statedVia`.
-  - `ReturnReceivedPayload`: `returnId`, `orderId`.
-  - `ReturnClosedPayload`: `returnId`, `orderId`, `refundAmount`, `currency`, and optional `remedy`.
-  - All three set `additionalProperties: false`.
+- **Channels** (`return.requested`, `return.received`, `return.closed`): each has an address equal to its name, `x-read-rule: read:Return`, the `#/servers/subscriberEndpoint` server, and one message.
+- **Operations** (`webhookReturnRequested`, `webhookReturnReceived`, `webhookReturnClosed`): all `action: send`. Each is documented as one-to-one with a domain event, and the description names the service that raises it: `src/modules/returns/services/create.ts`, `receive.ts` or `close.ts`.
+- **Messages** (`ReturnRequestedEvent`, `ReturnReceivedEvent`, `ReturnClosedEvent`): use `WebhookHeaders` as headers and the matching envelope schema as payload.
+- **Envelope schemas** (`Return{Requested,Received,Closed}Envelope`): `type` is a single-value enum, `timestamp` is a date-time, and `data` refs the payload schema. All are closed with `additionalProperties: false`.
+- **Payload schemas**:
+  - `ReturnRequestedPayload`: `returnId`, `orderId`, `reason` and `requestedAt` are required. `statedVia` is optional.
+  - `ReturnReceivedPayload`: only `returnId` and `orderId`.
+  - `ReturnClosedPayload`: `returnId`, `orderId`, `refundAmount` and `currency` are required. `remedy` is optional.
 
 ## Relationships
-- `src/modules/returns/openapi.yaml`: closed-code schemas are referenced from it as `./openapi.yaml#/components/schemas/…`. They are `ReturnReason` and `ReturnStatementChannel` in the requested payload, and `ReturnRemedy` in the closed payload. The bundler copies the schemas in, so the REST and event contracts share one list.
-- `src/modules/returns/asyncapi.domain-events.yaml`: each webhook operation's description says it is one-to-one with the domain event of the same name. This file does not reference that file directly.
-- The `Id`, `NonNegativeDecimalAmount`, `CurrencyCode`, and `WebhookHeaders` schemas are referenced but not defined here. They come from the merged document.
+- **`src/modules/returns/openapi.yaml`**: the payloads `$ref` its `ReturnReason`, `ReturnStatementChannel` and `ReturnRemedy` schemas. The bundler copies them in, so the REST API and the events share one list of codes.
+- **`src/modules/returns/asyncapi.domain-events.yaml`**: each webhook is described as one-to-one with the domain event of the same name.
 
 ## Notes
-- The module's `publicEvents` in `module.ts` decides what actually fires.
-- `return.requested` also fires for a withdrawal before dispatch. It is followed at once by `return.closed`, because the return is born closed. `order.canceled` is what reports the order cancellation.
-- `return.closed` fires when the refund settles. That is either straight after receipt or later, when the payment sweep completes a refund the provider first refused. A return born closed fires it at birth, possibly while money is still owed.
-- A return whose refund could not be opened stays `received` until staff close it by hand, and that fires nothing.
-- To track the money, follow `payment.refunded` and `payment.refund_failed`, joined on the refund's `returnId`.
-- `refundAmount` is the total the customer gets back for the return. It can exceed the refund on the payment when part of the payment already went back another way.
+- This is a fragment, not a standalone AsyncAPI document. It refs `#/servers/subscriberEndpoint`, `#/components/schemas/WebhookHeaders` and shared schemas such as `Id`, `NonNegativeDecimalAmount` and `CurrencyCode`, which are declared elsewhere (the file's header names `webhooks/asyncapi.yaml`). It does not resolve without that host document.
+- The file's header says a bundler merges it into the `webhooks` section only while the module exists, and `GET /webhooks/events` lists these events only while the module is registered. The module's `publicEvents` decides what actually fires.
+- `return.requested` also fires for a withdrawal before dispatch, followed at once by `return.closed`. That return is born closed, and `order.canceled` reports the order cancellation.
+- `return.closed` fires when the refund settles. That can be right after receipt, or later when the payment sweep completes a refund the provider first refused. A return born closed fires it at birth, while money may still be owed.
+- A return whose refund could not be opened stays `received` until staff close it by hand, and that fires no event.
+- To follow the money, use `payment.refunded` and `payment.refund_failed`, joined on the refund's `returnId`.
 - `return.received` fires only after the stock movement and the status change have committed together.
-- `requestedAt` is when the buyer asked, or for a withdrawal when they stated it. Staff recording a phone call or letter set the day it was made.
+- `refundAmount` is the total the customer gets back for the return. The payment refund can be smaller if part of the payment already went back another way.
+- `requestedAt` is when the buyer asked or stated a withdrawal. Staff recording a phone call or letter set the day it was made.

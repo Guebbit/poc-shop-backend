@@ -1,53 +1,48 @@
 ---
 source: src/modules/products/openapi.yaml
-generated_at: 2026-12-14T13:51:47.464152+00:00
+source_sha256: 019634769bc281b7db211112f231550a86691b3fbbad8cbb614da4800cbde7d2
+context_sha256: 5bd35308ec1c8fd85bf41e5dd8f1f9fa51fa1d4cf4cc1b84a2c2c0fc103239cb
+generated_at: 2026-12-15T06:28:55.725924+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/products/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract for the `products` module (version `0.1.0`). It describes the catalogue's HTTP operations: listing, searching, creating and managing products and their images. The `Products` tag (family `Catalogue`) groups them.
+OpenAPI 3.1.0 contract for the `products` module (version `0.1.0`). It describes the catalogue endpoints: browsing, searching and managing products and their images. It is the module's source of truth for paths, parameters, request and response schemas, security requirements and error codes.
 
 ## Key elements
-- **`tags`**: declares the `Products` tag with `x-family: Catalogue`.
-- **`x-error-codes`**: module-level error catalogue. It defines `PRODUCT_NOT_DELETED` (409), returned when a restore targets a product that isn't soft-deleted.
-- **`GET /products`** (`listProducts`):
-  - Open to guests, bearer or API key (`security: [{}, bearerAuth, apiKeyAuth]`).
-  - Has `x-cache: revalidate`.
-  - Query params: shared `PageParam`, `PageSizeParam`, `TextParam` and `IdParam`. It also takes `sort` (a comma-separated list where `-` means descending, using `ProductSort`), `category`, `tag`, `priceMin`, `priceMax`, `title`, `active`, `purchasable` and `deleted`. `deleted` uses the `DeletedFilter` values `exclude` (the default), `only` and `include`.
-  - Returns `ProductsResponse`.
-  - `Cache-Control` depends on the caller: `public, no-cache` for guest-equivalent callers, `private, no-cache` for staff who see more, and `private, no-store` for a draft-language preview.
-  - Each row's `actions` is all `false` for callers served from the shared cache.
-- **`POST /products`** (`createProduct`):
-  - Requires `create:Product` and `update:Translation`.
-  - Accepts `application/json` (`CreateProductRequest`) or `multipart/form-data` (`CreateProductRequestMultipart`).
-  - Takes an `Idempotency-Key` header.
-  - Returns 201 with a `Location` header and a `Product` body.
-  - Possible errors are 401, 403, 409 (SKU collision, or an idempotency request still in flight), 422 (including an idempotency key reused with a different body) and 429.
-  - `title` and `description` are in the default language (`NODE_FALLBACK_LOCALE`). `translations` holds the other languages, and a default-language key there is a 422.
-  - New products start with zero stock. Stock comes only from `POST /inventory/levels/{productId}/receive`.
-- **`GET /products/facets`** (`getCatalogFacets`):
-  - Public (`security: []`).
-  - Returns categories and tags with counts of visible products, sorted by count descending and then name.
-  - Counts are catalogue-wide and ignore any filters already chosen.
-  - Cached with `public, max-age=3600, stale-while-revalidate=60, stale-if-error=300`.
-  - Returns `CatalogFacetsResponse`.
-- **`GET /products/{id}`** (`getProductById`):
-  - Equivalent to `GET /products?id={id}`.
-  - Returns `Product`.
-  - Callers with `read:Translation` also get `translations` and `source`.
-  - Draft-language preview needs `display:Locale`.
-  - Caller-dependent bodies are never put in the shared cache.
-  - Responds 401 or 404 on failure.
+- **`tags`**: one tag, `Products` (`x-family: Catalogue`), which the module's operations file themselves under.
+- **`x-error-codes`**: module-level custom error codes. `PRODUCT_NOT_DELETED` (409) is returned when a restore names a product that is not soft-deleted.
+- **`/products`**
+  - `x-versioned: [post]`: a bundler adds `ETag` and `Content-Location` to the 2xx answers.
+  - `GET listProducts`: paginated list, with `x-cache: revalidate`.
+    - Parameters: `PageParam`, `PageSizeParam`, `sort` (`ProductSort`, JSON:API style such as `-price,title`), `TextParam`, `IdParam`, `category`, `tag`, `priceMin`, `priceMax`, `title`, `active`, `purchasable` and `deleted` (`DeletedFilter`: `exclude`, `only` or `include`).
+    - Security is optional (`{}`), bearer or API key.
+    - Responses: 200 (`ProductsResponse`), 401 and 422.
+  - `POST createProduct`: creates a product from JSON (`CreateProductRequest`) or multipart (`CreateProductRequestMultipart`).
+    - Requires `create:Product` and `update:Translation`.
+    - Takes an `Idempotency-Key` header.
+    - Responses: 201 with a `Location` header, 401, 403, 409, 422 and 429.
+- **`/products/facets`**: `GET getCatalogFacets` is public (`security: []`). It returns categories and tags with counts (`CatalogFacetsResponse`). It is cached with `max-age=3600`.
+- **`/products/{id}`**: has `x-versioned: [get, put, patch, delete]`, which makes the bundler add `If-Match`, 412 and `ETag`.
+  - `GET getProductById`: returns `Product`, with 401 and 404.
+  - The file continues with `put` and other operations.
 
 ## Relationships
-- `src/modules/products/authorization.yaml` is the sibling file for the same module. The scopes used here (`create:Product`, `update:Translation`, `read:Translation`, `display:Locale`) are referenced by name in this file's `security` entries and descriptions.
+- The neighbor `authorization.yaml` is in the same module. The permission names used in `security` (`create:Product`, `update:Translation`) are the ones it would be expected to cover. The visible content doesn't show a direct reference to it.
+- Local schemas such as `Product`, `ProductsResponse` and `CreateProductRequest` are referenced via `#/components/schemas/...`.
 
 ## Notes
-- `x-versioned` on `/products` (`[post]`) and `/products/{id}` (`[get, put, patch, delete]`) is a bundler instruction. The bundler adds `ETag` and `Content-Location` to 2xx responses on `/products`. On `/products/{id}`, it adds the `If-Match` parameter and a 412 response to the listed writes, plus `ETag` on the 200s.
-- `x-cache` is a custom extension (`revalidate`, or `"max-age: 3600"` on facets).
-- Most parameters, responses, schemas and the `Location` header are `$ref`s into `../../../shared/contracts/openapi.root.yaml`, and module schemas such as `Product`, `ProductsResponse`, `ProductSort` and `CatalogFacetsResponse` are referenced through `#/components/schemas/...`.
-- `category` and `tag` are declared both as query params here and in `SearchProductsRequest`. The controller merges query and body, so `GET /products?category=x` and `POST /products/search {category}` are the same filter.
-- `POST /products` sits behind `uploadLimiter` (see `routes.ts`), which explains its 429 response.
-- Per-operation `x-error-codes` (for example `IDEMPOTENCY_IN_FLIGHT` on 409 and `IDEMPOTENCY_KEY_MISMATCH` on 422) list the named error codes for a status.
+- Listing and detail answers vary by caller, which changes the `Cache-Control` value:
+  - `public, no-cache` is for callers who read what a guest reads.
+  - `private, no-cache` is for staff who see more.
+  - `private, no-store` is for draft-language previews, which need `display:Locale`.
+  - A body that differs by caller is never stored in the shared cache.
+- Each list row's `actions` is all `false` for callers answered from the shared cache.
+- `category`, `tag` and the other filters are declared both here and in `SearchProductsRequest`. The controller merges query and body, so `GET /products?category=x` and `POST /products/search {category}` are the same filter.
+- `title` and `description` are in the default language (`NODE_FALLBACK_LOCALE`). Other languages go in `translations`, and a default-language key there is a 422.
+- A new product starts with no stock. Units are added only through `POST /inventory/levels/{productId}/receive`, which needs `create:StockMovement`.
+- `POST /products` is rate-limited by `uploadLimiter` (see `routes.ts`). A 422 is also returned when an `Idempotency-Key` is reused with a different body. A 409 is also returned when a `sku` collides or the key names a request still in flight.
+- Many parameters, responses and schemas are `$ref`s into the shared `openapi.root.yaml` contract (for example `PageParam`, `Unauthorized`, `ValidationError`, `NonNegativeDecimalAmount`).
+- `x-cache`, `x-versioned` and `x-error-codes` are custom extensions consumed by the bundler and tooling. They are not standard OpenAPI.

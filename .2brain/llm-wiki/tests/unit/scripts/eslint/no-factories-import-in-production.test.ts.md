@@ -1,25 +1,26 @@
 ---
 source: tests/unit/scripts/eslint/no-factories-import-in-production.test.ts
-generated_at: 2026-12-14T16:44:51.112462+00:00
+source_sha256: e0e068e8e99be3bd25dc2fc0fee82f0092b5fc1713616540021f086a3f2f0b10
+context_sha256: d77041d204eb8b97ac1dd8cedd06475c56150f39d49f1f3541168f88612e0ec0
+generated_at: 2026-12-15T06:46:07.132267+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/eslint/no-factories-import-in-production.test.ts
 
 ## Purpose
-A Jest test that checks the repo's real `eslint.config.ts` blocks production code from importing a `factories.ts` builder via `no-restricted-imports`. It runs the actual `eslint` binary as a subprocess instead of using `ESLint#lintFiles`, because the Node API's config loader needs `jiti` to read `eslint.config.ts`, and `jiti` does not resolve inside a Jest worker.
+A Jest test that checks the `no-restricted-imports` block in `eslint.config.ts` that forbids production code from importing a `factories.ts` builder. It runs the real `eslint` CLI against the real flat config instead of using `ESLint#lintFiles`. The Node API's config loader needs `jiti` to read `eslint.config.ts`, and `jiti` does not resolve inside a jest worker. The same reasoning is cited for `self-barrel-import.test.ts`.
 
 ## Key elements
-- `ESLINT_BIN`: path to the `eslint` executable, built as `node_modules/.bin/eslint` under `REPO_ROOT`.
-- `PROBE_PATH`: a temporary file in `src/modules/notes/`, named with `randomUUID()` (`__factories-import-probe-<uuid>.ts`) so runs don't collide.
-- `PROBE_RELATIVE`: the probe path relative to the repo root, which is how eslint reports it and what is passed on the command line.
-- `lintProbe()`: runs `eslint --format json --no-warn-ignored <probe>` with `cwd` set to the repo root. It parses stdout and resolves with the first file's `messages` array, or `[]` if there are none. A non-zero exit is expected and ignored. Only a failure to parse the JSON rejects.
-- The single test writes `import * as factories from './factories';`, lints it, and expects a message with `ruleId === 'no-restricted-imports'`. The test title says this holds even for the module's own `factories.ts`. An `afterEach` hook deletes the probe file.
+- `ESLINT_BIN`: path to the `eslint` executable (`.bin/eslint` inside the installed `node_modules` directory), built from `REPO_ROOT`.
+- `PROBE_PATH`: a uniquely named probe file (`__factories-import-probe-<uuid>.ts`) under `src/modules/notes/`. It is a real file because `parserOptions.project` resolves against the physical TypeScript program.
+- `PROBE_RELATIVE`: the probe path relative to the repo root, which is how eslint reports and receives it.
+- `lintProbe()`: runs `eslint --format json --no-warn-ignored <probe>` via `execFile` with `cwd` set to `REPO_ROOT`. It resolves with the first file's `messages` array, or `[]` if there are none. It ignores the process error, because a non-zero exit on a finding is the expected case. It rejects only if eslint's JSON output can't be parsed.
+- The `describe` block has one case. It writes a probe containing `import * as factories from './factories';`, lints it, and asserts that some message has `ruleId === 'no-restricted-imports'`. The case title says this holds even for the module's own `factories.ts`. An `afterEach` removes the probe with `rmSync(..., { force: true })`.
 
 ## Relationships
-- `tests/support/paths.ts` provides `REPO_ROOT`, imported through the `@tests/paths` alias. It is used to build the eslint binary path, the probe path, and the subprocess `cwd`.
+- Imports `REPO_ROOT` from `@tests/paths` (`tests/support/paths.ts`) to locate the eslint binary, the probe file, and the working directory for the CLI.
 
 ## Notes
-- The probe must be a real file under `src/modules/notes/`, because `parserOptions.project` resolves against the physical TypeScript program. The header says the sibling `self-barrel-import.test.ts` has the same constraint.
-- The probe exists on disk only briefly. `afterEach` removes it with `force: true`, so a missing file is not an error.
-- The test only asserts that `no-restricted-imports` fires. It does not check the message text or the number of findings.
+- The probe is written into `src/modules/notes/` for the duration of the test and deleted afterwards. The random UUID in its name avoids collisions with other runs.
+- The `./factories` import need not resolve to an existing file. The test checks only that the `no-restricted-imports` rule fires.

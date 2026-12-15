@@ -6,57 +6,52 @@ tags:
 type: module
 module: src/modules/cart/
 files: 82
-updated: 2026-12-14T16:56:59.062435+00:00
+updated: 2026-12-15T06:50:51.635385+00:00
 ---
 
 # src/modules/cart/
 
 ## Purpose
 
-The cart module owns the signed-in user's shopping cart (one MongoDB document per user, priced against the live catalogue) and checkout, which turns the cart into an order. It covers adding, removing and re-quantifying lines, a header summary, merging a guest cart, reordering a past order into the cart, and choosing a shipping method. It also holds the module's contracts, config caps, rate limits, audit/analytics/metrics declarations and cleanup hooks.
+The cart module owns the signed-in user's shopping cart: one MongoDB document per user, priced against the live catalogue. It also owns checkout, which converts the cart into an order. Checkout is the one cart operation that writes to another module's collection and the one where a race can cost a customer money. The module is in the `core` subdomain and tagged `tier:shop`.
 
 ## Key parts
 
-- **HTTP layer** (`routes.ts`, `controllers/`): The router requires a signed-in account on every route and applies per-route guards: rate limiting, idempotency and, for checkout, permission and fresh-session checks. Each controller is a thin adapter over `cartService`. The routes are:
-  - `GET /cart`
-  - `GET /cart/summary`
-  - `POST /cart/items`
-  - `PATCH` and `DELETE /cart/items/:productId`
-  - `DELETE /cart/items`
-  - `POST /cart/merge`
-  - `POST /cart/reorder`
-  - `PUT /cart/shipping-method`
-  - `POST /cart/checkout`
-- **Services** (`services/`): `cartService` is assembled in `services/index.ts` from per-flow files (`items`, `checkout`, `reorder`, `merge`, `cleanup`).
-  - `checkout.ts` is the one cart operation that writes to another module's collection. Its pre-flight resolves the payment method, shipping method and address before any stock is held.
-  - `clamp.ts` wraps the stock-clamping rule and adds a client warning and a server log.
-  - `errors.ts` holds refusals shared by several services.
-  - `cleanup.ts` is called by other modules when a user or product is deleted.
-- **Domain** (`domain/`): Pure, framework-free rules, re-exported through `domain/index.ts`.
-  - `rules.ts` decides whether a cart may check out and computes basket weight and shipping requirements.
-  - `stock.ts` and `availability.ts` hold the stock-fit, clamp and line-availability rules.
-  - `merge.ts` decides how many units of a guest line to add.
-- **Persistence** (`model.ts`, `repository.ts`, `factories.ts`): The Mongoose model stores one cart per user, with field names matching the OpenAPI `CartItem`. The repository adds line upserts, version-guarded replace and clear writes, and cleanup writes, with concurrency conditions in the Mongo filters. `factories.ts` builds test and seed fixtures.
-- **Contracts and declarations**: These cover the API, events, authorization and the module's observability and tuning.
-  - API and events: `openapi.yaml` (the API contract, error codes and data-export section), `asyncapi.domain-events.yaml` and `events.ts` (domain events).
-  - Authorization: `authorization.yaml` (a single `checkout` action and its rule) and `authorization-roles.yaml` (role grants).
-  - Observability and tuning: `audit.ts`, `analytics.ts`, `metrics.ts`, `config.ts` (retention and caps on quantity, lines and open unpaid orders) and `rate-limits.ts` (budgets for checkout and merge).
-- **Manifest** (`module.ts`, `module.yaml`): These wire the module into the kernel registry (routes, config, rate limits, personal-data hooks, domain-event subscription, locales). `module.yaml` declares the subdomain (`core`), the tag (`tier:shop`) and the dependencies.
-- **Presenter and probes** (`presenter.ts`, `probes.ts`): The presenter builds the wire `CartResponse`, including client-facing flags such as `canIncrease` and `checkoutable`. `probes.ts` holds requests the OpenAPI contract cannot describe on its own.
+- **HTTP layer** (`routes.ts`, `controllers/`, `openapi.yaml`, `rate-limits.ts`): Every route requires authentication. `routes.ts` maps each endpoint to a thin controller and applies the per-route guards: rate limiting, idempotency and, for checkout, permission and fresh-session checks.
+  - The endpoints are get cart, get summary (the badge), add item, patch quantity, delete item, clear all (`DELETE /cart/items`, bodyless, with a 415 guard against bodies), merge a guest cart, set shipping method, reorder, and checkout.
+  - `openapi.yaml` is the contract, including error codes and the module's section of the account data export.
+  - `rate-limits.ts` holds separate per-account budgets for checkout and merge.
+- **Services** (`services/`): The business flows, exposed through a single `cartService` object in `services/index.ts`.
+  - `items.ts` reads the cart and changes its items.
+  - `checkout.ts` runs pre-flight checks (payment method, shipping method, address) before any stock is held.
+  - Other files cover merge, reorder, stock clamping (`clamp.ts`, which adds a `CartWarning` and a log line), and cleanup. Cleanup runs when another module deletes a user or product, and nothing else tidies carts after those deletions.
+  - `errors.ts` holds refusals shared by more than one service.
+- **Domain rules** (`domain/`): Pure, framework-free functions: checkout eligibility, basket weight and shipping needs (`rules.ts`), per-line availability (`availability.ts`), stock fit and clamping (`stock.ts`), and the guest-line merge rule (`merge.ts`). Checkout's pre-flight, cart writes and merge share these rules so they cannot disagree. The service layer supplies stock figures, so the domain reaches no sibling module.
+- **Persistence** (`model.ts`, `repository.ts`, `factories.ts`): The Mongoose model is keyed by user (`userId` is unique). The repository has upsert-line, version-guarded replace-all and clear, remove-line and cleanup writes. Concurrency conditions are in the Mongo filters, so mongod checks them atomically. `factories.ts` builds test and seed cart rows.
+- **Presentation** (`presenter.ts`): Builds the `CartResponse` and decides what goes on the wire, including the client-facing `canIncrease` and `checkoutable` flags.
+- **Declarations the module registers with shared systems**:
+  - `authorization.yaml` and `authorization-roles.yaml` define the gated `checkout` action and its role grants. Other cart operations need no rules because a basket belongs to its owner.
+  - `analytics.ts`, `audit.ts` and `metrics.ts` declare event names, audit actions and Prometheus counters. Checkout analytics live here because `POST /cart/checkout` reports them.
+  - `events.ts` and `asyncapi.domain-events.yaml` declare the domain events the cart emits (in-process transport).
+  - `config.ts` has the operator-tunable limits: retention, quantity cap per line, lines per cart, and open unpaid orders per account. The caps guard against denial of inventory.
+- **Manifest and tooling** (`module.ts`, `module.yaml`, `probes.ts`): `module.ts` wires routes, config, rate limits, personal-data hooks, the domain-event subscription and locales into the kernel's module registry. `module.yaml` declares the dependencies and rate limits. `probes.ts` defines requests the OpenAPI contract can't describe, such as failure-path triggers.
+- `index.ts` is the public barrel and the only surface sibling modules may import.
 
 ## How it connects
 
-- `index.ts` is the only surface sibling modules may import. It re-exports the service layer, events and domain, plus type-only model and presenter exports.
-- Checkout writes into another module's collection (per `checkout.ts`), and `reorder` reads one of the caller's own orders and writes only the cart. The `orders` module is a connected module, but the evidence here doesn't specify which module's collection checkout writes to.
-- Stock figures such as `quantityAvailable` are supplied by the service layer and the domain layer reaches no sibling module. Pricing and "listed" status come from the live catalogue. The `inventory` and `products` modules are the likely sources, but the files here don't say which module supplies which.
-- `cleanup.ts` exists so other modules can remove carts' references when a user or product is deleted, which is why `users` and `products` are connected.
-- The module reuses kernel and shared pieces: `shared/contracts/asyncapi.domain-events.yaml` (where its AsyncAPI fragment is merged), the shared generated roles file, the analytics and audit unions, and the shared `buildRateLimiter` factory. `src/modules/account/audit.ts` and `src/modules/account/metrics.ts` are referenced for rationale only.
-- The `payments`, `delivery` and `invoicing` modules appear as dependencies. Checkout's pre-flight resolves payment method, shipping method and address, but the files shown don't specify how each module is used.
+- **`orders`, `payments`, `delivery`, `inventory`, `invoicing`, `products`, `users`, `locales`**: These are the sibling modules in the dependency graph. They are reached through each module's public surface, and this page doesn't detail the individual calls.
+  - Checkout turns the cart into an order, so it writes to another module's collection. `POST /cart/reorder` reads one of the caller's orders and writes only the cart, which is why it lives here.
+  - Pre-flight resolves the payment method, shipping method and address.
+  - Stock figures (`quantityAvailable`) and product listing status come from the catalogue and inventory through the service layer.
+  - The `cleanup.ts` entry points are called by other modules when a user or product is deleted.
+  - The cart ships its own locales.
+- **`src/infrastructure/` and `shared/`**: The module uses the shared rate-limiter factory (`buildRateLimiter`) and the analytics and audit ports, whose app-wide unions it extends by type augmentation. Its AsyncAPI fragment is merged into `shared/contracts/asyncapi.domain-events.yaml`, and its role file is merged into the generated roles file by `npm run regenerate`.
+- **Other modules importing the cart**: They must go through `src/modules/cart/index.ts`, which re-exports the services, events and domain, plus type-only model and presenter exports.
 
 ## Where to start
 
-- `src/modules/cart/module.yaml` (with `module.ts`): a quick map of what the module declares, its dependencies and its wiring.
-- `src/modules/cart/services/index.ts`, then `services/items.ts`: they show how controllers reach the service layer and how a basic cart write works. After that, read `services/checkout.ts` for the high-stakes flow.
+- `routes.ts`: shows every endpoint, its controller and its guards in one place.
+- `services/index.ts`, then `services/items.ts` and `services/checkout.ts`: show the `cartService` surface and the main read/write and checkout flows. Read `domain/index.ts` next for the pure rules they rely on.
 
 ## Connected modules
 ```mermaid
@@ -138,7 +133,7 @@ flowchart LR
 - `src/modules/cart/services/preorder.ts` — Gives the cart the product-side facts about preorders and backorders before it queries the inventory ledger. The catalogue decides which joined products are on sale before release or may be bought on backorder, because `inventory` has no concept of a release date. The cart passes those ids on so `availableFor` can answer with the remaining allowance instead of the shelf count. See `docs/modules/cart.md#line-availability`.
 - `src/modules/cart/services/reorder.ts` — Implements "reorder": copying the lines of a past order back into the caller's cart. It lives in the cart module rather than orders because the cart is what gets written and the order is only read. This matches the declared `cart → orders` dependency direction and avoids a cycle that an orders-owned `/orders/{id}/reorder` route would create.
 - `src/modules/cart/services/shelf.ts` — Gathers what a cart merge needs to know about a set of products: the joined product document and how many units can currently be bought. It reads the catalogue and inventory together, once each, so a merge makes a fixed number of reads per request regardless of how many lines it carries. The module doc points to `docs/modules/cart.md#stock-checked-in-three-places`.
-- `src/modules/cart/services/view.ts` — The cart projection: turns a stored cart document into the `CartView` a caller reads. It joins lines to products, prices them, works out shipping options and the effective shipping choice, and judges each line's stock. It is internal to `services/`, and `checkout.ts` and `items.ts` share its helpers. A missing cart document is treated as an empty cart, never a 404.
+- `src/modules/cart/services/view.ts` — The cart projection: turns a stored cart document into the `CartView` a caller reads. It joins cart lines to products, prices them, works out shipping options and the effective shipping choice, judges each line's stock status, and hands the result to the presenter. It is internal to `services/`; `checkout.ts` and `items.ts` share these helpers and neither owns them. A missing cart document is treated as an empty cart, never a 404.
 - `src/modules/cart/tests/contract/api.contract.test.ts` — Contract tests for the `/cart` API. Every route requires authentication and answers the same `CartResponseEnvelope`, so this suite checks that each contract branch (status codes, headers, response shape, error codes) is reached and that the shape doesn't drift across the six endpoints. Behavioural rules belong to the service suites. The cart is built through the API instead of a fixture builder, because `CartResponse` is a computed view and a hand-written fixture would assert a shape the app never produces.
 - `src/modules/cart/tests/integration/analytics-consent.test.ts` — Integration test for which analytics-consent value a `cart_item_added` event carries when a user adds a product via `POST /cart/items`. It goes through the full stack (login, auth middleware, route, service). The rule it checks is that a stored account answer outranks the `Analytics-Consent` banner header, and only an account that was never asked takes the header.
 - `src/modules/cart/tests/integration/backorder.test.ts` — Integration tests for how the cart handles backorderable products. They cover three things. The first is how a cart line reports stock (shelf units, backordered units, and the cap). The second is how adds are clamped to shelf plus backorder room. The third is how checkout (`orderConfirm`) takes shelf units, claims the rest against the cap, and freezes the owed quantity and promise date on the order. The file header references `docs/modules/cart.md#line-availability`.
@@ -157,14 +152,14 @@ flowchart LR
 - `src/modules/cart/tests/integration/preorder.test.ts` — Integration tests for how the cart treats preorder products (products with a future release date and a backorder allowance). The tests cover how a cart line reads, how adds are clamped, and how checkout (`orderConfirm`) claims the allowance and freezes the preorder promise on the order line. The file's module doc links to `docs/modules/cart.md#line-availability`.
 - `src/modules/cart/tests/integration/product-removal-protects-orders.test.ts` — Integration test suite asserting that removing or deactivating a product *after* an order was placed does not disturb that order. A pending order stays `pending`, no email is enqueued, and card and offline payments still succeed. It also checks that `inventory` drops the stock-level row only on a hard delete, and that a failed write never announces the deletion. It runs the real checkout flow and the real module `subscribe()` hooks, since the modules involved are ones `cart` depends on.
 - `src/modules/cart/tests/integration/product-restored-meanwhile.test.ts` — Integration test guarding a race: a late `product.deleted` delivery (the outbox relay retries a failed handler) must not empty baskets and wishlists of a product that was restored in the meantime. A restore writes no event of its own, so the retried delete event is the only thing that could still say "deleted". The file also checks the normal case, where deleting a product does pull it from baskets.
-- `src/modules/cart/tests/integration/rate-limit-429.test.ts` — Integration test showing that Cart's two rate-limit budgets, `POST /cart/checkout` and `POST /cart/merge`, return a real HTTP 429 once an account has used them up. The budgets are counted per account. Unit tests can't show this: `routes.test.ts` mocks the limiter and `rate-limits.test.ts` only reads the options. This test sends real requests through `express-rate-limit`.
+- `src/modules/cart/tests/integration/rate-limit-429.test.ts` — Integration test showing that Cart's two rate-limit budgets, `POST /cart/checkout` and `POST /cart/merge`, return a real HTTP 429 once an account has used them up, and that the budget is tracked per account. It exists because the unit tests only mock the limiter (`routes.test.ts`) or inspect its options (`rate-limits.test.ts`). Only a request through `express-rate-limit` shows the actual refusal.
 - `src/modules/cart/tests/integration/schema-contract.test.ts` — Integration test that checks the cart Mongoose schema's declarations (defaults, `required`, `select: false`, indexes) against a real Mongo instance, not a mock. The header explains that these declarations are part of the API and aren't covered by the sibling specs, which test transforms. Currently, the file contains one test.
 - `src/modules/cart/tests/integration/service.test.ts` — Integration tests for the cart service (`src/modules/cart/services/`), run against a real Mongo database via `setupTestDb()`. The header names the highest-risk seam as `set` vs `add`. Both share one private `upsertCartItem` and differ only by `$set` vs `$inc` on one repository line, so a collapsed mutation would silently multiply or drop a user's quantity. The suite also pins the cart view's over-serialization guard. It also pins that a cart is a per-user document with no per-line `_id`. Real Mongo is used because the behavior lives in `cartRepository.upsertLine`'s guarded writes, which a mock can't exercise.
 - `src/modules/cart/tests/integration/stock-flag.test.ts` — Integration tests for the per-line stock answer in the cart view (`cartService.getForView`). Each cart line carries `availability`, `quantityAvailable` and `canIncrease`, matching `GET /products/{id}/availability`. The tests also check the cart-level `checkoutable` flag. A cart reserves nothing, so a line can exceed the available number after a sale.
 - `src/modules/cart/tests/integration/stock.test.ts` — Integration suite for the stock reservation model across the order lifecycle. Its invariant is that units leave the shop only once paid for. Between checkout and payment they are held (reserved), not sold, and can be recovered by cancel or an expiry sweep. Every case asserts `onHand` and `reserved` together. It runs against a real Mongo database, because the guarantees rely on conditional writes that a mock can't show.
 - `src/modules/cart/tests/integration/totals.test.ts` — Integration test that checks the cart's `totalPrice` is the same amount the order and payment intent will carry. It uses prices that would differ by a float epsilon if decimals were added directly (e.g. 0.56 + 5.00). The module doc says the amounts are summed in integer minor units and converted once (`orderTotal`).
 - `src/modules/cart/tests/integration/upsert-retry.test.ts` — Integration tests for the retry budget of `cartRepository.upsertLine`, the bound the repository comment calls "a pathological loop". Races can't reliably exhaust that budget, so these tests force it by stubbing `cartModel.findOneAndUpdate` to fail or miss on demand. They check that a duplicate-key loss is retried and applies the increment once, that the loop is capped at three attempts and throws when exhausted, and that an exhausted add writes nothing.
-- `src/modules/cart/tests/spec-world.ts` — Declares what the `cart` module contributes to the shared "world" used by the sweeps (generic test sweeps that run as a seeded account). It seeds one unit of the world's product into the cart of the account the sweep runs as. It is deliberately not named by any path, because a cart with a physical line makes `POST /cart/checkout` require a shipping method, and the request sweeps' generated body cannot supply one.
+- `src/modules/cart/tests/spec-world.ts` — Declares what the `cart` module contributes to the shared "world" used by the sweep tests. It seeds one unit of the world's product into the cart of the account the sweep runs as. No path names it. A cart with a physical line makes `POST /cart/checkout` ask for a shipping method, and the request sweeps' generated body can't supply one.
 - `src/modules/cart/tests/unit/checkout-audience.test.ts` — A unit test confirming that the `checkout:Cart` permission is tied to the customer audience. Only a proven (verified) address may start a checkout. The test lives in the cart module, not in the kernel's audience tests. A deployment without a cart still has both audiences, so the kernel tests must not depend on this rule.
 - `src/modules/cart/tests/unit/config.test.ts` — Unit tests for the cart module's checkout cap configuration. `maxOpenUnpaidOrdersPerAccount()` only reads environment variables, so a unit suite is sufficient. The HTTP 409 that this cap produces is verified in the integration suite, not here.
 - `src/modules/cart/tests/unit/domain-rules.test.ts` — Unit tests for the pure cart domain rules in `src/modules/cart/domain/rules.ts`. They run with no mocks and no database. Mapping a verdict to an HTTP status is tested elsewhere, in `service.test.ts`.

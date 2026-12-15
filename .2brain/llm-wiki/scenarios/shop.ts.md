@@ -1,22 +1,23 @@
 ---
 source: scenarios/shop.ts
-generated_at: 2026-12-14T10:07:50.987628+00:00
+source_sha256: 60d499828c44cef6cbf33c363d4c2849ed8663c723303c266c4b6da40aefa104
+context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
+generated_at: 2026-12-15T05:53:31.149580+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/shop.ts
 
 ## Purpose
-Declares the shop module's demo account ids. The ids live in the module itself, so a build without the shop includes none of them.
+Declares the demo account ids owned by the shop module. Keeping them in a module-owned file means a build without the shop includes none of these ids. The account definitions themselves are not in this file.
 
 ## Key elements
-- `personaIds`: exported object mapping persona names to account ids. It currently has one entry, `warehouse`, with the id `'65df1a2b3c4d5e6f7a8b9c21'`.
+- `personaIds`: an exported object that maps persona names to account ids. It currently has one entry, `warehouse`, with the id `'65df1a2b3c4d5e6f7a8b9c21'`.
 
 ## Relationships
-No graph neighbors are listed, and the file has no imports. Its doc comments mention other files, but these are references only, not dependency-graph links:
-- `scenarios/accounts.ts` is described as adding these ids to `SEED_IDS`.
-- The account itself is described as coming from `src/modules/shop/personas.yaml` through `shared/scenarios/personas.generated.yaml`.
-- `docs/modules/users.md#the-named-accounts` is cited as further documentation.
+This file has no graph neighbors: it has no imports, and nothing in the dependency graph imports it.
 
 ## Notes
-- This file holds only the ids. The account data is defined in the YAML, so the ids here need to match the persona declared there.
+- The file only holds ids. Its doc comment says the account data comes from `src/modules/shop/personas.yaml` through `shared/scenarios/personas.generated.yaml`, so the ids here have to stay consistent with that data.
+- The doc comment says `scenarios/accounts.ts` adds these ids to `SEED_IDS`. The dependency graph does not show that link.
+- The doc comment points to `docs/modules/users.md#the-named-accounts` for background.

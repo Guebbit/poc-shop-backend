@@ -1,40 +1,45 @@
 ---
 source: src/modules/delivery/tests/integration/preorder.test.ts
-generated_at: 2026-12-14T12:36:18.605326+00:00
+source_sha256: 934a2be14b6b14a47671877804c9ffdeae2f5b3b9f7af8ce7184e17f3156051f
+context_sha256: a6c2ab9868125c78c0cab433c64d27040be538e9979ff44738f97cf2cc5b911b
+generated_at: 2026-12-15T06:14:03.626066+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/tests/integration/preorder.test.ts
 
 ## Purpose
-Integration test for a paid preorder moving through the delivery module. It checks that grouping uses the release date the order froze, not the current catalogue. It also checks that the resulting fulfillment order waits `on_hold` for stock, and that a stock receipt releases it through the outbox, either whole or split when the delivery is short. It uses real inventory and a real outbox, so the tests exercise the seam between the two modules.
+Integration test for the paid-preorder flow through the delivery module. It checks that grouping reads the release date the order froze, not the live catalogue. It also checks that the fulfillment order waits `on_hold` for stock, and that a receipt which allocates stock releases it through the outbox, whole if the receipt covers everything and split if it is short. It uses real inventory and a real outbox to exercise the seam between the two modules. It references `docs/modules/delivery.md#a-short-stock-delivery`.
 
 ## Key elements
-- **Setup**: `setupTestDb()` runs once. Before each test, `beforeEach` calls `resetDomainEvents()`, `deliveryModule.subscribe()` and `markDomainEventsWired()`. `afterEach` resets the domain events again.
-- **`inDays(days)`**: returns a release `Date` that many days from now. It uses a `DAY` constant.
-- **`receiveAndSettle(productId, quantity)`**: calls `inventoryService.receive(...)`, then `settleOutboxNudges()` so the outbox delivers the events the receipt announces.
+- **Setup**: `setupTestDb()` runs once. Before each test, `beforeEach` calls `resetDomainEvents()`, `deliveryModule.subscribe()` and `markDomainEventsWired()`. `afterEach` resets the events again.
+- **`DAY` / `inDays(days)`**: build a future release date.
+- **`receiveAndSettle(productId, quantity)`**: calls `inventoryService.receive`, then `settleOutboxNudges()` so the outbox delivers the announced events.
 - **`describe('grouping a paid preorder')`**:
-  - A preorder line becomes one `on_hold` fulfillment order with `holdReason: 'awaiting_stock'`. Its `agreedAt` and `expectedAt` equal the release date, and the stored order's `fulfillment` shows `onHold: 2` and `awaitingStock: 2`.
-  - A later catalogue change to the product's `releaseDate` does not change the result, because the order froze its own date.
+  - The preorder line is held as `on_hold` with `holdReason: 'awaiting_stock'`. `agreedAt` and `expectedAt` equal the release date the buyer saw. The order's `fulfillment` summary shows `onHold` and `awaitingStock`.
+  - A later change to the product's `releaseDate` in the catalogue is ignored, because the order froze its own date.
 - **`describe('stock arriving for a paid preorder')`**:
-  - A delivery that covers the order releases the whole fulfillment order to `open`. The `holdReason` is cleared, and the stored fulfillment shows `onHold: 0`, `awaitingStock: 0` and `remaining: 2`.
-  - A short delivery splits the order. For 3 units ordered and 2 received, fulfillment order 1 stays `on_hold` with quantity 1 and number 2 is `open` with quantity 2. The new order inherits `agreedAt`.
-  - If the paid listener never ran, receiving stock still creates the fulfillment orders and opens them.
-  - Announcing the same allocation twice is harmless.
-  - A split that loses its race is simulated by making the repository's `claim` return `null` once. The first release rejects with `DELIVERY_NOT_RELEASABLE` and leaves one fulfillment order. A retry then splits it, and two of the three units move.
-  - One order holding the same product at two release dates is served earliest-promise first. The test builds this with `createOrder` and `toOrderItem`, sets a backorder limit, reserves and commits through `inventoryService`, then receives 1 unit.
+  - A delivery that covers the order releases it whole, so its status becomes `open`.
+  - A short delivery splits the order. The arrived units open as a new order and the rest stay `on_hold`. The new order inherits `agreedAt`.
+  - If the paid listener never ran, receiving stock creates the fulfillment orders first, then opens them.
+  - Calling `releaseAllocated` twice with the same allocation is harmless.
+  - A split that loses its race throws `DELIVERY_NOT_RELEASABLE`, and the retry releases the units still held. The test mocks the repository's `claim` once to return `null`.
+  - When one order holds the same product for two release dates, the earliest promise is served first. The test hand-builds an order with two frozen lines and uses backorder reserve/commit.
 
 ## Relationships
-- **Delivery**: `module.ts` provides `deliveryModule`, which the test subscribes to the domain events. The test also drives the delivery service (`services/index.ts` in the delivery module) and the delivery repository (`repository.ts`), spying on the repository's `claim`. The delivery test factories (`tests/factories.ts`) supply `paidPreorderOrder` and `fulfillmentOrdersOf`.
-- **Kernel**: `@kernel/events` supplies `resetDomainEvents` and `markDomainEventsWired`. `@kernel/outbox` supplies `settleOutboxNudges`, which flushes the outbox after a receipt.
-- **Inventory**: `inventoryService` (from the inventory index) provides `receive`, `setBackorderLimit`, `reserveForOrder` and `commitForOrder`.
-- **Orders**: the orders module's service reads the stored `fulfillment` summary of the order. Its test factories `createOrder` and `toOrderItem` build the two-date order.
-- **Products**: the products module's service changes the catalogue release date. Its test factories supply `createProduct`.
-- **Shop**: `shopDayOf` converts a date to the value passed as the new `releaseDate`.
-- **Other helpers**: `createUser` comes from the users factories and `testCallerContext` from `@tests/callers`.
+- **`@modules/delivery/tests/factories`**: `paidPreorderOrder` creates the paid preorder, and `fulfillmentOrdersOf` reads the resulting fulfillment orders.
+- **`@modules/delivery/module`**: the default export's `subscribe()` wires the delivery listeners.
+- **`@modules/delivery/services`**: `deliveryService`, whose `releaseAllocated` is called directly.
+- **`@modules/delivery/repository`**: `fulfillmentOrderRepository`, whose `claim` is spied on.
+- **`@kernel/events`**: `resetDomainEvents` and `markDomainEventsWired` control event wiring per test.
+- **`@kernel/outbox`**: `settleOutboxNudges` flushes outbox events.
+- **`@modules/inventory`**: `receive`, `setBackorderLimit`, `reserveForOrder` and `commitForOrder` supply the stock side.
+- **`@modules/orders`, `@modules/orders/tests/factories`**: `orderService` reads the stored order's `fulfillment` summary. `createOrder` and `toOrderItem` build the hand-made order in the two-dates test.
+- **`@modules/products`, `@modules/products/tests/factories`**: `productService` updates the catalogue release date, and `createProduct` builds the product in the two-dates test.
+- **`@modules/shop`**: `shopDayOf` converts the date used in the catalogue update.
 
 ## Notes
-- The `claim` spy targets a repository internal. A comment explains that a competing write cannot be staged through a public door inside the one transaction. The test calls the release by hand because a real receipt would announce the event and let the listener race.
-- The "paid listener never ran" test skips the `fulfillmentOrdersOf` call that the other tests make before receiving stock. That call triggers fulfillment-order creation, so the test depends on the receipt path creating them itself.
-- The two-date test asserts with `arrayContaining`, so it checks the early date is `open` and the late date `on_hold` but not the number or order of fulfillment orders.
-- The file's `@see` points to `docs/modules/delivery.md#a-short-stock-delivery`.
+- The `claim` spy targets a repository internal. A comment in the file explains that a competing write cannot be staged through a public entry point inside the single transaction.
+- In the race test the event is called by hand. A real receipt would announce it and the listener would race the test.
+- The "paid listener never ran" test never calls `fulfillmentOrdersOf` before receiving stock, so the fulfillment orders do not yet exist.
+- The two-dates test asserts with `arrayContaining`, so it does not fix the order of the returned fulfillment orders.
