@@ -54,6 +54,20 @@ const lineLimitRefusal = (items: readonly OrderLineInput[]): ResponseReject | un
 };
 
 /**
+ * Lines naming the same product as one, quantities added, at the first occurrence's position: a
+ * line per product is what shipping, cancelling and stock all key on.
+ */
+const mergeSameProduct = (items: readonly OrderLineInput[]): OrderLineInput[] => {
+    const merged = new Map<string, OrderLineInput>();
+    for (const { productId, quantity } of items)
+        merged.set(productId, {
+            productId,
+            quantity: (merged.get(productId)?.quantity ?? 0) + quantity
+        });
+    return [...merged.values()];
+};
+
+/**
  * Report that an order was created — from the admin route or a customer's checkout
  * (`@modules/cart`'s `orderConfirm`), split out since the two paths' writes share only this
  * fact. The audit records the buyer's real role, whatever it is: no forced override — an admin
@@ -100,7 +114,7 @@ const resolveItemProducts = (
  * Create a new order from `{ productId, quantity }` items — looks up each product and stores a
  * full snapshot.
  * @param userId - the buyer's account, or `undefined` for a walk-in order
- * @param items - `{ productId, quantity }` pairs
+ * @param requestedItems - `{ productId, quantity }` pairs; lines for the same product are merged
  * @param context - caller context for the `order_created` analytics/audit emit
  */
 /**
@@ -112,9 +126,10 @@ const resolveItemProducts = (
 export const create = async (
     userId: string | undefined,
     email: string,
-    items: OrderLineInput[],
+    requestedItems: OrderLineInput[],
     context: CallerContext
 ): Promise<ResponseSuccess<OrderDocument> | ResponseReject> => {
+    const items = mergeSameProduct(requestedItems);
     const overLimit = lineLimitRefusal(items);
     if (overLimit) return overLimit;
 

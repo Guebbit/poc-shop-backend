@@ -19,6 +19,9 @@ address or method, cart pre-flight and clearing — stays with the caller; `plac
 what it needs to hold and write. See [Checkout](./cart-checkout.md#the-sequence) for the storefront
 path in full.
 
+A staff-created order (`POST /orders`) merges lines naming the same product into one, quantities
+added, before the line limits apply; shipping and cancelling key on one line per product.
+
 An order placed through checkout freezes the `termsVersion` in force at placement, as it freezes its
 `currency`; a staff-placed order carries none. The label is evidence only together with the
 operator's archive of each version's text (CRD Art. 6(9)). `GET /config` shows the version in force

@@ -469,7 +469,7 @@ describe('create', () => {
         expect((line!.product as { price: string }).price).toBe('25.00');
     });
 
-    it('preserves one line per requested item', async () => {
+    it('keeps one line per distinct product', async () => {
         const { order } = await seedOrder();
 
         expect(order.items).toHaveLength(2);
@@ -487,6 +487,78 @@ describe('create', () => {
 
         expect(result.success).toBe(false);
         expect(asReject(result).status).toBe(422);
+    });
+
+    describe('lines for the same product', () => {
+        it('are merged into one line, quantities added, at the first occurrence', async () => {
+            const user = await createUser();
+            const [a, b] = await Promise.all([
+                createProduct({ onHand: 100 }),
+                createProduct({ onHand: 100 })
+            ]);
+
+            const created = await orderService.create(
+                String(user._id),
+                user.email,
+                [
+                    { productId: String(a._id), quantity: 2 },
+                    { productId: String(b._id), quantity: 1 },
+                    { productId: String(a._id), quantity: 3 }
+                ],
+                callerContextAs('admin')
+            );
+
+            expect(created.status).toBe(201);
+            const stored = await orderRepository.findById(String(asSuccess(created).data._id));
+            expect(
+                stored!.items.map(({ product, quantity }) => [String(product._id), quantity])
+            ).toEqual([
+                [String(a._id), 5],
+                [String(b._id), 1]
+            ]);
+        });
+
+        it('count as one line against NODE_ADMIN_ORDER_MAX_LINES', () =>
+            withEnvironmentOverrides({ NODE_ADMIN_ORDER_MAX_LINES: '1' }, async () => {
+                const user = await createUser();
+                const product = await createProduct({ onHand: 100 });
+                const productId = String(product._id);
+
+                const created = await orderService.create(
+                    String(user._id),
+                    user.email,
+                    [
+                        { productId, quantity: 1 },
+                        { productId, quantity: 1 }
+                    ],
+                    callerContextAs('admin')
+                );
+
+                expect(created.status).toBe(201);
+            }));
+
+        it('are refused 422 when their sum is past NODE_ADMIN_ORDER_MAX_LINE_QUANTITY, and write nothing', () =>
+            withEnvironmentOverrides({ NODE_ADMIN_ORDER_MAX_LINE_QUANTITY: '4' }, async () => {
+                const user = await createUser();
+                const product = await createProduct({ onHand: 100 });
+                const productId = String(product._id);
+
+                const refused = asReject(
+                    await orderService.create(
+                        String(user._id),
+                        user.email,
+                        [
+                            { productId, quantity: 2 },
+                            { productId, quantity: 3 }
+                        ],
+                        callerContextAs('admin')
+                    )
+                );
+
+                expect(refused.status).toBe(422);
+                expect(refused.errors[0]?.code).toBe('ORDER_LINE_LIMIT_EXCEEDED');
+                await expect(orderRepository.count({})).resolves.toBe(0);
+            }));
     });
 
     describe('the admin order limits', () => {

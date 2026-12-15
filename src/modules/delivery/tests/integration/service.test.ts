@@ -29,7 +29,7 @@ import { deliveryService } from '@modules/delivery/services';
 import { fulfillmentOrderRepository } from '@modules/delivery/repository';
 import { fulfillmentOrderModel } from '@modules/delivery/model';
 import { fulfillmentOrdersOf, shipmentsOf } from '@modules/delivery/tests/factories';
-import { asReject } from '@tests/response';
+import { asReject, asSuccess } from '@tests/response';
 import { asAdmin, asCustomer, asRole, callerContextAs } from '@tests/callers';
 import { inventoryService } from '@modules/inventory';
 import { registerAuditSink, type AuditEntry } from '@infrastructure/observability/audit';
@@ -339,6 +339,39 @@ describe('shipping a whole fulfillment order', () => {
         expect(await inventoryService.isStockBoundToOrder(orderId)).toBe(false);
         const rows = await inventoryService.listMovements({ productId, reason: 'ship' });
         expect(rows.items).toHaveLength(2);
+    });
+});
+
+describe('a staff order sent with two lines for one product', () => {
+    it('ships in full, with no line over what was ordered', async () => {
+        const user = await createUser();
+        const product = await createProduct({ price: '10.00', onHand: 100 });
+        const productId = String(product._id);
+        const placed = await orderService.create(
+            String(user._id),
+            user.email,
+            [
+                { productId, quantity: 2 },
+                { productId, quantity: 3 }
+            ],
+            admin
+        );
+        const orderId = String(asSuccess(placed).data._id);
+        await markPaid(orderId);
+
+        const shipped = await shipFrom(orderId);
+
+        expect(shipped.success).toBe(true);
+        const [shipment] = await shipmentsOf(orderId);
+        expect(shipment.lines.map(({ quantity }) => quantity)).toEqual([5]);
+        const [fulfillmentOrder] = await fulfillmentOrdersOf(orderId);
+        expect(
+            fulfillmentOrder.lines.map(({ quantity, shippedQuantity }) => [
+                quantity,
+                shippedQuantity
+            ])
+        ).toEqual([[5, 5]]);
+        expect((await orderService.getById(orderId))!.status).toBe(OrderStatus.shipped);
     });
 });
 
