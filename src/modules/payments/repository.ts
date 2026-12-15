@@ -222,6 +222,22 @@ const aggregateRefundRows = (pipeline: PipelineStage[]): Promise<RefundRow[]> =>
     });
 
 /**
+ * Payments still waiting at the provider whose row has not changed since `updatedBefore`: in a
+ * state a settlement moves away from, holding an intent to ask about. The sweep reads them
+ * (`findStaleInFlight`) and the stuck-payments gauge counts them (`countStaleInFlight`).
+ */
+const staleInFlightFilter = (updatedBefore: Date) => ({
+    status: { $in: [...SETTLEABLE_PAYMENT_STATUSES] },
+    providerRef: { $exists: true, $ne: null },
+    /**
+     * A provider this process no longer has cannot be asked; left in, its payments
+     * would sit at the head of the line forever.
+     */
+    provider: { $in: paymentProviderRegistry.names(), $ne: MANUAL_PROVIDER },
+    updatedAt: { $lte: updatedBefore }
+});
+
+/**
  * The row of a bank transfer nobody has paid yet: hand-recorded (`manual`, no provider behind it)
  * and still waiting. A buyer who switches to a card, or an operator who records the money, takes
  * this row over rather than colliding with it.
@@ -442,6 +458,7 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
     findWithOpenDisputes: (limit: number) => Promise<PaymentDocument[]>;
     findWithOpenRefunds: (updatedBefore: Date, limit: number) => Promise<PaymentDocument[]>;
     findStaleInFlight: (updatedBefore: Date, limit: number) => Promise<PaymentDocument[]>;
+    countStaleInFlight: (updatedBefore: Date) => Promise<number>;
 } = {
     ...base,
 
@@ -1219,17 +1236,16 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
      */
     findStaleInFlight: (updatedBefore: Date, limit: number) =>
         paymentModel
-            .find({
-                status: { $in: [...SETTLEABLE_PAYMENT_STATUSES] },
-                providerRef: { $exists: true, $ne: null },
-                /**
-                 * A provider this process no longer has cannot be asked; left in, its payments
-                 * would sit at the head of the line forever.
-                 */
-                provider: { $in: paymentProviderRegistry.names(), $ne: MANUAL_PROVIDER },
-                updatedAt: { $lte: updatedBefore }
-            })
+            .find(staleInFlightFilter(updatedBefore))
             .sort({ updatedAt: 1 })
             .limit(limit)
-            .exec()
+            .exec(),
+
+    /**
+     * How many payments {@link findStaleInFlight} would match, uncapped.
+     *
+     * @param updatedBefore - payments last touched at or before this instant are counted
+     */
+    countStaleInFlight: (updatedBefore: Date) =>
+        paymentModel.countDocuments(staleInFlightFilter(updatedBefore)).exec()
 };

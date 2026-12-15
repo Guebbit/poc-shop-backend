@@ -167,7 +167,9 @@ for a job that may go a day or more, `FrequentSweepStale` for one that may not. 
 
 A sweep that succeeds while one hold keeps failing is
 `ReservationExpiryFailing`'s (a gauge the app reads from Mongo, since the sweep runs in the unscraped `cron` container), see
-[reservations](../modules/inventory-reservations.md#when-a-hold-keeps-failing-to-expire). `ScheduledJobNeverSucceeded` covers every job that
+[reservations](../modules/inventory-reservations.md#when-a-hold-keeps-failing-to-expire). A payment the sweep keeps asking about without result is
+`PaymentsStuckInFlight`'s (`payments_stuck_in_flight`, the same kind of gauge), see
+[payments](../modules/payments-settlement.md#when-a-payment-stays-waiting). `ScheduledJobNeverSucceeded` covers every job that
 has a run series but no success series: one that has only ever failed. No Pushgateway needed: the value
 lives in Mongo, and the long-running app exports it at scrape time.
 See `docs/understand/observability-layer.md`.

@@ -7,6 +7,7 @@
 
 import { getPrometheusMetrics } from '@infrastructure/observability/metrics-registry';
 import { connection } from '@infrastructure/runtime/database';
+import { paymentRepository } from '@modules/payments/repository';
 
 /** Drive `connection.readyState` without opening a database. */
 const withReadyState = (state: number) => {
@@ -20,6 +21,8 @@ describe('the payments alert counters', () => {
     it('start at 0, so an increase() alert sees the first event after a restart', async () => {
         await import('@modules/payments/metrics');
         await import('@modules/payments/audit');
+        // The stuck-payments gauge reads Mongo at scrape time; this file opens no database.
+        jest.spyOn(paymentRepository, 'countStaleInFlight').mockResolvedValue(0);
         withReadyState(0);
 
         const metrics = await getPrometheusMetrics();

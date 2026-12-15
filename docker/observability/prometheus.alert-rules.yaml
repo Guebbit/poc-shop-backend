@@ -507,6 +507,18 @@ groups:
                 summary: 'The provider took money for a payment we do not know'
                 description: 'payment_unknown_succeeded_total rose in the last 15 minutes: money with no order. Find the intent in the log line and refund it in the provider dashboard. See docs/modules/payments-settlement.md#money-for-an-unknown-payment.'
 
+          # A payment has waited at the provider for over an hour with its row untouched
+          # (`payments/metrics.ts`): the sweep never settles it, and enough such rows would block the
+          # sweep's batch. No money is lost, so a warning. A person follows the guide.
+          - alert: PaymentsStuckInFlight
+            expr: payments_stuck_in_flight > 0
+            for: 15m
+            labels:
+                severity: warning
+            annotations:
+                summary: 'A payment is stuck waiting at the provider'
+                description: 'payments_stuck_in_flight has been above zero for 15 minutes: a payment has waited at the provider over an hour and the sweep cannot settle it. See docs/modules/payments-settlement.md#when-a-payment-stays-waiting.'
+
     - name: users.rules
       rules:
           # A stored phone that no ring key opens (`users/presenter.ts`): the account pages leave the

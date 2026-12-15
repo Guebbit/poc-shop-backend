@@ -175,6 +175,27 @@ flowchart LR
 
 Neither net adds a marker or a field: the payment's own status and `updatedAt` are the whole state.
 
+### When a payment stays waiting at the provider {#when-a-payment-stays-waiting}
+
+The sweep takes the 200 oldest unsettled payments. A payment the provider keeps answering "nothing
+happened" is never rewritten, so it stays oldest and, with enough of them, blocks the batch. A
+normal checkout never gets here: its stock hold cancels it within 15 minutes. What does is a cancel
+call to the provider that failed (the failure is only logged) or a provider that cannot be asked (a
+deleted intent, a key switched from test to live). The sweep runs in the unscraped `cron` container,
+so the alert reads the database: `payments_stuck_in_flight` is a gauge the app computes at scrape
+time, the payments still waiting at the provider whose row has not changed for 1 hour.
+`PaymentsStuckInFlight` fires when it stays above zero for 15 minutes. No money is lost: a payment
+that does settle later is still recorded.
+
+1. Find the rows: `payments` with `status` in `requires_confirmation`, `requires_action`,
+   `processing` or `declined`, a `providerRef`, a `provider` other than `manual`, and `updatedAt`
+   more than 1 hour ago.
+2. Check each one's order (`orderId`) is `canceled`. A live order is the sweep's to settle: look at
+   why the provider is not answering instead.
+3. Cancel the payment in the provider's dashboard FIRST, so no money can land on it afterwards.
+4. Set the row's `status` to `canceled`. The sweep skips it from then on. Money that lands anyway is
+   still recorded and refunded: `settleFromProvider` lets `canceled` through.
+
 ## Status transitions {#status-transitions}
 
 `requires_confirmation` is entered once, by `POST /payments`, and never again — nothing a

@@ -370,6 +370,7 @@ This module's own rules are in its `alerts.yaml`, with their `promtool` cases in
 | `PaymentWebhookUnreadable`          | a signed provider message the adapter or schema could not read: [guide](../modules/payments-disputes-and-adapters.md#a-signed-message-the-app-could-not-read) |
 | `PaymentWebhookFailing`             | the payment webhook route answered a 5xx in 30 min                                                                                                            |
 | `PaymentSucceededForUnknownPayment` | the provider took money for an intent we have no payment for: [guide](../modules/payments-settlement.md#money-for-an-unknown-payment)                         |
+| `PaymentsStuckInFlight`             | a payment has waited at the provider over an hour: [guide](../modules/payments-settlement.md#when-a-payment-stays-waiting)                                    |
 
 ## After restoring a backup {#after-a-restore}
 

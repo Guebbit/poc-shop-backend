@@ -4,8 +4,9 @@
  * module rather than in `infrastructure`, and how the overview endpoint reads them without importing here.
  */
 
-import { Counter } from 'prom-client';
+import { Counter, Gauge } from 'prom-client';
 import { metricsRegistry } from '@infrastructure/observability/metrics-registry';
+import { paymentRepository } from './repository';
 
 /**
  * Confirm attempts, by outcome.
@@ -71,3 +72,29 @@ export const paymentUnknownSucceededTotal = new Counter({
 
 /** Mirrors {@link paymentWebhookDroppedTotal}: an unlabelled counter already reads 0 from registration. */
 paymentUnknownSucceededTotal.inc(0);
+
+/**
+ * How long a payment may wait at the provider with its row untouched before it counts as stuck.
+ * The stock hold cancels a normal checkout within 15 minutes, and the 5-minute sweep rewrites any
+ * row it settles, so a row this old is one neither of them is reaching.
+ */
+const STUCK_IN_FLIGHT_MS = 60 * 60 * 1000;
+
+/**
+ * Payments still waiting at the provider whose row has not changed for {@link STUCK_IN_FLIGHT_MS}.
+ * Read at scrape time from Mongo because the sweep runs as a one-shot job in the `cron` container,
+ * which Prometheus never scrapes. Such a row stays at the head of the sweep's batch, so enough of
+ * them would block it.
+ *
+ * @see docs/modules/payments-settlement.md#when-a-payment-stays-waiting
+ */
+const _paymentsStuckInFlight = new Gauge({
+    name: 'payments_stuck_in_flight',
+    help: 'Payments still waiting at the provider whose row has not changed for an hour.',
+    registers: [metricsRegistry],
+    async collect() {
+        this.set(
+            await paymentRepository.countStaleInFlight(new Date(Date.now() - STUCK_IN_FLIGHT_MS))
+        );
+    }
+});

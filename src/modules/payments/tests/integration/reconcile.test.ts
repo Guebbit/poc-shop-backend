@@ -23,6 +23,9 @@ import paymentsModule from '@modules/payments/module';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asCustomer, testCallerContext } from '@tests/callers';
 import { reservationRepository } from '@modules/inventory/tests/factories';
+import { Types } from 'mongoose';
+import { paymentModel } from '@modules/payments/model';
+import { metricsRegistry } from '@infrastructure/observability/metrics-registry';
 
 setupTestDb();
 
@@ -176,5 +179,58 @@ describe('cancelling an order whose intent already succeeded at the provider', (
         const payment = await paymentRepository.findByOrderId(orderId);
         const order = await orderService.getById(orderId);
         expect([payment?.status, order?.status]).toEqual(['succeeded', 'canceled']);
+    });
+});
+
+/** What a scrape reads from `payments_stuck_in_flight` right now (the gauge computes it on `get`). */
+const stuckInFlight = () =>
+    metricsRegistry
+        .getMetricsAsJSON()
+        .then(
+            (metrics) =>
+                metrics.find(({ name }) => name === 'payments_stuck_in_flight')?.values[0]?.value
+        );
+
+/**
+ * Backdates the order's payment by two hours, bypassing mongoose so `updatedAt` stays as written,
+ * and optionally rewrites its provider.
+ */
+const ageThePayment = (orderId: string, provider?: string) =>
+    paymentModel.collection.updateOne(
+        { orderId: new Types.ObjectId(orderId) },
+        {
+            $set: {
+                updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+                ...(provider && { provider })
+            }
+        }
+    );
+
+describe('payments_stuck_in_flight', () => {
+    it('reads 1 for a payment waiting at the provider for over an hour', async () => {
+        const { orderId } = await chargedAtProvider();
+        await ageThePayment(orderId);
+
+        expect(await stuckInFlight()).toBe(1);
+    });
+
+    it('reads 0 for a payment touched a moment ago', async () => {
+        await chargedAtProvider();
+
+        expect(await stuckInFlight()).toBe(0);
+    });
+
+    it('reads 0 for a hand-recorded payment, which has no provider to ask', async () => {
+        const { orderId } = await chargedAtProvider();
+        await ageThePayment(orderId, 'manual');
+
+        expect(await stuckInFlight()).toBe(0);
+    });
+
+    it('reads 0 for a payment of a provider this process does not have', async () => {
+        const { orderId } = await chargedAtProvider();
+        await ageThePayment(orderId, 'not-installed');
+
+        expect(await stuckInFlight()).toBe(0);
     });
 });

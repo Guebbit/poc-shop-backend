@@ -102,3 +102,24 @@ tests:
           - eval_time: 6m
             alertname: PaymentSucceededForUnknownPayment
             exp_alerts: []
+    - interval: 1m
+      input_series:
+          - series: payments_stuck_in_flight
+            values: 0 1x20
+      alert_rule_test:
+          - eval_time: 20m
+            alertname: PaymentsStuckInFlight
+            exp_alerts:
+                - exp_labels:
+                      severity: warning
+                  exp_annotations:
+                      summary: A payment is stuck waiting at the provider
+                      description: 'payments_stuck_in_flight has been above zero for 15 minutes: a payment has waited at the provider over an hour and the sweep cannot settle it. See docs/modules/payments-settlement.md#when-a-payment-stays-waiting.'
+    - interval: 1m
+      input_series:
+          - series: payments_stuck_in_flight
+            values: 0 1x10 0x10
+      alert_rule_test:
+          - eval_time: 20m
+            alertname: PaymentsStuckInFlight
+            exp_alerts: []
