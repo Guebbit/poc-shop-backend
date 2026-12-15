@@ -27,7 +27,7 @@ import type { ClientSession } from 'mongoose';
 import { enqueueOutboxEvent, nudgeOutbox } from '@kernel/outbox';
 import { paymentsAnalyticsEvents } from '../analytics';
 import { paymentsAuditActions } from '../audit';
-import { paymentAmountMismatchTotal } from '../metrics';
+import { paymentAmountMismatchTotal, paymentUnknownSucceededTotal } from '../metrics';
 import { systemCallerContext } from '@kernel/permissions';
 import {
     providerNamed,
@@ -929,6 +929,42 @@ export const settleFromProvider = (payment: PaymentDocument): Promise<Settlement
 };
 
 /**
+ * A webhook named an intent with no payment here. The body is never read for the outcome, so the
+ * provider is asked: `succeeded` is money with no order (the reaper deleted the payment, or it was
+ * taken in the provider's dashboard) and is counted for the alert; anything else is a warning.
+ * A failed `retrieve` rejects, as a known intent's does, so the provider retries.
+ *
+ * @param providerRef - the intent the event named
+ * @param providerName - the provider whose endpoint received the event; none (a caller with no
+ *   delivery) means there is no one to ask
+ * @see docs/modules/payments-settlement.md#money-for-an-unknown-payment
+ */
+const reportUnknownIntent = (providerRef: string, providerName?: string): Promise<void> =>
+    // Inside a chain: a provider this process does not have throws at once and must reject.
+    (providerName
+        ? Promise.resolve().then(() => providerNamed(providerName).retrieve(providerRef))
+        : Promise.resolve(undefined)
+    ).then((state) => {
+        if (state?.status === 'succeeded') {
+            paymentUnknownSucceededTotal.inc();
+            logger.error({
+                message: 'Provider reports money for an intent this application does not know.',
+                providerRef,
+                provider: providerName,
+                amountReceived: state.amountReceived,
+                currency: state.currency
+            });
+            return;
+        }
+        // Stryker disable all
+        logger.warn({
+            message: 'Payment webhook named an intent this application does not know.',
+            providerRef
+        });
+        // Stryker restore all
+    });
+
+/**
  * Settle one payment from what the PROVIDER says about it now: find the payment the intent names,
  * ask the provider that payment was made with (`retrieve`), settle the answer.
  *
@@ -945,15 +981,7 @@ export const settleFromProvider = (payment: PaymentDocument): Promise<Settlement
  */
 export const applyWebhookSettlement = (providerRef: string, providerName?: string): Promise<void> =>
     paymentRepository.findByProviderRef(providerRef).then((payment) => {
-        if (!payment) {
-            // Stryker disable all
-            logger.warn({
-                message: 'Payment webhook named an intent this application does not know.',
-                providerRef
-            });
-            // Stryker restore all
-            return;
-        }
+        if (!payment) return reportUnknownIntent(providerRef, providerName);
         if (isForeignDelivery(payment, providerName)) return;
 
         return settleFromProvider(payment).then((settlement) => {

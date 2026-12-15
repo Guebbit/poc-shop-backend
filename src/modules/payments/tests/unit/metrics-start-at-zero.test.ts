@@ -30,5 +30,6 @@ describe('the payments alert counters', () => {
         );
         expect(metrics).toMatch(/^payment_amount_mismatch_total\{field="amount"\} 0$/m);
         expect(metrics).toMatch(/^payment_webhook_dropped_total\{reason="unreadable"\} 0$/m);
+        expect(metrics).toMatch(/^payment_unknown_succeeded_total 0$/m);
     });
 });

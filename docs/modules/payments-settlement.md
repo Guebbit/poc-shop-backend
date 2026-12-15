@@ -238,6 +238,27 @@ winner left it, not the copy it read first.
 confirm, sync and the webhook — it calls the exact same `settlePayment`, so nothing about this
 diagram's terminal states or their guards changes for it.
 
+## Money for a payment we do not know {#money-for-an-unknown-payment}
+
+A signed webhook can name an intent this application has no payment for. The body is never read for
+the outcome, so the app asks the provider (`retrieve`). When the provider says `succeeded`, the money
+is real and no order owns it: `payment_unknown_succeeded_total` rises, a line is logged at error level
+and `PaymentSucceededForUnknownPayment` fires. The webhook still answers 204. Any other answer keeps
+the warning. A failed `retrieve` answers 5xx, so the provider retries.
+
+How it happens:
+
+- The reaper (`reapAbandonedPayments` in `services/retention.ts`) deleted an unfinished payment after
+  its retention days, and the buyer finished paying later.
+- Someone took a payment in the provider's dashboard on the shop's account.
+
+Runbook:
+
+1. Find the log line "Provider reports money for an intent this application does not know": it holds the
+   `providerRef`, the provider, the amount and the currency.
+2. Refund that intent in the provider's dashboard.
+3. Edit nothing in the database: there is no payment row to repair.
+
 ## Read next
 
 - [payments](./payments.md) — the module's own page

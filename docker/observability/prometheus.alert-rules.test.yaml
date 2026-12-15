@@ -867,6 +867,27 @@ tests:
                   exp_annotations:
                       summary: A payment webhook failed its signature check
                       description: Someone is posting to the payment webhook without the signing secret, or the secret was rotated on one side only.
+    - interval: 1m
+      input_series:
+          - series: payment_unknown_succeeded_total
+            values: 0 0 0 1 1 1 1 1
+      alert_rule_test:
+          - eval_time: 6m
+            alertname: PaymentSucceededForUnknownPayment
+            exp_alerts:
+                - exp_labels:
+                      severity: critical
+                  exp_annotations:
+                      summary: The provider took money for a payment we do not know
+                      description: 'payment_unknown_succeeded_total rose in the last 15 minutes: money with no order. Find the intent in the log line and refund it in the provider dashboard. See docs/modules/payments-settlement.md#money-for-an-unknown-payment.'
+    - interval: 1m
+      input_series:
+          - series: payment_unknown_succeeded_total
+            values: 0x8
+      alert_rule_test:
+          - eval_time: 6m
+            alertname: PaymentSucceededForUnknownPayment
+            exp_alerts: []
 
     - interval: 1m
       input_series:

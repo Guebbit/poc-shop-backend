@@ -47,3 +47,15 @@ groups:
             annotations:
                 summary: 'A payment webhook failed its signature check'
                 description: 'Someone is posting to the payment webhook without the signing secret, or the secret was rotated on one side only.'
+
+          # A signed webhook said an intent succeeded, and this application has no payment for it
+          # (`payments/services/settlement.ts`): the reaper deleted an unfinished payment, or it was
+          # taken in the provider's dashboard. The money has no order: refund it by hand.
+          - alert: PaymentSucceededForUnknownPayment
+            expr: increase(payment_unknown_succeeded_total[15m]) > 0
+            for: 0m
+            labels:
+                severity: critical
+            annotations:
+                summary: 'The provider took money for a payment we do not know'
+                description: 'payment_unknown_succeeded_total rose in the last 15 minutes: money with no order. Find the intent in the log line and refund it in the provider dashboard. See docs/modules/payments-settlement.md#money-for-an-unknown-payment.'

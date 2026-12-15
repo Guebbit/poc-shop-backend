@@ -56,3 +56,18 @@ export const paymentWebhookDroppedTotal = new Counter({
  * https://prometheus.io/docs/practices/instrumentation/#avoid-missing-metrics
  */
 paymentWebhookDroppedTotal.inc({ reason: 'unreadable' }, 0);
+
+/**
+ * Signed webhooks that said an intent `succeeded` although this application has no payment for it:
+ * money with no order. Any increment is a refund to make by hand in the provider's dashboard.
+ * https://prometheus.io/docs/practices/instrumentation/#avoid-missing-metrics
+ * @see docs/modules/payments-settlement.md#money-for-an-unknown-payment
+ */
+export const paymentUnknownSucceededTotal = new Counter({
+    name: 'payment_unknown_succeeded_total',
+    help: 'Provider-reported successes for an intent this application has no payment for.',
+    registers: [metricsRegistry]
+});
+
+/** Mirrors {@link paymentWebhookDroppedTotal}: an unlabelled counter already reads 0 from registration. */
+paymentUnknownSucceededTotal.inc(0);

@@ -363,12 +363,13 @@ Full detail: [Disputes and writing an adapter](./payments-disputes-and-adapters.
 
 This module's own rules are in its `alerts.yaml`, with their `promtool` cases in `alerts.test.yaml`; `npm run regenerate` joins them into the app rules ([Prometheus](../operate/prometheus.md#alert-rules)). Every threshold is a starting point: tune it to your traffic before trusting it. <!-- doc-paths:ignore -->
 
-| Alert                             | What it means                                                                                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PaymentWebhookSignatureFailures` | a payment webhook failed its signature check                                                                                                                  |
-| `PaymentAmountMismatch`           | the provider reported a success for an amount, currency or payment that is not the frozen one                                                                 |
-| `PaymentWebhookUnreadable`        | a signed provider message the adapter or schema could not read: [guide](../modules/payments-disputes-and-adapters.md#a-signed-message-the-app-could-not-read) |
-| `PaymentWebhookFailing`           | the payment webhook route answered a 5xx in 30 min                                                                                                            |
+| Alert                               | What it means                                                                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PaymentWebhookSignatureFailures`   | a payment webhook failed its signature check                                                                                                                  |
+| `PaymentAmountMismatch`             | the provider reported a success for an amount, currency or payment that is not the frozen one                                                                 |
+| `PaymentWebhookUnreadable`          | a signed provider message the adapter or schema could not read: [guide](../modules/payments-disputes-and-adapters.md#a-signed-message-the-app-could-not-read) |
+| `PaymentWebhookFailing`             | the payment webhook route answered a 5xx in 30 min                                                                                                            |
+| `PaymentSucceededForUnknownPayment` | the provider took money for an intent we have no payment for: [guide](../modules/payments-settlement.md#money-for-an-unknown-payment)                         |
 
 ## After restoring a backup {#after-a-restore}
 
