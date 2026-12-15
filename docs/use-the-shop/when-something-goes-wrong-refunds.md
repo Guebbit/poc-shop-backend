@@ -20,6 +20,8 @@ audience: [staff, owner]
 | A card was charged in the provider's dashboard, and needs refunding | [A card charged in the dashboard](./when-something-goes-wrong-orders-and-delivery.md#dashboard-charge) |
 | Two refunds were opened by mistake                                  | [Two refunds by mistake](#two-refunds)                                                                 |
 | An order was canceled but no refund opened                          | [A canceled order with no refund](#no-refund-opened)                                                   |
+| The provider took money for a payment the shop has no record of     | [Money for an unknown payment](#unknown-payment)                                                       |
+| A card payment has waited at the provider for over an hour          | [A payment stuck in flight](#payment-stuck-in-flight)                                                  |
 
 ## A refund owed by hand {#refund-owed-by-hand}
 
@@ -316,6 +318,45 @@ still left to refund, so doing both never pays the buyer twice.
 
 **Whose job.** The [moderator](./moderator.md) or the admin; the dead event itself is a technician's.
 → [Payments](../modules/payments.md#when-a-card-refund-cannot-go-back)
+
+## Money for a payment the shop does not know {#unknown-payment}
+
+**What you see.** The operator gets the alert **PaymentSucceededForUnknownPayment**. The card
+provider says it took money, but the shop has no payment, and so no order, for it. It happens when a
+buyer finishes paying after the shop already cleaned up their unfinished payment, or when someone
+took a payment in the provider's own dashboard. The shop cannot tell whose money it is, so it does
+nothing by itself.
+
+**What to do.**
+
+1. Ask the technician for the log line "Provider reports money for an intent this application does
+   not know". It holds the provider's reference, the amount and the currency.
+2. Open that payment in the provider's own dashboard and refund it there.
+3. Change nothing in the shop: there is no payment or order to repair.
+
+Charged on purpose for a shop order? See [A card charged in the dashboard](./when-something-goes-wrong-orders-and-delivery.md#dashboard-charge) instead.
+
+**Whose job.** The admin, with the technician for the log line.
+→ [Money for a payment we do not know](../modules/payments-settlement.md#money-for-an-unknown-payment)
+
+## A payment stuck in flight {#payment-stuck-in-flight}
+
+**What you see.** The operator gets the alert **PaymentsStuckInFlight**: a card payment has waited
+at the provider for over an hour and the shop's own check cannot finish it. The order behind it is
+usually already cancelled. No money is lost: a payment that does settle later is still recorded.
+
+**What to do.**
+
+1. Ask the technician which payments the alert counts, and open their orders.
+2. An order that is still live is not yours to close: ask the technician why the provider is not
+   answering.
+3. For a cancelled order, cancel the payment in the provider's dashboard **first**, so no money can
+   land on it afterwards.
+4. Then ask the technician to mark the shop's payment cancelled. The shop's check skips it from then
+   on, and money that lands anyway is still recorded and refunded.
+
+**Whose job.** The admin cancels at the provider; marking the payment is a technician's.
+→ [When a payment stays waiting at the provider](../modules/payments-settlement.md#when-a-payment-stays-waiting)
 
 ## Still stuck
 

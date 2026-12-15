@@ -196,6 +196,8 @@ that does settle later is still recorded.
 4. Set the row's `status` to `canceled`. The sweep skips it from then on. Money that lands anyway is
    still recorded and refunded: `settleFromProvider` lets `canceled` through.
 
+For staff: [A payment stuck in flight](../use-the-shop/when-something-goes-wrong-refunds.md#payment-stuck-in-flight).
+
 ## Status transitions {#status-transitions}
 
 `requires_confirmation` is entered once, by `POST /payments`, and never again — nothing a
@@ -279,6 +281,8 @@ Runbook:
    `providerRef`, the provider, the amount and the currency.
 2. Refund that intent in the provider's dashboard.
 3. Edit nothing in the database: there is no payment row to repair.
+
+For staff: [Money for a payment the shop does not know](../use-the-shop/when-something-goes-wrong-refunds.md#unknown-payment).
 
 ## Read next
 
