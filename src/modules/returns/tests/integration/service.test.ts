@@ -16,13 +16,13 @@ import {
     readOrder,
     setConformityUntil,
     setWithdrawUntil,
-    toOrderItem,
-    markOrderPaidAt
+    toOrderItem
 } from '@modules/orders/tests/factories';
 import { carryOrderTo, fulfillmentOrdersOf, shipmentsOf } from '@modules/delivery/tests/factories';
 import { deliveryService } from '@modules/delivery';
 import { resetDomainEvents, onDomainEvent } from '@kernel/events';
 import { settleOutboxNudges } from '@kernel/outbox';
+import { payByCard } from '@modules/payments/tests/factories';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import { OrderStatus } from '@types';
 import paymentsModule from '@modules/payments/module';
@@ -142,8 +142,9 @@ describe('a withdrawal before dispatch', () => {
 
     it('owes nothing on an order nobody paid for, and the whole order on one that was paid', async () => {
         const unpaid = await orderIn(OrderStatus.pending);
-        const paid = await orderIn(OrderStatus.paid);
-        await markOrderPaidAt(paid.orderId, new Date());
+        const paid = await orderIn(OrderStatus.pending);
+        await payByCard(paid.order, paid.user);
+        await settleOutboxNudges();
 
         await returnService.createReturn(
             { orderId: unpaid.orderId, reason: 'withdrawal' },

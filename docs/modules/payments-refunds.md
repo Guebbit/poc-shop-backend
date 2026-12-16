@@ -321,22 +321,23 @@ flowchart TD
 - **An overshoot is told, not blocked.** The amount is capped at what is left. If a dashboard refund
   then lands on top, the total passes what was paid and the attention list shows an `over_refunded`
   row for the payment (`amount` the total, `exceedsBy` the excess). The money really moved, so
-  nothing is held; the row never clears, because no settled refund can be taken back, and no dismiss
-  exists.
+  nothing is held. Staff clear the row by marking the payment reconciled with a reason
+  ([Reconciling](./payments-staff-and-retention.md#reconciling)); it returns if a later refund grows the excess past what they covered.
 
 ### The actions on a payment {#payment-actions}
 
 Each response that carries a payment, the answer to every write included, carries `PaymentActions`,
 computed per caller so a client never decides the next step itself:
 
-| Action               | Offered when                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `pay`                | the buyer may confirm, or take a waiting transfer over with a card when a provider is configured              |
-| `sync`               | an in-flight payment may be finished at the provider; narrower than its route, never true together with `pay` |
-| `refund`             | `create:Refund`, a `succeeded` payment and something left; an open refund counts against what is left         |
-| `settleRefundByHand` | the ids of the records a caller may mark returned                                                             |
-| `cancelRefund`       | the ids of the records a caller may void, see [Cancelling a refund](#cancelling-a-refund)                     |
-| `syncRefunds`        | a card payment that succeeded, for a holder of `create:Refund`                                                |
+| Action               | Offered when                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pay`                | the buyer may confirm, or take a waiting transfer over with a card when a provider is configured                                             |
+| `sync`               | an in-flight payment may be finished at the provider; narrower than its route, never true together with `pay`                                |
+| `refund`             | `create:Refund`, a `succeeded` payment and something left; an open refund counts against what is left                                        |
+| `settleRefundByHand` | the ids of the records a caller may mark returned                                                                                            |
+| `cancelRefund`       | the ids of the records a caller may void, see [Cancelling a refund](#cancelling-a-refund)                                                    |
+| `syncRefunds`        | a card payment that succeeded, for a holder of `create:Refund`                                                                               |
+| `reconcile`          | `update:Payment` and refunds past what was paid by more than staff covered, see [Reconciling](./payments-staff-and-retention.md#reconciling) |
 
 ### Cancelling a refund {#cancelling-a-refund}
 

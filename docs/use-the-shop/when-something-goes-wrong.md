@@ -27,6 +27,7 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | Two refunds were opened by mistake                                     | [Two refunds by mistake](./when-something-goes-wrong-refunds.md#two-refunds)                           |
 | The provider took money for a payment the shop has no record of        | [Money for an unknown payment](./when-something-goes-wrong-refunds.md#unknown-payment)                 |
 | A card payment has waited at the provider for over an hour             | [A payment stuck in flight](./when-something-goes-wrong-refunds.md#payment-stuck-in-flight)            |
+| A payment shows as refunded more than the buyer paid                   | [A payment refunded more than paid](./when-something-goes-wrong-refunds.md#refunded-more-than-paid)    |
 | A return was received but its refund will never come the usual way     | [A return that cannot finish](./when-something-goes-wrong-returns.md#return-cannot-finish)             |
 | A return was approved but the buyer never sent the goods               | [The buyer never sent it back](./when-something-goes-wrong-returns.md#buyer-never-sent-it)             |
 | A return parcel was lost on its way back to the shop                   | [The return parcel was lost](./when-something-goes-wrong-returns.md#return-parcel-lost)                |

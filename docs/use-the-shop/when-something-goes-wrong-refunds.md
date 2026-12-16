@@ -22,6 +22,7 @@ audience: [staff, owner]
 | An order was canceled but no refund opened                          | [A canceled order with no refund](#no-refund-opened)                                                   |
 | The provider took money for a payment the shop has no record of     | [Money for an unknown payment](#unknown-payment)                                                       |
 | A card payment has waited at the provider for over an hour          | [A payment stuck in flight](#payment-stuck-in-flight)                                                  |
+| A payment shows as refunded more than the buyer paid                | [A payment refunded more than paid](#refunded-more-than-paid)                                          |
 
 ## A refund owed by hand {#refund-owed-by-hand}
 
@@ -357,6 +358,33 @@ usually already cancelled. No money is lost: a payment that does settle later is
 
 **Whose job.** The admin cancels at the provider; marking the payment is a technician's.
 → [When a payment stays waiting at the provider](../modules/payments-settlement.md#when-a-payment-stays-waiting)
+
+## A payment refunded more than paid {#refunded-more-than-paid}
+
+**What you see.** On the Payments page, in **Needs attention**, a row of the kind **Refunded more than
+paid** ("over refunded"). It names the payment and says by how much the refunds add up to more than
+the buyer paid. This happens when a refund made in the provider's dashboard lands on top of one the
+shop recorded as paid outside, or the other way round. The money has really left, so the shop holds
+nothing back: it tells you so you can look at it. The kind picker above the list shows how many rows
+each kind has.
+
+**What to do.**
+
+1. Open the payment and its refunds, and open the provider's dashboard. Find which refund is the extra
+   one and whether the buyer was paid twice.
+2. If the buyer holds extra money, ask them for it, or write it off if you decide to.
+3. When you know why the numbers differ, press **Mark reconciled** on the row and write the reason
+   (who refunded it, and where). The row leaves the list, and the reason is kept in the audit log with your name.
+
+Marking it moves no money and sends nobody an email. If another refund later makes the excess bigger,
+the row comes back, because the part you looked at is only the part you reconciled.
+
+::: warning It is your word
+The shop does not check the provider. Press **Mark reconciled** only once you have looked.
+:::
+
+**Whose job.** Whoever holds the reconcile permission (`PaymentReconciling`): the [moderator](./moderator.md) or the admin.
+→ [Reconciling an over-refund](../modules/payments-staff-and-retention.md#reconciling)
 
 ## Still stuck
 

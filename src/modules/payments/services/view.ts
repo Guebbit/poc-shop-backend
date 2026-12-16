@@ -20,6 +20,7 @@ import { paymentRepository } from '../repository';
 import type { PaymentDocument } from '../model';
 import {
     CONFIRMABLE_PAYMENT_STATUSES,
+    isReconcilable,
     IN_FLIGHT_PAYMENT_STATUSES,
     REFUNDABLE_PAYMENT_STATUS,
     isHandRecorded,
@@ -269,6 +270,11 @@ export const withActions = (
         settleRefundByHand: settleableByHand(payment, authContext),
         cancelRefund: cancelableRefunds(payment, authContext),
         syncRefunds: maySyncRefunds(payment, authContext),
+        /** Staff who hold `update:Payment`, for a payment still past what was paid and not reconciled at that excess. */
+        reconcile:
+            authContext !== undefined &&
+            holds(callerForSubject(authContext, 'Payment'), 'update', 'Payment') &&
+            isReconcilable(payment),
         /**
          * The by-hand recording of a late transfer: the same `isLateTransfer` the door asks, and the
          * door's key. False on a list row, where no order is read (like `pay`).

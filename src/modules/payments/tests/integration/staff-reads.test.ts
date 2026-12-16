@@ -11,21 +11,30 @@ import { createUser } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { resetDomainEvents } from '@kernel/events';
-import { PaymentDisplayStatus, type PaymentAttentionItem } from '@types';
+import { PaymentAttentionKind, PaymentDisplayStatus, type PaymentAttentionItem } from '@types';
+import { Types } from 'mongoose';
 import type { PaymentDocument } from '@modules/payments/model';
 import { paymentModel } from '@modules/payments/model';
 import { paymentService } from '@modules/payments/services';
 import { refundForOrder } from '@modules/payments/services/refunds';
+import { markReconciled } from '@modules/payments/services/reconcile';
 import { withEnvironmentOverrides } from '@tests/environment';
 import paymentsModule from '@modules/payments/module';
 import { registerCheckoutModules } from '@tests/checkout-modules';
-import { asAdmin, asCustomer, callerContextAs } from '@tests/callers';
+import { asAdmin, asCustomer, asSupport, callerContextAs } from '@tests/callers';
 import { asSuccess } from '@tests/response';
+import { registerAuditSink, type AuditEntry } from '@infrastructure/observability/audit';
+import { allAttention } from '@modules/payments/tests/factories';
 
 setupTestDb();
 
+/** The audit rows written since the test began. */
+let audited: AuditEntry[] = [];
+
 beforeEach(() => {
     registerCheckoutModules([paymentsModule]);
+    audited = [];
+    registerAuditSink((entry) => audited.push(entry));
 });
 
 afterEach(() => {
@@ -110,7 +119,7 @@ const staleRefund = (hoursAgo: number) =>
 
 /** The rows an attention read returns. */
 const attentionRows = (): Promise<PaymentAttentionItem[]> =>
-    paymentService.listAttention().then(({ items }) => items);
+    allAttention().then(({ items }) => items);
 
 /** One payment per label, keyed by the label it should read as. */
 const seedEveryLabel = async (): Promise<Map<PaymentDisplayStatus, string>> => {
@@ -183,6 +192,7 @@ describe('listPayments rows carry the actions of the caller', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: true,
+            reconcile: false,
             recordLateTransfer: false
         });
         expect(actionsOf(declined)).toEqual({
@@ -192,6 +202,7 @@ describe('listPayments rows carry the actions of the caller', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: false,
+            reconcile: false,
             recordLateTransfer: false
         });
         expect(actionsOf(returned)).toEqual({
@@ -201,6 +212,7 @@ describe('listPayments rows carry the actions of the caller', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: true,
+            reconcile: false,
             recordLateTransfer: false
         });
         // Only the pending record of a hand-paid payment is the operator's to mark returned.
@@ -213,6 +225,7 @@ describe('listPayments rows carry the actions of the caller', () => {
             settleRefundByHand: [String(stored._id)],
             cancelRefund: [String(stored._id)],
             syncRefunds: false,
+            reconcile: false,
             recordLateTransfer: false
         });
     });
@@ -394,7 +407,7 @@ describe('listAttention', () => {
             });
             await backdate(payment, 180);
 
-            const before = await paymentService.listAttention();
+            const before = await allAttention();
             expect(before.items).toEqual([
                 expect.objectContaining({
                     kind: 'stale_refund',
@@ -440,22 +453,33 @@ describe('listAttention', () => {
         }));
 
     it(
-        'lists the oldest problem first, and no more than 100 from one source',
+        'pages the oldest problem first and counts the whole kind, with nothing cut after a limit',
         () =>
             withEnvironmentOverrides({ NODE_PAYMENT_REFUND_RETRY_MINUTES: '0' }, async () => {
-                // Oldest of all, then 100 younger ones: 101 in the source, 100 may come back.
+                // Oldest of all, then 100 younger ones: 101 in the kind, the 101st is on page 2.
                 const oldest = await staleRefund(500);
                 await Promise.all(
                     Array.from({ length: 100 }, (_, index) => staleRefund(index + 1))
                 );
 
-                const rows = await attentionRows();
+                const first = await paymentService.listAttention(
+                    PaymentAttentionKind.stale_refund,
+                    {
+                        page: 1,
+                        pageSize: 100
+                    }
+                );
+                const second = await paymentService.listAttention(
+                    PaymentAttentionKind.stale_refund,
+                    { page: 2, pageSize: 100 }
+                );
 
-                expect(rows).toHaveLength(100);
-                const sinces = rows.map(({ since }) => since);
+                expect(first.items).toHaveLength(100);
+                expect(first.meta).toMatchObject({ totalItems: 101, totalPages: 2 });
+                const sinces = first.items.map(({ since }) => since);
                 expect(sinces).toEqual(sinces.toSorted());
-                // The cap cuts the YOUNGEST: the oldest problem is the one that must not be dropped.
-                expect(rows[0]).toMatchObject({ paymentId: String(oldest.payment._id) });
+                expect(first.items[0]).toMatchObject({ paymentId: String(oldest.payment._id) });
+                expect(second.items).toHaveLength(1);
             }),
         60_000
     );
@@ -550,5 +574,257 @@ describe('methodMix', () => {
             { method: 'card', provider: 'fake', currency: 'EUR', payments: 2, amount: 8000 },
             { method: 'cash', provider: 'manual', currency: 'EUR', payments: 1, amount: 2000 }
         ]);
+    });
+});
+
+/** A payment refunded past what was paid: 50.00 paid, 65.00 returned, the latest settled `daysAgo` days ago. */
+const overRefunded = (daysAgo: number, overrides: Record<string, unknown> = {}) =>
+    seedPayment({
+        amountRefunded: '65.00',
+        refunds: [
+            refundRecord({
+                amount: '50.00',
+                settledAt: new Date(Date.now() - daysAgo * 86_400_000)
+            }),
+            refundRecord({
+                amount: '15.00',
+                settledAt: new Date(Date.now() - (daysAgo - 0.5) * 86_400_000)
+            })
+        ],
+        ...overrides
+    });
+
+/** A payment holding one dispute, opened `index + 1` minutes ago. */
+const storedWithDispute = (index: number, status: string) => ({
+    orderId: new Types.ObjectId(),
+    amount: '50.00',
+    currency: 'EUR',
+    status: 'succeeded',
+    provider: 'fake',
+    providerRef: `fake_pi_dispute_${String(index)}`,
+    method: 'card',
+    amountRefunded: '0.00',
+    disputes: [
+        {
+            disputeRef: `dp_${String(index)}`,
+            kind: 'chargeback',
+            status,
+            reason: 'fraudulent',
+            amount: '50.00',
+            currency: 'EUR',
+            fundsWithdrawn: true,
+            openedAt: new Date(Date.now() - (index + 1) * 60_000),
+            observedAt: new Date()
+        }
+    ]
+});
+
+describe('the attention list, one kind at a time', () => {
+    it('pages over_refunded, oldest first, with the kind total', async () => {
+        const oldest = await overRefunded(9);
+        const middle = await overRefunded(5);
+        const youngest = await overRefunded(2);
+
+        const first = await paymentService.listAttention(PaymentAttentionKind.over_refunded, {
+            page: 1,
+            pageSize: 2
+        });
+        const second = await paymentService.listAttention(PaymentAttentionKind.over_refunded, {
+            page: 2,
+            pageSize: 2
+        });
+
+        expect(first.items.map(({ paymentId }) => paymentId)).toEqual([
+            String(oldest.payment._id),
+            String(middle.payment._id)
+        ]);
+        expect(first.meta).toMatchObject({ page: 1, pageSize: 2, totalItems: 3, totalPages: 2 });
+        expect(second.items.map(({ paymentId }) => paymentId)).toEqual([
+            String(youngest.payment._id)
+        ]);
+        expect(first.items[0]).toMatchObject({ amount: '65.00', exceedsBy: '15.00' });
+    });
+
+    it('returns the one dispute that needs an answer among 100 under review', async () => {
+        // The one needing an answer is the youngest, so a cap taken before the filter would drop it.
+        await paymentModel.insertMany([
+            ...Array.from({ length: 100 }, (_, index) =>
+                storedWithDispute(index + 1, 'under_review')
+            ),
+            storedWithDispute(0, 'needs_response')
+        ]);
+
+        const page = await paymentService.listAttention(
+            PaymentAttentionKind.dispute_needs_response,
+            { page: 1, pageSize: 10 }
+        );
+
+        expect(page.items).toEqual([expect.objectContaining({ disputeId: 'dp_0' })]);
+        expect(page.meta.totalItems).toBe(1);
+    });
+
+    it('counts every kind, a zero sent as zero, and each count is its list total', async () => {
+        await overRefunded(3);
+        await overRefunded(2);
+        await seedPayment({
+            provider: 'manual',
+            providerRef: undefined,
+            method: 'cash',
+            amountRefunded: '50.00',
+            refunds: [refundRecord({ amount: '50.00', status: 'pending' })]
+        });
+
+        const { items } = await paymentService.attentionCounts();
+
+        expect(items.map(({ kind }) => kind)).toEqual(Object.values(PaymentAttentionKind));
+        const countOf = (kind: PaymentAttentionKind) =>
+            items.find((row) => row.kind === kind)?.count;
+        expect(countOf(PaymentAttentionKind.over_refunded)).toBe(2);
+        expect(countOf(PaymentAttentionKind.manual_refund_owed)).toBe(1);
+        expect(countOf(PaymentAttentionKind.stale_refund)).toBe(0);
+        for (const { kind, count } of items) {
+            const { meta } = await paymentService.listAttention(kind, {});
+            expect(meta.totalItems).toBe(count);
+        }
+    });
+
+    it('shows an open refund an outside refund left no room for as its own row only', async () => {
+        const { payment } = await seedPayment({
+            amountRefunded: '60.00',
+            refunds: [
+                refundRecord({ amount: '50.00', providerRefundRef: 're_outside' }),
+                refundRecord({
+                    amount: '10.00',
+                    status: 'failed',
+                    failureReason: 'declined',
+                    createdAt: new Date(Date.now() - 3_600_000)
+                })
+            ]
+        });
+
+        const exceeding = await paymentService.listAttention(
+            PaymentAttentionKind.refund_exceeds_remaining,
+            {}
+        );
+        const refused = await paymentService.listAttention(PaymentAttentionKind.refused_refund, {});
+
+        expect(exceeding.items).toEqual([
+            expect.objectContaining({ paymentId: String(payment._id), exceedsBy: '10.00' })
+        ]);
+        expect(refused.items).toEqual([]);
+        const rows = await attentionRows();
+        expect(rows.map(({ kind }) => kind)).toEqual(['refund_exceeds_remaining']);
+    });
+});
+
+/** A fresh staff account id: the stamp's `reconciledBy` is a stored reference. */
+const staffId = (): string => String(new Types.ObjectId());
+
+/** Staff reconcile a payment, as the route does. */
+const reconcile = (paymentId: string, id = staffId()) =>
+    markReconciled(
+        paymentId,
+        'checked in the dashboard',
+        asAdmin(id),
+        callerContextAs('admin', id)
+    );
+
+describe('markReconciled', () => {
+    it('stamps the excess, clears the payment from its list and its count, and offers no second reconcile', async () => {
+        const { payment } = await overRefunded(4);
+        const paymentId = String(payment._id);
+        const id = staffId();
+
+        const reconciled = asSuccess(await reconcile(paymentId, id));
+
+        expect(reconciled.data).toMatchObject({ reconciledBy: expect.anything() });
+        expect(String(reconciled.data.reconciledBy)).toBe(id);
+        expect(reconciled.data.reconciledAmount).toBe('15.00');
+        expect(reconciled.data.reconciledAt).toBeInstanceOf(Date);
+        expect(await attentionRows()).toEqual([]);
+        const counts = await paymentService.attentionCounts();
+        expect(counts.items.find(({ kind }) => kind === 'over_refunded')?.count).toBe(0);
+        const view = asSuccess(await paymentService.getById(paymentId, asAdmin()));
+        expect(view.data.actions?.reconcile).toBe(false);
+        expect(view.data).toMatchObject({ reconciledAmount: '15.00' });
+    });
+
+    it('writes one audit row naming the payment, the excess and the reason', async () => {
+        const { payment, order } = await overRefunded(4);
+        const paymentId = String(payment._id);
+
+        asSuccess(await reconcile(paymentId));
+
+        const rows = audited.filter(({ action }) => action === 'payment.reconciled');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            targetType: 'order',
+            targetId: String(order._id),
+            metadata: { paymentId, excess: '15.00', reason: 'checked in the dashboard' }
+        });
+    });
+
+    it('refuses a payment that is not refunded past what was paid, and one already reconciled, with PAYMENT_NOT_RECONCILABLE', async () => {
+        const fine = await seedPayment({
+            amountRefunded: '50.00',
+            refunds: [refundRecord({ amount: '50.00' })]
+        });
+        const over = await overRefunded(4);
+
+        expect(await reconcile(String(fine.payment._id))).toMatchObject({
+            success: false,
+            status: 409,
+            errors: [expect.objectContaining({ code: 'PAYMENT_NOT_RECONCILABLE' })]
+        });
+        asSuccess(await reconcile(String(over.payment._id)));
+        expect(await reconcile(String(over.payment._id))).toMatchObject({
+            success: false,
+            status: 409
+        });
+    });
+
+    it('answers 404 for a payment that does not exist', async () => {
+        expect(await reconcile(String(new Types.ObjectId()))).toMatchObject({
+            success: false,
+            status: 404
+        });
+    });
+
+    it('puts the payment back on the list when a later refund grows the excess past the stamp', async () => {
+        const { payment } = await overRefunded(4);
+        const paymentId = String(payment._id);
+        asSuccess(await reconcile(paymentId));
+        expect(await attentionRows()).toEqual([]);
+
+        // Another dashboard refund of 5.00: the excess is 20.00 now, the stamp covered 15.00.
+        await paymentModel
+            .updateOne(
+                { _id: payment._id },
+                {
+                    amountRefunded: '70.00',
+                    $push: {
+                        refunds: refundRecord({ amount: '5.00', settledAt: new Date() })
+                    }
+                }
+            )
+            .exec();
+
+        expect(await attentionRows()).toEqual([
+            expect.objectContaining({ kind: 'over_refunded', paymentId, exceedsBy: '20.00' })
+        ]);
+        const view = asSuccess(await paymentService.getById(paymentId, asAdmin()));
+        expect(view.data.actions?.reconcile).toBe(true);
+        asSuccess(await reconcile(paymentId));
+        expect(await attentionRows()).toEqual([]);
+    });
+
+    it('offers reconcile to a caller holding update:Payment and to nobody else', async () => {
+        const { payment } = await overRefunded(4);
+        const paymentId = String(payment._id);
+        const as = async (caller: Parameters<typeof paymentService.getById>[1]) =>
+            asSuccess(await paymentService.getById(paymentId, caller)).data.actions?.reconcile;
+
+        expect(await as(asAdmin())).toBe(true);
+        expect(await as(asSupport())).toBe(false);
     });
 });

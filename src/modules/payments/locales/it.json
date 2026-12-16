@@ -10,6 +10,7 @@
         "not-refundable": "Questo pagamento non può essere rimborsato — nessun importo è arrivato, oppure è già stato restituito.",
         "disputed": "La banca dell'acquirente ha contestato questo pagamento, quindi non può essere rimborsato da qui. Rispondi alla contestazione nella dashboard del fornitore di pagamenti.",
         "refund-not-open": "Questo rimborso è già chiuso: è stato concluso o annullato.",
+        "not-reconcilable": "Questo pagamento non è rimborsato oltre quanto pagato, oppure l'eccedenza è già riconciliata.",
         "refund-in-flight": "Il gestore della carta non ha ancora dato una risposta definitiva su questo rimborso, quindi non si può ancora segnare come restituito a mano né annullare. Viene ritentato automaticamente.",
         "in-flight": "Per questo ordine è già in corso un pagamento con carta — attendi che si concluda prima di registrare un pagamento a mano.",
         "received-at-future": "La data di arrivo del pagamento non può essere nel futuro.",

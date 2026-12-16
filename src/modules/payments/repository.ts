@@ -9,17 +9,29 @@
 import { updateStatusIfIn as conditionalStatus } from '@infrastructure/persistence/conditional-status';
 import type { ClientSession, PipelineStage, Types } from 'mongoose';
 import { paymentModel, applyPaymentTransform } from './model';
-import { PaymentStatus, PaymentMethod, RefundStatus } from '@types';
+import { PaymentStatus, PaymentMethod, PaymentAttentionKind, RefundStatus } from '@types';
 import { stringifyDecimals } from '@infrastructure/persistence/money-field';
 import type { ReportWindow } from '@infrastructure/persistence/report';
 import { RefundFailureReason, type RefundReason } from '@types';
 import { paymentProviderRegistry } from './providers/registry';
+import {
+    DISPUTE_PROJECT,
+    DISPUTE_SORT,
+    DISPUTE_STAGES,
+    OVER_REFUNDED_PROJECT,
+    OVER_REFUNDED_SORT,
+    OVER_REFUNDED_STAGES,
+    RECONCILABLE,
+    refundAttentionProject,
+    refundAttentionSort,
+    refundAttentionStages,
+    type RefundAttentionKind
+} from './attention-queries';
 import type { DisputeRecord, PaymentDocument, RefundRecord, RefundSettlement } from './model';
 import {
     CONFIRMABLE_PAYMENT_STATUSES,
     MANUAL_PROVIDER,
     OPEN_REFUND_STATUSES,
-    openDisputeFilter,
     FINAL_REFUND_FAILURES,
     REFUNDABLE_PAYMENT_STATUS,
     SETTLEABLE_PAYMENT_STATUSES,
@@ -37,7 +49,8 @@ import {
     DEFAULT_SORT,
     normalizePagination,
     sortOf,
-    type PaginatedMeta
+    type PaginatedMeta,
+    type PaginationResult
 } from '@infrastructure/persistence/search';
 import { isDuplicateKey } from '@infrastructure/persistence/mongo-errors';
 import { EXTERNAL_KEY_QUERY } from '@infrastructure/persistence/external-key-query';
@@ -48,38 +61,6 @@ import { setAndUnset } from '@infrastructure/persistence/changes';
  * wire contract — so the search wire type drops it too.
  */
 export type PaymentWire = Omit<Wire<PaymentDocument>, 'providerRef'>;
-
-/**
- * The `$match` fields that pick one attention kind out of the unwound refund records.
- * A record the provider reported failed (`reversedAt`) is a refusal unless it had settled first.
- * Without a kind (the manual read), a record the provider reported failed is left out.
- *
- * @param refusal - the kind asked for, see `findOpenRefundRows`
- */
-const refusalMatch = (
-    refusal: 'final' | 'not-final' | 'reversed' | undefined
-): Record<string, unknown> => {
-    if (refusal === 'reversed') return { 'refunds.reversedAfterSettling': true };
-    if (refusal === 'final')
-        return {
-            'refunds.reversedAfterSettling': { $exists: false },
-            $or: [
-                { 'refunds.failureReason': { $in: [...FINAL_REFUND_FAILURES] } },
-                { 'refunds.reversedAt': { $exists: true } }
-            ]
-        };
-    return {
-        'refunds.reversedAt': { $exists: false },
-        ...(refusal === 'not-final'
-            ? {
-                  // `canceled` stays out here too: this key replaces the caller's own canceled filter.
-                  'refunds.failureReason': {
-                      $nin: [...FINAL_REFUND_FAILURES, RefundFailureReason.canceled]
-                  }
-              }
-            : {})
-    };
-};
 
 /** What the staff list may order by: wire field → column. */
 const PAYMENT_SORTABLE = { createdAt: 'createdAt', amount: 'amount', payBy: 'payBy' };
@@ -127,6 +108,36 @@ export interface RefundRow {
     orderId: Types.ObjectId;
     provider: string;
     refund: RefundRecord;
+}
+
+/** A refund-backed attention row; one held as exceeding what is left also says by how much. */
+export interface RefundAttentionRow extends RefundRow {
+    exceedsBy?: string;
+}
+
+/** A payment refunded past what was paid, with when its latest settled refund landed. */
+export interface OverRefundedRow {
+    paymentId: Types.ObjectId;
+    orderId: Types.ObjectId;
+    currency: string;
+    amount: string;
+    amountRefunded: string;
+    since: Date;
+}
+
+/** One dispute the shop has to answer, with the refunds that say how much was already given back. */
+export interface DisputeRow {
+    paymentId: Types.ObjectId;
+    orderId: Types.ObjectId;
+    currency: string;
+    refunds: RefundRecord[];
+    dispute: DisputeRecord;
+}
+
+/** One page of an attention kind and the kind's total. */
+export interface AttentionPage<T> {
+    rows: T[];
+    total: number;
 }
 
 /** Refund-list filters; an absent field is not applied. */
@@ -219,6 +230,35 @@ const aggregateRefundRows = (pipeline: PipelineStage[]): Promise<RefundRow[]> =>
     aggregatePayments<RefundRow>(pipeline).then((rows) => {
         for (const row of rows) stringifyDecimals(row);
         return rows;
+    });
+
+/**
+ * One page of an aggregation and its total, in one round trip: the rows are sorted, skipped,
+ * limited and projected inside the same `$facet` that counts, so the two never disagree.
+ *
+ * @param base - the stages that pick the rows
+ * @param sort - the `$sort` stage, oldest first
+ * @param project - the `$project` that shapes a row
+ * @param pagination - the page asked for
+ */
+const pageOf = <T>(
+    base: PipelineStage[],
+    sort: PipelineStage.Sort,
+    project: PipelineStage.Project,
+    pagination: PaginationResult
+): Promise<AttentionPage<T>> =>
+    aggregatePayments<{ rows: T[]; total: { n: number }[] }>([
+        ...base,
+        {
+            $facet: {
+                rows: [sort, { $skip: pagination.skip }, { $limit: pagination.pageSize }, project],
+                total: [{ $count: 'n' }]
+            }
+        }
+    ]).then(([facet]) => {
+        // `$facet` always answers exactly one document.
+        for (const row of facet.rows) stringifyDecimals(row);
+        return { rows: facet.rows, total: facet.total.at(0)?.n ?? 0 };
     });
 
 /**
@@ -394,8 +434,6 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
         refund: RefundRecord,
         session?: ClientSession
     ) => Promise<PaymentDocument | null>;
-    findOverRefunded: (limit: number) => Promise<PaymentDocument[]>;
-    findRefundedPastPaid: (limit: number) => Promise<PaymentDocument[]>;
     settleRefund: (
         paymentId: string,
         refundId: string,
@@ -439,23 +477,24 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
     ) => Promise<{ items: PaymentDocument[]; meta: PaginatedMeta }>;
     searchRefunds: (filters: RefundFilters) => Promise<{ items: RefundRow[]; meta: PaginatedMeta }>;
     sumMix: (window: ReportWindow) => Promise<MixSums[]>;
-    findOpenRefundRows: (options: {
-        manual: boolean;
-        openBefore?: Date;
-        /**
-         * `final` keeps only refusals that end the retrying (a refund the provider reported failed
-         * before it settled counts, whatever the reason), `not-final` leaves them out; `reversed`
-         * keeps only refunds the provider took back AFTER settling them. The first two skip those.
-         */
-        refusal?: 'final' | 'not-final' | 'reversed';
-        limit: number;
-    }) => Promise<RefundRow[]>;
+    pageRefundAttention: (
+        kind: RefundAttentionKind,
+        openBefore: Date,
+        pagination: PaginationResult
+    ) => Promise<AttentionPage<RefundAttentionRow>>;
+    pageOverRefunded: (pagination: PaginationResult) => Promise<AttentionPage<OverRefundedRow>>;
+    pageDisputes: (pagination: PaginationResult) => Promise<AttentionPage<DisputeRow>>;
+    countAttention: (kind: PaymentAttentionKind, openBefore: Date) => Promise<number>;
+    markReconciled: (
+        paymentId: string,
+        staffId: string,
+        at: Date
+    ) => Promise<PaymentDocument | null>;
     recordDispute: (
         paymentId: string,
         dispute: DisputeRecord,
         session?: ClientSession
     ) => Promise<RecordedDispute | null>;
-    findWithOpenDisputes: (limit: number) => Promise<PaymentDocument[]>;
     findWithOpenRefunds: (updatedBefore: Date, limit: number) => Promise<PaymentDocument[]>;
     findStaleInFlight: (updatedBefore: Date, limit: number) => Promise<PaymentDocument[]>;
     countStaleInFlight: (updatedBefore: Date) => Promise<number>;
@@ -735,44 +774,6 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
                 { $set: { amountRefunded: newRefunded }, $push: { refunds: refund } },
                 { returnDocument: 'after', ...(session ? { session } : {}) }
             )
-            .exec(),
-
-    /**
-     * Card payments with a refund still open whose running total is past what was paid: an outside
-     * refund took the room an open record of ours counted on. The attention list works out which
-     * records no longer fit.
-     *
-     * @param limit - how many to return at most
-     */
-    findOverRefunded: (limit: number) =>
-        paymentModel
-            .find({
-                provider: { $ne: MANUAL_PROVIDER },
-                // First, so the compound index on `refunds.status` serves the scan.
-                'refunds.status': { $in: [...OPEN_REFUND_STATUSES] },
-                $expr: { $gt: ['$amountRefunded', '$amount'] }
-            })
-            .sort({ updatedAt: 1 })
-            .limit(limit)
-            .exec(),
-
-    /**
-     * Payments whose refunds add up to more than was paid, whether or not any refund is still
-     * open: money really moved past the total (a dashboard refund beside one recorded here as paid
-     * outside), and nothing held back is left to show it. Separate from {@link findOverRefunded},
-     * which finds the open record such an overshoot starves and rides the same index.
-     *
-     * @param limit - how many to return at most
-     */
-    findRefundedPastPaid: (limit: number) =>
-        paymentModel
-            .find({
-                // First, so the compound index on `refunds.status` serves the scan: only a payment that settled something can be past what was paid.
-                'refunds.status': RefundStatus.succeeded,
-                $expr: { $gt: ['$amountRefunded', '$amount'] }
-            })
-            .sort({ updatedAt: 1 })
-            .limit(limit)
             .exec(),
 
     /**
@@ -1094,37 +1095,90 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
     },
 
     /**
-     * Refunds still open (`pending` or `failed`), oldest first — the needs-attention read. A
-     * provider's open refund only counts once it is older than `openBefore`; a `manual` payment's
-     * has no such grace, because nothing but the operator ever finishes it.
+     * One page of one refund-backed attention kind, oldest first, with that kind's total: the
+     * needs-attention read. A provider's open refund only counts as stale once it is older than
+     * `openBefore`; a `manual` payment's has no such grace, because nothing but the operator ever
+     * finishes it.
      *
-     * @param options - which kind, the age cutoff for provider refunds, whether final refusals are
-     *   wanted or left out, and the cap
+     * @param kind - which problem
+     * @param openBefore - the age cutoff for a stale provider refund
+     * @param pagination - the page asked for
      */
-    findOpenRefundRows: ({ manual, openBefore, refusal, limit }) =>
-        aggregateRefundRows([
-            {
-                $match: {
-                    provider: manual ? MANUAL_PROVIDER : { $ne: MANUAL_PROVIDER },
-                    'refunds.status': { $in: [...OPEN_REFUND_STATUSES] }
-                }
-            },
-            { $unwind: '$refunds' },
-            {
-                $match: {
-                    'refunds.status': { $in: [...OPEN_REFUND_STATUSES] },
-                    ...(openBefore ? { 'refunds.createdAt': { $lte: openBefore } } : {}),
-                    /**
-                     * A canceled record is closed: it needs nobody, whichever kind is asked for.
-                     */
-                    'refunds.failureReason': { $ne: RefundFailureReason.canceled },
-                    ...refusalMatch(refusal)
-                }
-            },
-            { $sort: { 'refunds.createdAt': 1, 'refunds._id': 1, _id: 1 } },
-            { $limit: limit },
-            REFUND_ROW_PROJECTION
-        ]),
+    pageRefundAttention: (kind, openBefore, pagination) =>
+        pageOf<RefundAttentionRow>(
+            refundAttentionStages(kind, openBefore),
+            refundAttentionSort(kind),
+            refundAttentionProject(kind),
+            pagination
+        ),
+
+    /**
+     * One page of the payments refunded past what was paid that staff have not reconciled, oldest
+     * first, with the total.
+     *
+     * @param pagination - the page asked for
+     */
+    pageOverRefunded: (pagination) =>
+        pageOf<OverRefundedRow>(
+            OVER_REFUNDED_STAGES,
+            OVER_REFUNDED_SORT,
+            OVER_REFUNDED_PROJECT,
+            pagination
+        ),
+
+    /**
+     * One page of the disputes waiting on the shop's evidence, oldest first, with the total.
+     *
+     * @param pagination - the page asked for
+     */
+    pageDisputes: (pagination) =>
+        pageOf<DisputeRow>(DISPUTE_STAGES, DISPUTE_SORT, DISPUTE_PROJECT, pagination),
+
+    /**
+     * How many rows `GET /payments/attention` lists for a kind: the same stages as its pages.
+     *
+     * @param kind - which problem
+     * @param openBefore - the age cutoff for a stale provider refund
+     */
+    countAttention: (kind, openBefore) => {
+        const stages =
+            kind === PaymentAttentionKind.over_refunded
+                ? OVER_REFUNDED_STAGES
+                : kind === PaymentAttentionKind.dispute_needs_response
+                  ? DISPUTE_STAGES
+                  : refundAttentionStages(kind, openBefore);
+        return aggregatePayments<{ n: number }>([...stages, { $count: 'n' }]).then(
+            (counted) => counted.at(0)?.n ?? 0
+        );
+    },
+
+    /**
+     * Stamp a payment reconciled with the excess it stands at, only while it is refunded past what
+     * was paid by more than any earlier stamp covered: the check and the write are one statement,
+     * so two operators reconciling at once stamp it once. An aggregation-pipeline update, because
+     * the stamped amount is read from the stored totals, not from the caller's earlier read.
+     *
+     * @param paymentId - the payment to stamp
+     * @param staffId - the account that reconciled it
+     * @param at - the stamp's time
+     * @returns the payment as it now stands, or `null` when it was not reconcilable
+     */
+    markReconciled: (paymentId, staffId, at) =>
+        paymentModel
+            .findOneAndUpdate(
+                { _id: toObjectId(paymentId), $expr: RECONCILABLE },
+                [
+                    {
+                        $set: {
+                            reconciledAt: at,
+                            reconciledBy: toObjectId(staffId),
+                            reconciledAmount: { $subtract: ['$amountRefunded', '$amount'] }
+                        }
+                    }
+                ],
+                { returnDocument: 'after', updatePipeline: true }
+            )
+            .exec(),
 
     /**
      * Card payments with a refund still open, oldest first — the refund sweep's own scan.
@@ -1215,14 +1269,6 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
                     );
             });
     },
-
-    /**
-     * Payments with a dispute still open, oldest first: the needs-attention read.
-     *
-     * @param limit - the most to return
-     */
-    findWithOpenDisputes: (limit: number) =>
-        paymentModel.find(openDisputeFilter()).sort({ updatedAt: 1 }).limit(limit).exec(),
 
     /**
      * Payments the provider may have moved on without this application hearing of it: still in a

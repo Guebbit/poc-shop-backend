@@ -30,6 +30,12 @@ rules:
       # Money leaving the shop. The one action here whose damage cannot be undone by another
       # request.
       stepUp: critical
+    - action: update
+      subject: Payment
+      module: payments
+      scope: tenant
+      description: Mark a payment refunded past what was paid as reconciled, with a reason.
+      # Moves no money and writes an audit row with the reason, so no step-up.
 
 sets:
     - name: PaymentOwn
@@ -52,3 +58,8 @@ sets:
       description: Return money to the payer.
       rules:
           - create:Refund
+    - name: PaymentReconciling
+      module: payments
+      description: Mark a payment refunded past what was paid as reconciled.
+      rules:
+          - update:Payment

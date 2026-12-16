@@ -19,6 +19,7 @@ x-error-codes:
     PAYMENT_ORDER_NOT_PAYABLE: { status: 409, description: 'The order is not in a state that can still accept a payment.' }
     PAYMENT_REFUND_NOT_OPEN: { status: 409, description: 'The refund was already settled (another operator confirmed it first).' }
     PAYMENT_REFUND_IN_FLIGHT: { status: 409, description: 'The card refund has no final answer yet (an attempt is running, or the provider did not say whether the money moved), so it cannot be marked returned by hand.' }
+    PAYMENT_NOT_RECONCILABLE: { status: 409, description: 'The payment is not refunded past what was paid, or staff already marked that excess reconciled.' }
     PAYMENT_CARD_NOT_AVAILABLE: { status: 409, description: 'This deployment has no card payment provider, so a card payment cannot be started.' }
 
 # This module's section of the account data export (`POST /account/export`): the bundler
@@ -253,31 +254,106 @@ paths:
         get:
             x-cache: private-no-cache
             tags: [Payments]
-            summary: Payments that need a person (staff)
+            summary: Payments that need a person, one kind at a time (staff)
             description: >-
-                Only problems still recorded on a document, so a fixed one disappears. Six kinds,
-                each source capped at 100 rows: refunds open past `NODE_PAYMENT_ATTENTION_MINUTES`
-                (`stale_refund`); card refunds the provider refused for good (`refused_refund`:
-                shown at once, the money has to go back another way); refunds the provider took
-                back after settling them (`reversed_refund`); an open refund an outside refund left
-                no room for (`refund_exceeds_remaining`); refunds owed by hand on a `manual`
-                payment (`manual_refund_owed`: the sweep never finishes those, so they show at any
-                age); and disputes the shop has to answer (`dispute_needs_response`, with its
-                deadline). A canceled order's refund is one of them, because its record opens
-                before the provider is asked. Oldest first. An amount mismatch is not here: it is an
-                audit row (`payment.amount_mismatch`), not stored state. Needs `display:Payment`.
+                Only problems still recorded on a document, so a fixed one disappears. One page of the
+                `kind` asked for, oldest first, with `meta.totalItems` that kind's total: refunds open
+                past `NODE_PAYMENT_ATTENTION_MINUTES` (`stale_refund`); card refunds the provider
+                refused for good (`refused_refund`: shown at once, the money has to go back another
+                way); refunds the provider took back after settling them (`reversed_refund`); an open
+                refund an outside refund left no room for (`refund_exceeds_remaining`); payments
+                refunded past what was paid (`over_refunded`, until staff mark them reconciled with
+                `POST /payments/{id}/reconcile`); refunds owed by hand on a `manual` payment
+                (`manual_refund_owed`: the sweep never finishes those, so they show at any age); and
+                disputes the shop has to answer (`dispute_needs_response`, with its deadline). A
+                canceled order's refund is one of them, because its record opens before the provider
+                is asked. `GET /payments/attention/counts` gives every kind's total in one read. An
+                amount mismatch is not here: it is an audit row (`payment.amount_mismatch`), not
+                stored state. Needs `display:Payment`.
             operationId: listPaymentAttention
             security:
                 - bearerAuth: ['display:Payment']
+            parameters:
+                - name: kind
+                  in: query
+                  required: true
+                  schema:
+                      $ref: '#/components/schemas/PaymentAttentionKind'
+                  description: Which kind of problem to list. One source per page, so the pages are exact.
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
             responses:
                 '200':
-                    description: The rows
+                    description: The rows of that kind, oldest first
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PaymentAttentionResponse'
                 '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
                 '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /payments/attention/counts:
+        get:
+            x-cache: private-no-cache
+            tags: [Payments]
+            summary: How many payments need a person, per kind (staff)
+            description: >-
+                One row per `PaymentAttentionKind`, every kind listed with a zero sent as zero: the
+                kind picker's totals and the navigation badge, without loading a page of each. It
+                counts what `GET /payments/attention` lists for the kind. Needs `display:Payment`.
+            operationId: countPaymentAttention
+            security:
+                - bearerAuth: ['display:Payment']
+            responses:
+                '200':
+                    description: Every kind with its count
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PaymentAttentionCountsResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+
+    /payments/{id}/reconcile:
+        post:
+            tags: [Payments]
+            summary: Mark a payment refunded past what was paid as reconciled (staff)
+            description: >-
+                Staff have looked at a payment whose refunds add up to more than was paid
+                (`over_refunded` on `GET /payments/attention`) and know why, a refund made in the
+                provider's dashboard beside one recorded here, say. Nothing is refunded or taken back:
+                the stamp records who, when, the excess it covered and why (the `reason` goes to the
+                audit row `payment.reconciled`), and the payment leaves the attention list. If a later
+                refund grows the excess past the one covered, the payment returns to the list.
+                Answers 409 `PAYMENT_NOT_RECONCILABLE` when the payment is not refunded past what was
+                paid, or is already reconciled at its current excess. Needs `update:Payment`.
+            operationId: reconcilePayment
+            x-error-codes:
+                '409': [PAYMENT_NOT_RECONCILABLE]
+            security:
+                - bearerAuth: ['update:Payment']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                  description: The payment to mark reconciled
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ReconcilePaymentRequest'
+            responses:
+                '200':
+                    description: The payment as it now stands, with its actions.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Payment'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
 
     /payments/{id}/refunds:
         post:
@@ -991,6 +1067,19 @@ components:
                         its amount, unless it is in another currency than the payment, which never
                         does (staff check it). `displayStatus` does not change: a dispute is a
                         separate fact.
+                # Staff only (`display:Payment`): set together by `POST /payments/{id}/reconcile`.
+                reconciledAt:
+                    type: string
+                    format: date-time
+                    description: When staff marked the refunds past what was paid as understood. Absent until they do.
+                reconciledBy:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                    description: The staff account that did. Present exactly when `reconciledAt` is.
+                reconciledAmount:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                    description: >-
+                        The excess (refunded minus paid) they covered, in the payment's currency. A later
+                        refund that grows the excess past it puts the payment back on the attention list.
                 # Computed per CALLER, not stored — the same idea as `Order.actions`, for the half
                 # of the question this module owns.
                 actions:
@@ -1373,7 +1462,9 @@ components:
                 recorded here as paid outside, or the other way round). Money really moved, so nothing
                 is held: staff are told so they can reconcile it. It names the payment, not a refund:
                 `amount` is the total refunded, `exceedsBy` the excess, `since` the latest settled
-                refund. The row never clears, because a settled refund cannot be taken back;
+                refund. The row clears when staff mark the payment reconciled
+                (`POST /payments/{id}/reconcile`), and returns if a later refund grows the excess
+                past the one they covered;
                 `manual_refund_owed` — money to hand back outside the system on a `manual` payment.
                 Each of those is an open refund record on a payment: a cancel or a refund opens it
                 before anything is asked of a provider, so no refund is owed without one;
@@ -1445,12 +1536,49 @@ components:
         PaymentAttentionResponse:
             type: object
             additionalProperties: false
-            required: [items]
+            required: [items, meta]
             properties:
                 items:
                     type: array
                     items:
                         $ref: '#/components/schemas/PaymentAttentionItem'
+                meta:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
+
+        PaymentAttentionCount:
+            type: object
+            additionalProperties: false
+            required: [kind, count]
+            properties:
+                kind:
+                    $ref: '#/components/schemas/PaymentAttentionKind'
+                count:
+                    type: integer
+                    minimum: 0
+                    description: How many rows `GET /payments/attention?kind=` lists for the kind. Zero is sent as zero.
+
+        PaymentAttentionCountsResponse:
+            type: object
+            additionalProperties: false
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PaymentAttentionCount'
+
+        ReconcilePaymentRequest:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            properties:
+                reason:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                    description: >-
+                        Why the excess is understood (which dashboard refund, who checked). Staff-only
+                        free text, kept in the audit row and nowhere the buyer reads.
 
         RefundDueRule:
             type: string
@@ -1499,7 +1627,7 @@ components:
         PaymentActions:
             type: object
             additionalProperties: false
-            required: [pay, sync, refund, settleRefundByHand, cancelRefund, syncRefunds, recordLateTransfer]
+            required: [pay, sync, refund, settleRefundByHand, cancelRefund, syncRefunds, reconcile, recordLateTransfer]
             description: >-
                 What the requesting caller may do to this payment. Money is this module's to answer
                 for; the order's own moves are on `Order.actions`, and a client that needs both
@@ -1566,6 +1694,12 @@ components:
                         holds `create:Refund`, the payment is `succeeded` and went through a
                         provider that can be asked. It re-reads the provider's refunds, which is
                         how a refund made in the provider's dashboard that the app missed gets recorded.
+                reconcile:
+                    type: boolean
+                    description: >-
+                        Whether `POST /payments/{id}/reconcile` would be accepted: the caller holds
+                        `update:Payment` and the payment is refunded past what was paid by more than
+                        staff already marked reconciled.
                 recordLateTransfer:
                     type: boolean
                     description: >-

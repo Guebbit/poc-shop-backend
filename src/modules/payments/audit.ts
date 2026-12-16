@@ -38,6 +38,11 @@ export const paymentsAuditActions = {
     ADMIN_PAYMENT_REFUND_CANCELED: 'admin.payment.refund_canceled',
     PAYMENT_RECORDED_OFFLINE: 'payment.recorded_offline',
     /**
+     * Staff marked the refunds past what was paid as understood (`markReconciled`); the metadata
+     * carries the excess they covered and their reason. Moves no money.
+     */
+    PAYMENT_RECONCILED: 'payment.reconciled',
+    /**
      * A refund record opened on a hand-paid payment and was left `pending`: the money is
      * cash or a transfer an operator must hand back outside the application, then confirm with
      * `settleRefundByHand`. Written for every way a record opens (a cancel, a late payment on a

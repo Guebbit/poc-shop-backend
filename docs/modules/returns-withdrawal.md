@@ -25,7 +25,7 @@ per endpoint). Where the goods are decides what that record is:
 flowchart TD
     A["POST /returns — reason: withdrawal"] --> B{"order status"}
     B -- "pending · paid · processing" --> C["orders' cancel<br/><i>refund in full · stock released</i>"]
-    C --> D["a Return, born closed<br/><i>no lines · refundAmount = the order, or 0 if unpaid</i>"]
+    C --> D["a Return, born closed<br/><i>no lines · refundAmount = what the payment still owes back, or 0</i>"]
     D --> G["acknowledgement mailed<br/><i>201 + Location</i>"]
     B -- "something has shipped" --> E["a Return, born approved<br/><i>lines coming back: at most what shipped,<br/>less what earlier returns took</i>"]
     E --> F["acknowledgement mailed<br/><i>201 + Location, with date and time</i>"]
@@ -40,8 +40,11 @@ the refund waits for the goods.
 - **Before dispatch the Return is a record, not a flow.** The order is still in the shop's hands, so
   `orders`' cancel already does everything — refund in full, release the stock hold. The Return
   written beside it is **closed at birth** (`reason: withdrawal`, `decidedAt` and `closedAt` now, no
-  `lines` because no goods are expected, `refundAmount` the whole order — zero when nothing was
-  paid). It exists so every withdrawal has its own dated record (Art. 11a(3) asks the trader to
+  `lines` because no goods are expected, `refundAmount` what the payment still has to give back:
+  the order's money less every refund already asked, a goodwill one included, and less what lost
+  chargebacks took, never below zero; zero when nothing was paid). It is read from the payment
+  (`paymentService.refundableOnOrder`, the stored record behind `performRefund`'s own gate), so the
+  record says what will move. It exists so every withdrawal has its own dated record (Art. 11a(3) asks the trader to
   acknowledge the date, time and content), and so `GET /returns?orderId=` answers "what happened to
   my withdrawal" the same way whatever the order's state. The client reloads the order from
   `Return.orderId`.
@@ -208,8 +211,17 @@ so changing the product later cannot rewrite what a customer was sold.
       the excluded line included (the buyer re-orders what they still want).
     - Once it is `processing` the excluded line is the shop's work: only the other shipment groups are
       cancelled (a `kind: cancellation` return each) and the made-to-order group stays, with the order.
-    - An edge the flag cannot see: when the eligible groups are already cancelled, the button still
-      shows (the order's lines are frozen) and a second withdrawal answers `RETURN_NOTHING_TO_CANCEL`.
+      "The shop has started on made-to-order goods" is decided from the **live fulfillment groups**
+      (`deliveryService.remainderOptions(orderId, true)`), not from the order's lines: a live group
+      still holding an excluded product.
+    - When no live group holds one any more (staff canceled the made-to-order group, or the buyer did
+      while the order was only `paid`), nothing is left that is the shop's work, so the whole order
+      is cancelled as above and the record names what the payment still owed back.
+    - An edge the flag cannot see: when the eligible groups are already cancelled but the made-to-order
+      group is live, the button still shows (the order's lines are frozen) and a second withdrawal
+      answers `RETURN_NOTHING_TO_CANCEL`.
+    - A group that ships between the read and the cancel is refused by the cancel and that refusal is the
+      answer; the shipped group stays returnable.
 - `OrderActions.withdraw` is `false` on an order made only of excluded goods (`withdrawBlocked:
 all_excluded`).
 - Excluded units never come back, so they never keep the order from reading `returned` — and a

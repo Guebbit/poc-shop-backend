@@ -14,14 +14,14 @@ import { withTransaction } from '@infrastructure/runtime/database';
 import { nudgeOutbox } from '@kernel/outbox';
 import { callerForSubject } from '@kernel/permissions';
 import { holds } from '@kernel/ability';
-import { deliveryService } from '@modules/delivery';
+import { deliveryService, type RemainderOption } from '@modules/delivery';
 import {
     hasShopStarted,
     orderService,
-    orderTotal,
     isBeforeDispatch,
     isExcludedFromWithdrawal
 } from '@modules/orders';
+import { paymentService } from '@modules/payments';
 import type { OrderDocument } from '@modules/orders';
 import { returnPostagePayer } from '@modules/shop';
 import type { ResponseReject } from '@infrastructure/http/response';
@@ -43,22 +43,19 @@ import {
 } from './outcome';
 
 /**
- * What a withdrawal before dispatch hands back: the whole order, if anything was paid. An order
- * nobody paid for owes nothing — the cancel releases its hold and that is all.
- * @param order - the order being withdrawn from
- */
-const refundOwedOn = (order: OrderDocument): string =>
-    order.paidAt ? orderTotal(order) : padDecimal('0', order.currency);
-
-/**
- * The record of a withdrawal: closed at birth, no lines (nothing is coming back), the full refund
- * owed. The cancel's own pending-refund marker and the payment sweep carry the money; this row is
+ * The record of a withdrawal: closed at birth, no lines (nothing is coming back), the refund owed
+ * (what the payment still had to give back). The cancel's own pending-refund marker and the payment sweep carry the money; this row is
  * the dated proof of what the customer asked for.
  *
  * @param order - the order that is being withdrawn from
  * @param opener - when the buyer stated it, how, and the staff member recording it, if any
+ * @param refundAmount - what the payment still has to give back (a part may be back already)
  */
-const withdrawalRow = (order: OrderDocument, opener: Opener): Partial<ReturnDocument> => {
+const withdrawalRow = (
+    order: OrderDocument,
+    opener: Opener,
+    refundAmount: string
+): Partial<ReturnDocument> => {
     const now = new Date();
     return {
         orderId: order._id,
@@ -73,7 +70,7 @@ const withdrawalRow = (order: OrderDocument, opener: Opener): Partial<ReturnDocu
         openedBy: opener.staffId === undefined ? 'buyer' : 'staff',
         decidedAt: now,
         closedAt: now,
-        refundAmount: refundOwedOn(order)
+        refundAmount
     };
 };
 
@@ -93,12 +90,14 @@ type Withdrawn =
  *
  * @param order - the order being withdrawn from
  * @param opener - when the buyer stated it, how, and the staff member recording it, if any
+ * @param refundAmount - what the payment still has to give back, for the record
  * @param authContext - the buyer, or the staff member
  * @param context - for audit
  */
 const cancelAndRecord = (
     order: OrderDocument,
     opener: Opener,
+    refundAmount: string,
     authContext: AuthContext,
     context: CallerContext
 ): Promise<Withdrawn> =>
@@ -115,7 +114,10 @@ const cancelAndRecord = (
         );
         if (!canceled.success) return { canceled };
 
-        const created = await returnRepository.create(withdrawalRow(order, opener), session);
+        const created = await returnRepository.create(
+            withdrawalRow(order, opener, refundAmount),
+            session
+        );
         await enqueueRequested(created, session);
         await enqueueClosed(created, session);
         return { created, settle: canceled.settle };
@@ -127,30 +129,21 @@ const cancelAndRecord = (
  * each, and the made-to-order group stays — the shop's work on it is not the buyer's to cancel.
  * The order itself stays `processing`.
  *
- * @param order - the order being withdrawn from
+ * @param orderId - the order being withdrawn from
+ * @param eligible - the live groups holding no excluded goods
  * @param input - the request, whose stated date and channel ride along on every cancellation
  * @param authContext - the buyer, or the staff member recording the withdrawal
  * @param context - for audit
- * @returns the last cancellation written, the first refusal, or nothing-to-cancel when no
+ * @returns the last cancellation written, or the first refusal; nothing-to-cancel when no
  *   eligible group is left live
  */
 const withdrawEligibleGroups = async (
-    order: OrderDocument,
+    orderId: string,
+    eligible: RemainderOption[],
     input: CreateReturnInput,
     authContext: AuthContext,
     context: CallerContext
 ): Promise<CreateReturnOutcome> => {
-    const orderId = String(order._id);
-    const excluded = new Set(
-        order.items
-            .filter((item) => isExcludedFromWithdrawal(item))
-            .map((item) => String(item.product._id))
-    );
-    const groups = await deliveryService.remainderOptions(orderId, false);
-    const eligible = groups.filter(({ lines }) =>
-        lines.every(({ productId }) => !excluded.has(productId))
-    );
-
     let outcome: CreateReturnOutcome = nothingToCancel();
     // One after another: each cancel takes the order's lock row.
     for (const group of eligible) {
@@ -211,26 +204,59 @@ export const withdrawBeforeDispatch = (
     context: CallerContext,
     openAsReturn: () => Promise<CreateReturnOutcome>
 ): Promise<CreateReturnOutcome> => {
-    const bespokeAndStarted =
-        hasShopStarted(order.status) && order.items.some((item) => isExcludedFromWithdrawal(item));
-    if (bespokeAndStarted) return withdrawEligibleGroups(order, input, authContext, context);
+    const orderId = String(order._id);
+    const excluded = new Set(
+        order.items
+            .filter((item) => isExcludedFromWithdrawal(item))
+            .map((item) => String(item.product._id))
+    );
+    // Made-to-order goods the shop started on: decided from the groups still live, not from the
+    // lines, since staff may have canceled that group already (then the whole order goes, below).
+    const liveGroups =
+        hasShopStarted(order.status) && excluded.size > 0
+            ? deliveryService.remainderOptions(orderId, true)
+            : Promise.resolve([]);
 
-    const byStaff = opener.staffId !== undefined;
-    const missing = byStaff ? missingKeyOf(authContext) : undefined;
-    if (missing) return Promise.resolve(forbidden(order, missing, context));
-
-    return cancelAndRecord(order, opener, authContext, context).then((done) => {
-        if ('canceled' in done)
-            /**
-             * Not `ownOrder`: a staff member reads the order's new state through the same door
-             * that let them in, so the race falls back to a return for them too.
-             */
-            return openableOrder(input.orderId, authContext).then((fresh) =>
-                fresh && !isBeforeDispatch(fresh.order) ? openAsReturn() : done.canceled
+    return liveGroups.then((groups) => {
+        const startedMadeToOrder = groups.filter(({ lines }) =>
+            lines.some(({ productId }) => excluded.has(productId))
+        );
+        if (startedMadeToOrder.length > 0)
+            return withdrawEligibleGroups(
+                orderId,
+                groups.filter((group) => !startedMadeToOrder.includes(group)),
+                input,
+                authContext,
+                context
             );
 
-        nudgeOutbox();
-        recordOpened(order, done.created, context);
-        return done.settle().then(() => opened(done.created));
+        const byStaff = opener.staffId !== undefined;
+        const missing = byStaff ? missingKeyOf(authContext) : undefined;
+        if (missing) return forbidden(order, missing, context);
+
+        return (order.paidAt ? paymentService.refundableOnOrder(orderId) : Promise.resolve('0'))
+            .then((left) =>
+                cancelAndRecord(
+                    order,
+                    opener,
+                    padDecimal(left, order.currency),
+                    authContext,
+                    context
+                )
+            )
+            .then((done) => {
+                if ('canceled' in done)
+                    /**
+                     * Not `ownOrder`: a staff member reads the order's new state through the same
+                     * door that let them in, so the race falls back to a return for them too.
+                     */
+                    return openableOrder(input.orderId, authContext).then((fresh) =>
+                        fresh && !isBeforeDispatch(fresh.order) ? openAsReturn() : done.canceled
+                    );
+
+                nudgeOutbox();
+                recordOpened(order, done.created, context);
+                return done.settle().then(() => opened(done.created));
+            });
     });
 };

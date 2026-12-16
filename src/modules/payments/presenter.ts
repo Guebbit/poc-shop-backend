@@ -11,12 +11,16 @@
 
 import type { Payment, PaymentNextAction, Refund } from '@types';
 import { bankTransferBeneficiary, bankTransferBic, bankTransferIbanFriendly } from './config';
+import { padDecimal } from '@domain-primitives/money';
 import { displayStatusOf, owesBuyerAnotherWay } from './domain';
 import type { PaymentDocument, RefundRecord } from './model';
 
 /** The stored fields only a caller holding `display:Payment` is sent. */
 interface StaffFields {
     providerRef?: string;
+    reconciledAt?: string;
+    reconciledBy?: string;
+    reconciledAmount?: string;
     refunds: Pick<RefundRecord, 'providerRefundRef' | 'failureReason' | 'paidOutside'>[];
 }
 
@@ -24,8 +28,26 @@ interface StaffFields {
  * The staff-only slice of a stored payment.
  * @param raw - the stored payment
  */
-const staffFieldsOf = (raw: Pick<PaymentDocument, 'providerRef' | 'refunds'>): StaffFields => ({
+const staffFieldsOf = (
+    raw: Pick<
+        PaymentDocument,
+        | 'providerRef'
+        | 'refunds'
+        | 'currency'
+        | 'reconciledAt'
+        | 'reconciledBy'
+        | 'reconciledAmount'
+    >
+): StaffFields => ({
     ...(raw.providerRef ? { providerRef: raw.providerRef } : {}),
+    // Set together by `markReconciled`, so one check covers the three.
+    ...(raw.reconciledAt && raw.reconciledBy && raw.reconciledAmount
+        ? {
+              reconciledAt: raw.reconciledAt.toISOString(),
+              reconciledBy: String(raw.reconciledBy),
+              reconciledAmount: padDecimal(raw.reconciledAmount, raw.currency)
+          }
+        : {}),
     refunds: raw.refunds.map(({ providerRefundRef, failureReason, paidOutside }) => ({
         ...(providerRefundRef ? { providerRefundRef } : {}),
         ...(failureReason ? { failureReason } : {}),
@@ -51,6 +73,9 @@ const staffFieldsOf = (raw: Pick<PaymentDocument, 'providerRef' | 'refunds'>): S
 const withStaffFields = (wire: Payment, staff: StaffFields): Payment => ({
     ...wire,
     ...(staff.providerRef ? { providerRef: staff.providerRef } : {}),
+    ...(staff.reconciledAt ? { reconciledAt: staff.reconciledAt } : {}),
+    ...(staff.reconciledBy ? { reconciledBy: staff.reconciledBy } : {}),
+    ...(staff.reconciledAmount ? { reconciledAmount: staff.reconciledAmount } : {}),
     refunds: wire.refunds.map((refund, index): Refund => ({ ...refund, ...staff.refunds[index] }))
 });
 

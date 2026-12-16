@@ -56,6 +56,8 @@ import { getPaymentMethods } from './controllers/get-payment-methods';
 import { getPayments } from './controllers/get-payments';
 import { getRefunds } from './controllers/get-refunds';
 import { getPaymentAttention } from './controllers/get-payment-attention';
+import { getPaymentAttentionCounts } from './controllers/get-payment-attention-counts';
+import { postPaymentReconcile } from './controllers/post-payment-reconcile';
 import { environmentCache, noStore, privateNoCache } from '@infrastructure/http/middlewares/cache';
 
 /** Express router for payment operations (intent, confirm, sync, webhook, read back). */
@@ -90,6 +92,12 @@ router.get(
     requirePermission('display', 'Payment'),
     privateNoCache,
     getPaymentAttention
+);
+router.get(
+    '/attention/counts',
+    requirePermission('display', 'Payment'),
+    privateNoCache,
+    getPaymentAttentionCounts
 );
 
 /**
@@ -133,7 +141,7 @@ router.post('/:id/refunds/sync', requirePermission('create', 'Refund'), postPaym
 
 /**
  * GET /payments/:id — one payment by its own id. Declared after every literal GET above (`/refunds`,
- * `/attention`), which a bare `/:id` would otherwise swallow. No permission
+ * `/attention`, `/attention/counts`), which a bare `/:id` would otherwise swallow. No permission
  * guard: the read is scoped in the service, a stranger's payment is the same 404 as a missing one.
  */
 router.get('/:id', getPayment);
@@ -164,6 +172,13 @@ router.post(
     idempotencyKey,
     postPaymentRefundCancel
 );
+
+/**
+ * POST /payments/:id/reconcile — staff marking a payment refunded past what was paid as understood.
+ * `update:Payment` carries no step-up: nothing moves, and the audit row keeps the reason. No
+ * Idempotency-Key: reconciling twice is refused by the record itself (409), never repeated.
+ */
+router.post('/:id/reconcile', requirePermission('update', 'Payment'), postPaymentReconcile);
 
 /**
  * POST /payments/:id/confirm — the payment form's submit. The three velocity limiters and the

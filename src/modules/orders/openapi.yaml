@@ -503,7 +503,7 @@ paths:
 
                 The refund of a paid order runs AFTER this answer, so a 200 does not say the money
                 is back: follow it on the payment (`displayStatus` `refund_pending`, then
-                `refunded`) and on `GET /payments/attention`. A provider that refuses it leaves the
+                `refunded`) and on `GET /payments/attention` (kinds `stale_refund`, `refused_refund`). A provider that refuses it leaves the
                 refund open and retried; the cancel stays done.
             operationId: cancelOrderById
             x-error-codes:
@@ -2809,8 +2809,10 @@ components:
                         never counts the days — the server says when. Made with
                         `POST /returns` and `reason: withdrawal`. A mixed order is not a reason to
                         hide it: before dispatch the withdrawal takes the eligible goods (the whole
-                        order while it is unpaid or paid, the eligible shipment groups once it is
-                        `processing`); only an order made wholly of excluded goods is blocked.
+                        order while it is unpaid or paid, or once no made-to-order group is still
+                        live; only the eligible shipment groups once it is `processing` with a
+                        made-to-order group live); only an order made wholly of excluded goods is
+                        blocked.
                 withdrawBlocked:
                     $ref: '#/components/schemas/WithdrawBlockedReason'
                     description: >-

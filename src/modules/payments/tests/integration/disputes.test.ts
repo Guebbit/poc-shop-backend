@@ -33,7 +33,12 @@ import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asReject } from '@tests/response';
 import { asAdmin, asCustomer, callerContextAs } from '@tests/callers';
 import { withEnvironmentOverrides } from '@tests/environment';
-import { payByCard, refundForOrder, refundOrderPayment } from '@modules/payments/tests/factories';
+import {
+    payByCard,
+    refundForOrder,
+    refundOrderPayment,
+    allAttention
+} from '@modules/payments/tests/factories';
 
 setupTestDb();
 
@@ -312,7 +317,7 @@ describe('a refund the chargeback blocks', () => {
             const view = await staffView(orderId);
             expect(view?.actions?.settleRefundByHand).toEqual([]);
             expect(view?.actions?.cancelRefund).toEqual([]);
-            const attention = await paymentService.listAttention();
+            const attention = await allAttention();
             expect(attention.items.map(({ kind }) => kind).toSorted()).toEqual([
                 'dispute_needs_response',
                 'refused_refund'
@@ -351,7 +356,7 @@ describe('the dispute on the staff reads', () => {
 
         await deliverReport(providerRef, { amount: '70.00' });
 
-        const attention = await paymentService.listAttention();
+        const attention = await allAttention();
         expect(attention.items).toEqual([
             expect.objectContaining({
                 kind: 'dispute_needs_response',
@@ -369,12 +374,12 @@ describe('the dispute on the staff reads', () => {
     it('leaves a dispute under review off the list, and omits alreadyRefunded when nothing went back', async () => {
         const { providerRef } = await paidOrder();
         await deliverReport(providerRef);
-        const shown = await paymentService.listAttention();
+        const shown = await allAttention();
         expect(shown.items[0].alreadyRefunded).toBeUndefined();
 
         await deliverReport(providerRef, { status: 'under_review', observedAt: at(10) });
 
-        const after = await paymentService.listAttention();
+        const after = await allAttention();
         expect(after.items).toEqual([]);
     });
 
