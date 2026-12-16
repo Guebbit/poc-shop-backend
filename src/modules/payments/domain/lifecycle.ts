@@ -12,7 +12,13 @@
  * @see docs/modules/orders-status-and-timeline.md#placement-and-permission
  */
 
-import { addMoney, subtractMoney, toMinorUnits, type Money } from '@domain-primitives/money';
+import {
+    addMoney,
+    subtractMoney,
+    toMinorUnits,
+    NO_MONEY,
+    type Money
+} from '@domain-primitives/money';
 import { RefundFailureReason, RefundStatus, type PaymentStatus, type RefundDueRule } from '@types';
 import {
     hasOpenChargeback,
@@ -324,6 +330,42 @@ export const exceedsBy = (payment: RefundablePayment, refund: RefundFacts): Mone
  */
 export const exceedsRemaining = (payment: RefundablePayment, refund: RefundFacts): boolean =>
     isOpenRefund(refund) && !mayHaveMoved(refund) && exceedsBy(payment, refund) > 0;
+
+/** The slice of a payment the reconcile rule reads. */
+interface ReconcilableFacts {
+    amount: string;
+    amountRefunded: string;
+    currency: string;
+    /** The excess staff already covered, when they marked the payment reconciled. */
+    reconciledAmount?: string | undefined;
+}
+
+/**
+ * By how much (minor units) the refunds recorded on a payment exceed what was paid; zero or less
+ * when they do not.
+ * @param payment - the payment's money fields
+ */
+export const refundedPastPaidBy = (payment: ReconcilableFacts): Money =>
+    subtractMoney(
+        toMinorUnits(payment.amountRefunded, payment.currency),
+        toMinorUnits(payment.amount, payment.currency)
+    );
+
+/**
+ * Whether staff may mark a payment reconciled: refunded past what was paid, by more than the
+ * excess they already covered (a later refund grows it past the stamp and the payment is open
+ * again). The same question the attention list's `over_refunded` query and `markReconciled`'s
+ * conditional write ask of the stored row.
+ * @param payment - the payment's money fields
+ */
+export const isReconcilable = (payment: ReconcilableFacts): boolean => {
+    const excess = refundedPastPaidBy(payment);
+    return (
+        excess > NO_MONEY &&
+        (payment.reconciledAmount === undefined ||
+            toMinorUnits(payment.reconciledAmount, payment.currency) < excess)
+    );
+};
 
 /**
  * Whether an operator may report this refund's money returned outside the application. A hand-paid

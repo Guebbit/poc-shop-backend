@@ -108,12 +108,10 @@ const readFigures = (now: Date): Promise<Figures> => {
             trackingHours: config.NODE_STAFF_TRACKING_MISSING_HOURS,
             undeliveredDays: config.NODE_DELIVERY_UNDELIVERED_REMINDER_DAYS
         }),
+        // One row of the stale-refunds list: the count is its pagination total.
         paymentService
-            .listAttention()
-            .then(
-                ({ items }) =>
-                    items.filter(({ kind }) => kind === PaymentAttentionKind.stale_refund).length
-            ),
+            .listAttention(PaymentAttentionKind.stale_refund, { page: 1, pageSize: 1 })
+            .then(({ meta }) => meta.totalItems),
         // One row of the low-stock board: the count is its pagination total.
         inventoryService
             .listLevels({ lowOnly: true, page: 1, pageSize: 1 })

@@ -16,7 +16,13 @@
 
 import { createIntent } from './intent';
 import { confirmPayment, syncPayment, receiveWebhook, applyWebhookSettlement } from './settlement';
-import { refundPayment, settleRefundByHand, cancelRefund, settledRefundPayloads } from './refunds';
+import {
+    refundPayment,
+    settleRefundByHand,
+    cancelRefund,
+    refundableOnOrder,
+    settledRefundPayloads
+} from './refunds';
 import { openReturnRefund, returnRefundState, sendOpenedRefund } from './return-refunds';
 import { syncRefunds } from './external-refunds';
 import { retryOpenRefunds, reconcileStalePayments } from './effects';
@@ -40,7 +46,7 @@ import {
     findOwnPaymentsForExport,
     reapAbandonedPayments
 } from './retention';
-import { listPayments, listRefunds, listAttention } from './list';
+import { listPayments, listRefunds, listAttention, attentionCounts } from './list';
 import { methodMix } from './stats';
 import { listPaymentMethods } from '../config';
 import { refundLegalDue } from './deadline';
@@ -81,6 +87,7 @@ export const paymentService = {
     sendOpenedRefund,
     settleRefundByHand,
     cancelRefund,
+    refundableOnOrder,
     syncRefunds,
     settledRefundPayloads,
     retryOpenRefunds,
@@ -89,6 +96,7 @@ export const paymentService = {
     listPayments,
     listRefunds,
     listAttention,
+    attentionCounts,
     methodMix,
     detachUserId,
     findOwnPayments,

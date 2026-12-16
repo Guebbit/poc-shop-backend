@@ -9,7 +9,12 @@
 import { setupTestDb } from '@tests/setup-test-db';
 import { createUser } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
-import { createOrder, readOrder, toOrderItem } from '@modules/orders/tests/factories';
+import {
+    createOrder,
+    forceOrderStatus,
+    readOrder,
+    toOrderItem
+} from '@modules/orders/tests/factories';
 import { onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
@@ -21,11 +26,25 @@ import paymentsModule from '@modules/payments/module';
 import invoicingModule from '@modules/invoicing/module';
 import returnsModule from '../../module';
 import { registerCheckoutModules } from '@tests/checkout-modules';
-import { asAdmin, asCustomer, testCallerContext } from '@tests/callers';
+import {
+    asAdmin,
+    asCustomer,
+    asModerator,
+    callerContextAs,
+    testCallerContext
+} from '@tests/callers';
 import { returnService } from '../../services';
 import { returnRepository } from '../../repository';
 import { eventually } from '@tests/eventually';
-import { payByCard, storedRefundStamps } from '@modules/payments/tests/factories';
+import {
+    loseChargeback,
+    openRefundOn,
+    payByCard,
+    refundOrderPayment,
+    storedRefundStamps
+} from '@modules/payments/tests/factories';
+import { fulfillmentOrdersOf, setFirstLineShipped } from '@modules/delivery/tests/factories';
+import { deliveryService } from '@modules/delivery';
 import { withdrawalRefundDueBy } from '@modules/orders';
 import { shopTimezone } from '@modules/shop';
 
@@ -210,5 +229,242 @@ describe('a withdrawal before dispatch that dies half way', () => {
         expect(stored?.status).toBe(OrderStatus.paid);
         expect(await returnRepository.findByOrderId(orderId)).toEqual([]);
         expect(await withdrawalRows(orderId)).toBe(0);
+    });
+});
+
+/**
+ * Two shirts (30.00 each) and a made-to-order mug (10.00), paid by card and `processing`: the
+ * shirts' fulfillment order and the mug's, in that order.
+ */
+const processingWithMadeToOrder = async () => {
+    const user = await createUser({ email: 'bespoke-withdrawer@example.com' });
+    const shirt = await createProduct({ title: 'Shirt', price: '30.00', onHand: 10 });
+    const mug = await createProduct({
+        title: 'Mug',
+        price: '10.00',
+        onHand: 10,
+        noWithdrawal: true
+    });
+    const order = await createOrder(user, [toOrderItem(shirt, 2), toOrderItem(mug, 1)]);
+    const orderId = String(order._id);
+    await inventoryService.reserveForOrder(orderId, [
+        { productId: String(shirt._id), quantity: 2 },
+        { productId: String(mug._id), quantity: 1 }
+    ]);
+    await payByCard(order, user);
+    await settleOutboxNudges();
+    await forceOrderStatus(orderId, OrderStatus.processing);
+    const [shirts, mugs] = await fulfillmentOrdersOf(orderId);
+    return { user, orderId, shirtsGroup: String(shirts._id), mugGroup: String(mugs._id) };
+};
+
+/**
+ * A shirt (30.00, in stock), a made-to-order mug (10.00) and two preorder games (10.00 each, waiting
+ * on the shelf), paid by card and `processing`: three live groups, two of them eligible for a
+ * withdrawal (the shirts', the games'), the mug's not.
+ */
+const processingWithPreorderAndMadeToOrder = async () => {
+    const user = await createUser({ email: 'preorder-withdrawer@example.com' });
+    const shirt = await createProduct({ title: 'Shirt', price: '30.00', onHand: 10 });
+    const mug = await createProduct({
+        title: 'Mug',
+        price: '10.00',
+        onHand: 10,
+        noWithdrawal: true
+    });
+    const game = await createProduct({
+        title: 'Game',
+        price: '10.00',
+        onHand: 0,
+        releaseDate: new Date(Date.now() + 30 * 86_400_000).toISOString()
+    });
+    const gameId = String(game._id);
+    await inventoryService.setBackorderLimit(gameId, 5);
+    const order = await createOrder(user, [
+        toOrderItem(shirt, 1),
+        toOrderItem(mug, 1),
+        toOrderItem(game, 2)
+    ]);
+    const orderId = String(order._id);
+    await inventoryService.reserveForOrder(orderId, [
+        { productId: String(shirt._id), quantity: 1 },
+        { productId: String(mug._id), quantity: 1 },
+        { productId: gameId, quantity: 2, kind: 'backorder' }
+    ]);
+    await payByCard(order, user);
+    await settleOutboxNudges();
+    await forceOrderStatus(orderId, OrderStatus.processing);
+    const groups = await fulfillmentOrdersOf(orderId);
+    const groupOf = (productId: string) => {
+        const found = groups.find(({ lines }) =>
+            lines.some((line) => line.productId === productId)
+        );
+        if (!found) throw new Error('the order did not split');
+        return String(found._id);
+    };
+    return {
+        user,
+        game,
+        orderId,
+        shirtsGroup: groupOf(String(shirt._id)),
+        preorderGroup: groupOf(gameId)
+    };
+};
+
+/** An order's status as stored. */
+const statusOf = (orderId: string) => readOrder(orderId).then((order) => order?.status);
+
+/** Staff cancel one group of an order, as a moderator does for a buyer. */
+const staffCancelGroup = (orderId: string, fulfillmentOrderId: string) =>
+    returnService.createReturn(
+        { orderId, reason: 'other', kind: 'cancellation', fulfillmentOrderId },
+        asModerator(),
+        callerContextAs('moderator')
+    );
+
+/** The buyer withdraws from the whole order. */
+const buyerWithdraws = (user: { id: string }, orderId: string) =>
+    returnService.createReturn(
+        { orderId, reason: 'withdrawal' },
+        asCustomer(user.id),
+        callerContextAs('customer', user.id)
+    );
+
+describe('a withdrawal once the shop has started on made-to-order goods', () => {
+    it('cancels the whole order when staff already canceled the made-to-order group, and records what was left to refund', async () => {
+        const { user, orderId, mugGroup } = await processingWithMadeToOrder();
+        const staff = await staffCancelGroup(orderId, mugGroup);
+        expect(staff.success).toBe(true);
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        expect(await statusOf(orderId)).toBe(OrderStatus.canceled);
+        await settleOutboxNudges();
+        // The mug's 10.00 went back with staff's cancel; the withdrawal's record is the rest.
+        const written = await returnRepository.findByOrderId(orderId);
+        const withdrawal = written.find(({ reason }) => reason === 'withdrawal');
+        expect(withdrawal).toMatchObject({ status: 'closed', refundAmount: '60.00', lines: [] });
+        const payment = await paymentService.getForOrder(orderId, asAdmin());
+        expect(payment.success && payment.data.amountRefunded).toBe('70.00');
+    });
+
+    it('cancels the whole order when the made-to-order group was canceled before the shop started', async () => {
+        const { user, orderId, mugGroup } = await processingWithMadeToOrder();
+        await forceOrderStatus(orderId, OrderStatus.paid);
+        const canceled = await staffCancelGroup(orderId, mugGroup);
+        expect(canceled.success).toBe(true);
+        await forceOrderStatus(orderId, OrderStatus.processing);
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        expect(await statusOf(orderId)).toBe(OrderStatus.canceled);
+    });
+
+    it('still cancels only the eligible groups while a made-to-order group is live', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        expect(await statusOf(orderId)).toBe(OrderStatus.processing);
+        const groups = await fulfillmentOrdersOf(orderId);
+        expect(groups.map(({ status }) => status)).toEqual(['canceled', 'open']);
+    });
+
+    it('cancels the groups it can and answers the refusal of the one that shipped meanwhile', async () => {
+        const { user, orderId, shirtsGroup, preorderGroup, game } =
+            await processingWithPreorderAndMadeToOrder();
+        const read = deliveryService.remainderOptions.bind(deliveryService);
+        // The preorder's units leave between the withdrawal reading the live groups and canceling them.
+        jest.spyOn(deliveryService, 'remainderOptions').mockImplementationOnce(
+            (...args: Parameters<typeof read>) =>
+                read(...args).then(async (groups) => {
+                    await setFirstLineShipped(preorderGroup, 2);
+                    return groups;
+                })
+        );
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(false);
+        expect(await statusOf(orderId)).toBe(OrderStatus.processing);
+        // The shirts' group went first and stays canceled and refunded; the shipped group did not.
+        const groups = await fulfillmentOrdersOf(orderId);
+        const statusOfGroup = (id: string) => groups.find(({ _id }) => String(_id) === id)?.status;
+        expect(statusOfGroup(shirtsGroup)).toBe('canceled');
+        expect(statusOfGroup(preorderGroup)).not.toBe('canceled');
+        const payment = await paymentService.getForOrder(orderId, asAdmin());
+        expect(payment.success && payment.data.amountRefunded).toBe('30.00');
+        // The shipped units stay on the order, returnable.
+        const shipped = await deliveryService.shippedQuantities(orderId);
+        expect(shipped).toEqual([{ productId: String(game._id), quantity: 2 }]);
+    });
+});
+
+describe('the record of a withdrawal says what the payment still had to give back', () => {
+    it('names the total less a goodwill refund already made', async () => {
+        const { user, orderId } = await paidOrder();
+        await refundOrderPayment(orderId, asAdmin(), callerContextAs('admin'), { amount: '5.00' });
+        await settleOutboxNudges();
+
+        const outcome = await buyerWithdraws(user, orderId);
+        await settleOutboxNudges();
+
+        expect(outcome.success).toBe(true);
+        const [written] = await returnRepository.findByOrderId(orderId);
+        expect(written).toMatchObject({ refundAmount: '35.00' });
+        const payment = await paymentService.getForOrder(orderId, asAdmin());
+        expect(payment.success && payment.data.amountRefunded).toBe('40.00');
+    });
+
+    it('names zero when the whole payment was refunded already', async () => {
+        const { user, orderId } = await paidOrder();
+        await refundOrderPayment(orderId, asAdmin(), callerContextAs('admin'));
+        await settleOutboxNudges();
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        const [written] = await returnRepository.findByOrderId(orderId);
+        expect(written).toMatchObject({ refundAmount: '0.00' });
+    });
+
+    it('names zero when an open refund and a lost chargeback take more than what is left', async () => {
+        const { user, orderId } = await paidOrder();
+        await openRefundOn(orderId, '30.00');
+        await loseChargeback(orderId, '20.00');
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        const [written] = await returnRepository.findByOrderId(orderId);
+        expect(written).toMatchObject({ refundAmount: '0.00' });
+    });
+
+    it('names what is left after a chargeback the bank kept', async () => {
+        const { user, orderId } = await paidOrder();
+        await loseChargeback(orderId, '10.00');
+
+        const outcome = await buyerWithdraws(user, orderId);
+
+        expect(outcome.success).toBe(true);
+        const [written] = await returnRepository.findByOrderId(orderId);
+        expect(written).toMatchObject({ refundAmount: '30.00' });
+    });
+
+    it('names zero for an order nobody paid for', async () => {
+        const user = await createUser({ email: 'unpaid-withdrawer@example.com' });
+        const mug = await createProduct({ title: 'Mug', price: '10.00', onHand: 10 });
+        const order = await createOrder(user, [toOrderItem(mug, 1)], {
+            status: OrderStatus.pending
+        });
+
+        const outcome = await buyerWithdraws(user, String(order._id));
+
+        expect(outcome.success).toBe(true);
+        const [written] = await returnRepository.findByOrderId(String(order._id));
+        expect(written).toMatchObject({ refundAmount: '0.00' });
     });
 });

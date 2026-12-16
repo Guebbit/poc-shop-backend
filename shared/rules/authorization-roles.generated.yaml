@@ -176,6 +176,7 @@ roles:
           - PaymentDisplay
           - PaymentRecording
           - PaymentRefunding
+          - PaymentReconciling
           - ReturnDisplay
           - ReturnManagement
           - UserDisplay
@@ -223,6 +224,7 @@ roles:
           - PaymentDisplay
           - PaymentRecording
           - PaymentRefunding
+          - PaymentReconciling
           - ProductDisplay
           - ProductManagement
           - ReturnDisplay

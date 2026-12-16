@@ -205,7 +205,8 @@ describe('the daily digest', () => {
         const owner = await staff('admin', 'owner@example.com');
         await createProduct({ title: 'Nearly gone', onHand: 0 });
         jest.spyOn(paymentService, 'listAttention').mockResolvedValue({
-            items: [asStub<PaymentAttentionItem>({ kind: PaymentAttentionKind.stale_refund })]
+            items: [asStub<PaymentAttentionItem>({ kind: PaymentAttentionKind.stale_refund })],
+            meta: { page: 1, pageSize: 1, totalItems: 1, totalPages: 1 }
         });
         expect(await inventoryService.listLevels({ lowOnly: true })).toMatchObject({
             meta: { totalItems: 1 }

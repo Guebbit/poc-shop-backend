@@ -49,8 +49,8 @@ components:
                     type: integer
                     minimum: 0
                     description: >-
-                        The rows `GET /payments/attention` lists, all its sources together (each
-                        capped at 100). Transfers still awaited are not counted: the buyer acts
+                        The rows `GET /payments/attention` lists, every kind together (the sum of
+                        `GET /payments/attention/counts`). Transfers still awaited are not counted: the buyer acts
                         there. Needs `display:Payment`.
                 returns:
                     type: integer

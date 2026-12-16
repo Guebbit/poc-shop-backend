@@ -17,7 +17,7 @@ import {
     paidPreorderOrder,
     setFulfillmentOrderState
 } from '@modules/delivery/tests/factories';
-import { refundOrderPayment } from '@modules/payments/tests/factories';
+import { refundOrderPayment, refundPastPaid } from '@modules/payments/tests/factories';
 import { paymentService } from '@modules/payments';
 import { asAdmin, callerContextAs } from '@tests/callers';
 import { resetDomainEvents } from '@kernel/events';
@@ -30,6 +30,10 @@ afterEach(() => resetDomainEvents());
 /** The summary as the caller reads it. */
 const summaryFor = (bearer: string) =>
     api().get('/shop-tasks/summary').set('Authorization', bearer);
+
+/** The payments badge as the caller reads it. */
+const badgeOf = (bearer: string) =>
+    summaryFor(bearer).then((response) => response.body.salesPayments as number);
 
 /** The total a list answers for a query, as the screen shows it. */
 const listTotal = (bearer: string, url: string) =>
@@ -110,6 +114,29 @@ describe('GET /shop-tasks/summary', () => {
 
         expect(response.body.salesPayments).toBe(1);
         expect(response.body.salesPreorders).toBe(1);
+    });
+
+    it('counts a payment refunded past what was paid until staff reconcile it, and the badge is the sum of the counts', async () => {
+        const { bearer } = await authenticateAs('admin');
+        const order = await orderIn(OrderStatus.pending);
+        await paymentService.recordOfflinePayment(
+            String(order._id),
+            { method: 'cash' },
+            callerContextAs('admin')
+        );
+        const paymentId = await refundPastPaid(String(order._id));
+
+        expect(await badgeOf(bearer)).toBe(1);
+
+        const reconciled = await api()
+            .post(`/payments/${paymentId}/reconcile`)
+            .set('Authorization', bearer)
+            .send({ reason: 'refunded in the dashboard' });
+        expect(reconciled.status).toBe(200);
+
+        expect(await badgeOf(bearer)).toBe(0);
+        const { items } = await paymentService.attentionCounts();
+        expect(items.reduce((sum, { count }) => sum + count, 0)).toBe(0);
     });
 
     it('sends zero as zero, never leaves a key out for an administrator', async () => {

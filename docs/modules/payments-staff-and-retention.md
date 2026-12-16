@@ -17,7 +17,8 @@ shared-cached. A payer reads their own payment through `GET /orders/{id}/payment
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /payments`, `POST /payments/search` | one page of payments, newest first; each row carries its order's `orderNumber` and `email`, composed from `orders` in one batch (`findManyByIds`)                       |
 | `GET /payments/refunds`                  | one row per refund across every payment (`$unwind`); refunds stay embedded, because opening one is a single conditional write that also raises `amountRefunded`         |
-| `GET /payments/attention`                | problems still recorded on a document, oldest first; a fixed problem clears its marker and disappears                                                                   |
+| `GET /payments/attention?kind=`          | one page of one kind of problem still recorded on a document, oldest first, with that kind's total; a fixed problem clears its marker and disappears                    |
+| `GET /payments/attention/counts`         | every kind's total, a zero sent as zero: the kind picker and the nav badge                                                                                              |
 | Awaiting transfer                        | `GET /payments?method=bank_transfer&displayStatus=incomplete&sort=payBy`: soonest deadline first (`nextAction.payBy`); a payment with no deadline sorts as the earliest |
 
 ```mermaid
@@ -54,10 +55,16 @@ provider's `setFakeRefundFailure` simulates each code.
 `paymentService.methodMix` groups the payments that took money (`succeeded`) by
 method, provider and currency, for [`stats`](./stats.md).
 
-**Needs attention** lists seven kinds (`PaymentAttentionKind`): a dispute the shop has to answer
-(`dispute_needs_response`, [Disputes](./payments-disputes-and-adapters.md#disputes)), a payment
-refunded past what was paid with nothing open to blame (`over_refunded`: it names the payment, not a
-refund, and never clears, see [paid outside](./payments-refunds.md#paid-outside)), and five that are an open refund record: a provider
+### Needs attention {#the-attention-list}
+
+The list has seven kinds (`PaymentAttentionKind`), and `GET /payments/attention` pages **one kind at a time**
+(`kind` is required, `page`/`pageSize` are the house ones, `meta.totalItems` is that kind's total). Each kind has its
+own source, so a page is exact and nothing is cut after a limit. `GET /payments/attention/counts` answers every
+kind's total; the nav badge ([`salesPayments`](./shop-tasks.md#the-nav-badge-summary)) is their sum.
+
+A dispute the shop has to answer (`dispute_needs_response`, [Disputes](./payments-disputes-and-adapters.md#disputes)); a payment
+refunded past what was paid with nothing open to blame (`over_refunded`: it names the payment, not a refund, see
+[paid outside](./payments-refunds.md#paid-outside) and [Reconciling](#reconciling) below); and five that are an open refund record: a provider
 refund open longer than `NODE_PAYMENT_ATTENTION_MINUTES` (`stale_refund`), a refund the provider refused
 for good (`refused_refund`), a settled refund the bank took back (`reversed_refund`), a dashboard refund
 that took the room an open one counted on (`refund_exceeds_remaining`), and a refund owed by hand on a
@@ -68,7 +75,31 @@ page can show the days left; a refund the law sets no deadline for shows its age
 for `order.canceled` stamps it from `informedAt` for a withdrawal or a buyer's own cancel. A refund is never owed without a record: a cancel
 or a refund opens it before anything is asked of a provider. An amount mismatch is not a stored state (an
 audit row `payment.amount_mismatch`, a counter, a log), so the page links to the audit log instead.
-Each source is capped at 100 rows.
+
+The filters run inside the query, before the page is cut (`src/modules/payments/attention-queries.ts`): only a `needs_response` dispute is a
+row; `over_refunded` leaves out a reconciled payment and one that shows a `refund_exceeds_remaining` row instead; `stale_refund` and
+`refused_refund` leave out a refund shown as `refund_exceeds_remaining`. That last test is the domain's `exceedsRemaining`
+written as an aggregation expression over the stored amounts, and the integration tests pin the two readings together.
+
+```mermaid
+flowchart LR
+    K[kind] --> Q[attention-queries: one pipeline per kind]
+    Q --> P[page + total in one $facet]
+    Q --> C[count for GET /attention/counts]
+    C --> B[nav badge = sum of the counts]
+```
+
+### Reconciling an over-refund {#reconciling}
+
+`POST /payments/{id}/reconcile` (body `{ reason }`, 1-1000 characters) is for an `over_refunded` payment staff have
+looked at and understand: a refund made in the provider's dashboard beside one recorded here. It moves no money. It stamps
+`reconciledAt`, `reconciledBy` and `reconciledAmount` (the excess it covered), writes the audit row `payment.reconciled`
+with the reason, and the payment leaves the list. If a later refund grows the excess past `reconciledAmount`, the payment is
+open again. The write is one conditional statement (`markReconciled` in the repository, an aggregation-pipeline update that
+reads the excess from the stored totals), so two operators stamp it once; the loser, or a payment that is not over-refunded,
+answers 409 `PAYMENT_NOT_RECONCILABLE`. The rule is `update:Payment` in the set `PaymentReconciling` (moderator, admin; no
+step-up, since nothing moves). `actions.reconcile` says whether to offer the button. The three stamp fields are staff-only on the wire.
+The staff steps are in [A payment refunded more than paid](../use-the-shop/when-something-goes-wrong-refunds.md#refunded-more-than-paid).
 
 `GET /payments` and `POST /payments/search` filter by `createdFrom`/`createdTo` ([Write methods: date filters](../understand/write-methods.md#date-filters)).
 

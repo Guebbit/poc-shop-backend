@@ -32,6 +32,8 @@ export {
     owesBuyerAnotherWay,
     exceedsRemaining,
     exceedsBy,
+    refundedPastPaidBy,
+    isReconcilable,
     MONEY_DID_NOT_MOVE_FAILURES,
     mayBeSettledByHand,
     nextRefundAttemptAt

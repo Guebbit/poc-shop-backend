@@ -57,7 +57,10 @@ const BADGES: readonly Badge[] = [
     {
         key: 'salesPayments',
         opens: mayOpen('display', 'Payment'),
-        count: () => paymentService.listAttention().then(({ items }) => items.length)
+        count: () =>
+            paymentService
+                .attentionCounts()
+                .then(({ items }) => items.reduce((sum, { count }) => sum + count, 0))
     },
     {
         key: 'returns',

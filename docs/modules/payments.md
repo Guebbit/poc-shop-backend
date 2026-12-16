@@ -72,12 +72,13 @@ Every rule this module declares and who holds it, role by role. The rule is what
 
 <!-- permissions:start -->
 
-| Rule              | Set                | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                                                                                                  |
-| ----------------- | ------------------ | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read:Payment`    | `PaymentOwn`       | —       | ✅ own       | ✅ own     | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own payments.                                                                                                                                       |
-| `display:Payment` | `PaymentDisplay`   | —       | —            | —          | ✅        | —           | ✅        | —        | ✅          | ✅      | —          | ✅         | Read every payment in the shop — the support desk helping with an order that is never their own, and the shop manager seeing the money behind the orders they handle. |
-| `create:Payment`  | `PaymentRecording` | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Record a payment that arrived outside the provider — cash, a transfer, by hand.                                                                                       |
-| `create:Refund`   | `PaymentRefunding` | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Return money to the payer — refund a payment, whole or in part.                                                                                                       |
+| Rule              | Set                  | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                                                                                                  |
+| ----------------- | -------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read:Payment`    | `PaymentOwn`         | —       | ✅ own       | ✅ own     | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own payments.                                                                                                                                       |
+| `display:Payment` | `PaymentDisplay`     | —       | —            | —          | ✅        | —           | ✅        | —        | ✅          | ✅      | —          | ✅         | Read every payment in the shop — the support desk helping with an order that is never their own, and the shop manager seeing the money behind the orders they handle. |
+| `create:Payment`  | `PaymentRecording`   | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Record a payment that arrived outside the provider — cash, a transfer, by hand.                                                                                       |
+| `create:Refund`   | `PaymentRefunding`   | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Return money to the payer — refund a payment, whole or in part.                                                                                                       |
+| `update:Payment`  | `PaymentReconciling` | —       | —            | —          | —         | —           | —         | —        | ✅          | ✅      | —          | ✅         | Mark a payment refunded past what was paid as reconciled, with a reason.                                                                                              |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
 Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
@@ -293,8 +294,9 @@ flowchart LR
 
 ## The staff Payments page {#the-staff-payments-page}
 
-Four reads behind one admin page, all `display:Payment` (support, manager, moderator, admin) and never
-shared-cached. A payer reads their own payment through `GET /orders/{id}/payments` or, by its own id (the
+Five reads behind one admin page (the attention list is one kind a page, with its counts beside it), all `display:Payment` (support, manager, moderator, admin) and never
+shared-cached. The one write on it, `POST /payments/{id}/reconcile` (`update:Payment`, moderator and admin), marks an over-refund understood; see
+[Reconciling](./payments-staff-and-retention.md#reconciling). A payer reads their own payment through `GET /orders/{id}/payments` or, by its own id (the
 `Location` of `POST /payments`), `GET /payments/{id}`; a stranger's is the same 404 as a missing one.
 
 Full detail: [The staff Payments page, mails and retention](./payments-staff-and-retention.md#the-staff-payments-page).

@@ -13,10 +13,12 @@ grants:
         - PaymentDisplay
         - PaymentRecording
         - PaymentRefunding
+        - PaymentReconciling
     admin:
         - PaymentDisplay
         - PaymentRecording
         - PaymentRefunding
+        - PaymentReconciling
     unverified:
         - PaymentOwn
     customer:

@@ -10,6 +10,7 @@
 import type {
     AuthContext,
     Payment,
+    PaymentAttentionCount,
     PaymentAttentionItem,
     RefundDueRule,
     RefundListItem,
@@ -19,35 +20,41 @@ import { PaymentAttentionKind } from '@types';
 import {
     buildPaginatedMeta,
     normalizePagination,
-    type PaginatedMeta
+    type PaginatedMeta,
+    type PaginationInput
 } from '@infrastructure/persistence/search';
 import { orderService } from '@modules/orders';
 import { paymentAttentionMinutes } from '../config';
 import {
     displayStatusFilter,
-    exceedsBy,
-    exceedsRemaining,
     openDisputeFilter,
     parseReference,
-    refundDueBy
+    refundDueBy,
+    refundedPastPaidBy
 } from '../domain';
 import {
     addMoney,
-    subtractMoney,
     NO_MONEY,
     padDecimal,
     toDecimalString,
     toMinorUnits
 } from '@domain-primitives/money';
-import { DisputeStatus } from '@types';
 import type { PaymentDocument, RefundRecord } from '../model';
-import { paymentRepository, type RefundFilters, type RefundRow } from '../repository';
+import {
+    paymentRepository,
+    type AttentionPage,
+    type DisputeRow,
+    type OverRefundedRow,
+    type RefundAttentionRow,
+    type RefundFilters,
+    type RefundRow
+} from '../repository';
 import { callerScope } from './scope';
 import { withActions } from './view';
 import { MINUTE_MS } from '@domain-primitives/time';
 
-/** Most rows one needs-attention source contributes. */
-const ATTENTION_LIMIT = 100;
+/** A provider refund open since before this is stale: the attention list shows it. */
+const staleCutoff = (): Date => new Date(Date.now() - paymentAttentionMinutes() * MINUTE_MS);
 
 /**
  * One stored payment as a staff list row.
@@ -184,66 +191,39 @@ const refundAttention = (row: RefundRow, kind: PaymentAttentionKind): PaymentAtt
 });
 
 /**
- * The open refunds an outside refund left no room for, as attention rows (see
- * `exceedsRemaining`): one per record, with by how much it overshoots.
+ * The open refund an outside refund left no room for, as an attention row (see
+ * `exceedsRemaining`): with by how much it overshoots.
  *
- * @param payments - payments whose running total is past what was paid
+ * @param row - the unwound refund, with the excess the query worked out
  */
-const exceedingRows = (payments: PaymentDocument[]): PaymentAttentionItem[] =>
-    payments.flatMap((payment) =>
-        payment.refunds
-            .filter((refund) => exceedsRemaining(payment, refund))
-            .map((refund): PaymentAttentionItem => ({
-                kind: PaymentAttentionKind.refund_exceeds_remaining,
-                orderId: String(payment.orderId),
-                paymentId: String(payment._id),
-                refundId: String(refund._id),
-                amount: padDecimal(refund.amount, refund.currency),
-                currency: refund.currency,
-                exceedsBy: toDecimalString(exceedsBy(payment, refund), payment.currency),
-                since: refund.createdAt.toISOString()
-            }))
-    );
+const exceedingRow = (row: RefundAttentionRow): PaymentAttentionItem => ({
+    ...refundAttention(row, PaymentAttentionKind.refund_exceeds_remaining),
+    // Always set on this kind: the query works it out beside the filter that selects the row.
+    ...(row.exceedsBy === undefined
+        ? {}
+        : { exceedsBy: padDecimal(row.exceedsBy, row.refund.currency) })
+});
 
 /**
- * The payments refunded past what was paid, as attention rows: one per payment, since no single
- * refund is to blame. A payment an open record is already held for shows that row instead
- * ({@link exceedingRows}), not both.
+ * A payment refunded past what was paid, as an attention row: the payment, since no single refund
+ * is to blame.
  *
- * @param payments - payments whose refunds add up to more than was paid
- * @param held - ids of the payments whose open refund is already shown as exceeding what is left
+ * @param row - the payment's totals and the date of its latest settled refund
  */
-const overRefundedRows = (
-    payments: PaymentDocument[],
-    held: ReadonlySet<string>
-): PaymentAttentionItem[] =>
-    payments
-        .filter((payment) => !held.has(String(payment._id)))
-        .map((payment): PaymentAttentionItem => {
-            const refundedAt = payment.refunds
-                .filter((refund) => refund.status === 'succeeded')
-                .map((refund) => (refund.settledAt ?? refund.createdAt).getTime());
-            return {
-                kind: PaymentAttentionKind.over_refunded,
-                orderId: String(payment.orderId),
-                paymentId: String(payment._id),
-                amount: padDecimal(payment.amountRefunded, payment.currency),
-                currency: payment.currency,
-                exceedsBy: toDecimalString(
-                    subtractMoney(
-                        toMinorUnits(payment.amountRefunded, payment.currency),
-                        toMinorUnits(payment.amount, payment.currency)
-                    ),
-                    payment.currency
-                ),
-                since: new Date(Math.max(...refundedAt)).toISOString()
-            };
-        });
+const overRefundedRow = (row: OverRefundedRow): PaymentAttentionItem => ({
+    kind: PaymentAttentionKind.over_refunded,
+    orderId: String(row.orderId),
+    paymentId: String(row.paymentId),
+    amount: padDecimal(row.amountRefunded, row.currency),
+    currency: row.currency,
+    exceedsBy: toDecimalString(refundedPastPaidBy(row), row.currency),
+    since: row.since.toISOString()
+});
 
 /**
  * How much of a payment has been returned for good: its settled refunds that were not taken back.
  */
-const refundedForGood = (payment: PaymentDocument): string =>
+const refundedForGood = (payment: Pick<DisputeRow, 'refunds' | 'currency'>): string =>
     toDecimalString(
         addMoney(
             ...payment.refunds
@@ -254,91 +234,78 @@ const refundedForGood = (payment: PaymentDocument): string =>
     );
 
 /**
- * The disputes waiting on the shop's evidence, as attention rows: one per dispute, due when the
- * provider's evidence window closes. A payment already refunded says how much, because that
- * refund is what the shop sends as evidence.
+ * A dispute waiting on the shop's evidence, as an attention row, due when the provider's evidence
+ * window closes. A payment already refunded says how much, because that refund is what the shop
+ * sends as evidence.
  *
- * @param payments - payments holding an open dispute
+ * @param row - the dispute and the refunds of its payment
  */
-const disputeRows = (payments: PaymentDocument[]): PaymentAttentionItem[] =>
-    payments.flatMap((payment) =>
-        payment.disputes
-            .filter((dispute) => dispute.status === DisputeStatus.needs_response)
-            .map((dispute): PaymentAttentionItem => {
-                const refunded = refundedForGood(payment);
-                return {
-                    kind: PaymentAttentionKind.dispute_needs_response,
-                    orderId: String(payment.orderId),
-                    paymentId: String(payment._id),
-                    disputeId: dispute.disputeRef,
-                    amount: padDecimal(dispute.amount, dispute.currency),
-                    currency: dispute.currency,
-                    since: dispute.openedAt.toISOString(),
-                    ...(dispute.evidenceDueBy
-                        ? { dueBy: dispute.evidenceDueBy.toISOString() }
-                        : {}),
-                    ...(toMinorUnits(refunded, payment.currency) > NO_MONEY
-                        ? { alreadyRefunded: refunded }
-                        : {})
-                };
-            })
-    );
+const disputeRow = ({ dispute, ...payment }: DisputeRow): PaymentAttentionItem => {
+    const refunded = refundedForGood(payment);
+    return {
+        kind: PaymentAttentionKind.dispute_needs_response,
+        orderId: String(payment.orderId),
+        paymentId: String(payment.paymentId),
+        disputeId: dispute.disputeRef,
+        amount: padDecimal(dispute.amount, dispute.currency),
+        currency: dispute.currency,
+        since: dispute.openedAt.toISOString(),
+        ...(dispute.evidenceDueBy ? { dueBy: dispute.evidenceDueBy.toISOString() } : {}),
+        ...(toMinorUnits(refunded, payment.currency) > NO_MONEY
+            ? { alreadyRefunded: refunded }
+            : {})
+    };
+};
 
 /**
- * Every problem still recorded on a payment, oldest first: refunds open past the threshold, refunds
- * the provider refused for good (at once), refunds the provider took back, refunds over the room
- * left, payments refunded past what was paid, disputes awaiting an answer, and refunds owed by hand. A refund owed is always an open
- * record, so a fixed problem has closed it and is not here.
+ * One page of one kind of problem still recorded on a payment, oldest first, with that kind's
+ * total. Each kind has its own source, so a page is exact: nothing is cut after a limit.
+ *
+ * @param kind - which problem
+ * @param pagination - the page asked for
  */
-export const listAttention = (): Promise<{ items: PaymentAttentionItem[] }> => {
-    const cutoff = new Date(Date.now() - paymentAttentionMinutes() * MINUTE_MS);
-    return Promise.all([
-        paymentRepository.findOpenRefundRows({
-            manual: false,
-            openBefore: cutoff,
-            refusal: 'not-final',
-            limit: ATTENTION_LIMIT
-        }),
-        // A final refusal needs a person now: no waiting for the threshold.
-        paymentRepository.findOpenRefundRows({
-            manual: false,
-            refusal: 'final',
-            limit: ATTENTION_LIMIT
-        }),
-        paymentRepository.findOpenRefundRows({ manual: true, limit: ATTENTION_LIMIT }),
-        // A refund the provider took back needs a person at once, whatever it says it failed for.
-        paymentRepository.findOpenRefundRows({
-            manual: false,
-            refusal: 'reversed',
-            limit: ATTENTION_LIMIT
-        }),
-        // An open refund an outside refund left no room for: shown once, as its own kind.
-        paymentRepository.findOverRefunded(ATTENTION_LIMIT).then(exceedingRows),
-        // Refunds past what was paid with nothing held back: money moved, staff reconcile it.
-        paymentRepository.findRefundedPastPaid(ATTENTION_LIMIT),
-        // A dispute the shop has to answer, with its deadline.
-        paymentRepository.findWithOpenDisputes(ATTENTION_LIMIT).then(disputeRows)
-    ]).then(([stale, refused, manual, reversed, exceeding, pastPaid, disputes]) => {
-        const held = new Set(exceeding.map((item) => item.refundId));
-        const others = (row: RefundRow): boolean => !held.has(String(row.refund._id));
-        return {
-            items: [
-                ...stale
-                    .filter((row) => others(row))
-                    .map((row) => refundAttention(row, PaymentAttentionKind.stale_refund)),
-                ...refused
-                    .filter((row) => others(row))
-                    .map((row) => refundAttention(row, PaymentAttentionKind.refused_refund)),
-                ...reversed.map((row) =>
-                    refundAttention(row, PaymentAttentionKind.reversed_refund)
-                ),
-                ...exceeding,
-                ...overRefundedRows(pastPaid, new Set(exceeding.map((item) => item.paymentId))),
-                ...disputes,
-                ...manual.map((row) =>
-                    refundAttention(row, PaymentAttentionKind.manual_refund_owed)
-                )
-            ].toSorted((a, b) => a.since.localeCompare(b.since))
-        };
-    });
+export const listAttention = (
+    kind: PaymentAttentionKind,
+    pagination: PaginationInput
+): Promise<{ items: PaymentAttentionItem[]; meta: PaginatedMeta }> => {
+    const page = normalizePagination(pagination);
+    const asPage = <TRow>(
+        source: Promise<AttentionPage<TRow>>,
+        toItem: (row: TRow) => PaymentAttentionItem
+    ) =>
+        source.then(({ rows, total }) => ({
+            items: rows.map((row) => toItem(row)),
+            meta: buildPaginatedMeta(page, total)
+        }));
+    switch (kind) {
+        case PaymentAttentionKind.over_refunded: {
+            return asPage(paymentRepository.pageOverRefunded(page), overRefundedRow);
+        }
+        case PaymentAttentionKind.dispute_needs_response: {
+            return asPage(paymentRepository.pageDisputes(page), disputeRow);
+        }
+        case PaymentAttentionKind.refund_exceeds_remaining: {
+            return asPage(
+                paymentRepository.pageRefundAttention(kind, staleCutoff(), page),
+                exceedingRow
+            );
+        }
+        default: {
+            return asPage(paymentRepository.pageRefundAttention(kind, staleCutoff(), page), (row) =>
+                refundAttention(row, kind)
+            );
+        }
+    }
+};
+
+/**
+ * How many rows each kind lists: every kind, a zero sent as zero. The navigation badge is their sum.
+ */
+export const attentionCounts = (): Promise<{ items: PaymentAttentionCount[] }> => {
+    const cutoff = staleCutoff();
+    return Promise.all(
+        Object.values(PaymentAttentionKind).map((kind) =>
+            paymentRepository.countAttention(kind, cutoff).then((count) => ({ kind, count }))
+        )
+    ).then((items) => ({ items }));
 };

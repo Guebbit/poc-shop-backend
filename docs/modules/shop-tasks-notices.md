@@ -111,13 +111,13 @@ Each count is the `meta.totalItems` of the list its screen shows, read through t
 own list as the caller, so a badge and its screen agree by construction. A key is present only when
 the caller holds the screen's route gate; zero is sent as `0`, never left out.
 
-| Key              | Screen           | Gate              | Counts                                                  |
-| ---------------- | ---------------- | ----------------- | ------------------------------------------------------- |
-| `salesOrders`    | sales orders     | `display:Order`   | orders with `fulfillmentStatus=awaiting_shipment`, live |
-| `salesPayments`  | payments         | `display:Payment` | the rows of `GET /payments/attention`, all six sources  |
-| `returns`        | sales returns    | `read:Return`     | returns with `status=requested`                         |
-| `salesPreorders` | preorders board  | `display:Order`   | fulfillment orders with `late=true`                     |
-| `inventory`      | inventory ledger | `read:StockLevel` | stock levels with `lowOnly=true`                        |
+| Key              | Screen           | Gate              | Counts                                                       |
+| ---------------- | ---------------- | ----------------- | ------------------------------------------------------------ |
+| `salesOrders`    | sales orders     | `display:Order`   | orders with `fulfillmentStatus=awaiting_shipment`, live      |
+| `salesPayments`  | payments         | `display:Payment` | the sum of `GET /payments/attention/counts`, all seven kinds |
+| `returns`        | sales returns    | `read:Return`     | returns with `status=requested`                              |
+| `salesPreorders` | preorders board  | `display:Order`   | fulfillment orders with `late=true`                          |
+| `inventory`      | inventory ledger | `read:StockLevel` | stock levels with `lowOnly=true`                             |
 
 Reading it as the caller is why the route takes a session and no API key: a key resolves to no
 `AuthContext`, and the orders scope comes from the caller. The orders read passes no caller

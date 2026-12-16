@@ -24,7 +24,7 @@ import { withEnvironmentOverrides } from '@tests/environment';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asAdmin, callerContextAs } from '@tests/callers';
 import { asReject } from '@tests/response';
-import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
+import { payByCard, refundOrderPayment, allAttention } from '@modules/payments/tests/factories';
 import type { RefundFailureReason } from '@types';
 
 setupTestDb();
@@ -144,7 +144,7 @@ describe('what needs attention', () => {
     it('lists a refund refused for good at once, as refused_refund', async () => {
         const { orderId } = await refusedRefund('lost_or_stolen_card');
 
-        const { items } = await paymentService.listAttention();
+        const { items } = await allAttention();
 
         expect(
             items.map(({ kind, orderId: id, failureReason }) => [kind, id, failureReason])
@@ -153,14 +153,14 @@ describe('what needs attention', () => {
 
     it('keeps a retryable refusal off the list until the threshold, then lists it as stale_refund', async () => {
         const { orderId, payment } = await refusedRefund('provider_unavailable');
-        await expect(paymentService.listAttention()).resolves.toEqual({ items: [] });
+        await expect(allAttention()).resolves.toEqual({ items: [] });
 
         await paymentModel.collection.updateOne(
             { _id: payment._id },
             { $set: { 'refunds.0.createdAt': new Date(Date.now() - 3 * 3_600_000) } }
         );
 
-        const { items } = await paymentService.listAttention();
+        const { items } = await allAttention();
         expect(items.map(({ kind, orderId: id }) => [kind, id])).toEqual([
             ['stale_refund', orderId]
         ]);
@@ -173,7 +173,7 @@ describe('what needs attention', () => {
             { $set: { 'refunds.0.createdAt': new Date(Date.now() - 3 * 3_600_000) } }
         );
 
-        const { items } = await paymentService.listAttention();
+        const { items } = await allAttention();
 
         expect(items.map(({ kind }) => kind)).toEqual(['refused_refund']);
     });
@@ -192,7 +192,7 @@ describe('what needs attention', () => {
             }
         );
 
-        const { items } = await paymentService.listAttention();
+        const { items } = await allAttention();
 
         expect(items[0].refundDueBy).toBe(dueBy.toISOString());
         expect(items[0].refundDueRule).toBe('withdrawal');
@@ -201,7 +201,7 @@ describe('what needs attention', () => {
     it('shows no deadline on a refused refund that pays no return: only its age', async () => {
         await refusedRefund('lost_or_stolen_card');
 
-        const { items } = await paymentService.listAttention();
+        const { items } = await allAttention();
 
         expect(items[0].refundDueBy).toBeUndefined();
         expect(items[0].since).toBeDefined();

@@ -14,18 +14,35 @@ import type { UserDocument } from '@modules/users';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import type { OrderDocument } from '@modules/orders';
-import type { AuthContext, CallerContext, PaidOutside } from '@types';
+import { PaymentAttentionKind } from '@types';
+import type { AuthContext, CallerContext, PaidOutside, PaymentAttentionItem } from '@types';
 import { buildReference } from '../domain';
 import { paymentService } from '../services';
 import { paymentRepository } from '../repository';
-import type { PaymentDocument } from '../model';
+import { paymentModel, type PaymentDocument } from '../model';
 import { HOUR_MS } from '@domain-primitives/time';
+import { addMoney, toDecimalString, toMinorUnits } from '@domain-primitives/money';
 
 /**
  * The cancel listener's refund, for a sibling's test that needs a refunded order. Not on
  * `paymentService`: only this module's own `order.canceled` listener runs it in production.
  */
 export { refundForOrder } from '../services/refunds';
+
+/**
+ * Every row the staff attention list shows, all kinds together, oldest first: a test's one look at
+ * the whole list, where the route answers one kind a page.
+ */
+export const allAttention = (): Promise<{ items: PaymentAttentionItem[] }> =>
+    Promise.all(
+        Object.values(PaymentAttentionKind).map((kind) =>
+            paymentService.listAttention(kind, { pageSize: 100 })
+        )
+    ).then((pages) => ({
+        items: pages
+            .flatMap(({ items }) => items)
+            .toSorted((a, b) => a.since.localeCompare(b.since))
+    }));
 
 /** What a return hands to {@link refundForReturn}; the currency is the test payment's, euro, unless named. */
 type ReturnRefundInput = Omit<Parameters<typeof paymentService.openReturnRefund>[1], 'currency'> &
@@ -127,6 +144,113 @@ export const refundOrderPayment = (
                 body
             )
         );
+
+/**
+ * Leave an order's payment refunded past what was paid, as a refund made in the provider's own
+ * dashboard beside one recorded here does: one settled refund of the whole payment, then `excess`
+ * more. Written straight to the row; no provider is asked.
+ *
+ * @param orderId - the order whose payment is over-refunded
+ * @param excess - how much past what was paid, as a decimal in the payment's currency
+ * @returns the payment's id
+ * @throws {Error} when the order has no payment
+ */
+export const refundPastPaid = async (orderId: string, excess = '5.00'): Promise<string> => {
+    const payment = await paymentRepository.findByOrderId(orderId);
+    if (!payment) throw new Error(`order ${orderId} has no payment`);
+    const { currency } = payment;
+    const refund = (amount: string) => ({
+        amount,
+        currency,
+        status: 'succeeded',
+        reason: 'external',
+        idempotencyKey: `past-paid-${new Types.ObjectId().toHexString()}`,
+        settledAt: new Date()
+    });
+    await paymentModel
+        .updateOne(
+            { _id: payment._id },
+            {
+                $set: {
+                    amountRefunded: toDecimalString(
+                        addMoney(
+                            toMinorUnits(payment.amount, currency),
+                            toMinorUnits(excess, currency)
+                        ),
+                        currency
+                    )
+                },
+                $push: { refunds: { $each: [refund(payment.amount), refund(excess)] } }
+            }
+        )
+        .exec();
+    return String(payment._id);
+};
+
+/**
+ * Leave an order's payment with a refund still open and `amount` of it counted as asked back, the
+ * way a refund the provider has not answered yet does. Written straight to the row.
+ *
+ * @param orderId - the order whose payment is read
+ * @param amount - the open refund's amount, as a decimal in the payment's currency
+ * @throws {Error} when the order has no payment
+ */
+export const openRefundOn = async (orderId: string, amount: string): Promise<void> => {
+    const payment = await paymentRepository.findByOrderId(orderId);
+    if (!payment) throw new Error(`order ${orderId} has no payment`);
+    await paymentModel
+        .updateOne(
+            { _id: payment._id },
+            {
+                $set: { amountRefunded: amount },
+                $push: {
+                    refunds: {
+                        amount,
+                        currency: payment.currency,
+                        status: 'pending',
+                        reason: 'goodwill',
+                        idempotencyKey: `open-${new Types.ObjectId().toHexString()}`
+                    }
+                }
+            }
+        )
+        .exec();
+};
+
+/**
+ * Record a chargeback the bank kept `amount` of, as a provider's report of a lost dispute leaves
+ * it. Written straight to the row.
+ *
+ * @param orderId - the order whose payment was disputed
+ * @param amount - what the bank kept, as a decimal in the payment's currency
+ * @throws {Error} when the order has no payment
+ */
+export const loseChargeback = async (orderId: string, amount: string): Promise<void> => {
+    const payment = await paymentRepository.findByOrderId(orderId);
+    if (!payment) throw new Error(`order ${orderId} has no payment`);
+    const now = new Date();
+    await paymentModel
+        .updateOne(
+            { _id: payment._id },
+            {
+                $push: {
+                    disputes: {
+                        disputeRef: `dp_${new Types.ObjectId().toHexString()}`,
+                        kind: 'chargeback',
+                        status: 'lost',
+                        reason: 'fraudulent',
+                        amount,
+                        currency: payment.currency,
+                        fundsWithdrawn: true,
+                        openedAt: now,
+                        closedAt: now,
+                        observedAt: now
+                    }
+                }
+            }
+        )
+        .exec();
+};
 
 /**
  * The provider's own id for an order's payment intent, which the wire never publishes: what a test

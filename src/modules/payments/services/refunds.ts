@@ -49,7 +49,8 @@ import {
     addMoney,
     minMoney,
     subtractMoney,
-    padDecimal
+    padDecimal,
+    NO_MONEY
 } from '@domain-primitives/money';
 import { orderService, ownOrderFlag, withdrawalRefundDueBy } from '@modules/orders';
 import { shopTimezone } from '@modules/shop';
@@ -868,6 +869,22 @@ export const performRefund = (
         if (isHandRecorded(payment)) return leaveForOperator(payment, request, context);
 
         return performCardRefund(orderId, payment, context, request);
+    });
+
+/**
+ * What a full refund of an order's payment would return right now: what `performRefund` sends,
+ * read from the stored record with no caller's scope. Paid, minus every refund asked (open ones
+ * included), minus what lost chargebacks took, never below zero; zero too when the payment
+ * never succeeded or everything is back already, the same gate `performRefund` stops at.
+ *
+ * @param orderId - the order whose payment is read
+ * @returns a decimal in the payment's currency, `'0'` when there is no payment to return
+ */
+export const refundableOnOrder = (orderId: string): Promise<string> =>
+    paymentRepository.findByOrderId(orderId).then((payment) => {
+        if (payment?.status !== REFUNDABLE_PAYMENT_STATUS || isFullyRefunded(payment)) return '0';
+        const left = remainingOf(payment);
+        return left > NO_MONEY ? toDecimalString(left, payment.currency) : '0';
     });
 
 /**

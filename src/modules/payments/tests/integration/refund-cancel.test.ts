@@ -33,7 +33,7 @@ import { registerCheckoutModules } from '@tests/checkout-modules';
 import { registerAuditSink, type AuditEntry } from '@infrastructure/observability/audit';
 import { asAdmin, callerContextAs } from '@tests/callers';
 import { asReject } from '@tests/response';
-import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
+import { payByCard, refundOrderPayment, allAttention } from '@modules/payments/tests/factories';
 import type { RefundFailureReason } from '@types';
 
 setupTestDb();
@@ -237,7 +237,7 @@ describe.each(['declined', 'insufficient_funds'] as const)(
                 const spy = jest.spyOn(fakePaymentProvider, 'refund').mockClear();
                 await paymentService.retryOpenRefunds();
                 expect(spy).not.toHaveBeenCalled();
-                const attention = await paymentService.listAttention();
+                const attention = await allAttention();
                 expect(attention.items).toEqual([]);
             }));
     }

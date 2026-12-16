@@ -31,7 +31,7 @@ import { withEnvironmentOverrides } from '@tests/environment';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asAdmin, callerContextAs } from '@tests/callers';
 import { eventually } from '@tests/eventually';
-import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
+import { payByCard, refundOrderPayment, allAttention } from '@modules/payments/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -319,7 +319,7 @@ describe('a refund made in the dashboard', () => {
         await deliverRefund(providerRef, refundRef);
 
         const { _id: paymentId } = await paymentOf(orderId);
-        const attention = await paymentService.listAttention();
+        const attention = await allAttention();
         expect(attention.items).toEqual([
             expect.objectContaining({
                 kind: 'over_refunded',
@@ -376,7 +376,7 @@ describe('an open refund of ours an outside refund left no room for', () => {
             await paymentService.retryOpenRefunds();
 
             expect(send).not.toHaveBeenCalled();
-            const attention = await paymentService.listAttention();
+            const attention = await allAttention();
             expect(attention.items).toEqual([
                 expect.objectContaining({
                     kind: 'refund_exceeds_remaining',
@@ -399,6 +399,6 @@ describe('an open refund of ours an outside refund left no room for', () => {
             );
             expect(canceled.success).toBe(true);
             expect(await refundedOf(orderId)).toBe('80.00');
-            await expect(paymentService.listAttention()).resolves.toEqual({ items: [] });
+            await expect(allAttention()).resolves.toEqual({ items: [] });
         }));
 });

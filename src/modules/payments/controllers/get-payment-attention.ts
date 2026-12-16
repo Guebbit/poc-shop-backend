@@ -1,19 +1,27 @@
 /**
  * @module
- * GET /payments/attention — what still needs a person: stale, refused, reversed and
- * over-refunded refunds, refunds owed by hand, and open disputes.
+ * GET /payments/attention — one page of what still needs a person, one kind at a time: stale,
+ * refused, reversed and over-refunded refunds, refunds owed by hand, and open disputes.
  */
 
-import type { Request, Response } from 'express';
-import { successResponse } from '@infrastructure/http/response';
-import { catchAs } from '@infrastructure/http/controller';
+import { ListPaymentAttentionQueryParams } from '@api/schemas.zod';
+import { pageSchema, pageSizeSchema } from '@infrastructure/http/schemas';
+import { createSearchController } from '@infrastructure/surfaces/create-search-controller';
 import { paymentService } from '../services';
 
+/** The generated query schema, with `page` and `pageSize` read as the query-string text they are. */
+const listAttentionQuerySchema = ListPaymentAttentionQueryParams.extend({
+    page: pageSchema,
+    pageSize: pageSizeSchema
+});
+
 /** Handles `GET /payments/attention`. */
-export const getPaymentAttention = (_request: Request, response: Response) =>
-    paymentService
-        .listAttention()
-        .then((result) => {
-            successResponse(response, result);
+export const getPaymentAttention = createSearchController({
+    entity: 'paymentAttention',
+    schema: listAttentionQuerySchema,
+    runSearch: ({ kind, page, pageSize }) =>
+        paymentService.listAttention(kind, {
+            ...(page ? { page } : {}),
+            ...(pageSize ? { pageSize } : {})
         })
-        .catch(catchAs(response, 'getPaymentAttention'));
+});

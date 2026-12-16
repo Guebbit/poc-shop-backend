@@ -39,6 +39,7 @@ describe('payment routes', () => {
             'POST /search',
             'GET /refunds',
             'GET /attention',
+            'GET /attention/counts',
             'POST /',
             'POST /:id/refunds',
             'POST /:id/refunds/sync',
@@ -46,6 +47,7 @@ describe('payment routes', () => {
             'GET /:id/refunds/:refundId',
             'POST /:id/refunds/:refundId/settle',
             'POST /:id/refunds/:refundId/cancel',
+            'POST /:id/reconcile',
             'POST /:id/confirm',
             'POST /:id/sync'
         ]);
@@ -86,7 +88,7 @@ describe('payment routes', () => {
         expect(routeSignatures(router).indexOf(WEBHOOK)).toBe(0);
     });
 
-    it('admin-guards the staff reads, the refund, its re-sync, its hand settlement and its void, and nothing else', () => {
+    it('admin-guards the staff reads, the refund, its re-sync, its hand settlement, its void and the reconcile, and nothing else', () => {
         /**
          * The three routes an operator drives instead of a customer's own checkout — money moving
          * back out, a claim that money moved in some way the provider never saw, or finding the
@@ -106,10 +108,12 @@ describe('payment routes', () => {
             'POST /search',
             'GET /refunds',
             'GET /attention',
+            'GET /attention/counts',
             'POST /:id/refunds',
             'POST /:id/refunds/sync',
             'POST /:id/refunds/:refundId/settle',
-            'POST /:id/refunds/:refundId/cancel'
+            'POST /:id/refunds/:refundId/cancel',
+            'POST /:id/reconcile'
         ]);
     });
 

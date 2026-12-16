@@ -245,6 +245,14 @@ export interface PaymentDocument extends Document {
      * first refund. Internal: never on the wire.
      */
     handledCancelEvents: string[];
+    /**
+     * Staff marked the refunds past what was paid as understood (`markReconciled`). `reconciledAmount`
+     * is the excess they covered: a later refund that grows the excess past it puts the payment
+     * back on the attention list. Staff only on the wire. All three are set together, or none.
+     */
+    reconciledAt?: Date;
+    reconciledBy?: Types.ObjectId;
+    reconciledAmount?: string;
     createdAt?: Date;
     updatedAt?: Date;
 }
@@ -404,7 +412,10 @@ export const paymentSchema = new Schema<PaymentDocument>(
         handledCancelEvents: {
             type: [String],
             default: []
-        }
+        },
+        reconciledAt: { type: Date },
+        reconciledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        reconciledAmount: moneyPath({ nonNegative: true })
     },
     {
         timestamps: true
@@ -477,7 +488,15 @@ const wireRefund = (refund: Record<string, unknown>): Record<string, unknown> =>
  * as publish it.
  */
 export const applyPaymentTransform = applySerialization(paymentSchema, {
-    omit: ['providerRef', 'transferReference', 'payBy', 'handledCancelEvents'],
+    omit: [
+        'providerRef',
+        'transferReference',
+        'payBy',
+        'handledCancelEvents',
+        'reconciledAt',
+        'reconciledBy',
+        'reconciledAmount'
+    ],
     after: (serialized) => {
         /**
          * The embedded refunds get the same treatment a top-level document does, by hand: the lean

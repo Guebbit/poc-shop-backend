@@ -210,6 +210,7 @@ helper that takes the target as a runtime parameter.
 | `payments`       | `PAYMENT_AMOUNT_MISMATCH`                    | `payment.amount_mismatch`                    | `payment`              |
 | `payments`       | `PAYMENT_CONFIRMED`                          | `payment.confirmed`                          | —                      |
 | `payments`       | `PAYMENT_FAILED`                             | `payment.failed`                             | —                      |
+| `payments`       | `PAYMENT_RECONCILED`                         | `payment.reconciled`                         | `order`                |
 | `payments`       | `PAYMENT_RECORDED_OFFLINE`                   | `payment.recorded_offline`                   | `order`                |
 | `payments`       | `PAYMENT_REFUND_OWED_BY_HAND`                | `payment.refund_owed_by_hand`                | `order`                |
 | `payments`       | `SECURITY_PAYMENT_WEBHOOK_INVALID_SIGNATURE` | `security.payment_webhook.invalid_signature` | —                      |

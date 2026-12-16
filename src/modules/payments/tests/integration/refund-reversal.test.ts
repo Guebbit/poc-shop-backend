@@ -30,7 +30,7 @@ import {
 } from '@scenarios/support/doubles/payments/fake';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asAdmin, callerContextAs } from '@tests/callers';
-import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
+import { payByCard, refundOrderPayment, allAttention } from '@modules/payments/tests/factories';
 import { withEnvironmentOverrides } from '@tests/environment';
 
 setupTestDb();
@@ -95,7 +95,7 @@ describe('a settled refund the provider takes back', () => {
         expect(await events(PAYMENT_REFUND_REVERSED)).toBe(1);
         const view = await paymentService.getForOrder(orderId, asAdmin());
         expect(view.data?.displayStatus).toBe('refund_pending');
-        const attention = await paymentService.listAttention();
+        const attention = await allAttention();
         expect(attention.items).toEqual([
             expect.objectContaining({
                 kind: 'reversed_refund',
@@ -199,7 +199,7 @@ describe('a webhook that beats refund()', () => {
         expect(await events(PAYMENT_REFUND_REVERSED)).toBe(0);
         // Never settled, so the bank sent nothing back: a refusal, not a reversal.
         expect(payment?.refunds[0].reversedAfterSettling).toBeUndefined();
-        const attention = await paymentService.listAttention();
+        const attention = await allAttention();
         expect(attention.items).toEqual([expect.objectContaining({ kind: 'refused_refund' })]);
 
         // A redelivered failure report changes nothing and announces nothing.
@@ -208,7 +208,7 @@ describe('a webhook that beats refund()', () => {
         await deliverRefund(providerRef, refundRef);
         await settleOutboxNudges();
         expect(await events(PAYMENT_REFUND_FAILED)).toBe(1);
-        const again = await paymentService.listAttention();
+        const again = await allAttention();
         expect(again.items).toHaveLength(1);
     });
 });

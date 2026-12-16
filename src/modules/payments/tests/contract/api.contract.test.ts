@@ -30,6 +30,7 @@ import { ORDER_STATUS_CHANGED } from '@modules/orders';
 import { MISSING_ID } from '@tests/ids';
 import { setEnvironment } from '@tests/environment';
 import { transferOrder as openTransferOrder } from '../factories';
+import { PaymentAttentionKind } from '@types';
 
 setupTestDb();
 
@@ -188,6 +189,7 @@ describe('POST /payments', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: false,
+            reconcile: false,
             recordLateTransfer: false
         });
     });
@@ -274,6 +276,7 @@ describe('POST /payments/{id}/confirm', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: false,
+            reconcile: false,
             recordLateTransfer: false
         });
     });
@@ -824,6 +827,7 @@ describe('POST /payments/{id}/refunds — the operator', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: true,
+            reconcile: false,
             recordLateTransfer: false
         });
     });
@@ -1416,6 +1420,7 @@ describe('POST /orders/{id}/payments', () => {
             settleRefundByHand: [],
             cancelRefund: [],
             syncRefunds: false,
+            reconcile: false,
             recordLateTransfer: false
         });
     });
@@ -1644,10 +1649,33 @@ describe('the staff Payments page', () => {
     it('GET /payments/attention matches the contract, empty when nothing is stuck', async () => {
         const { bearer: adminBearer } = await authenticateAs('admin');
 
-        const response = await api().get('/payments/attention').set('Authorization', adminBearer);
+        const response = await api()
+            .get('/payments/attention')
+            .query({ kind: 'stale_refund' })
+            .set('Authorization', adminBearer);
 
         expect(response.status).toBe(200);
-        expect(response.body).toEqual({ items: [] });
+        expect(response.body).toEqual({
+            items: [],
+            meta: { page: 1, pageSize: expect.any(Number) as number, totalItems: 0, totalPages: 0 }
+        });
+    });
+
+    it('GET /payments/attention answers 422 without a kind, and GET /payments/attention/counts lists every kind with a zero as zero', async () => {
+        const { bearer: adminBearer } = await authenticateAs('admin');
+
+        const withoutKind = await api()
+            .get('/payments/attention')
+            .set('Authorization', adminBearer);
+        const counts = await api()
+            .get('/payments/attention/counts')
+            .set('Authorization', adminBearer);
+
+        expect(withoutKind.status).toBe(422);
+        expect(counts.status).toBe(200);
+        expect(counts.body.items).toEqual(
+            Object.values(PaymentAttentionKind).map((kind) => ({ kind, count: 0 }))
+        );
     });
 
     it('GET /payments/attention names a payment refunded past what was paid, even with no refund open', async () => {
@@ -1666,12 +1694,56 @@ describe('the staff Payments page', () => {
         });
         await api().post(`/payments/${paymentId}/refunds/sync`).set('Authorization', adminBearer);
 
-        const response = await api().get('/payments/attention').set('Authorization', adminBearer);
+        const response = await api()
+            .get('/payments/attention')
+            .query({ kind: 'over_refunded' })
+            .set('Authorization', adminBearer);
 
         expect(response.status).toBe(200);
         expect(response.body.items).toEqual([
             expect.objectContaining({ kind: 'over_refunded', paymentId, exceedsBy: '5.00' })
         ]);
+        expect(response.body.meta.totalItems).toBe(1);
+
+        const refused = await api()
+            .post(`/payments/${paymentId}/reconcile`)
+            .set('Authorization', adminBearer)
+            .send({});
+        const reconciled = await api()
+            .post(`/payments/${paymentId}/reconcile`)
+            .set('Authorization', adminBearer)
+            .send({ reason: 'the 5.00 was refunded in the dashboard' });
+        const again = await api()
+            .post(`/payments/${paymentId}/reconcile`)
+            .set('Authorization', adminBearer)
+            .send({ reason: 'twice' });
+        const after = await api()
+            .get('/payments/attention')
+            .query({ kind: 'over_refunded' })
+            .set('Authorization', adminBearer);
+
+        expect(refused.status).toBe(422);
+        expect(reconciled.status).toBe(200);
+        expect(reconciled.body).toMatchObject({
+            id: paymentId,
+            reconciledAmount: '5.00',
+            actions: { reconcile: false }
+        });
+        expect(again.status).toBe(409);
+        expect(again.body.errors[0].code).toBe('PAYMENT_NOT_RECONCILABLE');
+        expect(after.body.items).toEqual([]);
+    });
+
+    it('POST /payments/{id}/reconcile is refused to support, who may read the money but not mark it', async () => {
+        const { paymentId } = await paidOrder();
+        const { bearer: supportBearer } = await authenticateAsRole('support');
+
+        const response = await api()
+            .post(`/payments/${paymentId}/reconcile`)
+            .set('Authorization', supportBearer)
+            .send({ reason: 'no' });
+
+        expect(response.status).toBe(403);
     });
 
     it('a signed dispute delivery is acknowledged, shown to staff, and closes the refund door', async () => {
@@ -1681,7 +1753,10 @@ describe('the staff Payments page', () => {
 
         const delivered = await deliver(disputeEvent(String(payment!.providerRef)));
         const read = await api().get(`/payments/${paymentId}`).set('Authorization', adminBearer);
-        const attention = await api().get('/payments/attention').set('Authorization', adminBearer);
+        const attention = await api()
+            .get('/payments/attention')
+            .query({ kind: 'dispute_needs_response' })
+            .set('Authorization', adminBearer);
         const filtered = await api()
             .get('/payments')
             .query({ disputed: true })
