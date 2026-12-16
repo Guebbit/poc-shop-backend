@@ -25,6 +25,7 @@ import {
     refundOwedOpening,
     refundUnrecordedOpening,
     returnRefundShortOpening,
+    taxRateMissingOpening,
     refundRefusedOpening,
     refundReversedOpening,
     refundOwedAfterDisputeOpening,
@@ -365,6 +366,25 @@ export const shopTasks = {
                 orderWork(payload.orderId),
                 meta
             )
+        ),
+
+    /** `order.tax_rate_missing`: a sale was refused for want of a rate; one to-do per class. */
+    onTaxRateMissing: (payload: DomainEventMap['order.tax_rate_missing'], meta: DomainEventMeta) =>
+        guarded('order.tax_rate_missing', () =>
+            Promise.all(
+                payload.taxClasses.map((taxClass) =>
+                    open(taxRateMissingOpening(taxClass, new Date()), PAGES.taxRules, meta)
+                )
+            ).then(() => undefined)
+        ),
+
+    /** `tax_rate.added`: the class has a rate to charge, so its sales are no longer blocked. */
+    onTaxRateAdded: (payload: DomainEventMap['tax_rate.added']) =>
+        guarded('tax_rate.added', () =>
+            taskService.clearSystemTasks([TaskKind.tax_rate_missing], {
+                type: 'tax_class',
+                id: payload.taxClass
+            })
         ),
 
     /** `order.canceled`: nothing is owed stock for a canceled order. */

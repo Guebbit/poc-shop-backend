@@ -13,8 +13,10 @@ import { cartService } from '@modules/cart';
 import { countOrders } from '@modules/orders/tests/factories';
 import { countersOf, createProduct } from '@modules/products/tests/factories';
 import { HOME, OFFICE } from './fixtures';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** One in-stock product straight into the user's cart — the checkout cases' shared setup. */
 const cartWith = async (userId: string) => {

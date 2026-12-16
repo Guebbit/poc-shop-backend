@@ -46,8 +46,10 @@ import { testCallerContext } from '@tests/callers';
 import { cartModel } from '@modules/cart/model';
 import { orderModel } from '@modules/orders/model';
 import { RACE_SIZE, countStatus, expectNoServerErrors, raceN } from '@tests/race';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 describe('R3 — concurrent writes of the SAME product', () => {
     /**

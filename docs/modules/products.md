@@ -32,6 +32,7 @@ flowchart LR
     shop["shop"]
     shop_tasks["shop-tasks"]
     stock_alerts["stock-alerts"]
+    tax_rules["tax-rules"]
     wishlist["wishlist"]
 
     cart --> products
@@ -42,6 +43,7 @@ flowchart LR
     stock_alerts --> products
     wishlist --> products
     products --> shop
+    products --> tax_rules
     products -. "product.deleted" .-> cart
     products -. "product.release_date_changed" .-> delivery
     products -. "product.restock_date_changed" .-> delivery
@@ -56,7 +58,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders core;
-    class delivery,inventory,shop,shop_tasks,stock_alerts,wishlist supporting;
+    class delivery,inventory,shop,shop_tasks,stock_alerts,tax_rules,wishlist supporting;
     class products centre;
 ```
 
@@ -228,14 +230,24 @@ automatic cancel is an unpaid order timing out (the reservation expiry, in
   leaving the client to work it out. That guard is about a NEW purchase; once an order exists the
   product counts as present.
 
+## Tax class and rate
+
+A product carries a `taxClass`: a name, not a rate. The names are `shared/rules/vat.yaml` (the
+Directive's: `standard`, `reduced`, `second_reduced`, `super_reduced`, and `zero`); absent means
+`standard`. The rate is the shop's dated entry for the class, read from [`tax-rules`](./tax-rules.md)
+by `resolveTaxRate` the moment an order freezes its lines, so a product page never quotes a rate and a
+later rate change never moves a placed order. `zero` is always 0 and needs no entry.
+
+A class with no rate in force cannot be sold: checkout and a staff order are refused before anything
+is held (`CART_TAX_RATE_MISSING`, `ORDER_TAX_RATE_MISSING`), see
+[When a class has no rate](./tax-rules.md#when-a-class-has-no-rate). There are no VAT environment variables any more.
+
 ## Configuration
 
-| Variable                     | Default         | Meaning                                                                                                                                                                                                   |
-| ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_VAT_RATE_DEFAULT`      | required        | The rate charged on a product with no `taxClass` — every product's fallback. Required at boot and range-checked: unset, or outside `[0, 1)`, refuses to start. `0.22` is only the `NODE_ENV=test` default |
-| `NODE_VAT_RATE_REDUCED`      | required        | The rate charged on a product whose `taxClass` is `reduced`. Required and range-checked at boot like the default; `0.1` is only the `NODE_ENV=test` default                                               |
-| `NODE_FRONTEND_LINK_PRODUCT` | `products/{id}` | Path of a product page under the language, `{id}` replaced by the product's id. The sitemap and the back-in-stock mail both link through it (`productPagePath`)                                           |
-| `NODE_LOW_STOCK_THRESHOLD`   | `5`             | Availability at or under which a product counts as running low. Read by `inventory` alone, for its stock board (`inventoryConfig`), not by `products`                                                     |
+| Variable                     | Default         | Meaning                                                                                                                                                         |
+| ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_FRONTEND_LINK_PRODUCT` | `products/{id}` | Path of a product page under the language, `{id}` replaced by the product's id. The sitemap and the back-in-stock mail both link through it (`productPagePath`) |
+| `NODE_LOW_STOCK_THRESHOLD`   | `5`             | Availability at or under which a product counts as running low. Read by `inventory` alone, for its stock board (`inventoryConfig`), not by `products`           |
 
 Both are read per call from one slice (`config.ts`), which parses a set value through a
 whole-string-decimal grammar and refuses anything outside `[0, 1)` — at boot, and by the slice itself

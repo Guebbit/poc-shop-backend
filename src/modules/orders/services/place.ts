@@ -13,16 +13,19 @@
  */
 
 import { Types, type ClientSession } from 'mongoose';
-import type { ProductSnapshot } from '@modules/products';
+import { resolveTaxRate, type ProductSnapshot } from '@modules/products';
 import { logger } from '@infrastructure/adapters/logger';
 import { inventoryService, type StockShortfall } from '@modules/inventory';
 import { announceInTransaction } from '@kernel/outbox';
+import { emitDomainEvent } from '@kernel/events';
+import { taxRulesService } from '@modules/tax-rules';
 import type { OrderDocument, OrderDocumentItem } from '../model';
 import { checkOrderLines } from '../domain/rules';
 import { owedLineOf } from '../domain/backorder';
 import { freezeOrderLines } from './snapshot';
 import { allocateOrderNumber } from './order-numbering';
 import { orderRepository } from '../repository';
+import { ORDER_TAX_RATE_MISSING } from '../events';
 import { createdEvent } from './announce';
 import { appendTimeline } from './timeline';
 /**
@@ -98,10 +101,57 @@ export type PlaceOrderOutcome =
     | { ok: false; reason: 'no-lines' }
     | { ok: false; reason: 'product-missing' }
     | { ok: false; reason: 'insufficient-stock'; shortfalls: StockShortfall[] }
+    | { ok: false; reason: 'tax-rate-missing'; lines: MissingRateLine[] }
     | { ok: false; reason: 'superseded' };
+
+/** A line the shop cannot sell now: its tax class has no VAT rate in force. */
+export interface MissingRateLine {
+    /** The product. */
+    productId: string;
+    /** Its title, as the catalogue holds it. */
+    title: string;
+    /** The class that has no rate. */
+    taxClass: string;
+}
 
 /** Thrown inside the order's transaction to abort it when `commitWith` reports a lost race. */
 class OrderSuperseded extends Error {}
+
+/**
+ * The lines whose tax class has no VAT rate in force today, and the classes that have none. The
+ * standard class is always checked: every order freezes it, for shipping that follows no line.
+ *
+ * @param products - the catalogue rows about to be bought
+ * @returns what is missing; empty classes mean every line can be priced
+ */
+const missingRates = (
+    products: readonly ProductSnapshot[]
+): Promise<{ classes: string[]; lines: MissingRateLine[] }> => {
+    const classOf = ({ taxClass }: ProductSnapshot) => taxClass ?? 'standard';
+    const classes = [
+        ...new Set([...products.map((product) => classOf(product)), 'standard' as const])
+    ];
+    const now = new Date();
+    return Promise.all(
+        classes.map((taxClass) =>
+            taxRulesService.rateFor(taxClass, now).then((rate) => ({ taxClass, rate }))
+        )
+    ).then((rates) => {
+        const missing = new Set(
+            rates.filter(({ rate }) => rate === undefined).map(({ taxClass }) => taxClass)
+        );
+        return {
+            classes: [...missing],
+            lines: products
+                .filter((product) => missing.has(classOf(product)))
+                .map((product) => ({
+                    productId: String(product._id),
+                    title: product.title,
+                    taxClass: classOf(product)
+                }))
+        };
+    });
+};
 
 /**
  * The frozen lines, each with the units the hold ended up owing and the day they were promised:
@@ -153,12 +203,24 @@ export const placeOrder = async (input: PlaceOrderInput): Promise<PlaceOrderOutc
     );
     if (!verdict.ok) return { ok: false, reason: verdict.reason };
 
+    // Before anything is written or held: a class with no rate cannot be priced, so nothing moves.
+    const missing = await missingRates(
+        // `checkOrderLines` above already refused a missing product; every entry is defined here.
+        input.lines.map(({ product }) => product!)
+    );
+    if (missing.classes.length > 0) {
+        await emitDomainEvent(ORDER_TAX_RATE_MISSING, { taxClasses: missing.classes });
+        return { ok: false, reason: 'tax-rate-missing', lines: missing.lines };
+    }
+
     const orderItems = await freezeOrderLines(
         input.locale,
         // `checkOrderLines` above already refused a missing product; every entry is defined here.
         input.lines.map(({ product }) => product!),
         input.lines.map(({ item }) => item.quantity)
     );
+    // Frozen beside the lines' rates: shipping with no valued line to follow is taxed at it.
+    const standardTaxRate = await resolveTaxRate('standard');
 
     /**
      * Pre-generated so `reserveForOrder` can use the SAME id the write below will eventually
@@ -220,6 +282,7 @@ export const placeOrder = async (input: PlaceOrderInput): Promise<PlaceOrderOutc
             items,
             orderNumber,
             currency: shopCurrency(),
+            standardTaxRate,
             ...(input.termsAccepted ? { termsVersion: termsVersion() } : {}),
             payBy,
             ...(input.notes ? { notes: input.notes } : {}),

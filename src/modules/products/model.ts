@@ -198,8 +198,8 @@ export const productSchema = new Schema<ProductDocument, ProductModel, unknown>(
         },
         price: moneyPath({ required: true }),
         /**
-         * Absent means the shop's standard rate — `resolveTaxRate` (`./tax`) never returns "no
-         * rate", it only narrows which one. `enum` matches the contract's `TaxClass` exactly, so
+         * Absent means the standard class; `resolveTaxRate` (`./tax`) turns the class into the rate
+         * in force and refuses (throws) a class that has none. `enum` matches the contract's `TaxClass` exactly, so
          * an invalid value fails at the database layer as well as at validation.
          */
         taxClass: {

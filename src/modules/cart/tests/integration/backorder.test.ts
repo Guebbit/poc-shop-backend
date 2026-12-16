@@ -20,8 +20,10 @@ import paymentsModule from '@modules/payments/module';
 import { resetDomainEvents } from '@kernel/events';
 import { cartService } from '../../services';
 import { cartRepository } from '../../repository';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     resetDomainEvents();

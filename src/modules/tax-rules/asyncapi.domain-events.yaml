@@ -1,0 +1,39 @@
+# The domain events the tax-rules module emits — merged into the `domain-events` section
+# (`shared/contracts/asyncapi.domain-events.yaml`), backend-only. A fragment, not a document.
+channels:
+    domain.tax_rate.added:
+        address: tax_rate.added
+        description: >-
+            A VAT rate entry was written, whatever day it starts. Written through the transactional
+            outbox in the entry's own transaction (`./services/entries.ts`). `shop-tasks` closes the
+            class's missing-rate to-do from it; if the entry starts later and the class still has no
+            rate in force, the next refused sale opens the to-do again.
+        x-transport: outbox
+        messages:
+            TaxRateAddedDomainEvent:
+                $ref: '#/components/messages/TaxRateAddedDomainEvent'
+operations:
+    domainTaxRateAdded:
+        action: send
+        channel:
+            $ref: '#/channels/domain.tax_rate.added'
+        summary: A VAT rate entry was added.
+        messages:
+            - $ref: '#/channels/domain.tax_rate.added/messages/TaxRateAddedDomainEvent'
+components:
+    messages:
+        TaxRateAddedDomainEvent:
+            name: TaxRateAddedDomainEvent
+            title: Tax rate added
+            payload:
+                $ref: '#/components/schemas/TaxRateAddedDomainEventPayload'
+    schemas:
+        TaxRateAddedDomainEventPayload:
+            type: object
+            required:
+                - taxClass
+            properties:
+                taxClass:
+                    type: string
+                    description: The class that has a rate to charge now.
+            additionalProperties: false

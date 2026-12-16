@@ -36,6 +36,7 @@ flowchart LR
     shop_tasks["shop-tasks"]
     site["site"]
     stats["stats"]
+    tax_rules["tax-rules"]
     users["users"]
 
     cart --> orders
@@ -50,6 +51,7 @@ flowchart LR
     orders --> products
     orders --> shop
     orders --> site
+    orders --> tax_rules
     orders --> users
     inventory -. "inventory.reservation_expired" .-> orders
     orders -. "order.canceled" .-> delivery
@@ -62,6 +64,7 @@ flowchart LR
     orders -. "order.created" .-> payments
     orders -. "order.canceled" .-> shop_tasks
     orders -. "order.purchase_hold_placed" .-> shop_tasks
+    orders -. "order.tax_rate_missing" .-> shop_tasks
     orders -. "purchase_hold.review_cleared" .-> shop_tasks
     orders -. "purchase_hold.review_flagged" .-> shop_tasks
 
@@ -70,7 +73,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,products core;
-    class delivery,inventory,invoicing,payments,returns,shop,shop_tasks,stats supporting;
+    class delivery,inventory,invoicing,payments,returns,shop,shop_tasks,stats,tax_rules supporting;
     class account,site,users generic;
     class orders centre;
 ```
@@ -478,6 +481,21 @@ in code (`orders`' `canOverrideTo`, the digital-only rule).
 test cannot reach anything. It proves things like _"a total is never `NaN`, for every possible
 input"_, which is a claim about all inputs that no table of examples can make. A `NaN` total
 reaches a customer as a blank price, so this is worth proving rather than spot-checking.
+
+## VAT on an order {#vat-on-an-order}
+
+An order freezes each line's decimal VAT rate when it is placed (`resolveTaxRate`, the shop's dated
+entry for the product's class, from [`tax-rules`](./tax-rules.md)), and the **standard rate** beside them
+(`standardTaxRate`, stored, never on the API). The figures an order shows (`taxAmount`, `netTotal`,
+`taxSummary`) are worked out again on every read from those frozen rates, so a later rate change
+never moves a placed order. The standard rate is only read to tax shipping when no shipped line has a
+value; see [Per-rate VAT](./invoicing.md#per-rate-vat-and-where-shipping-s-own-split-goes).
+
+`placeOrder` checks every line's class (and the standard one) **before** it writes or holds anything.
+A class with no rate in force refuses the placing: `409 CART_TAX_RATE_MISSING` at checkout,
+`409 ORDER_TAX_RATE_MISSING` for a staff order, each with `details.lines`. It announces
+`order.tax_rate_missing` in-process (`{ taxClasses }`); [`shop-tasks`](./shop-tasks-todos.md) opens the
+to-do. Staff steps: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
 
 ## Order numbers {#order-numbers}
 

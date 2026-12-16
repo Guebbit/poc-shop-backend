@@ -1,0 +1,379 @@
+openapi: 3.1.0
+info:
+    title: tax-rules — module contract
+    version: '1.0.0'
+
+tags:
+    - name: TaxRule
+      description: Dated, add-only VAT rates and VAT country rules (an admin's screen).
+      x-family: Shop
+
+paths:
+    /tax-rules/rates:
+        get:
+            x-cache: private-no-cache
+            tags: [TaxRule]
+            summary: List VAT rates
+            description: >-
+                A page of the VAT rate entries, newest first: one row per class and start day, past and future alike. What is in force on a day is the newest entry of that class whose `validFrom` is on or before it.
+            operationId: listTaxRates
+            security:
+                - bearerAuth: ['read:TaxRule']
+                - apiKeyAuth: ['read:TaxRule']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
+            responses:
+                '200':
+                    description: A page of entries, newest first (a log, so no `sort`)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/TaxRatesResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+        post:
+            tags: [TaxRule]
+            summary: Add VAT rate
+            description: Adds one entry. Entries are never edited or deleted; to correct one, add another for the same key and `validFrom` — the newest wins. `validFrom` may not be before today on the shop's calendar (`Shop.timeZone`).
+            operationId: createTaxRate
+            security:
+                - bearerAuth: ['create:TaxRule']
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateTaxRateRequest'
+            responses:
+                '201':
+                    description: The added entry
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/TaxRate'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /tax-rules/exemption-reasons:
+        get:
+            x-cache: private-no-cache
+            tags: [TaxRule]
+            summary: List exemption reasons
+            description: >-
+                A page of the exemption-reason entries, newest first: why a line may be VAT-free, with its codes and legal reference. In force on a day: the newest entry of each `key` whose `validFrom` is on or before it.
+            operationId: listExemptionReasons
+            security:
+                - bearerAuth: ['read:TaxRule']
+                - apiKeyAuth: ['read:TaxRule']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
+            responses:
+                '200':
+                    description: A page of entries, newest first (a log, so no `sort`)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ExemptionReasonsResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+        post:
+            tags: [TaxRule]
+            summary: Add exemption reason
+            description: Adds one entry. Entries are never edited or deleted; to correct one, add another for the same key and `validFrom` — the newest wins. `validFrom` may not be before today on the shop's calendar (`Shop.timeZone`).
+            operationId: createExemptionReason
+            security:
+                - bearerAuth: ['create:TaxRule']
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateExemptionReasonRequest'
+            responses:
+                '201':
+                    description: The added entry
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ExemptionReason'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /tax-rules/country-settings:
+        get:
+            x-cache: private-no-cache
+            tags: [TaxRule]
+            summary: List country settings
+            description: >-
+                A page of the country-setting entries, newest first: the VAT categories the shop's country allows and its stamp-duty rule. In force on a day: the newest entry whose `validFrom` is on or before it.
+            operationId: listCountrySettings
+            security:
+                - bearerAuth: ['read:TaxRule']
+                - apiKeyAuth: ['read:TaxRule']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
+            responses:
+                '200':
+                    description: A page of entries, newest first (a log, so no `sort`)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CountrySettingsResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+        post:
+            tags: [TaxRule]
+            summary: Add country setting
+            description: Adds one entry. Entries are never edited or deleted; to correct one, add another for the same key and `validFrom` — the newest wins. `validFrom` may not be before today on the shop's calendar (`Shop.timeZone`).
+            operationId: createCountrySetting
+            security:
+                - bearerAuth: ['create:TaxRule']
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateCountrySettingRequest'
+            responses:
+                '201':
+                    description: The added entry
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CountrySetting'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+components:
+    schemas:
+        # The class names are `shared/rules/vat.yaml`; this enum is the same list, and a unit test
+        # keeps the two equal. `zero` has no entries: it is always 0.
+        RatedTaxClass:
+            type: string
+            enum: [standard, reduced, second_reduced, super_reduced]
+            description: A tax class whose rate is a dated entry. `zero` is always 0 and takes none.
+
+        # EN 16931's VAT categories, `shared/rules/vat.yaml`: standard, zero-rated, exempt.
+        VatCategory:
+            type: string
+            enum: [S, Z, E]
+
+        ValidFrom:
+            type: string
+            format: date
+            description: The first day the entry applies, a day on the shop's calendar (`Shop.timeZone`) as `YYYY-MM-DD`. Not before today.
+
+        TaxRatesResponse:
+            type: object
+            additionalProperties: false
+            required: [items, meta]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TaxRate'
+                meta:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
+
+        TaxRate:
+            type: object
+            additionalProperties: false
+            required: [id, taxClass, rate, validFrom, createdAt, createdBy]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                taxClass:
+                    $ref: '#/components/schemas/RatedTaxClass'
+                rate:
+                    type: number
+                    minimum: 0
+                    exclusiveMaximum: 1
+                    description: The decimal rate, `0.22` for 22 %.
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'
+                createdAt:
+                    type: string
+                    format: date-time
+                createdBy:
+                    type: string
+                    maxLength: 64
+                    description: Who added it — a user id, or `system` for the starting values.
+
+        CreateTaxRateRequest:
+            type: object
+            additionalProperties: false
+            required: [taxClass, rate, validFrom]
+            properties:
+                taxClass:
+                    $ref: '#/components/schemas/RatedTaxClass'
+                rate:
+                    type: number
+                    minimum: 0
+                    exclusiveMaximum: 1
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'
+
+        ExemptionReasonsResponse:
+            type: object
+            additionalProperties: false
+            required: [items, meta]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ExemptionReason'
+                meta:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
+
+        ExemptionReason:
+            type: object
+            additionalProperties: false
+            required: [id, key, text, naturaCode, legalReference, validFrom, createdAt, createdBy]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                key:
+                    type: string
+                    maxLength: 64
+                    pattern: '^[a-z0-9_]+$'
+                    description: The reason's stable name. A product points at it; entries with the same key replace one another from their `validFrom`.
+                vatex:
+                    type: string
+                    maxLength: 32
+                    description: The EN 16931 VATEX code, when the reason has one.
+                text:
+                    type: string
+                    maxLength: 500
+                    description: The wording printed on the document.
+                naturaCode:
+                    type: string
+                    maxLength: 16
+                    description: The Italian Natura code the e-invoice carries.
+                legalReference:
+                    type: string
+                    maxLength: 500
+                    description: The legal reference printed with the wording.
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'
+                createdAt:
+                    type: string
+                    format: date-time
+                createdBy:
+                    type: string
+                    maxLength: 64
+
+        CreateExemptionReasonRequest:
+            type: object
+            additionalProperties: false
+            required: [key, text, naturaCode, legalReference, validFrom]
+            properties:
+                key:
+                    type: string
+                    maxLength: 64
+                    pattern: '^[a-z0-9_]+$'
+                vatex:
+                    type: string
+                    minLength: 1
+                    maxLength: 32
+                text:
+                    type: string
+                    minLength: 1
+                    maxLength: 500
+                naturaCode:
+                    type: string
+                    minLength: 1
+                    maxLength: 16
+                legalReference:
+                    type: string
+                    minLength: 1
+                    maxLength: 500
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'
+
+        StampRule:
+            type: object
+            additionalProperties: false
+            required: [threshold, amount, naturaCodes]
+            description: The stamp duty on a document, in the shop's currency.
+            properties:
+                threshold:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                amount:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                naturaCodes:
+                    type: array
+                    minItems: 1
+                    maxItems: 32
+                    items:
+                        type: string
+                        minLength: 1
+                        maxLength: 16
+                    description: The Natura codes whose VAT-free amount counts toward the threshold.
+
+        CountrySettingsResponse:
+            type: object
+            additionalProperties: false
+            required: [items, meta]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CountrySetting'
+                meta:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
+
+        CountrySetting:
+            type: object
+            additionalProperties: false
+            required: [id, allowedCategories, validFrom, createdAt, createdBy]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                allowedCategories:
+                    type: array
+                    minItems: 1
+                    maxItems: 3
+                    items:
+                        $ref: '#/components/schemas/VatCategory'
+                    description: The VAT categories a product may carry in this country.
+                stamp:
+                    $ref: '#/components/schemas/StampRule'
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'
+                createdAt:
+                    type: string
+                    format: date-time
+                createdBy:
+                    type: string
+                    maxLength: 64
+
+        CreateCountrySettingRequest:
+            type: object
+            additionalProperties: false
+            required: [allowedCategories, validFrom]
+            properties:
+                allowedCategories:
+                    type: array
+                    minItems: 1
+                    maxItems: 3
+                    items:
+                        $ref: '#/components/schemas/VatCategory'
+                stamp:
+                    $ref: '#/components/schemas/StampRule'
+                validFrom:
+                    $ref: '#/components/schemas/ValidFrom'

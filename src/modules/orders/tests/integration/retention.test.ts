@@ -30,8 +30,10 @@ import { registerCheckoutModules } from '@tests/checkout-modules';
 import { OrderStatus } from '@types';
 import { setEnvironment } from '@tests/environment';
 import { asSuccess } from '@tests/response';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The order ids of every `order.redacted` row, plain. */
 const redactedIds = () =>

@@ -52,6 +52,7 @@ import {
 } from '@tests/callers';
 import { payByCard } from '@modules/payments/tests/factories';
 import { seedMembership } from '@modules/access/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 // The audit port is replaced, not spied on — see `tests/support/ports.ts`.
 jest.mock('@infrastructure/observability/audit', () =>
@@ -59,6 +60,7 @@ jest.mock('@infrastructure/observability/audit', () =>
 );
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The reference the demo's own panel sends — an opaque handle, never a card number. */
 const GOOD_METHOD = 'pm_card_visa';

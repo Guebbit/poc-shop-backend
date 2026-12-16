@@ -72,6 +72,7 @@ flowchart TD
     stats
     stock_alerts["stock-alerts"]
     tasks
+    tax_rules["tax-rules"]
     users
     webhooks
     wishlist
@@ -112,10 +113,12 @@ flowchart TD
     orders --> products
     orders --> shop
     orders --> site
+    orders --> tax_rules
     orders --> users
     payments --> orders
     payments --> shop
     products --> shop
+    products --> tax_rules
     returns --> delivery
     returns --> inventory
     returns --> orders
@@ -133,6 +136,7 @@ flowchart TD
     shop_tasks --> shop
     shop_tasks --> stock_alerts
     shop_tasks --> tasks
+    shop_tasks --> tax_rules
     shop_tasks --> wishlist
     stats --> invoicing
     stats --> orders
@@ -145,6 +149,7 @@ flowchart TD
     tasks --> access
     tasks --> account
     tasks --> users
+    tax_rules --> shop
     users --> access
     wishlist --> cart
     wishlist --> products
@@ -157,43 +162,44 @@ flowchart TD
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef isolated fill:#f4f4f5,stroke:#a1a1aa,color:#52525b,stroke-dasharray:4 3;
     class cart,orders,products core;
-    class addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,wishlist supporting;
+    class addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,tax_rules,wishlist supporting;
     class access,account,api_keys,audit_logs,browser,observability,site,tasks,users,webhooks,zammad generic;
     class antibot,locales,notes,sitemap isolated;
 ```
 
-|                 | Reaches                                                                                                            | Reached by                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `orders`        | account, inventory, products, shop, site, users                                                                    | cart, delivery, invoicing, payments, returns, shop-tasks, stats                              |
-| `shop-tasks`    | cart, delivery, inventory, notifications, orders, payments, products, returns, shop, stock-alerts, tasks, wishlist | —                                                                                            |
-| `shop`          | site                                                                                                               | cart, delivery, inventory, invoicing, orders, payments, products, returns, shop-tasks, stats |
-| `cart`          | addresses, delivery, inventory, orders, payments, products, shop, users                                            | shop-tasks, wishlist                                                                         |
-| `users`         | access                                                                                                             | account, api-keys, cart, notifications, orders, stock-alerts, tasks, zammad                  |
-| `inventory`     | products, shop                                                                                                     | cart, delivery, orders, returns, shop-tasks, stock-alerts                                    |
-| `products`      | shop                                                                                                               | cart, delivery, inventory, orders, shop-tasks, stock-alerts, wishlist                        |
-| `delivery`      | inventory, orders, products, shop                                                                                  | cart, returns, shop-tasks                                                                    |
-| `payments`      | orders, shop                                                                                                       | cart, invoicing, returns, shop-tasks, stats                                                  |
-| `returns`       | delivery, inventory, orders, payments, shop                                                                        | shop-tasks, stats                                                                            |
-| `access`        | —                                                                                                                  | account, api-keys, audit-logs, notifications, tasks, users                                   |
-| `account`       | access, users                                                                                                      | api-keys, orders, tasks, zammad                                                              |
-| `invoicing`     | browser, orders, payments, shop, site                                                                              | stats                                                                                        |
-| `tasks`         | access, account, users                                                                                             | notifications, shop-tasks, zammad                                                            |
-| `notifications` | access, tasks, users, webhooks                                                                                     | shop-tasks                                                                                   |
-| `stats`         | invoicing, orders, payments, returns, shop                                                                         | —                                                                                            |
-| `stock-alerts`  | inventory, products, users                                                                                         | shop-tasks                                                                                   |
-| `api-keys`      | access, account, users                                                                                             | —                                                                                            |
-| `site`          | —                                                                                                                  | invoicing, orders, shop                                                                      |
-| `wishlist`      | cart, products                                                                                                     | shop-tasks                                                                                   |
-| `zammad`        | account, tasks, users                                                                                              | —                                                                                            |
-| `audit-logs`    | access                                                                                                             | observability                                                                                |
-| `addresses`     | —                                                                                                                  | cart                                                                                         |
-| `browser`       | —                                                                                                                  | invoicing                                                                                    |
-| `observability` | audit-logs                                                                                                         | —                                                                                            |
-| `webhooks`      | —                                                                                                                  | notifications                                                                                |
-| `antibot`       | —                                                                                                                  | —                                                                                            |
-| `locales`       | —                                                                                                                  | —                                                                                            |
-| `notes`         | —                                                                                                                  | —                                                                                            |
-| `sitemap`       | —                                                                                                                  | —                                                                                            |
+|                 | Reaches                                                                                                                       | Reached by                                                                                              |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `orders`        | account, inventory, products, shop, site, tax-rules, users                                                                    | cart, delivery, invoicing, payments, returns, shop-tasks, stats                                         |
+| `shop-tasks`    | cart, delivery, inventory, notifications, orders, payments, products, returns, shop, stock-alerts, tasks, tax-rules, wishlist | —                                                                                                       |
+| `shop`          | site                                                                                                                          | cart, delivery, inventory, invoicing, orders, payments, products, returns, shop-tasks, stats, tax-rules |
+| `cart`          | addresses, delivery, inventory, orders, payments, products, shop, users                                                       | shop-tasks, wishlist                                                                                    |
+| `products`      | shop, tax-rules                                                                                                               | cart, delivery, inventory, orders, shop-tasks, stock-alerts, wishlist                                   |
+| `users`         | access                                                                                                                        | account, api-keys, cart, notifications, orders, stock-alerts, tasks, zammad                             |
+| `inventory`     | products, shop                                                                                                                | cart, delivery, orders, returns, shop-tasks, stock-alerts                                               |
+| `delivery`      | inventory, orders, products, shop                                                                                             | cart, returns, shop-tasks                                                                               |
+| `payments`      | orders, shop                                                                                                                  | cart, invoicing, returns, shop-tasks, stats                                                             |
+| `returns`       | delivery, inventory, orders, payments, shop                                                                                   | shop-tasks, stats                                                                                       |
+| `access`        | —                                                                                                                             | account, api-keys, audit-logs, notifications, tasks, users                                              |
+| `account`       | access, users                                                                                                                 | api-keys, orders, tasks, zammad                                                                         |
+| `invoicing`     | browser, orders, payments, shop, site                                                                                         | stats                                                                                                   |
+| `tasks`         | access, account, users                                                                                                        | notifications, shop-tasks, zammad                                                                       |
+| `notifications` | access, tasks, users, webhooks                                                                                                | shop-tasks                                                                                              |
+| `stats`         | invoicing, orders, payments, returns, shop                                                                                    | —                                                                                                       |
+| `stock-alerts`  | inventory, products, users                                                                                                    | shop-tasks                                                                                              |
+| `tax-rules`     | shop                                                                                                                          | orders, products, shop-tasks                                                                            |
+| `api-keys`      | access, account, users                                                                                                        | —                                                                                                       |
+| `site`          | —                                                                                                                             | invoicing, orders, shop                                                                                 |
+| `wishlist`      | cart, products                                                                                                                | shop-tasks                                                                                              |
+| `zammad`        | account, tasks, users                                                                                                         | —                                                                                                       |
+| `audit-logs`    | access                                                                                                                        | observability                                                                                           |
+| `addresses`     | —                                                                                                                             | cart                                                                                                    |
+| `browser`       | —                                                                                                                             | invoicing                                                                                               |
+| `observability` | audit-logs                                                                                                                    | —                                                                                                       |
+| `webhooks`      | —                                                                                                                             | notifications                                                                                           |
+| `antibot`       | —                                                                                                                             | —                                                                                                       |
+| `locales`       | —                                                                                                                             | —                                                                                                       |
+| `notes`         | —                                                                                                                             | —                                                                                                       |
+| `sitemap`       | —                                                                                                                             | —                                                                                                       |
 
 <!-- module-graph:end -->
 
@@ -280,6 +286,7 @@ The pet-supply e-commerce domain this boilerplate demos itself with, and the sta
 - [`stats`](./stats.md) — Sales numbers, read on demand from the modules that own them.
 - [`stock-alerts`](./stock-alerts.md) — Back-in-stock requests: a signed-in buyer asks to be told once when a product they cannot order can be again.
 - [`tasks`](./tasks.md) — Situations someone must take and close: contact messages and system-opened tasks, routed to the staff who hold the matching permission set. Deeper: [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md), [Task notices and the staff badge](./tasks-notices.md).
+- [`tax-rules`](./tax-rules.md) — Dated, add-only VAT rates and VAT country rules (exemption reasons, allowed categories, the stamp rule), read by every price and every invoice.
 - [`wishlist`](./wishlist.md) — Saved products, one list per user. The smallest shop domain.
 - [`zammad`](./zammad.md) — An optional help desk: hands contact-form messages to a self-hosted Zammad, and keeps its copy of a customer inside the site's erasure, export and profile rules.
 

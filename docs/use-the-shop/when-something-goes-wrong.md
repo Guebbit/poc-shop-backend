@@ -14,6 +14,7 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | Refunds and card disputes | [Refunds that need a person](./when-something-goes-wrong-refunds.md)                               |
 | Returns                   | [Returns that need a person](./when-something-goes-wrong-returns.md)                               |
 | Orders, stock and parcels | [Orders, stock and parcels that need a person](./when-something-goes-wrong-orders-and-delivery.md) |
+| VAT and invoices          | [VAT and invoices that need a person](./when-something-goes-wrong-invoices-and-vat.md)             |
 
 | Something odd happened                                                 | Go to                                                                                                  |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -38,6 +39,10 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | A parcel was lost and the shelf has none left to send again            | [Lost, and none left](./when-something-goes-wrong-orders-and-delivery.md#lost-none-left)               |
 | A parcel marked lost has arrived after all                             | [The lost parcel arrived](./when-something-goes-wrong-orders-and-delivery.md#lost-parcel-arrived)      |
 | A parcel came back to the shop (returned to sender)                    | [It came back to us](./when-something-goes-wrong-orders-and-delivery.md#parcel-came-back)              |
+| Buyers are told a product cannot be sold right now: no VAT rate for it | [No VAT rate for a product](./when-something-goes-wrong-invoices-and-vat.md#no-vat-rate)               |
+| A VAT rate changes by law on a given day                               | [A rate changes](./when-something-goes-wrong-invoices-and-vat.md#rate-changes)                         |
+| A VAT rate was typed wrongly                                           | [A wrong rate](./when-something-goes-wrong-invoices-and-vat.md#wrong-rate)                             |
+| A new shop has no VAT rates at all                                     | [A shop with no rates](./when-something-goes-wrong-invoices-and-vat.md#no-rates-at-all)                |
 | The server stopped while a refund, stock change or shipment was sent   | [After the server crashed](#after-server-crashed)                                                      |
 
 ## After the server crashed {#after-server-crashed}

@@ -22,6 +22,7 @@ const TOOLS: ReadonlyMap<string, string> = new Map([
     ['reencrypt', 'scripts/ops/reencrypt.ts'],
     ['config:check', 'scripts/ops/check-config.ts'],
     ['access:bootstrap', 'src/modules/access/scripts/bootstrap-access.ts'],
+    ['tax-rules:bootstrap', 'src/modules/tax-rules/scripts/bootstrap-tax-rules.ts'],
     ['zammad:setup', 'scripts/ops/zammad-setup.ts'],
     ['zammad:replay-erasures', 'scripts/ops/zammad-replay-erasures.ts'],
     ['ops:reapply-erasures', 'scripts/ops/reapply-erasures.ts'],

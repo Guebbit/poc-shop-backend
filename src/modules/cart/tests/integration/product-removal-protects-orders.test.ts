@@ -39,8 +39,10 @@ import { cartRepository } from '../../repository';
 import { readOrder } from '@modules/orders/tests/factories';
 import { paymentService } from '@modules/payments';
 import { stockLevelRepository } from '@modules/inventory/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule]);

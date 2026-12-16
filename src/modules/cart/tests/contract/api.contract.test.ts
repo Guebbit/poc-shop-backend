@@ -24,8 +24,10 @@ import { MISSING_ID } from '@tests/ids';
 import { t } from '@infrastructure/i18n';
 import { auditLogger } from '@infrastructure/adapters/logger';
 import { settleOutboxNudges } from '@kernel/outbox';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /**
  * Logs a user in and puts one product in their cart, returning both. The account keeps one

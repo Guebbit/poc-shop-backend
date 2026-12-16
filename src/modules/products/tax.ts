@@ -1,11 +1,12 @@
 /**
  * @module
  * Resolving a product's tax class into the decimal VAT rate it is actually charged. Lives beside
- * the model rather than in `orders`, since "every product resolves to a rate" is an invariant of
- * the catalogue, not of any one order — `orders` freezes whatever this returns, it does not decide it.
+ * the model rather than in `orders`, since the class-to-rate lookup is the catalogue's, not any one
+ * order's — `orders` freezes whatever this returns, it does not decide it. A class with no rate in
+ * force is refused: `resolveTaxRate` throws.
  */
 
-import { vatRateDefault, vatRateReduced } from './config';
+import { taxRulesService } from '@modules/tax-rules';
 import type { Product } from '@types';
 
 /** Mirrors `TaxClass` on the contract — the values a product's `taxClass` may hold. */
@@ -19,14 +20,15 @@ export type TaxClass = NonNullable<Product['taxClass']>;
 export type RateType = NonNullable<Product['rateType']>;
 
 /**
- * The decimal VAT rate a product is charged, from its own `taxClass`. Absent or unrecognized
- * means the shop's standard rate — there is no "no rate" state, which is what lets an order line
- * always freeze a real number rather than an optional one with a hole in it.
- * @param taxClass - the product's own override, or `undefined` for the standard rate
+ * The decimal VAT rate a product is charged today, from its own `taxClass`: the shop's dated
+ * entry for that class (`tax-rules`). Absent means the `standard` class, so a product always
+ * resolves to a real number and an order line never freezes an optional one with a hole in it.
+ * @param taxClass - the product's own class, or `undefined` for `standard`
  * @returns the resolved decimal rate (0.22 for 22%)
+ * @throws {Error} when the class has no rate in force: the shop has not set one up
  */
-export const resolveTaxRate = (taxClass?: TaxClass): number => {
-    if (taxClass === 'zero') return 0;
-    if (taxClass === 'reduced') return vatRateReduced();
-    return vatRateDefault();
-};
+export const resolveTaxRate = (taxClass: TaxClass = 'standard'): Promise<number> =>
+    taxRulesService.rateFor(taxClass, new Date()).then((rate) => {
+        if (rate === undefined) throw new Error(`No VAT rate is in force for "${taxClass}"`);
+        return rate;
+    });

@@ -1,0 +1,18 @@
+{
+    "tax-rules": {
+        "valid-from-past": "Il giorno di inizio non può essere prima di oggi"
+    },
+    "validation": {
+        "attributes": {
+            "allowedCategories": "Categorie ammesse",
+            "legalReference": "Riferimento normativo",
+            "naturaCode": "Codice natura",
+            "naturaCodes": "Codici natura",
+            "rate": "Aliquota",
+            "stamp": "Imposta di bollo",
+            "threshold": "Soglia",
+            "validFrom": "Giorno di inizio",
+            "vatex": "Codice VATEX"
+        }
+    }
+}

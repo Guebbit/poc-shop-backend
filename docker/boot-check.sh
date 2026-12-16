@@ -64,8 +64,6 @@ run_args=(
     -e NODE_LEGAL_ZIP=40121
     -e NODE_SUPPORT_EMAIL=support@example.com
     -e NODE_LEGAL_PHONE="+39 051 555 0100"
-    -e NODE_VAT_RATE_DEFAULT=0.22
-    -e NODE_VAT_RATE_REDUCED=0.10
 )
 
 # No `--read-only` here, unlike the production compose: that flag alone would make the write check

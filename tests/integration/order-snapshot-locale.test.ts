@@ -18,8 +18,10 @@ import { cartRepository } from '@modules/cart/repository';
 import { asSuccess } from '@tests/response';
 import { translationRepository } from '@modules/locales/repository';
 import { givenLocale } from '@modules/locales/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** `en` is the fallback locale in every environment this suite runs in — see `.env-example`. */
 const FALLBACK = 'en';

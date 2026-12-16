@@ -1,0 +1,5 @@
+summary: 'Dated, add-only VAT rates and VAT country rules (exemption reasons, allowed categories, the stamp rule), read by every price and every invoice.'
+subdomain: supporting
+tags: [tier:shop]
+dependsOn:
+    - shop # the time zone a start day is read in, and the VAT country the starting values follow

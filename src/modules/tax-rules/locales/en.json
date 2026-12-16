@@ -1,0 +1,18 @@
+{
+    "tax-rules": {
+        "valid-from-past": "A start day cannot be before today"
+    },
+    "validation": {
+        "attributes": {
+            "allowedCategories": "Allowed categories",
+            "legalReference": "Legal reference",
+            "naturaCode": "Natura code",
+            "naturaCodes": "Natura codes",
+            "rate": "Rate",
+            "stamp": "Stamp duty",
+            "threshold": "Threshold",
+            "validFrom": "Start day",
+            "vatex": "VATEX code"
+        }
+    }
+}

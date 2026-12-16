@@ -52,8 +52,10 @@ import { productService } from '@modules/products';
 import { asReject } from '@tests/response';
 import { t } from '@infrastructure/i18n';
 import { MISSING_ID } from '@tests/ids';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** What every read answers for a user with nothing in their cart. */
 const EMPTY_CART = {

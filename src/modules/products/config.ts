@@ -1,61 +1,25 @@
 /**
  * @module
- * The two VAT rates a deployment charges and the address of a product page, read per call rather
- * than captured at import — the pattern `inventory/config.ts` sets, so a test can vary a rate per
- * case. A rate change reaches production with a restart, like every environment variable.
- *
- * Owned by `products` because `resolveTaxRate` (`./tax`) is the only reader: a product's tax
- * class resolving to a rate is an invariant of the catalogue. `orders` freezes whatever that
- * returns onto a line; it never reads a rate itself.
+ * The address of a product page, read per call rather than captured at import — the pattern
+ * `inventory/config.ts` sets. The VAT rates are not configuration: they are dated entries in
+ * `tax-rules`.
  */
 
 import { defineConfig } from '@infrastructure/config/define';
-import { decimal, text } from '@infrastructure/config/fields';
+import { text } from '@infrastructure/config/fields';
 import { linkTemplate, ownLinkRows } from '@infrastructure/http/frontend-link';
 
 /** The link row this module owns, from its `frontend-links.yaml`. */
 const LINKS = ownLinkRows('links', { product: linkTemplate });
 
-/**
- * The two VAT rates.
- *
- * A rate is valid only inside `[0, 1)` — 1 (100%) or more is certainly a typo. Both are required
- * at boot; the defaults here are for `NODE_ENV=test`, which skips that check — the demo profile
- * does not: it sets both rates itself, the same as any other deployment must.
- */
+/** The product page link template. */
 export const productsConfig = defineConfig({
     name: 'products',
     shape: {
-        NODE_VAT_RATE_DEFAULT: decimal({
-            default: 0.22,
-            min: 0,
-            lessThan: 1,
-            required: { minLength: 1 }
-        }),
-        NODE_VAT_RATE_REDUCED: decimal({
-            default: 0.1,
-            min: 0,
-            lessThan: 1,
-            required: { minLength: 1 }
-        }),
         /** `{id}` is replaced by the product's id, like every `NODE_FRONTEND_LINK_*` template. */
         NODE_FRONTEND_LINK_PRODUCT: text({ default: LINKS.product })
     }
 });
-
-/**
- * The VAT rate applied to a product with no `taxClass` — the shop's default, and every product's
- * fallback.
- * @returns the configured decimal rate (0.22 for 22%)
- */
-export const vatRateDefault = (): number => productsConfig().NODE_VAT_RATE_DEFAULT;
-
-/**
- * The VAT rate applied to a product whose `taxClass` is `reduced` — books, food, medicine and
- * similar, depending on the deployment's own jurisdiction.
- * @returns the configured decimal rate (0.1 for 10%)
- */
-export const vatRateReduced = (): number => productsConfig().NODE_VAT_RATE_REDUCED;
 
 /**
  * The path of a product's page on the paired frontend, under the language segment: the

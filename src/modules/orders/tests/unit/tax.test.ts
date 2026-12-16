@@ -224,6 +224,91 @@ describe('orderTaxBreakdown — shipping, apportioned pro-rata by line value', (
     });
 });
 
+describe('orderTaxBreakdown — shipping when no shipped line has a value', () => {
+    /**
+     * Shipping follows the goods it carries, in proportion to their value; with every shipped item
+     * free there is nothing to follow, so it is a service of its own at the standard rate, added to
+     * that rate's row.
+     */
+    it('puts the shipping VAT in the standard row beside a paid download (free sample + €20 at 22 % + €5)', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0.22), digitalLine(20, 1, 0.22)],
+            shippingCost: '5.00',
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+
+        expect(breakdown.taxSummary).toEqual([
+            { rate: 0.22, netAmount: '20.49', taxAmount: '4.51', grossAmount: '25.00' }
+        ]);
+        expect(breakdown.shippingTaxAmount).toBe('0.90');
+        expect(breakdown.shippingNetAmount).toBe('4.10');
+        expect(breakdown.taxTotal).toBe('4.51');
+        expect(breakdown.shippingByRate).toEqual([
+            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+        ]);
+    });
+
+    it('records the VAT of a free sample shipped alone, which would otherwise leave none', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0.22)],
+            shippingCost: '5.00',
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+
+        expect(breakdown.taxSummary).toEqual([
+            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+        ]);
+        expect(breakdown.taxTotal).toBe('0.90');
+    });
+
+    it('charges the standard rate even when the free item is in a reduced class', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0.1)],
+            shippingCost: '5.00',
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+
+        expect(breakdown.shippingByRate).toEqual([
+            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+        ]);
+        expect(breakdown.taxTotal).toBe('0.90');
+    });
+
+    it('never lists a rate twice', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0.1), digitalLine(20, 1, 0.22), digitalLine(10, 1, 0.1)],
+            shippingCost: '5.00',
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+        const rates = breakdown.taxSummary.map(({ rate }) => rate);
+
+        expect(new Set(rates).size).toBe(rates.length);
+    });
+
+    it('leaves a basket with a paid shipped line alone: shipping follows that line, not the standard rate', () => {
+        const items = [line(10, 1, 0.1)];
+
+        expect(
+            orderTaxBreakdown({ items, shippingCost: '5.00', standardRate: 0.22, currency: 'EUR' })
+        ).toEqual(orderTaxBreakdown({ items, shippingCost: '5.00', currency: 'EUR' }));
+    });
+
+    it('adds no shipping VAT when the order has no shipping cost', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0.22)],
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+
+        expect(breakdown.taxTotal).toBe('0.00');
+        expect(breakdown.shippingByRate).toEqual([]);
+    });
+});
+
 describe('orderTaxBreakdown — shippingNetAmount/shippingTaxAmount', () => {
     it('is zero on both when the order chose no delivery method', () => {
         const breakdown = orderTaxBreakdown({ items: [line(19.9, 1, 0.22)], currency: 'EUR' });

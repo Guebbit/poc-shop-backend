@@ -109,6 +109,17 @@ channels:
         messages:
             OrderPurchaseHoldPlacedDomainEvent:
                 $ref: '#/components/messages/OrderPurchaseHoldPlacedDomainEvent'
+    domain.order.tax_rate_missing:
+        address: order.tax_rate_missing
+        description: >-
+            A checkout or a staff order was refused because the shop has no VAT rate in force for
+            the tax class of a line (`./services/place.ts`). Emitted once per refusal and carries
+            the classes that have none; `shop-tasks` opens one to-do per class, and `tax-rules`'
+            `tax_rate.added` closes it.
+        x-transport: in-process
+        messages:
+            OrderTaxRateMissingDomainEvent:
+                $ref: '#/components/messages/OrderTaxRateMissingDomainEvent'
     domain.purchase_hold.review_flagged:
         address: purchase_hold.review_flagged
         description: The shop's rule flagged an account for staff review without pausing it (paid
@@ -180,6 +191,13 @@ operations:
         summary: The shop's cancellation rule paused a buyer's checkout.
         messages:
             - $ref: '#/channels/domain.order.purchase_hold_placed/messages/OrderPurchaseHoldPlacedDomainEvent'
+    domainOrderTaxRateMissing:
+        action: send
+        channel:
+            $ref: '#/channels/domain.order.tax_rate_missing'
+        summary: A sale was refused because a tax class has no VAT rate in force.
+        messages:
+            - $ref: '#/channels/domain.order.tax_rate_missing/messages/OrderTaxRateMissingDomainEvent'
     domainPurchaseHoldReviewFlagged:
         action: send
         channel:
@@ -233,6 +251,11 @@ components:
             title: Order purchase hold placed
             payload:
                 $ref: '#/components/schemas/OrderPurchaseHoldPlacedDomainEventPayload'
+        OrderTaxRateMissingDomainEvent:
+            name: OrderTaxRateMissingDomainEvent
+            title: Order tax rate missing
+            payload:
+                $ref: '#/components/schemas/OrderTaxRateMissingDomainEventPayload'
         PurchaseHoldReviewFlaggedDomainEvent:
             name: PurchaseHoldReviewFlaggedDomainEvent
             title: Purchase hold review flagged
@@ -329,6 +352,18 @@ components:
             properties:
                 orderId:
                     type: string
+            additionalProperties: false
+        OrderTaxRateMissingDomainEventPayload:
+            type: object
+            required:
+                - taxClasses
+            properties:
+                taxClasses:
+                    type: array
+                    minItems: 1
+                    description: The tax classes that have no rate in force, each once.
+                    items:
+                        type: string
             additionalProperties: false
         OrderPurchaseHoldPlacedDomainEventPayload:
             type: object

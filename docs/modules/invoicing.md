@@ -430,6 +430,15 @@ is `netTotal + shippingNetAmount`, summed `taxAmount` is `taxTotal`, and summed 
 the order's own `totalPrice` — `orders/tests/unit/tax.test.ts` asserts both reconciliations with a
 fixed multi-rate, multi-line example each, not a single hand-picked total.
 
+**Shipping that follows no line.** When no shipped line has a value (every shipped item is free, so
+`apportion` gives every line zero), shipping is a service of its own at the **standard rate**, added
+to that rate's row: a free sample plus a €20 download at 22 % plus €5 shipping gives one 22 % row of
+€25.00 with €0.90 of shipping VAT. The standard rate is the one frozen on the order at checkout
+(`standardTaxRate`, internal, never on the wire), so an order placed before a rate change keeps its
+own figures, and `issue-invoice.ts` passes it to `orderTaxBreakdown`. The credit note's breakdown
+carries no shipping of its own (it is already folded into the rate rows), so it passes none. This
+reading is best-effort research that no accountant has reviewed: see the alert on the docs home.
+
 The invoice needs a fourth shape `orderTaxBreakdown` also returns but the wire contract never
 sees: `shippingByRate`, shipping's slice of `taxSummary` broken back OUT per rate — "shipping,
 taxed at 22%: €4.10 net, €0.90 tax" as its own printed row. `model.ts` does not copy it onto a

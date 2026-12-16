@@ -1,0 +1,38 @@
+# The starting values of each country, written into the database once by `tax-rules:bootstrap`
+# (run by `deploy:setup`): each kind only while it has no entry at all, so a later edit here
+# changes nothing on a database that already holds entries. After that the staff's screen owns
+# them; this file is only where a new deployment begins.
+#
+# Best-effort figures, not reviewed by an accountant (see the alert in README.md).
+# `validFrom` is a calendar day on the shop's calendar. A rate or a reason may start in the past
+# here, which the staff's screen refuses.
+#
+# Read by `src/modules/tax-rules/defaults.ts`, which checks it.
+IT:
+    rates:
+        # Italy's four rates by the Directive's names; 22 % has been the standard rate since
+        # 1 October 2013.
+        - { taxClass: standard, rate: 0.22, validFrom: 2013-10-01 }
+        - { taxClass: reduced, rate: 0.1, validFrom: 2013-10-01 }
+        - { taxClass: second_reduced, rate: 0.05, validFrom: 2013-10-01 }
+        - { taxClass: super_reduced, rate: 0.04, validFrom: 2013-10-01 }
+    exemptionReasons:
+        - key: art_10
+          text: Operazione esente da IVA ai sensi dell'art. 10 DPR 633/72
+          naturaCode: N4
+          legalReference: art. 10 DPR 633/72
+          validFrom: 2013-10-01
+        - key: art_7_septies
+          text: Operazione non soggetta a IVA ai sensi dell'art. 7-septies DPR 633/72
+          naturaCode: N2.1
+          legalReference: art. 7-septies DPR 633/72
+          validFrom: 2013-10-01
+    countrySettings:
+        # Italy has no zero-rated domestic sale of goods: `Z` there means an art. 15 exclusion.
+        # The stamp duty applies to the VAT-free amount over the threshold, for these Natura codes.
+        - allowedCategories: [S, E]
+          stamp:
+              threshold: '77.47'
+              amount: '2.00'
+              naturaCodes: [N2.1, N2.2, N3.5, N4]
+          validFrom: 2013-10-01

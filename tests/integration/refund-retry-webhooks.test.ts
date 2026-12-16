@@ -26,8 +26,10 @@ import { create as createSubscription } from '@modules/webhooks/services/subscri
 import { webhookDeliveryRepository } from '@modules/webhooks/repository';
 import { payByCard } from '@modules/payments/tests/factories';
 import { asSuccess } from '@tests/response';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     resetDomainEvents();

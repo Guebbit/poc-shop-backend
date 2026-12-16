@@ -42,8 +42,10 @@ import { waitForInvoice } from '@modules/invoicing/tests/factories';
 import { carryOrderTo, fulfillmentOrdersOf } from '@modules/delivery/tests/factories';
 import { deliveryService } from '@modules/delivery';
 import { OrderStatus } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The modules whose routes this file sweeps. */
 const SHOP_MODULES = new Set([

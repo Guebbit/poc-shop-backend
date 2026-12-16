@@ -28,6 +28,7 @@ export const PAGES = ownLinkRows('staffPages', {
     inventory: linkTemplate,
     salesPayments: linkTemplate,
     heldAccounts: linkTemplate,
+    taxRules: linkTemplate,
     transfersDue: linkTemplate,
     preordersLate: linkTemplate,
     deliveryHoldsOpen: linkTemplate,

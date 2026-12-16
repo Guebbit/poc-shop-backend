@@ -19,8 +19,10 @@ import { onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { cartService } from '../../services';
 import { cartRepository } from '../../repository';
 import { CART_MERGE_REFUSED } from '../../events';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     resetDomainEvents();

@@ -212,8 +212,6 @@ process.env.NODE_LEGAL_STREET ??= 'Via Roma 1';
 process.env.NODE_LEGAL_CITY ??= 'Milano';
 process.env.NODE_LEGAL_ZIP ??= '20100';
 process.env.NODE_LEGAL_PHONE ??= '+39 02 1234567';
-process.env.NODE_VAT_RATE_DEFAULT ??= '0.22';
-process.env.NODE_VAT_RATE_REDUCED ??= '0.10';
 
 /**
  * The per-query time limit stays wired in, at a ceiling a contended machine cannot trip: the real

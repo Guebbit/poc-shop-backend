@@ -68,6 +68,8 @@ export type OrderOverrides = Omit<
     /** 24-char hex of the person who placed it. */
     userId?: Id;
     items?: OrderLineInput[];
+    /** The shop's standard VAT rate when the order was placed; stored, never on the wire. */
+    standardTaxRate?: number;
 };
 
 /** An order ready for `orderRepository.create`. */
@@ -134,7 +136,8 @@ export const makeOrder = ({
     termsVersion,
     notes,
     deletedAt,
-    orderNumber
+    orderNumber,
+    standardTaxRate
 }: OrderOverrides = {}): OrderFixture => ({
     ...identityOf({ id, createdAt, updatedAt }),
     userId: new Types.ObjectId(userId),
@@ -176,6 +179,7 @@ export const makeOrder = ({
         paidAt: toDate(paidAt),
         termsVersion,
         notes,
-        deletedAt: toDate(deletedAt)
+        deletedAt: toDate(deletedAt),
+        standardTaxRate
     })
 });

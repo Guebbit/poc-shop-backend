@@ -22,8 +22,10 @@ import { fakePaymentProvider } from '@scenarios/support/doubles/payments/fake';
 import paymentsModule from '@modules/payments/module';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asCustomer, testCallerContext, callerContextAs } from '@tests/callers';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** Every `payment.succeeded` a subscriber heard: the order and the outbox row's stable id. */
 let heard: { orderId: string; eventId?: string }[];

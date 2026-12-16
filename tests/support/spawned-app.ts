@@ -95,8 +95,6 @@ export const bootableEnvironment = ({
     NODE_LEGAL_ZIP: '20100',
     NODE_SUPPORT_EMAIL: 'support@example.com',
     NODE_LEGAL_PHONE: '+39 02 1234567',
-    NODE_VAT_RATE_DEFAULT: '0.22',
-    NODE_VAT_RATE_REDUCED: '0.10',
     /**
      * The access line is `info`: a developer's `.env` set higher would hide it, and
      * the ready line (`Server listening on port`, waited for in `tests/replicas/support/copies.ts`)

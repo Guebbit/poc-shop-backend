@@ -24,8 +24,10 @@ import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import paymentsModule from '@modules/payments/module';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asCustomer, testCallerContext, callerContextAs } from '@tests/callers';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /**
  * The modules are registered so their subscriptions exist — specifically `orders` listening for

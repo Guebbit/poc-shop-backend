@@ -43,6 +43,9 @@ const REVIEW_WINDOW_MS = 72 * HOUR_MS;
 /** How long a paid order without stock set aside may wait: the customer is already owed goods. */
 const ORPHAN_WINDOW_MS = 4 * HOUR_MS;
 
+/** How long a class may stay unsellable: every sale of it is refused until a rate is added. */
+const TAX_RATE_WINDOW_MS = 4 * HOUR_MS;
+
 /** How long a bank may take to decide a dispute: the card networks' usual outer limit, 75 days. */
 const AWAITING_BANK_MS = 75 * DAY_MS;
 
@@ -216,6 +219,22 @@ export const paidWithoutHoldOpening = (orderId: string, now: Date): ShopOpening 
     subject: 'Paid order without stock set aside',
     message: `Order ${orderId} is paid but no units were set aside for it. Find stock or cancel and refund it.`,
     dueAt: new Date(now.getTime() + ORPHAN_WINDOW_MS)
+});
+
+/**
+ * A tax class the shop cannot sell: it has no VAT rate in force. The staff who set the rates add
+ * one; the to-do clears when a rate is added.
+ *
+ * @param taxClass - the class with no rate, the to-do's record
+ * @param now - the clock
+ */
+export const taxRateMissingOpening = (taxClass: string, now: Date): ShopOpening => ({
+    kind: TaskKind.tax_rate_missing,
+    routeSet: 'TaxRuleManagement',
+    link: { type: TaskLinkType.tax_class, id: taxClass },
+    subject: `No VAT rate for the "${taxClass}" class`,
+    message: `Products in the "${taxClass}" tax class cannot be sold: the shop has no VAT rate in force for it. Add a rate on the VAT rates screen.`,
+    dueAt: new Date(now.getTime() + TAX_RATE_WINDOW_MS)
 });
 
 /** The legal deadline of a refund, as the to-do says it: the rule and the shop's calendar day. */

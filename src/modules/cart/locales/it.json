@@ -24,7 +24,8 @@
         "ship-to-country-not-supported": "Questo negozio non spedisce nel paese dell'indirizzo selezionato.",
         "payment-method-not-available": "Il metodo di pagamento scelto non è offerto da questo negozio.",
         "open-order-limit": "Hai già ordini non pagati aperti. Paga o annulla uno di questi prima di piazzarne un altro.",
-        "purchase-hold": "Il checkout è in pausa per questo account. I tuoi ordini esistenti non sono toccati e puoi ancora pagarli. Se pensi sia un errore, scrivici dal modulo di contatto."
+        "purchase-hold": "Il checkout è in pausa per questo account. I tuoi ordini esistenti non sono toccati e puoi ancora pagarli. Se pensi sia un errore, scrivici dal modulo di contatto.",
+        "tax-rate-missing": "Alcuni articoli non possono essere venduti ora perché il negozio non ha un'aliquota IVA impostata per essi — vedi `details.lines`. Rimuovili per acquistare il resto."
     },
     "validation": {
         "attributes": {

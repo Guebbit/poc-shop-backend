@@ -34,6 +34,14 @@ features:
       details: openapi.yaml covers REST contracts and asyncapi.yaml covers realtime/event contracts.
 ---
 
+::: warning VAT handling is best-effort research
+The VAT handling in this shop is best-effort research that no commercialista (accountant) has reviewed. Check it
+before you sell. The points that are least sure:
+
+- shipping VAT when every shipped item is free: the shipping is taxed as a service of its own at the standard rate;
+- the Italian figures in the starting values (`src/modules/tax-rules/defaults.countries.yaml`): the rates, the exemption reasons and the stamp rule.
+  :::
+
 ## I want to…
 
 | I want to…                                  | Go to                               |

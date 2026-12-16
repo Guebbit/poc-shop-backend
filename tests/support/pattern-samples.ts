@@ -38,6 +38,8 @@ const PATTERN_SAMPLES: Record<string, string> = {
     '^[a-z0-9][a-z0-9-]*$': 'abc',
     '^[a-z]{2}$': 'it',
     '^[A-Za-z0-9_-]+$': 'abc',
+    // An exemption reason's `key` (tax-rules): lowercase snake_case.
+    '^[a-z0-9_]+$': 'abc',
     // `paymentMethodRef`: a provider handle must contain a letter, so a card number is refused.
     '^[\\d_-]*[A-Za-z][\\w-]*$': 'pm_card_visa',
     /**

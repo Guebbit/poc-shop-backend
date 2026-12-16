@@ -39,8 +39,10 @@ import { withTransaction } from '@infrastructure/runtime/database';
 import { testCallerContext } from '@tests/callers';
 import { removeLevel } from '../factories';
 import { inventoryService } from '../../services';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => mockEntries.clear());
 

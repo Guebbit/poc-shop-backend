@@ -218,6 +218,18 @@ const OPENERS = [
         `orders/${ORDER}`
     ],
     [
+        'order.tax_rate_missing',
+        () =>
+            emitDomainEvent(
+                'order.tax_rate_missing',
+                { taxClasses: ['reduced'] },
+                { eventId: nextEventId() }
+            ),
+        TaskKind.tax_rate_missing,
+        'TaxRuleManagement',
+        'tax-rules'
+    ],
+    [
         'fulfillment_order.delayed (US)',
         () => emitDomainEvent('fulfillment_order.delayed', DELAY, { eventId: nextEventId() }),
         TaskKind.consent_due,
@@ -419,6 +431,16 @@ describe('what closes a task', () => {
             () => emitDomainEvent('payment.dispute_updated', { ...DISPUTE, status: 'lost' })
         ],
         [
+            'tax_rate.added',
+            () =>
+                emitDomainEvent(
+                    'order.tax_rate_missing',
+                    { taxClasses: ['reduced'] },
+                    { eventId: nextEventId() }
+                ),
+            () => emitDomainEvent('tax_rate.added', { taxClass: 'reduced' })
+        ],
+        [
             'order.canceled',
             () =>
                 emitDomainEvent(
@@ -550,6 +572,35 @@ describe('what closes a task', () => {
         const { status: actualstatus } = await onlyTask();
 
         expect(actualstatus).toBe(TaskStatus.new);
+    });
+
+    it('opens one task per missing class, linked to the class', async () => {
+        await emitDomainEvent(
+            'order.tax_rate_missing',
+            { taxClasses: ['reduced', 'standard'] },
+            { eventId: nextEventId() }
+        );
+
+        const tasks = await allTasks();
+
+        expect(tasks.map(({ link }) => [link?.type, link?.id]).toSorted()).toEqual([
+            ['tax_class', 'reduced'],
+            ['tax_class', 'standard']
+        ]);
+    });
+
+    it('closes only the to-do of the class that got its rate', async () => {
+        await emitDomainEvent(
+            'order.tax_rate_missing',
+            { taxClasses: ['reduced', 'standard'] },
+            { eventId: nextEventId() }
+        );
+
+        await emitDomainEvent('tax_rate.added', { taxClass: 'reduced' });
+
+        const tasks = await allTasks();
+        const open = tasks.filter(({ status }) => status === TaskStatus.new);
+        expect(open.map(({ link }) => link?.id)).toEqual(['standard']);
     });
 
     it('opens one task when two events race', async () => {

@@ -22,6 +22,7 @@ x-extends:
         - consent_due
         - refund_unrecorded
         - return_refund_short
+        - tax_rate_missing
     TaskLinkType:
         - order
         - payment
@@ -29,6 +30,7 @@ x-extends:
         - dispute
         - fulfillment_order
         - return
+        - tax_class
     TaskCategory:
         - order
         - cancellation

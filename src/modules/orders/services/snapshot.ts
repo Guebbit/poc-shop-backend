@@ -68,34 +68,36 @@ export const freezeOrderLines = (
     quantities: readonly number[]
 ): Promise<OrderDocumentItem[]> =>
     resolveSnapshotProducts(locale, products).then((resolvedProducts) =>
-        resolvedProducts.map((product, index) => {
-            /**
-             * The picture is never frozen — `orderLineProductSchema` has nowhere to put it, and
-             * dropping it here rather than leaving Mongoose's strict mode to ignore it on save
-             * says so in the one place a reader of this function would look.
-             *
-             * `taxClass` never rides along either — only the RATE it resolves to does, exactly
-             * like `onHand`/`reserved` are excluded above it. `rateType` is different: it has no
-             * resolved form, so it is left IN `frozenProduct` below and rides across untouched —
-             * an invoice needs it to tell a zero-rated line from an exempt one. See
-             * `FrozenOrderLineProduct`.
-             */
-            const {
-                imageUrl: _imageUrl,
-                thumbnailUrl: _thumbnailUrl,
-                taxClass,
-                ...frozenProduct
-            } = product;
-            // Checkout already refused a hidden or off-sale product, so the date alone decides.
-            const preorder = isPreorder({ releaseDate: frozenProduct.releaseDate }, new Date());
-            return {
-                product: {
-                    ...frozenProduct,
-                    taxRate: resolveTaxRate(taxClass),
-                    ...(preorder ? { preorder } : {})
-                },
-                quantity: quantities[index],
-                locale
-            };
-        })
+        Promise.all(
+            resolvedProducts.map((product, index) => {
+                /**
+                 * The picture is never frozen — `orderLineProductSchema` has nowhere to put it, and
+                 * dropping it here rather than leaving Mongoose's strict mode to ignore it on save
+                 * says so in the one place a reader of this function would look.
+                 *
+                 * `taxClass` never rides along either — only the RATE it resolves to does, exactly
+                 * like `onHand`/`reserved` are excluded above it. `rateType` is different: it has no
+                 * resolved form, so it is left IN `frozenProduct` below and rides across untouched —
+                 * an invoice needs it to tell a zero-rated line from an exempt one. See
+                 * `FrozenOrderLineProduct`.
+                 */
+                const {
+                    imageUrl: _imageUrl,
+                    thumbnailUrl: _thumbnailUrl,
+                    taxClass,
+                    ...frozenProduct
+                } = product;
+                // Checkout already refused a hidden or off-sale product, so the date alone decides.
+                const preorder = isPreorder({ releaseDate: frozenProduct.releaseDate }, new Date());
+                return resolveTaxRate(taxClass).then((taxRate) => ({
+                    product: {
+                        ...frozenProduct,
+                        taxRate,
+                        ...(preorder ? { preorder } : {})
+                    },
+                    quantity: quantities[index],
+                    locale
+                }));
+            })
+        )
     );

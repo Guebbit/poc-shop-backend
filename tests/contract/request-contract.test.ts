@@ -33,12 +33,14 @@ import { isNullable, listOperations, type Operation, type SchemaNode } from '@te
 import { seedWorld, buildUrl, requiredHeadersOf, OBJECT_ID, type World } from '@tests/spec-world';
 import * as zodSchemas from '@api/schemas.zod';
 import { givenLocale } from '@modules/locales/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MODULES_ROOT, isDeployed } from '@tests/paths';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /**
  * The table rows a module owns, kept only where that module is deployed: a checkout without it
@@ -118,6 +120,15 @@ const QUERY_FIXTURES: Partial<Record<string, QueryFixture>> = {
     'GET /tasks': { request: adminQuery('/tasks') },
     'GET /notes': { request: adminQuery('/notes') },
     'GET /orders': { request: adminQuery('/orders') },
+    ...ownedBy('tax-rules', {
+        'GET /tax-rules/rates': { request: adminQuery('/tax-rules/rates') },
+        'GET /tax-rules/exemption-reasons': {
+            request: adminQuery('/tax-rules/exemption-reasons')
+        },
+        'GET /tax-rules/country-settings': {
+            request: adminQuery('/tax-rules/country-settings')
+        }
+    }),
     'GET /purchase-holds': { request: adminQuery('/purchase-holds') },
     'GET /users': { request: adminQuery('/users') },
     'GET /orders/export': { request: adminQuery('/orders/export') },

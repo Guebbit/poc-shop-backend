@@ -31,8 +31,10 @@ import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
 import { shopTimezone } from '@modules/shop';
 import { waitForInvoice } from '../factories';
+import { addRate, seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);
@@ -185,6 +187,36 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
         const invoice = await waitForInvoice(String(order._id));
 
         expect(invoice.lines.map((line) => line.rateType)).toEqual(['zero_rated', 'exempt']);
+    });
+
+    /**
+     * Every shipped item free: the shipping follows no line, so it is a service of its own at the
+     * standard rate the order froze (0.22), not the one in force when the invoice is issued.
+     */
+    it('freezes the shipping VAT of a free-only order at the order’s own standard rate', async () => {
+        const user = await createUser();
+        const sample = await createProduct({ price: '0.00' });
+        const order = await createOrder(user, [toOrderItem(sample, 1)], {
+            shippingCost: '5.00',
+            standardTaxRate: 0.22
+        });
+        await addRate({ taxClass: 'standard', rate: 0.3 });
+
+        await markPaid(String(order._id));
+        const invoice = await waitForInvoice(String(order._id));
+
+        expect(invoice.taxSummary).toHaveLength(1);
+        const [row] = invoice.taxSummary;
+        expect([row.rate, row.netAmount, row.taxAmount, row.grossAmount]).toEqual([
+            0.22,
+            '4.10',
+            '0.90',
+            '5.00'
+        ]);
+        expect(invoice.taxTotal).toBe('0.90');
+        expect(invoice.shippingByRate).toHaveLength(1);
+        const [shipping] = invoice.shippingByRate;
+        expect([shipping.rate, shipping.taxAmount]).toEqual([0.22, '0.90']);
     });
 
     it('numbers two invoices in the same year one apart', async () => {

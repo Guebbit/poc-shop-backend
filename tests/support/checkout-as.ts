@@ -5,8 +5,9 @@
  * check goes through here instead of spelling the body out each time.
  */
 
-// requires-module: cart
+// requires-module: cart, tax-rules
 import { api } from '@tests/http';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 /** What a client's cart screen would show as the total, in the shape the checkout request names it (decimal text). */
 export interface ShownTotal {
@@ -31,7 +32,8 @@ export const shownTotal = async (bearer: string): Promise<ShownTotal> => {
 };
 
 /**
- * Check out, naming the total the cart shows.
+ * Check out, naming the total the cart shows. The starting VAT rates are put in place first (a
+ * no-op once there): a checkout refuses a class with no rate.
  *
  * @param bearer - the `Authorization` header value of the shopper
  * @param body - the rest of the request body; an `expectedTotal` here overrides the shown one
@@ -42,9 +44,11 @@ export const checkoutAs = async (
     bearer: string,
     body: Record<string, unknown> = {},
     headers: Record<string, string> = {}
-) =>
-    api()
+) => {
+    await seedStartingRates();
+    return api()
         .post('/cart/checkout')
         .set('Authorization', bearer)
         .set(headers)
         .send({ expectedTotal: await shownTotal(bearer), ...body });
+};

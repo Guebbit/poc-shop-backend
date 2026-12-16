@@ -82,6 +82,7 @@ export const issueInvoice = (order: OrderDocument): Promise<InvoiceDocument | un
     const breakdown = orderTaxBreakdown({
         items: order.items,
         shippingCost: order.shippingCost,
+        standardRate: order.standardTaxRate,
         currency
     });
 

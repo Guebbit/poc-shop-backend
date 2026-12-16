@@ -23,8 +23,10 @@ import { registerCheckoutModules } from '@tests/checkout-modules';
 import { callerContextAs } from '@tests/callers';
 import { payByCard } from '@modules/payments/tests/factories';
 import { asSuccess } from '@tests/response';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(async () => {
     registerCheckoutModules([paymentsModule, webhooksModule]);

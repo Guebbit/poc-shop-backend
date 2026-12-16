@@ -21,8 +21,10 @@ import { webhookDeliveryRepository } from '@modules/webhooks/repository';
 import { eventually } from '@tests/eventually';
 import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
 import { asSuccess } from '@tests/response';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     resetDomainEvents();

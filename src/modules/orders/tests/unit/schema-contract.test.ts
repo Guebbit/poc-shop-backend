@@ -22,7 +22,7 @@ import {
 } from '@tests/schema';
 
 describe('orderSchema — what an order must carry', () => {
-    it('requires the contact address, the frozen currency and the order number, and nothing else', () => {
+    it('requires the contact address, the frozen currency, the order number and the frozen standard VAT rate, and nothing else', () => {
         /**
          * A set, not a list of individual checks: this fails if a `required` is REMOVED (rows
          * start persisting with no address) and equally if one is ADDED (writes a client was
@@ -30,7 +30,12 @@ describe('orderSchema — what an order must carry', () => {
          * `userId` is deliberately absent — account erasure unsets it, so the schema cannot
          * claim it is always there.
          */
-        expect(requiredPaths(orderSchema)).toEqual(['currency', 'email', 'orderNumber']);
+        expect(requiredPaths(orderSchema)).toEqual([
+            'currency',
+            'email',
+            'orderNumber',
+            'standardTaxRate'
+        ]);
     });
 
     it('stores the owner as an ObjectId, not a string', () => {

@@ -28,8 +28,10 @@ import { overrideStatus } from '../../services/override';
 import { markShipped, markDelivered, markFulfillmentComplete } from '../../services/status';
 import { ORDER_CANCELED, ORDER_CREATED, ORDER_STATUS_CHANGED } from '../../events';
 import { OrderStatus } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     jest.restoreAllMocks();

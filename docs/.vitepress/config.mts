@@ -90,6 +90,10 @@ export default defineConfig({
                                 {
                                     text: 'Orders and delivery',
                                     link: '/use-the-shop/when-something-goes-wrong-orders-and-delivery'
+                                },
+                                {
+                                    text: 'VAT and invoices',
+                                    link: '/use-the-shop/when-something-goes-wrong-invoices-and-vat'
                                 }
                             ]
                         },

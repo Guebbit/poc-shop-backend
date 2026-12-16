@@ -126,6 +126,7 @@ word each one differently:
 | --------------------------------------------------------- | -------------------------- | ------ | -------------------------------------------------------------------- |
 | the product is hidden, or deleted and not yet pulled      | `CART_PRODUCT_UNAVAILABLE` | 409    | `productId`, `title` (absent for a hard-deleted product)             |
 | off sale, sold out, or asking for more than can be bought | `CART_INSUFFICIENT_STOCK`  | 409    | `productId`, `title`, `requested`, `quantityAvailable` (0 when none) |
+| its tax class has no VAT rate in force today              | `CART_TAX_RATE_MISSING`    | 409    | `productId`, `title`, `taxClass`                                     |
 
 `quantityAvailable` is the shopper's number ([cart](./cart.md#stock-checked-in-three-places)), so the
 client caps the line to it; the refusal carries the same four fields for a customer and for staff, and
@@ -135,6 +136,8 @@ A `backorder` line passes too: `reserveForOrder` takes the shelf units there are
 unit, and the order freezes `preorder` and the promised `releaseDate` onto the line. An off-sale product is "stock 0", so it joins the stock refusal with `quantityAvailable: 0`. A removed
 line outranks the rest: one hidden line answers `CART_PRODUCT_UNAVAILABLE` even when another line is also short. Every refusal is a 409: the request conflicts with the product's current state, whether it is gone or only short.
 `CART_INSUFFICIENT_STOCK` lists every refused line at once (the pre-flight; the reserve, when a race takes the last unit between the pre-flight and the hold, lists the one it refused, read back at that moment), each with how many can be bought.
+
+`CART_TAX_RATE_MISSING` is judged before anything is held, so it moves no stock: it lists every line whose class has no rate in force, and the standard class is checked too, because shipping can fall back on it. The same refusal tells the shop's staff, once per class, through a to-do ([`orders`](./orders.md), [`shop-tasks`](./shop-tasks-todos.md)); adding a rate for the class closes it.
 
 ## The price check
 

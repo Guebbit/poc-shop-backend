@@ -19,8 +19,10 @@ import { markPaid } from '../../friends/payments';
 import { OrderStatus } from '@types';
 import { freezeDate, advanceDate } from '@tests/clock';
 import { reauthWindowSeconds } from '@kernel/config';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** An order with real lines — the download-scope suite is `invoicing`'s own, not this file's. */
 const seedOrderFor = async (user: Parameters<typeof createOrder>[0], status?: OrderStatus) => {

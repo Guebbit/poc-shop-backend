@@ -107,7 +107,8 @@
             "objection-title": "Il tuo diritto di opposizione",
             "objection": "Applichiamo questa sospensione perché abbiamo un legittimo interesse a evitare abusi del checkout. Puoi opporti in qualsiasi momento (art. 21 GDPR): scrivilo nel messaggio e indica il motivo. Puoi anche presentare reclamo alla tua autorità per la protezione dei dati (art. 77).",
             "privacy-label": "Come trattiamo i tuoi dati"
-        }
+        },
+        "tax-rate-missing": "Alcuni articoli di questo ordine non possono essere venduti ora perché il negozio non ha un'aliquota IVA impostata per essi — vedi `details.lines`."
     },
     "validation": {
         "attributes": {

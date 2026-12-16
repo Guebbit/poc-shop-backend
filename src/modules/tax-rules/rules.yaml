@@ -1,0 +1,18 @@
+# This module audit names, as data the PHP twin copies.
+#
+# Not read at boot. npm run regenerate writes rules.generated.ts from it, because the strings
+# type the app-wide AuditActionMap union. The constant key is derived from value: uppercase,
+# dot to underscore.
+audit:
+    - value: admin.tax_rate.viewed
+      description: The VAT rate entries were listed.
+    - value: admin.tax_rate.created
+      description: A VAT rate entry was added.
+    - value: admin.exemption_reason.viewed
+      description: The exemption-reason entries were listed.
+    - value: admin.exemption_reason.created
+      description: An exemption-reason entry was added.
+    - value: admin.country_setting.viewed
+      description: The country-setting entries were listed.
+    - value: admin.country_setting.created
+      description: A country-setting entry was added.

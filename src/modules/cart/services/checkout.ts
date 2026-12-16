@@ -563,6 +563,15 @@ const refusalForPlaceOrder = (
         return generateReject(409, [
             { code: ERROR_CODES.CART_CHANGED, message: t('cart.changed') }
         ]);
+    if (outcome.reason === 'tax-rate-missing')
+        return generateReject(409, [
+            {
+                code: ERROR_CODES.CART_TAX_RATE_MISSING,
+                message: t('cart.tax-rate-missing'),
+                // Every line that cannot be priced, so the buyer drops them all and buys the rest.
+                details: { lines: outcome.lines }
+            }
+        ]);
     /**
      * `no-lines`/`product-missing` should not occur here — `evaluateCheckout` already proved the
      * basket good — but map them defensively rather than assume the invariant.

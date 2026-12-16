@@ -20,6 +20,7 @@ import { metricsSchema } from './metrics';
 import { outboxSchema } from './outbox';
 import { rateLimitsSchema } from './rate-limits';
 import { semanticLogNamesSchema } from './semantic-log-names';
+import { vatSchema } from './vat';
 
 /** One rules file: its schema, and the TypeScript it generates when code needs it as types. */
 export interface SharedRuleEntry {
@@ -165,6 +166,21 @@ export const SHARED_RULES: Readonly<Record<string, SharedRuleEntry>> = {
                     shape: 'verbatim',
                     field: 'semanticLogNames',
                     description: 'Field name in code to the name a log line is written with.'
+                }
+            ]
+        }
+    },
+    vat: {
+        schema: vatSchema,
+        generate: {
+            out: 'src/modules/tax-rules/vat.generated.ts',
+            exports: [
+                {
+                    exportName: 'vatRules',
+                    shape: 'verbatim',
+                    field: 'vat',
+                    description:
+                        'The tax classes a product may carry and the VAT categories a country may allow.'
                 }
             ]
         }

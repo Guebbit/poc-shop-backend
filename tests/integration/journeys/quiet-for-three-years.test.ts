@@ -29,8 +29,10 @@ import { mailsTo, useOutboxMail } from '@tests/journey-mail';
 import { newShopper, placeOrder } from '@tests/journey-orders';
 import { PLAIN_PASSWORD } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     useOutboxMail();

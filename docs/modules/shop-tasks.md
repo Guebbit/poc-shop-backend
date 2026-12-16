@@ -35,6 +35,7 @@ flowchart LR
     shop["shop"]
     stock_alerts["stock-alerts"]
     tasks["tasks"]
+    tax_rules["tax-rules"]
     wishlist["wishlist"]
 
     shop_tasks --> cart
@@ -48,6 +49,7 @@ flowchart LR
     shop_tasks --> shop
     shop_tasks --> stock_alerts
     shop_tasks --> tasks
+    shop_tasks --> tax_rules
     shop_tasks --> wishlist
     cart -. "cart.lines_removed" .-> shop_tasks
     cart -. "cart.merge_refused" .-> shop_tasks
@@ -59,6 +61,7 @@ flowchart LR
     inventory -. "inventory.hold_orphaned" .-> shop_tasks
     orders -. "order.canceled" .-> shop_tasks
     orders -. "order.purchase_hold_placed" .-> shop_tasks
+    orders -. "order.tax_rate_missing" .-> shop_tasks
     orders -. "purchase_hold.review_cleared" .-> shop_tasks
     orders -. "purchase_hold.review_flagged" .-> shop_tasks
     payments -. "payment.amount_mismatch" .-> shop_tasks
@@ -75,6 +78,7 @@ flowchart LR
     returns -. "return.closed_by_hand" .-> shop_tasks
     returns -. "return.requested" .-> shop_tasks
     stock_alerts -. "stock_alert.sent" .-> shop_tasks
+    tax_rules -. "tax_rate.added" .-> shop_tasks
     wishlist -. "wishlist.items_removed" .-> shop_tasks
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
@@ -82,7 +86,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders,products core;
-    class delivery,inventory,notifications,payments,returns,shop,stock_alerts,wishlist supporting;
+    class delivery,inventory,notifications,payments,returns,shop,stock_alerts,tax_rules,wishlist supporting;
     class tasks generic;
     class shop_tasks centre;
 ```

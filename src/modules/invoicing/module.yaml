@@ -7,6 +7,7 @@ dependsOn:
     - payments # PAYMENT_REFUNDED — the fact a credit note is issued from
     - shop # the seller block frozen on every document, and the zone its numbers are counted in
     - site # operatorIdentity: the seller block frozen on every document
+    - tax-rules # the country's printing rules (exemption reasons, stamp) frozen on a document
 rateLimits:
     invoicingRender:
         name: Invoice / credit-note renders

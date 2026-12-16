@@ -42,6 +42,7 @@ flowchart LR
     shop_tasks["shop-tasks"]
     site["site"]
     stats["stats"]
+    tax_rules["tax-rules"]
 
     cart --> shop
     delivery --> shop
@@ -53,6 +54,7 @@ flowchart LR
     returns --> shop
     shop_tasks --> shop
     stats --> shop
+    tax_rules --> shop
     shop --> site
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
@@ -60,7 +62,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders,products core;
-    class delivery,inventory,invoicing,payments,returns,shop_tasks,stats supporting;
+    class delivery,inventory,invoicing,payments,returns,shop_tasks,stats,tax_rules supporting;
     class site generic;
     class shop centre;
 ```
@@ -219,7 +221,7 @@ request the caller is waiting on, so the service sends them itself:
 - the account links
 
 **Events that skip the outbox.** `cart.lines_removed` and `cart.merge_refused` (`cart/services/cleanup.ts`, `merge.ts`),
-`wishlist.items_removed` and `order.purchase_hold_placed` are emitted in-process: a crash between the commit and the emit loses them.
+`wishlist.items_removed`, `order.purchase_hold_placed` and `order.tax_rate_missing` are emitted in-process: a crash between the commit and the emit loses them.
 
 Why: a listener covers every path that announces the fact (a request, a sweep, a recovery job), and
 a crash between the commit and the send no longer loses the mail. The rules that come with it are in [Mail from an event](../understand/outbox.md#mail-from-an-event).
@@ -249,7 +251,7 @@ Your host process then connects to that same mongod and finds a furnished shop. 
 one database.
 
 A deployment never runs any of it: `docker/deploy.sh <client>` starts the stack and its one-shot
-`setup` runs `db:sync` and then `access:bootstrap` (the same scripts as `npm run deploy:setup`, started with `node --import tsx` because the image has no npm), which upserts the shop row and
+`setup` runs `db:sync`, then `access:bootstrap`, then `tax-rules:bootstrap` (the same scripts as `npm run deploy:setup`, started with `node --import tsx` because the image has no npm), which upserts the shop row and
 nothing else, and `scenario:apply` refuses outright unless `NODE_ENV` is `development` or `test`.
 See [Deploy and rollback](../operate/deploy-and-rollback.md).
 

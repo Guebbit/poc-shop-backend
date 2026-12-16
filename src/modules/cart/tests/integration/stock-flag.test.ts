@@ -21,8 +21,10 @@ import paymentsModule from '@modules/payments/module';
 import { resetDomainEvents } from '@kernel/events';
 import { cartService } from '../../services';
 import { cartRepository } from '../../repository';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 // These cases fill a line up to the contract's 999 ceiling: lift the shop's own, lower, default.
 beforeEach(() => {

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "vat": {
+      "type": "object",
+      "properties": {
+        "ratedClasses": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]+(_[a-z]+)*$"
+          }
+        },
+        "zeroClass": {
+          "type": "string",
+          "pattern": "^[a-z]+(_[a-z]+)*$"
+        },
+        "categories": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]$"
+          }
+        }
+      },
+      "required": [
+        "ratedClasses",
+        "zeroClass",
+        "categories"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "vat"
+  ],
+  "additionalProperties": false
+}

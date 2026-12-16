@@ -13,6 +13,7 @@ dependsOn:
     - shop # the shop's country, which decides who owes a delay-consent reminder
     - stock-alerts # subscribes to its event, a back-in-stock request answered
     - tasks # opens and clears the to-dos
+    - tax-rules # subscribes to its event, a rate added, which closes a missing-rate to-do
     - users # who can act today, for the digest
     - wishlist # subscribes to its event
 jobs:

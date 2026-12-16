@@ -161,6 +161,8 @@ export interface OrderDocument
      * order actually charged.
      */
     currency: string;
+    /** The shop's standard VAT rate when the order was placed; internal, never on the wire. */
+    standardTaxRate: number;
     /**
      * The Terms version in force when the buyer placed this order at checkout, frozen from
      * `termsVersion()` like `currency`. Absent on a staff-placed order: no buyer accepted anything.
@@ -406,6 +408,12 @@ export const orderSchema = new Schema<OrderDocument>(
         },
         shippingCost: moneyPath({ nonNegative: true }),
         /**
+         * The shop's standard VAT rate when the order was placed, frozen beside the lines' own
+         * rates. Read only to tax shipping when no shipped line has a value (`orderTaxBreakdown`);
+         * internal, so `applyOrderTax` strips it from the wire.
+         */
+        standardTaxRate: { type: Number, required: true, min: 0, max: 1 },
+        /**
          * The customer's checkout choice — a preference, not a lock: a card payment still
          * settles normally regardless of this value, and then rewrites it to `card`, so the
          * field ends up saying how the order was actually paid. Absent on order creation that
@@ -623,8 +631,12 @@ const applyOrderTax = (serialized: Record<string, unknown>, currency: string) =>
     const breakdown = orderTaxBreakdown({
         items: items as TaxableLineItem[],
         shippingCost: serialized.shippingCost,
+        // Narrowing: the schema stores a number there; it is `undefined` only on a read that did not select it.
+        standardRate: serialized.standardTaxRate as number | undefined,
         currency
     });
+    // Not part of the `Order` contract: it only fed the breakdown above.
+    delete serialized.standardTaxRate;
 
     /**
      * `items` is the serialized line list; one tax-breakdown line was computed per item above, so

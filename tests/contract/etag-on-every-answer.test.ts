@@ -18,8 +18,10 @@ import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { OrderStatus } from '@types';
 import { EDITS, post, taggedWrites, type Door } from '@tests/etag-answers';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The doors that write a shop resource; the core doors are in `tests/contract/etag-on-every-answer-core.test.ts`. */
 const DOORS: Door[] = [

@@ -235,6 +235,12 @@ helper that takes the target as a runtime parameter.
 | `tasks`          | `ADMIN_TASK_VIEWED`                          | `admin.task.viewed`                          | `task`                 |
 | `tasks`          | `SYSTEM_TASK_CLEARED`                        | `system.task.cleared`                        | `task`                 |
 | `tasks`          | `SYSTEM_TASK_OPENED`                         | `system.task.opened`                         | `task`                 |
+| `tax-rules`      | `ADMIN_COUNTRY_SETTING_CREATED`              | `admin.country_setting.created`              | `country_setting`      |
+| `tax-rules`      | `ADMIN_COUNTRY_SETTING_VIEWED`               | `admin.country_setting.viewed`               | —                      |
+| `tax-rules`      | `ADMIN_EXEMPTION_REASON_CREATED`             | `admin.exemption_reason.created`             | `exemption_reason`     |
+| `tax-rules`      | `ADMIN_EXEMPTION_REASON_VIEWED`              | `admin.exemption_reason.viewed`              | —                      |
+| `tax-rules`      | `ADMIN_TAX_RATE_CREATED`                     | `admin.tax_rate.created`                     | `tax_rate`             |
+| `tax-rules`      | `ADMIN_TAX_RATE_VIEWED`                      | `admin.tax_rate.viewed`                      | —                      |
 | `users`          | `ADMIN_USER_BANNED`                          | `admin.user.banned`                          | `user`                 |
 | `users`          | `ADMIN_USER_CREATED`                         | `admin.user.created`                         | `user`                 |
 | `users`          | `ADMIN_USER_ERASED`                          | `admin.user.erased`                          | `user`                 |

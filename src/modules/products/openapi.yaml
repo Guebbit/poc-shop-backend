@@ -1070,18 +1070,18 @@ components:
                 meta:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
 
-        # Overrides the shop's default VAT rate for this product. Absent — most products — means
-        # the standard rate (`NODE_VAT_RATE_DEFAULT`) applies; every product resolves to SOME
-        # rate, this field only ever narrows it. `reduced` uses `NODE_VAT_RATE_REDUCED`; `zero`
-        # is always 0%, no configuration needed. The RESOLVED decimal rate, not this class, is
-        # what gets frozen onto an order line — see `OrderLineProduct.taxRate`.
+        # The product's VAT class: a name, not a rate. The rate is the newest dated entry of that
+        # class started by the day of sale (`tax-rules`), and the RESOLVED decimal rate, not this
+        # class, is what gets frozen onto an order line — see `OrderLineProduct.taxRate`. The
+        # names are `shared/rules/vat.yaml`, the Directive's; `zero` is always 0%. Absent means
+        # `standard`.
         TaxClass:
             type: string
-            enum: [reduced, zero]
+            enum: [standard, reduced, second_reduced, super_reduced, zero]
             description: >-
-                A category of goods taxed below the shop's standard VAT rate — books, food,
-                medicine and similar, depending on the deployment's own jurisdiction. Absent means
-                the standard rate.
+                The VAT class of a product: `standard`, the Directive's `reduced`, `second_reduced`
+                and `super_reduced`, or `zero`. What each charges is the shop's own dated rate for
+                the class. Absent means `standard`.
 
         # EN 16931's VAT category codes distinguish a 0%-rated line (`Z`) from an exempt one
         # (`E`) — reasons that both resolve `TaxClass: zero` to the same 0% rate but print a

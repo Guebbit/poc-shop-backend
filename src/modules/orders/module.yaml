@@ -7,6 +7,7 @@ dependsOn:
     - products # a line copies the catalogue row's fields at purchase time
     - shop # the currency a total is frozen in, and the seller on its emails
     - site # operatorIdentity: the seller on its emails
+    - tax-rules # rateFor: the shop's standard rate frozen on every order
     - users # a buyer's stored locale for emails; the account a hold is placed on; its hard delete runs the erase hook
 rateLimits:
     ordersExport:

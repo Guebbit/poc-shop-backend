@@ -623,6 +623,20 @@ rules:
       credential: false
       description: Read the shop's sales numbers — revenue, orders, products, customers, the payments mix.
 
+    - action: read
+      subject: TaxRule
+      module: tax-rules
+      scope: tenant
+      description: List the VAT rates and VAT country rules, past and future.
+    - action: create
+      subject: TaxRule
+      module: tax-rules
+      scope: tenant
+      description: Add a VAT rate or a VAT country rule, dated from today or later.
+      # Every future price splits its VAT by these, and every legal document quotes them: a
+      # stolen access token proves nothing about how recently its holder typed their password.
+      stepUp: critical
+
 # The permission sets. A set is the unit a role lists, so a role never names a rule directly.
 # Each module declares its own beside its rules, and a new module's sets are listed in
 # `authorization-roles.yaml` by `admin`.
@@ -897,6 +911,17 @@ sets:
       description: Read the shop's sales numbers.
       rules:
           - read:Stats
+
+    - name: TaxRuleDisplay
+      module: tax-rules
+      description: See the VAT rates and country rules.
+      rules:
+          - read:TaxRule
+    - name: TaxRuleManagement
+      module: tax-rules
+      description: Add VAT rates and country rules; entries are never edited or removed.
+      rules:
+          - create:TaxRule
 
 # WHY THERE IS NO WILDCARD OF ANY KIND
 #

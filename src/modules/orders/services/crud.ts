@@ -199,6 +199,14 @@ export const create = async (
         // Only a `commitWith` step can lose a race, and this door passes none.
         if (outcome.reason === 'superseded')
             throw new Error('placeOrder reported a lost race for a write with no commitWith step');
+        if (outcome.reason === 'tax-rate-missing')
+            return generateReject(409, [
+                {
+                    code: ERROR_CODES.ORDER_TAX_RATE_MISSING,
+                    message: t('orders.tax-rate-missing'),
+                    details: { lines: outcome.lines }
+                }
+            ]);
         return generateReject(409, [
             {
                 code: ERROR_CODES.ORDER_INSUFFICIENT_STOCK,

@@ -1,0 +1,13 @@
+# The VAT vocabulary of a product: which tax classes exist and which EN 16931 categories a country
+# may allow. The rates themselves are not here: they are dated entries a staff member adds (the
+# `tax-rules` module), because a rate belongs to a deployment's country and changes by law.
+#
+# Not read at boot. `npm run regenerate` writes `src/modules/tax-rules/vat.generated.ts` from it.
+#
+# `ratedClasses` are the Directive's names (standard, reduced, second reduced, super-reduced): each
+# has a dated rate entry. `zeroClass` is always 0 and has none. A product's `taxClass` is one of
+# the two. `categories` are EN 16931's S (standard), Z (zero-rated) and E (exempt).
+vat:
+    ratedClasses: [standard, reduced, second_reduced, super_reduced]
+    zeroClass: zero
+    categories: [S, Z, E]

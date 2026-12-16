@@ -17,8 +17,10 @@ import { countOrders } from '@modules/orders/tests/factories';
 import { productService } from '@modules/products';
 import { inventoryService } from '@modules/inventory';
 import { testCallerContext } from '@tests/callers';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** A shopper with a basket of `quantity` units of one product, shipping set to pickup (free). */
 const shopperWith = async (price: string, quantity = 2) => {

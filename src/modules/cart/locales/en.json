@@ -24,7 +24,8 @@
         "ship-to-country-not-supported": "This shop does not ship to the selected address's country.",
         "payment-method-not-available": "The chosen payment method is not offered by this shop.",
         "open-order-limit": "You already have unpaid orders open. Pay or cancel one of them before placing another.",
-        "purchase-hold": "Checkout is paused for this account. Your existing orders are not affected, and you can still pay for them. If you think this is a mistake, contact us through the contact form."
+        "purchase-hold": "Checkout is paused for this account. Your existing orders are not affected, and you can still pay for them. If you think this is a mistake, contact us through the contact form.",
+        "tax-rate-missing": "Some items cannot be sold right now because the shop has no VAT rate set for them — see `details.lines`. Remove them to buy the rest."
     },
     "validation": {
         "attributes": {

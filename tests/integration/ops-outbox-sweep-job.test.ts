@@ -32,6 +32,7 @@ import { resetDomainEvents } from '@kernel/events';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { appJobs } from '../../src/app/jobs';
 import { prepareJob, runJobWork } from '../../scripts/ops/prepare-job';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 // Only the send is doubled: the build (copy, template names) runs for real.
 jest.mock('@infrastructure/adapters/mailer', () => ({
@@ -43,6 +44,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 const mockEnqueueEmail = enqueueEmail as jest.MockedFunction<typeof enqueueEmail>;
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     resetDomainEvents();

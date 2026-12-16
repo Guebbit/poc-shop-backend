@@ -19,15 +19,11 @@ import { productTranslationFieldRules } from './model';
 import { productsConfig } from './config';
 import { productsSitemapSource } from './sitemap';
 
-/** This module's manifest entry: routes, its VAT config gate, locales, the image target and the translatable fields. */
+/** This module's manifest entry: routes, its config, locales, the image target and the translatable fields. */
 export default {
     name: 'products',
     mounts: [{ basePath: '/products', routes: router }],
     languageNeutralReads: ['/products/facets'],
-    /**
-     * The catalogue resolves a product's tax class into a rate, so the rates are this module's
-     * config — `orders` only freezes the number `resolveTaxRate` hands it.
-     */
     config: [productsConfig.slice],
     locales: path.join(__dirname, 'locales'),
     imageTargets: { products: { writeback: productRepository.writebackImage } },

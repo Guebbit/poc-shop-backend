@@ -27,8 +27,10 @@ import { startWebhookReceiver, type WebhookReceiver } from '@tests/webhook-recei
 import { confirmCard, newShopper, openIntent, placeOrder } from '@tests/journey-orders';
 import { createUser } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The webhook receiver the journey runs against; closed after each case. */
 let receiver: WebhookReceiver | undefined;

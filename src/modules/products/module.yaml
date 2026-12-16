@@ -3,3 +3,4 @@ subdomain: core
 tags: [tier:shop]
 dependsOn:
     - shop # the currency every price is quoted in
+    - tax-rules # rateFor: the rate a tax class is charged

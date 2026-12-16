@@ -43,7 +43,8 @@
             "paid_without_hold": "Paid order without a stock hold",
             "consent_due": "Buyer consent to the delay due",
             "refund_unrecorded": "Refund made at the provider, not recorded",
-            "return_refund_short": "Return refund smaller than owed"
+            "return_refund_short": "Return refund smaller than owed",
+            "tax_rate_missing": "Sales blocked: no VAT rate"
         },
         "task-category": {
             "order": "Order",

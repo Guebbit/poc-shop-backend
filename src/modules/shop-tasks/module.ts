@@ -28,6 +28,7 @@ import { HOLD_ORPHANED } from '@modules/inventory';
 import {
     ORDER_CANCELED,
     ORDER_PURCHASE_HOLD_PLACED,
+    ORDER_TAX_RATE_MISSING,
     PURCHASE_HOLD_REVIEW_CLEARED,
     PURCHASE_HOLD_REVIEW_FLAGGED
 } from '@modules/orders';
@@ -46,6 +47,7 @@ import {
 } from '@modules/payments';
 import { RETURN_CLOSED_BY_HAND, RETURN_REQUESTED } from '@modules/returns';
 import { STOCK_ALERT_SENT } from '@modules/stock-alerts';
+import { TAX_RATE_ADDED } from '@modules/tax-rules';
 import { WISHLIST_ITEMS_REMOVED } from '@modules/wishlist';
 import { shopTasksConfig } from './config';
 import { shopTasksJobs } from './jobs';
@@ -88,6 +90,8 @@ export default {
         onDomainEvent(PAYMENT_DISPUTE_UPDATED, shopTasksService.onDispute);
         onDomainEvent(PAYMENT_REFUND_OWED_AFTER_DISPUTE, shopTasksService.onRefundOwedAfterDispute);
         onDomainEvent(HOLD_ORPHANED, shopTasksService.onHoldOrphaned);
+        onDomainEvent(ORDER_TAX_RATE_MISSING, shopTasksService.onTaxRateMissing);
+        onDomainEvent(TAX_RATE_ADDED, shopTasksService.onTaxRateAdded);
         onDomainEvent(ORDER_CANCELED, shopTasksService.onOrderCanceled);
         onDomainEvent(SHIPMENT_SHIPPED, shopTasksService.onShipped);
         onDomainEvent(FULFILLMENT_ORDER_CANCELED, shopTasksService.onFulfillmentOrderCanceled);

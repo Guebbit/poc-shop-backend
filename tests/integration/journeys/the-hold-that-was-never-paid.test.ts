@@ -26,8 +26,10 @@ import {
     stockOf
 } from '@tests/journey-orders';
 import { createProduct } from '@modules/products/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(useOutboxMail);
 

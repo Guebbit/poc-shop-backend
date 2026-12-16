@@ -98,6 +98,13 @@ export interface OrderTaxInput {
      * raw aggregate output; absent on an order that chose no delivery method.
      */
     shippingCost?: unknown;
+    /**
+     * The shop's standard rate as it was when the order was placed. Used only when the shipping cost
+     * has no shipped line with a value to follow (every shipped item free): shipping is then a
+     * service of its own, taxed at this rate. Frozen on the order, so a later rate change cannot
+     * move an old order's figures; absent where there is no shipping to place.
+     */
+    standardRate?: number;
     /** The ISO-4217 code this order is priced in — the order's own frozen currency. */
     currency: string;
 }
@@ -140,12 +147,14 @@ interface RateGroup {
  * @param grossByLine - each line's gross goods amount
  * @param shippingByLine - each line's apportioned gross shipping share
  * @param rates - each line's own frozen rate
+ * @param ownService - shipping that follows no line, added to the group at its rate
  * @returns one group per distinct rate
  */
 const groupByRate = (
     grossByLine: readonly Money[],
     shippingByLine: readonly Money[],
-    rates: readonly number[]
+    rates: readonly number[],
+    ownService?: { rate: number; gross: Money }
 ): Map<number, RateGroup> => {
     const groups = new Map<number, RateGroup>();
     for (const [index, rate] of rates.entries()) {
@@ -155,6 +164,16 @@ const groupByRate = (
         groups.set(rate, {
             goodsGross,
             shippingGross,
+            tax: NO_MONEY,
+            goodsTax: NO_MONEY,
+            shippingTax: NO_MONEY
+        });
+    }
+    if (ownService) {
+        const current = groups.get(ownService.rate);
+        groups.set(ownService.rate, {
+            goodsGross: current?.goodsGross ?? NO_MONEY,
+            shippingGross: addMoney(current?.shippingGross ?? NO_MONEY, ownService.gross),
             tax: NO_MONEY,
             goodsTax: NO_MONEY,
             shippingTax: NO_MONEY
@@ -229,6 +248,7 @@ export const lineTaxFromRateTotals = (
 export const orderTaxBreakdown = ({
     items,
     shippingCost,
+    standardRate,
     currency
 }: OrderTaxInput): OrderTaxBreakdown => {
     const rates = items.map((item) => frozenRate(item));
@@ -241,9 +261,21 @@ export const orderTaxBreakdown = ({
     const shippingWeights = items.map((item, index) =>
         isShippedItem(item) ? grossAmounts[index] : NO_MONEY
     );
-    const shippingShares = apportion(toMinorUnits(shippingCost, currency), shippingWeights);
+    const shippingMinor = toMinorUnits(shippingCost, currency);
+    const shippingShares = apportion(shippingMinor, shippingWeights);
+    /**
+     * No shipped line has a value (all free, or none shipped), so `apportion` gave every line zero
+     * and the shipping would leave no VAT at all. It is then a service of its own at the standard
+     * rate, added to that rate's row.
+     */
+    const ownService =
+        standardRate !== undefined &&
+        shippingMinor > NO_MONEY &&
+        shippingWeights.every((weight) => weight === NO_MONEY)
+            ? { rate: standardRate, gross: shippingMinor }
+            : undefined;
 
-    const groups = groupByRate(grossAmounts, shippingShares, rates);
+    const groups = groupByRate(grossAmounts, shippingShares, rates, ownService);
     const lineTaxes = allocateLineTax(
         grossAmounts,
         rates,

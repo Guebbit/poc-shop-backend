@@ -36,6 +36,7 @@ import { registerAuditSink, type AuditEntry } from '@infrastructure/observabilit
 import { settleOutboxNudges } from '@kernel/outbox';
 import { markDomainEventsWired, resetDomainEvents } from '@kernel/events';
 import deliveryModule from '@modules/delivery/module';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -46,6 +47,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 const mockEnqueueEmail = enqueueEmail as jest.MockedFunction<typeof enqueueEmail>;
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     jest.restoreAllMocks();

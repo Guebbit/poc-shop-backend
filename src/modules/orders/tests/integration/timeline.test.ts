@@ -29,8 +29,10 @@ import { withdrawUntilFrom } from '../../domain';
 import { orderEventModel } from '../../model';
 import { cancelForErasureById } from '../../services/cancel';
 import { markShipped, markDelivered, markFulfillmentComplete } from '../../services/status';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => {
     jest.restoreAllMocks();

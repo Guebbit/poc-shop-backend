@@ -34,8 +34,10 @@ import { invoicingService } from '../../services';
 import { correctInvoice } from '../../services/correct-invoice';
 import { collectPersonalData } from '../../services/personal-data';
 import { issueCreditNote, waitForInvoice } from '../factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);

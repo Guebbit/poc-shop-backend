@@ -30,6 +30,7 @@ import { OrderStatus, type CallerContext } from '@types';
 import { MISSING_ID } from '@tests/ids';
 import { freezeDate } from '@tests/clock';
 import { userService } from '@modules/users';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 // The queue, not the copy.
 jest.mock('@infrastructure/adapters/mailer', () => ({
@@ -38,6 +39,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 }));
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The `details.lines` of a refused order for 5 units of a 1-unit product, as `caller` sees them. */
 const refusedLines = async (

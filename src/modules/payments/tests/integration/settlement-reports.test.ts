@@ -24,6 +24,7 @@ import { observePort } from '@tests/ports';
 import { asCustomer, testCallerContext, callerContextAs } from '@tests/callers';
 import * as auditPort from '@infrastructure/observability/audit';
 import * as analyticsPort from '@infrastructure/observability/analytics';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 /* Replaced, not spied on — see `tests/support/ports.ts` for why. */
 jest.mock('@infrastructure/observability/audit', () =>
@@ -36,6 +37,7 @@ jest.mock('@infrastructure/observability/analytics', () => ({
 }));
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => registerCheckoutModules([paymentsModule]));
 

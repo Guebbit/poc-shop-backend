@@ -14,6 +14,7 @@ import * as auditPort from '@infrastructure/observability/audit';
 import { observePort } from '@tests/ports';
 import { callerAs } from '@tests/callers';
 import type { CallerContext } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 /**
  * The audit port is REPLACED, not spied on — see `cancel.test.ts` for the full reasoning
@@ -30,6 +31,7 @@ jest.mock('@infrastructure/observability/analytics', () => ({
 }));
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => jest.restoreAllMocks());
 

@@ -10,7 +10,7 @@
 import { setupTestDb } from '@tests/setup-test-db';
 import { orderRepository } from '../../repository';
 import { createProduct } from '@modules/products/tests/factories';
-import { resolveTaxRate } from '@modules/products';
+import { startingRate } from '@modules/tax-rules/tests/factories';
 import { createUser } from '@modules/users/tests/factories';
 
 setupTestDb();
@@ -32,9 +32,10 @@ const makeOrderPayload = async () => {
         email: user.email,
         orderNumber: '2026-000001',
         currency: 'EUR',
+        standardTaxRate: startingRate('standard'),
         items: [
             {
-                product: { ...snapshot, taxRate: resolveTaxRate(taxClass) },
+                product: { ...snapshot, taxRate: startingRate(taxClass ?? 'standard') },
                 quantity: 2,
                 locale: 'en'
             }
