@@ -300,8 +300,6 @@ x-service-secrets: &service-secrets
 #                 own backup service is deliberately absent: up to a day of data lost, runs as root.
 #
 # docs/operate/zammad.md has the runbook.
-x-zammad-image: &zammad-image ghcr.io/zammad/zammad:7.2.4-0021@sha256:3d90e053d7429ff7790e7a2b9aa92da82d97020ddc4c73b8f6c0ba07a550c228
-x-zammad-postgres-image: &zammad-postgres-image docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
 
 # What `zammad-init`, `-railsserver`, `-scheduler`, `-websocket` and `-nginx` share (nginx overrides the
 # entrypoint and secrets: it has no database). The database password is a secret FILE; Zammad reads it
@@ -309,7 +307,7 @@ x-zammad-postgres-image: &zammad-postgres-image docker.io/library/postgres:17.12
 # starts and hands over to Zammad's own entrypoint.
 x-zammad-service: &zammad-service
     logging: *logging
-    image: *zammad-image
+    image: ghcr.io/zammad/zammad:7.2.4-0021@sha256:3d90e053d7429ff7790e7a2b9aa92da82d97020ddc4c73b8f6c0ba07a550c228
     restart: unless-stopped
     profiles: [helpdesk]
     networks: [helpdesk]
@@ -924,10 +922,10 @@ services:
     mongo-rs-init:
         logging: *logging
         networks: [default]
-        # The same image as `database` (compose.yaml). The two production-only Mongo services share this
-        # one spelling (`restore-drill-db` aliases it); they cannot move to the base file, where
-        # development would start them.
-        image: &mongo-image docker.io/library/mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
+        # The same image as `database` (compose.yaml), and as `restore-drill-db`: spelled out in each place
+        # because Dependabot cannot update an image behind a YAML anchor. They cannot move to the base file,
+        # where development would start them.
+        image: docker.io/library/mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
         restart: 'no'
         profiles: [bundled]
         <<: *data-hardening
@@ -1146,7 +1144,7 @@ services:
     restore-drill-db:
         logging: *logging
         networks: [default]
-        image: *mongo-image
+        image: docker.io/library/mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
         profiles: [restore-drill]
         <<: *data-hardening
         command: ['mongod', '--bind_ip_all', '--noauth']
@@ -1245,7 +1243,7 @@ services:
     zammad-postgres:
         logging: *logging
         networks: [helpdesk]
-        image: *zammad-postgres-image
+        image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         restart: unless-stopped
         profiles: [helpdesk]
         <<: *data-hardening
@@ -1361,7 +1359,7 @@ services:
     restore-drill-helpdesk-db:
         logging: *logging
         networks: [default]
-        image: *zammad-postgres-image
+        image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         profiles: [restore-drill]
         <<: *data-hardening
         environment:

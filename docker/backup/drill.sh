@@ -31,7 +31,7 @@ MEDIA_IMAGE="$(sed -n -E 's/^ +image: (docker.io\/dxflrs\/garage:[^ ]+).*/\1/p' 
 # The drill's own bucket and key, on its private network; the live ones are never read.
 MEDIA_KEY_ID=GK64726c6c000000000000000b
 MONGO_IMAGE="$(sed -n -E "s/^ +image: (docker.io\/library\/mongo:[^@ ]+@sha256:[0-9a-f]+).*/\1/p" compose.yaml | head -1)"
-POSTGRES_IMAGE="$(sed -n -E 's/^x-zammad-postgres-image: &zammad-postgres-image (.+)$/\1/p' compose.production.yaml)"
+POSTGRES_IMAGE="$(sed -n -E 's/^ +image: (docker.io\/library\/postgres:[^ ]+)$/\1/p' compose.production.yaml | head -1)"
 RCLONE_IMAGE="$(sed -n -E 's/^ +image: (docker.io\/rclone\/rclone:[^ ]+).*/\1/p' compose.backup-server.yaml | head -1)"
 GATUS_IMAGE="${BACKUP_DRILL_GATUS_IMAGE:-docker.io/twinproduction/gatus:v5.38.0}"
 PASS=0

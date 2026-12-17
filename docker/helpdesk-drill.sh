@@ -32,7 +32,7 @@ CLIENT_ADDRESS=127.0.0.5
 FORGED_ADDRESS=203.0.113.9
 # The Zammad image the compose file pins: the edge proxy below borrows its nginx, so the drill needs
 # no second image.
-ZAMMAD_IMAGE="$(sed -n -E 's/^x-zammad-image: &zammad-image (.+)$/\1/p' compose.production.yaml)"
+ZAMMAD_IMAGE="$(sed -n -E 's/^ +image: (ghcr\.io\/zammad\/zammad:[^ ]+)$/\1/p' compose.production.yaml | head -1)"
 TMP="$(mktemp -d)"
 PASS=0
 

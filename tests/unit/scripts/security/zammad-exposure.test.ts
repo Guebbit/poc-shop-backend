@@ -27,7 +27,7 @@ const advisory = (id: string, ...ranges: (string | null)[]): ZammadAdvisory => (
 
 /** The compose line the pin is read from, as `compose.production.yaml` writes it. */
 const composeLine = (tag: string): string =>
-    `x-zammad-image: &zammad-image ghcr.io/zammad/zammad:${tag}@sha256:${'a'.repeat(64)}\n`;
+    `    image: ghcr.io/zammad/zammad:${tag}@sha256:${'a'.repeat(64)}\n`;
 
 /** GHSA-xp9w-hhf3-vfxx as GitHub publishes it: the list names releases, the patches are two lines. */
 const xp9w = (patched = '7.0.3, 7.1.1'): ZammadAdvisory => ({

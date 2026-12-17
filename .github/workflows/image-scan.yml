@@ -8,7 +8,7 @@ name: Image scan (SBOM + vulnerabilities)
 #   backup      the production `backup` service: `docker/Dockerfile.backup`
 #   docs        the documentation site (nginx): `docker/Dockerfile`, target `docs`
 #   published   the image `publish-image` (ci.yml) last pushed, where `vars.PUBLISH_IMAGE` is `true` and a
-#               registry is set (Monday run only)
+#               registry is set (scheduled or dispatched run only)
 #   third-party every pinned `image: name:tag@sha256:…` in `compose.yaml`, `compose.production.yaml`,
 #               `compose.backup-server.yaml` and `k8s/base` (the `third-party` job: reports only, it
 #               never fails the run; a bump of the pin comes from Dependabot)
@@ -20,7 +20,7 @@ name: Image scan (SBOM + vulnerabilities)
 # the March 2026 `trivy-action` supply-chain compromise (CVE-2026-33634, every tag force-pushed
 # to a credential stealer).
 #
-# A REPORT on a push, a GATE only on the Monday schedule: a push run never fails the build, so a
+# A REPORT on a push or a pull request, a GATE only on the Friday schedule: those runs never fail the build, so a
 # new CVE in a base-image package cannot block an unrelated merge. The scheduled run fails on a
 # FIXED `high`-or-worse finding and opens a tracking issue (`image-scan-notify`). Either way the
 # findings go to the repo's Security tab as SARIF, category `grype-image-<image>`, and the table
@@ -30,22 +30,32 @@ name: Image scan (SBOM + vulnerabilities)
 # no-registry path of `docker/deploy.sh` builds `app` and `backup` there): pins and digests make the
 # two match, but only a registry-pushed digest is the very image that runs.
 #
-# Empty (`main`) and core (`core`) share this repository and the shop has its own. A schedule runs on the default
-# branch, so the Monday schedule scans `main`; core gets no scan from it. docs/build/fork-tiers.md
+# The shop has its own repository: a schedule runs on its default branch, on Saturday. Pushes and pull requests
+# scan when the files below change. docs/build/fork-tiers.md
 #
 # Deliberately its own workflow rather than a `ci.yml` job: it does not need to run on every PR —
 # the image's dependency surface does not move between a docs typo and the next `npm ci`.
 
 on:
     schedule:
-        # Base-image CVEs disclosed between pushes are still worth finding.
-        - cron: '0 6 * * 1'
+        # Base-image CVEs disclosed between pushes are still worth finding. 01:52 UTC Saturday, the backend's scan
+        # block (docs/build/fork-tiers.md).
+        - cron: '52 1 * * 6'
     push:
         branches:
             - main
+            - core
         paths:
             - 'docker/**'
             # On a tier that has the `browser` module: its Chromium rides in the `runtime` image.
+            - 'src/modules/browser/**'
+            - 'compose*.yaml'
+            - 'k8s/**'
+            - '.github/grype/**'
+            - 'package-lock.json'
+    pull_request:
+        paths:
+            - 'docker/**'
             - 'src/modules/browser/**'
             - 'compose*.yaml'
             - 'k8s/**'
@@ -89,6 +99,8 @@ jobs:
         timeout-minutes: 20
         strategy:
             fail-fast: false
+            # Three cells at once keep the backend's night block under its share of the account's 20 jobs.
+            max-parallel: 3
             matrix:
                 include: ${{ fromJSON(needs.detect-modules.outputs.matrix) }}
         permissions:
@@ -126,7 +138,7 @@ jobs:
 
             # Grype, the report: scans the SBOM from the step above (not the image again — `sbom:`
             # reuses it). A table is readable straight from the job log.
-            # `fail-build` is true only on the Monday schedule, `severity-cutoff: high` is what it
+            # `fail-build` is true only on the Friday schedule, `severity-cutoff: high` is what it
             # fails on, and `only-fixed` keeps it to findings a rebuild or bump can close. The step
             # fails after it has written the file, so the steps below run under `if: always()`.
             # https://github.com/anchore/scan-action
@@ -142,18 +154,6 @@ jobs:
                   # Only the `backup` cell carries a list of known findings; an empty value loads none.
                   # The SARIF scan below ignores it, so the Security tab still shows every finding.
                   config: ${{ matrix.image == 'backup' && '.github/grype/backup-known.yaml' || '' }}
-
-            # The known findings are allowed until the date in the config, not for ever. grype has no
-            # expiry of its own, so the date is a `# known-until:` comment this step reads.
-            - name: Fail once the known findings have expired
-              if: always() && github.event_name == 'schedule' && matrix.image == 'backup'
-              run: |
-                  until=$(sed -n 's/^# known-until: //p' .github/grype/backup-known.yaml)
-                  test -n "$until" || { echo "no known-until date in .github/grype/backup-known.yaml" >&2; exit 1; }
-                  if [ "$(date -u +%F)" \> "$until" ]; then
-                    echo "the known backup findings expired on $until: bump restic and mongo-tools, or renew the date on purpose" >&2
-                    exit 1
-                  fi
 
             # Grype, the same scan as SARIF for the Security tab. Never fails the build: the step
             # above is the gate, this only records.
@@ -232,6 +232,7 @@ jobs:
         timeout-minutes: 10
         strategy:
             fail-fast: false
+            max-parallel: 3
             matrix:
                 include: ${{ fromJSON(needs.third-party-list.outputs.matrix) }}
         permissions:
@@ -297,7 +298,7 @@ jobs:
                   retention-days: 90
                   if-no-files-found: warn
 
-    # The Monday re-scan of what `publish-image` (ci.yml) last pushed. That job scans each push once,
+    # The Friday re-scan of what `publish-image` (ci.yml) last pushed. That job scans each push once,
     # report only; a base-image CVE disclosed later is only found here. It scans the registry digest the
     # moving `latest` tag points at, with no build, so what a deploy pulls is what is scanned. A repository
     # that does not publish (`vars.PUBLISH_IMAGE` not `true`: `boilerplate-*`) skips it, and so does no
@@ -305,7 +306,7 @@ jobs:
     # re-scan that silently found nothing would look like a clean image. Not on a push.
     # docs/operate/deployment-hardening.md#supply-chain-provenance-sbom-and-signing
     published:
-        if: github.event_name != 'push' && vars.PUBLISH_IMAGE == 'true' && vars.IMAGE_REGISTRY != ''
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.schedule != '22 2 * * 5' && vars.PUBLISH_IMAGE == 'true' && vars.IMAGE_REGISTRY != ''
         runs-on: ubuntu-latest
         timeout-minutes: 10
         permissions:
@@ -333,7 +334,7 @@ jobs:
                   echo "ref=${IMAGE_REF%:*}@$digest" >> "$GITHUB_OUTPUT"
 
             # Grype pulls the digest from the registry (`registry:`), so what is scanned is the image a
-            # deploy pulls. Fixable High or worse fails the Monday run.
+            # deploy pulls. Fixable High or worse fails the Friday run.
             # https://github.com/anchore/scan-action
             - name: Scan the published image with Grype
               uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2

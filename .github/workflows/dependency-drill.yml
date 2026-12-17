@@ -11,8 +11,8 @@ name: Dependency drill
 
 on:
     schedule:
-        # Monday, after the image scan (06:00) and the Kubernetes rig (06:30): the base images move between merges too.
-        - cron: '0 7 * * 1'
+        # 02:27 UTC Wednesday, after the Kubernetes rig (docs/build/fork-tiers.md): the base images move between merges too.
+        - cron: '27 2 * * 3'
     workflow_dispatch:
 
 permissions:
@@ -34,14 +34,7 @@ jobs:
               with:
                   persist-credentials: false # no step after the checkout needs the token on disk
 
-            # The drill reads a language's messages and signs an account up. A tier without those modules has nothing to stop and start.
-            - name: Look for the modules the drill needs
-              id: modules
-              run: |
-                  if test -d src/modules/locales && test -d src/modules/account; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
-
             - name: Stop each dependency, then start it again
-              if: steps.modules.outputs.present == 'true'
               run: npm run dependency:drill
 
     drill-notify:

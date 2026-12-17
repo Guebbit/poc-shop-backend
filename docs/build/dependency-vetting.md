@@ -227,6 +227,23 @@ fix is **installable**, not when the advisory is published: a fix younger than `
 
 The prism chain's exception, with its own review date, is [above](#the-one-exception-that-stays-open).
 
+## Dependabot policy
+
+`.github/dependabot.yml` is the one place the update cadence lives. The shop's Dependabot proposes only what core
+cannot, on Wednesday (07:05 UTC, [the calendar](./fork-tiers.md)); everything else (the rest of npm, the Dockerfile
+and Kubernetes base images, GitHub Actions) reaches the shop through the merge from core, whose updates `main` takes.
+
+| Ecosystem | Pull requests                                                                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| npm       | The six packages core does not have (`allow`). At most 5 open; groups: runtime minor and patch, dev minor and patch, dev majors; a runtime major comes alone |
+| compose   | The images core does not have (`allow`): Zammad, its Postgres and its Memcached                                                                              |
+
+- **Cooldown.** Each ecosystem waits 7 days after a release; npm majors wait 30 (`semver-major-days` works for npm
+  only). Security updates ignore both.
+- **Held on purpose**, each with its reason in the file: `mongodb` (follows mongoose), `@stoplight/spectral-rulesets`
+  1.23, `typescript` 7 ([why](./pending-major-upgrades.md#typescript-7)), and a Postgres major (Zammad's database and
+  the backup image's `postgresql-client-17` move together).
+
 ## Pending updates
 
 Dependabot moves a package or an image tag. It does not see a version written in an `ARG`, an `env:` entry
@@ -242,8 +259,14 @@ tool beyond Dependabot and `gh`:
 
 The workflow keeps **one** issue, labelled `pending-updates`, in this repository. It lists the open Dependabot
 pull requests of both repositories and the binaries that are behind, with the release date. It is rewritten
-every Monday and never closed: a quiet week reads `Nothing pending (checked YYYY-MM-DD)`. It lands in GitHub
+every Saturday (02:52 UTC) and never closed: a quiet week reads `Nothing pending (checked YYYY-MM-DD)`. It lands in GitHub
 notifications, not in mail.
+
+The issue also carries a table of the CI jobs that run at 50 % of their `timeout-minutes` or more, over the
+last 10 successful runs of this repository and the paired frontend, the 75 % ones flagged
+(`scripts/ci/timeout-headroom.ts`, run by the workflow's `headroom` job, which has no write permission). A cap is
+sized on the largest tier, so a flagged job is raised before it fails, not after: the shop's `container-gate` ran
+into its old 120 minutes.
 
 - kubectl is compared inside its own minor (the pinned node allows one minor of skew), so a new minor is a
   decision, not a row.

@@ -8,8 +8,8 @@ name: CodeQL
 # DEPENDENCIES against a CVE database, this checks the code WE wrote. Neither sees the other's
 # half.
 #
-# Empty (`main`) and core (`core`) share this repository and the shop has its own: pushes and PRs on `main` and `core`
-# are analysed, and the weekly schedule runs on the default branch, so it covers `main`.
+# The shop has its own repository: pushes and PRs are analysed, and the weekly schedule runs on its default branch,
+# on Saturday.
 # docs/build/fork-tiers.md
 
 on:
@@ -22,8 +22,9 @@ on:
             - main
             - core
     schedule:
-        # Catch newly-disclosed vulnerability patterns in code that hasn't changed.
-        - cron: '0 5 * * 1'
+        # Catch newly-disclosed vulnerability patterns in code that hasn't changed. 01:07 UTC Saturday, the
+        # backend's scan block (docs/build/fork-tiers.md).
+        - cron: '7 1 * * 6'
 
 permissions:
     contents: read
