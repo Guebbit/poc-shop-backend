@@ -115,9 +115,6 @@ allowed:
       path: .github/workflows/mutation.yml
       reason: the shop's scheduled runs fall on its own day and carry no core lines
     - between: [core, shop]
-      path: .github/workflows/ci.yml
-      reason: the shop's helpdesk job reads the Zammad pin from the compose service; core's copy waits for the `ci-followups` lane
-    - between: [core, shop]
       path: .github/dependabot.yml
       reason: the shop's Dependabot runs on its own day and proposes only the packages and images core does not have; the rest comes in through the merge from core
 
