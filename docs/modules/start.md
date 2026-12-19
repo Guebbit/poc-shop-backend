@@ -83,7 +83,6 @@ flowchart TD
     api_keys --> access
     api_keys --> account
     api_keys --> users
-    audit_logs --> access
     cart --> addresses
     cart --> delivery
     cart --> inventory
@@ -179,10 +178,10 @@ flowchart TD
 | `delivery`      | inventory, orders, products, shop                                                                                             | cart, returns, shop-tasks                                                                               |
 | `payments`      | orders, shop                                                                                                                  | cart, invoicing, returns, shop-tasks, stats                                                             |
 | `returns`       | delivery, inventory, orders, payments, shop                                                                                   | shop-tasks, stats                                                                                       |
-| `access`        | —                                                                                                                             | account, api-keys, audit-logs, notifications, tasks, users                                              |
 | `account`       | access, users                                                                                                                 | api-keys, orders, tasks, zammad                                                                         |
 | `invoicing`     | browser, orders, payments, shop, site                                                                                         | stats                                                                                                   |
 | `tasks`         | access, account, users                                                                                                        | notifications, shop-tasks, zammad                                                                       |
+| `access`        | —                                                                                                                             | account, api-keys, notifications, tasks, users                                                          |
 | `notifications` | access, tasks, users, webhooks                                                                                                | shop-tasks                                                                                              |
 | `stats`         | invoicing, orders, payments, returns, shop                                                                                    | —                                                                                                       |
 | `stock-alerts`  | inventory, products, users                                                                                                    | shop-tasks                                                                                              |
@@ -191,8 +190,8 @@ flowchart TD
 | `site`          | —                                                                                                                             | invoicing, orders, shop                                                                                 |
 | `wishlist`      | cart, products                                                                                                                | shop-tasks                                                                                              |
 | `zammad`        | account, tasks, users                                                                                                         | —                                                                                                       |
-| `audit-logs`    | access                                                                                                                        | observability                                                                                           |
 | `addresses`     | —                                                                                                                             | cart                                                                                                    |
+| `audit-logs`    | —                                                                                                                             | observability                                                                                           |
 | `browser`       | —                                                                                                                             | invoicing                                                                                               |
 | `observability` | audit-logs                                                                                                                    | —                                                                                                       |
 | `webhooks`      | —                                                                                                                             | notifications                                                                                           |

@@ -44,8 +44,8 @@ staticPages:
     - contact
 
 # Staff screens a work-notice mail points at, as paths under `/<locale>/`. `{id}` is filled in by the
-# backend. Not env-overridable: a staff screen is not a deployment's choice. Every row comes from
-# the module that sends the notice.
+# backend. Not env-overridable: a staff screen is not a deployment's choice. A row is declared by
+# the module that owns its page, or else by the module that sends the notice.
 staffPages:
     webhookSubscription: webhooks/subscriptions/{id}
     return: returns/{id}
@@ -68,5 +68,6 @@ staffPages:
     awaitingTracking: sales/orders?status=shipped
     undelivered: sales/orders?status=shipped
     staleRefunds: sales/payments?tab=attention
-    user: users/{id}
     task: tasks/{id}
+    # The staff screen of one account; to-dos, tickets and mails that point staff at a person link here.
+    user: users/{id}

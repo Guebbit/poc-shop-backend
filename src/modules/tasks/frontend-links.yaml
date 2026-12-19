@@ -1,5 +1,4 @@
 staticPages:
     - contact
 staffPages:
-    user: users/{id}
     task: tasks/{id}

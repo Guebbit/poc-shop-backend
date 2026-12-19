@@ -40,7 +40,7 @@ import {
     upsertCustomer
 } from '../repository';
 
-/** The account screen a ticket links to: the `user` row of `tasks`' `frontend-links.yaml`. */
+/** The account screen a ticket links to: the `user` row of `users`' `frontend-links.yaml`. */
 const STAFF_PAGES = ownLinkRows('staffPages', { user: linkTemplate });
 
 /** The most rows one pass hands over, so a backlog cannot hold a minute-long job for an hour. */
