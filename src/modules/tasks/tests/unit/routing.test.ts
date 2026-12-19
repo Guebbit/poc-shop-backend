@@ -9,35 +9,23 @@ import { callerAs } from '@tests/callers';
 import { PERMISSION_SETS, permissionsOfRole } from '@kernel/permissions';
 import { TaskSource } from '@types';
 import { heldRouteSets, inJurisdiction } from '../../access';
-import { CONTACT_ROUTE_SET, exportFailedOpening } from '../../domain';
-
-/** The instant task state is judged at. */
-const NOW = new Date('2030-05-01T10:00:00Z');
+import { CONTACT_ROUTE_SET } from '../../domain';
 
 describe('routing', () => {
     it('routes a contact message to the set that reads contact messages', () => {
         expect(CONTACT_ROUTE_SET).toBe('TaskDisplay');
     });
 
-    it.each([
-        ['a failed export', exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW).routeSet],
-        ['a contact message', CONTACT_ROUTE_SET]
-    ])('routes %s to a declared permission set', (_name, routeSet) => {
-        expect(PERMISSION_SETS.map((set) => set.name)).toContain(routeSet);
+    it('routes a contact message to a declared permission set', () => {
+        expect(PERMISSION_SETS.map((set) => set.name)).toContain(CONTACT_ROUTE_SET);
     });
 
-    it.each([
-        ['a failed export', exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW).routeSet],
-        ['a contact message', CONTACT_ROUTE_SET]
-    ])(
-        'gives an administrator the set %s is routed to, with no special case',
-        (_name, routeSet) => {
-            const set = PERMISSION_SETS.find((candidate) => candidate.name === routeSet);
-            const held = new Set(permissionsOfRole('admin'));
+    it('gives an administrator the set a contact message is routed to, with no special case', () => {
+        const set = PERMISSION_SETS.find((candidate) => candidate.name === CONTACT_ROUTE_SET);
+        const held = new Set(permissionsOfRole('admin'));
 
-            expect(set?.rules.every((rule) => held.has(rule))).toBe(true);
-        }
-    );
+        expect(set?.rules.every((rule) => held.has(rule))).toBe(true);
+    });
 });
 
 describe('the jurisdiction of a system task', () => {

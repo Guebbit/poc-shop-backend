@@ -48,6 +48,7 @@ outside the markers, including the warning below, is written by hand.
 flowchart TD
     access
     account
+    account_tasks["account-tasks"]
     addresses
     antibot
     api_keys["api-keys"]
@@ -80,6 +81,8 @@ flowchart TD
 
     account --> access
     account --> users
+    account_tasks --> account
+    account_tasks --> tasks
     api_keys --> access
     api_keys --> account
     api_keys --> users
@@ -146,7 +149,6 @@ flowchart TD
     stock_alerts --> products
     stock_alerts --> users
     tasks --> access
-    tasks --> account
     tasks --> users
     tax_rules --> shop
     users --> access
@@ -161,7 +163,7 @@ flowchart TD
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef isolated fill:#f4f4f5,stroke:#a1a1aa,color:#52525b,stroke-dasharray:4 3;
     class cart,orders,products core;
-    class addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,tax_rules,wishlist supporting;
+    class account_tasks,addresses,delivery,inventory,invoicing,notifications,payments,returns,shop,shop_tasks,stats,stock_alerts,tax_rules,wishlist supporting;
     class access,account,api_keys,audit_logs,browser,observability,site,tasks,users,webhooks,zammad generic;
     class antibot,locales,notes,sitemap isolated;
 ```
@@ -178,9 +180,9 @@ flowchart TD
 | `delivery`      | inventory, orders, products, shop                                                                                             | cart, returns, shop-tasks                                                                               |
 | `payments`      | orders, shop                                                                                                                  | cart, invoicing, returns, shop-tasks, stats                                                             |
 | `returns`       | delivery, inventory, orders, payments, shop                                                                                   | shop-tasks, stats                                                                                       |
-| `account`       | access, users                                                                                                                 | api-keys, orders, tasks, zammad                                                                         |
+| `account`       | access, users                                                                                                                 | account-tasks, api-keys, orders, zammad                                                                 |
 | `invoicing`     | browser, orders, payments, shop, site                                                                                         | stats                                                                                                   |
-| `tasks`         | access, account, users                                                                                                        | notifications, shop-tasks, zammad                                                                       |
+| `tasks`         | access, users                                                                                                                 | account-tasks, notifications, shop-tasks, zammad                                                        |
 | `access`        | —                                                                                                                             | account, api-keys, notifications, tasks, users                                                          |
 | `notifications` | access, tasks, users, webhooks                                                                                                | shop-tasks                                                                                              |
 | `stats`         | invoicing, orders, payments, returns, shop                                                                                    | —                                                                                                       |
@@ -190,6 +192,7 @@ flowchart TD
 | `site`          | —                                                                                                                             | invoicing, orders, shop                                                                                 |
 | `wishlist`      | cart, products                                                                                                                | shop-tasks                                                                                              |
 | `zammad`        | account, tasks, users                                                                                                         | —                                                                                                       |
+| `account-tasks` | account, tasks                                                                                                                | —                                                                                                       |
 | `addresses`     | —                                                                                                                             | cart                                                                                                    |
 | `audit-logs`    | —                                                                                                                             | observability                                                                                           |
 | `browser`       | —                                                                                                                             | invoicing                                                                                               |
@@ -268,6 +271,7 @@ Ships with every deployment, whatever the project becomes.
 
 The pet-supply e-commerce domain this boilerplate demos itself with, and the staff-work and notification modules that serve it. Nothing in the core may depend on it, and the core tiers carry none of it.
 
+- [`account-tasks`](./account-tasks.md) — Opens a to-do for the staff who erase accounts when a person's data export fails, and closes it when a later export is ready.
 - [`addresses`](./addresses.md) — The address book, its own module so the cart's checkout can reach it without importing account.
 - [`browser`](./browser.md) — The one headless Chromium the app owns: it turns our own HTML into a PDF for the modules that print.
 - [`cart`](./cart.md) — One document per user, and checkout, the transaction the whole shop turns on. Deeper: [Checkout](./cart-checkout.md).

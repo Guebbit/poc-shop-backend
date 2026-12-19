@@ -9,18 +9,15 @@
  * @see docs/modules/tasks.md#system-tasks
  */
 
-import { TaskKind } from '@types';
-import { logger } from '@infrastructure/adapters/logger';
+import type { TaskKind } from '@types';
 import { recordAudit } from '@infrastructure/observability/audit';
 import { isDuplicateKey } from '@infrastructure/persistence/mongo-errors';
 import type { ClientSession } from 'mongoose';
 import { announceInTransaction } from '@kernel/outbox';
-import type { DomainEventMap, DomainEventMeta } from '@kernel/events';
+import type { DomainEventMeta } from '@kernel/events';
 import { systemCallerContext } from '@kernel/permissions';
-import { fillPath } from '@infrastructure/http/frontend-link';
 import { tasksAuditActions } from '../audit';
-import { STAFF_PAGES } from '../staff-pages';
-import { clear, exportFailedOpening, openKeyOf, type SystemOpening } from '../domain';
+import { clear, openKeyOf, type SystemOpening } from '../domain';
 import { TASK_OPENED, taskFactOf } from '../events';
 import type { TaskDocument } from '../model';
 import { taskRepository } from '../repository';
@@ -220,40 +217,3 @@ export const clearSystemTasks = (
     note?: string
 ): Promise<void> =>
     clearMatching({ openKey: { $in: kinds.map((kind) => openKeyOf(kind, link)) } }, note);
-
-/**
- * Log a handler's failure and let the outbox redeliver: a missed open is a lost task, so the
- * error propagates after it is logged.
- *
- * @param name - the event, for the log
- * @param work - the handler's work
- */
-const guarded = (name: string, work: () => Promise<void>): Promise<void> =>
-    work().catch((error: unknown) => {
-        logger.error({ message: `tasks: could not handle ${name}`, error });
-        throw error;
-    });
-
-/** The staff screen of an account: its page in the staff frontend. */
-const userWork = (userId: string): string => fillPath(STAFF_PAGES.user, { id: userId });
-
-/** The event handlers `module.ts` subscribes; each takes `(payload)`, plus `meta` if it opens one. */
-export const systemTasks = {
-    /** `account.export_failed`: a person is owed their file. */
-    onExportFailed: (payload: DomainEventMap['account.export_failed'], meta: DomainEventMeta) =>
-        guarded('account.export_failed', () =>
-            openSystemTask(
-                { ...exportFailedOpening(payload, new Date()), work: userWork(payload.userId) },
-                meta
-            )
-        ),
-
-    /** `account.export_ready`: a later export is what closes an earlier failure. */
-    onExportReady: (payload: DomainEventMap['account.export_ready']) =>
-        guarded('account.export_ready', () =>
-            clearMatching({
-                kind: TaskKind.export_failed,
-                subjectId: payload.userId
-            })
-        )
-};

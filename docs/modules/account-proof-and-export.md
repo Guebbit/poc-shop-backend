@@ -204,8 +204,9 @@ leave it out ([why](./users.md#a-phone-that-cannot-be-read)): the copy a person 
 is faithful or it is not delivered.
 
 A failed build announces `account.export_failed` in the same write that marks the row, and a ready one
-`account.export_ready`; [tasks](./tasks.md#system-tasks) opens a task for the first (the person is
-still owed the file within a month, GDPR Art. 12(3)) and closes it on the next ready export.
+`account.export_ready`; [account-tasks](./account-tasks.md) opens a task for the first (the person is
+still owed the file within a month, GDPR Art. 12(3)) and closes it on the next ready export; `tasks`
+stores it ([system tasks](./tasks.md#system-tasks)).
 
 Why the export lives in `account` and not in a `privacy` module: GDPR export, erasure and
 minimising are three jobs with three homes. Each module declares its own `personalData` section

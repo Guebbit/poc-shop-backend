@@ -9,7 +9,7 @@ Situations someone must take and close: contact messages and system-opened tasks
 
 ::: tip At a glance
 **Owns** — situations someone must take and close: a contact message a visitor sent, or a task the system opened for staff. A signed-in sender's account is recorded, so erasure and export follow it.
-**Depends on** — [`users`](./users.md) (the assignee's name) and [`access`](./access.md) (the roles of a person a task may be given to). [`notifications`](./notifications.md) depends on it (the two task events, and the main mailbox mail); the account erasure reaches it through the `personalData` manifest, never an import.
+**Depends on** — [`users`](./users.md) (the assignee's name) and [`access`](./access.md) (the roles of a person a task may be given to). [`notifications`](./notifications.md) depends on it (the two task events, and the main mailbox mail), and so do the listeners that open its system tasks, [`account-tasks`](./account-tasks.md) and [`shop-tasks`](./shop-tasks.md); the account erasure reaches it through the `personalData` manifest, never an import.
 **Breaks if you change** — the `status` doors and their stamps (`closedAt`, `resolution`, the dedup key): the retention clock and the one-open-task-per-situation rule both live there.
 :::
 
@@ -25,20 +25,18 @@ graph cannot see._
 flowchart LR
     tasks["tasks<br/><i>this module</i>"]
     access["access"]
-    account["account"]
+    account_tasks["account-tasks"]
     notifications["notifications"]
     shop_tasks["shop-tasks"]
     users["users"]
     zammad["zammad"]
 
+    account_tasks --> tasks
     notifications --> tasks
     shop_tasks --> tasks
     zammad --> tasks
     tasks --> access
-    tasks --> account
     tasks --> users
-    account -. "account.export_failed" .-> tasks
-    account -. "account.export_ready" .-> tasks
     tasks -. "task.assigned" .-> notifications
     tasks -. "task.due_soon" .-> notifications
     tasks -. "task.opened" .-> notifications
@@ -48,8 +46,8 @@ flowchart LR
     classDef supporting fill:#fef3c7,stroke:#d97706,color:#111827;
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
-    class notifications,shop_tasks supporting;
-    class access,account,users,zammad generic;
+    class account_tasks,notifications,shop_tasks supporting;
+    class access,users,zammad generic;
     class tasks centre;
 ```
 
@@ -101,10 +99,11 @@ audited read. See [a list row is a list item](../reference/responses.md#a-list-r
 
 ## System tasks {#system-tasks}
 
-A producer module announces a situation through the outbox; `tasks` subscribes (`module.ts`,
-`services/system.ts`) and opens **one task per situation**. The event that ends the situation
-closes it as `resolved` with `resolution: cleared`, so "the system closed it" shows, and its notes
-are kept. The producers never import `tasks`.
+A producer module announces a situation through the outbox; a module that listens (`shop-tasks`,
+[`account-tasks`](./account-tasks.md)) hands it to this engine (`services/system.ts`), which opens
+**one task per situation**. The event that ends the situation closes it as `resolved` with
+`resolution: cleared`, so "the system closed it" shows, and its notes are kept. `tasks` itself
+subscribes to no producer and imports neither, and the producers never import `tasks`.
 
 Full detail: [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md#system-tasks).
 

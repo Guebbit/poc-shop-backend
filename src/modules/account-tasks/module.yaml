@@ -1,0 +1,7 @@
+summary: "Opens a to-do for the staff who erase accounts when a person's data export fails, and closes it when a later export is ready."
+subdomain: supporting
+tags: [tier:shop]
+dependsOn:
+    - account # subscribes to its events, a data export failed or became ready
+    - tasks # opens and clears the to-do
+    - users # the staff page of the person the to-do is about

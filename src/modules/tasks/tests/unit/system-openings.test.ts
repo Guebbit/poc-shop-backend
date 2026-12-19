@@ -1,46 +1,31 @@
 /**
  * @module
- * What each situation `tasks` itself owns opens — `src/modules/tasks/domain/system.ts`. Pure: no
- * mocks, no database. A module's own openers are tested beside the module that owns them.
+ * What `tasks` itself holds about an opening: `src/modules/tasks/domain/system.ts` and `clear`.
+ * Pure: no mocks, no database. A module's own openers are tested beside the module that owns them.
  */
 
 import { PERMISSION_SETS } from '@kernel/permissions';
 import { TaskKind, TaskLinkType } from '@types';
-import { clear, exportFailedOpening, openKeyOf, type SystemOpening } from '../../domain';
+import { clear, openKeyOf, type SystemOpening } from '../../domain';
 
 /** The instant openings are judged at. */
 const NOW = new Date('2030-05-01T10:00:00Z');
 
-describe('the openings', () => {
-    const all: [string, SystemOpening][] = [
-        ['export failed', exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW)]
-    ];
+/** A sample opening of a kind `tasks` owns. */
+const opening: SystemOpening = {
+    kind: TaskKind.export_failed,
+    routeSet: 'UserErasure',
+    link: { type: TaskLinkType.user, id: 'u1' },
+    subject: 's',
+    message: 'm',
+    dueAt: NOW
+};
 
-    it.each(all)('%s names its kind, its record and a declared route set', (_name, opening) => {
+describe('an opening', () => {
+    it('names a real kind and a declared route set, and its key is kind, type and id', () => {
         expect(Object.values(TaskKind)).toContain(opening.kind);
         expect(PERMISSION_SETS.map((set) => set.name)).toContain(opening.routeSet);
-        expect(openKeyOf(opening.kind, opening.link)).toBe(
-            `${opening.kind}:${opening.link.type}:${opening.link.id}`
-        );
-    });
-
-    it('routes a failed export to the set that erases', () => {
-        expect(exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW)).toMatchObject({
-            routeSet: 'UserErasure',
-            link: { type: TaskLinkType.export, id: 'e1' }
-        });
-    });
-
-    it('ties the opening to its person, so export and erasure follow it', () => {
-        expect(exportFailedOpening({ userId: 'u1', exportId: 'e1' }, NOW).subjectId).toBe('u1');
-    });
-
-    it.each(all)('%s falls due 72 hours after it opens', (_name, opening) => {
-        expect(opening.dueAt.getTime() - NOW.getTime()).toBe(72 * 60 * 60 * 1000);
-    });
-
-    it('carries ids only, never an address or a name', () => {
-        for (const [, opening] of all) expect(opening.message).not.toMatch(/@/);
+        expect(openKeyOf(opening.kind, opening.link)).toBe('export_failed:user:u1');
     });
 });
 

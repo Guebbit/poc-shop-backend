@@ -25,32 +25,33 @@ graph cannot see._
 flowchart LR
     account["account<br/><i>this module</i>"]
     access["access"]
+    account_tasks["account-tasks"]
     api_keys["api-keys"]
     orders["orders"]
-    tasks["tasks"]
     users["users"]
     zammad["zammad"]
 
+    account_tasks --> account
     api_keys --> account
     orders --> account
-    tasks --> account
     zammad --> account
     account --> access
     account --> users
     users -. "user.deactivated" .-> account
     users -. "user.deletion_canceled" .-> account
     users -. "user.setup_requested" .-> account
+    account -. "account.export_failed" .-> account_tasks
+    account -. "account.export_ready" .-> account_tasks
     account -. "account.authenticator_removed" .-> api_keys
     account -. "account.sessions_revoked" .-> api_keys
-    account -. "account.export_failed" .-> tasks
-    account -. "account.export_ready" .-> tasks
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
     classDef supporting fill:#fef3c7,stroke:#d97706,color:#111827;
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class orders core;
-    class access,api_keys,tasks,users,zammad generic;
+    class account_tasks supporting;
+    class access,api_keys,users,zammad generic;
     class account centre;
 ```
 
@@ -217,6 +218,8 @@ Facebook all do the same.
 The built file lives in this module's own store (`services/export-store.ts`, `NODE_ACCOUNT_EXPORT_STORE_PATH`), not in infrastructure: nothing else reads it.
 
 Full detail: [Proving an address, deletion and data export](./account-proof-and-export.md#data-export).
+
+A failed build announces `account.export_failed`, and a later build `account.export_ready`: [`account-tasks`](./account-tasks.md) turns the first into a to-do for the staff who erase accounts and the second into its closing. This module imports no task module.
 
 The export is a background job that mails a link ([account: data export](../modules/account.md#data-export)),
 built one section at a time. Each paged collection it walks (api keys)

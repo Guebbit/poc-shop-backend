@@ -1,28 +1,29 @@
 /**
  * @module
- * The engine that opens and closes system tasks (here with the situation `tasks` itself owns: a
- * failed export), driven the way production drives them: the real
- * modules registered, a producer's event emitted (with the `eventId` the outbox stamps), the
- * task read back from storage. Pins each opener and each clearer, the dedup (a repeat touches,
- * a redelivery is a no-op, two racing events open one task), and that staff closing first wins.
+ * The engine that opens and closes system tasks, driven through its own doors
+ * (`openSystemTask`, `clearSystemTasks`) with the `eventId` the outbox stamps, the task read back
+ * from storage. Pins the dedup (a repeat touches, a redelivery is a no-op, two racing events open
+ * one task), the replacing of an out-of-date task, and that staff closing first wins. The
+ * situations a module opens are tested beside that module.
  */
 
 import { Types } from 'mongoose';
 import { setupTestDb } from '@tests/setup-test-db';
 import { setEnvironment } from '@tests/environment';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
-import { emitDomainEvent, onDomainEvent, resetDomainEvents } from '@kernel/events';
+import { onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { taskModel } from '@modules/tasks/model';
 import { taskRepository } from '@modules/tasks/repository';
 import { observePort } from '@tests/ports';
+import { DAY_MS } from '@domain-primitives/time';
 import * as auditPort from '@infrastructure/observability/audit';
 import { tasksAuditActions } from '../../audit';
-import { openSystemTask } from '../../services/system';
-import { exportFailedOpening } from '../../domain';
+import { clearSystemTasks, openSystemTask } from '../../services/system';
+import type { SystemOpening } from '../../domain';
 import { outboxEventModel, relayOutbox, settleOutboxNudges } from '@kernel/outbox';
 import { TASK_OPENED } from '../../events';
-import { TaskKind, TaskResolution, TaskStatus } from '@types';
+import { TaskKind, TaskLinkType, TaskResolution, TaskStatus } from '@types';
 import { enabledModules } from '../../../../modules';
 
 /* The audit port is replaced, not spied on — see `tests/support/ports.ts`. */
@@ -43,6 +44,20 @@ setupTestDb();
 
 /** An account that exists as an id: the system reads it back as an ObjectId. */
 const USER = new Types.ObjectId().toString();
+
+/** A sample opening of a kind `tasks` owns, about the account `USER`. */
+const opening = (): SystemOpening => ({
+    kind: TaskKind.export_failed,
+    routeSet: 'UserErasure',
+    link: { type: TaskLinkType.user, id: USER },
+    subjectId: USER,
+    subject: 's',
+    message: 'm',
+    dueAt: new Date(Date.now() + DAY_MS)
+});
+
+/** Closes the sample's situation, as the module that owns its ending does. */
+const close = () => clearSystemTasks([TaskKind.export_failed], opening().link);
 
 /** Counter behind the outbox row ids the cases hand out. */
 let eventCounter = 0;
@@ -81,70 +96,24 @@ const watchOpened = () => {
 };
 
 describe('what opens a task', () => {
-    it.each([
-        [
-            'account.export_failed',
-            () =>
-                emitDomainEvent(
-                    'account.export_failed',
-                    { userId: USER, exportId: 'ex1' },
-                    { eventId: nextEventId() }
-                ),
-            TaskKind.export_failed,
-            'UserErasure'
-        ]
-    ])(
-        '%s opens one open system task in the right jurisdiction',
-        async (_name, emit, kind, set) => {
-            await emit();
+    it("opens one open system task with the opening's kind, set, key and due date", async () => {
+        const { dueAt } = opening();
 
-            const task = await onlyTask();
-            expect(task.kind).toBe(kind);
-            expect(task.routeSet).toBe(set);
-            expect(task.status).toBe(TaskStatus.new);
-            expect(task.source).toBe('system');
-            expect(task.openKey).toBeDefined();
-            expect(task.dueAt).toBeInstanceOf(Date);
-        }
-    );
+        await openSystemTask({ ...opening(), dueAt }, { eventId: nextEventId() });
 
-    it('stamps the screen that does the work, so the alert opens it', async () => {
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
-
-        const { work: actualwork } = await onlyTask();
-
-        expect(actualwork).toBe(`users/${USER}`);
-    });
-
-    it('opens nothing when an export succeeds: only a failure is a situation', async () => {
-        await emitDomainEvent(
-            'account.export_ready',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
-
-        expect(await allTasks()).toHaveLength(0);
+        const task = await onlyTask();
+        expect(task.kind).toBe(TaskKind.export_failed);
+        expect(task.routeSet).toBe('UserErasure');
+        expect(task.status).toBe(TaskStatus.new);
+        expect(task.source).toBe('system');
+        expect(task.openKey).toBe(`export_failed:user:${USER}`);
+        expect(task.dueAt).toEqual(dueAt);
     });
 });
 
 describe('what closes a task', () => {
-    it.each([
-        [
-            'a later account.export_ready',
-            () =>
-                emitDomainEvent(
-                    'account.export_failed',
-                    { userId: USER, exportId: 'ex1' },
-                    { eventId: nextEventId() }
-                ),
-            () => emitDomainEvent('account.export_ready', { userId: USER, exportId: 'ex2' })
-        ]
-    ])('%s resolves it as cleared and frees the dedup key', async (_name, open, close) => {
-        await open();
+    it('resolves it as cleared and frees the dedup key', async () => {
+        await openSystemTask(opening(), { eventId: nextEventId() });
         await close();
 
         const task = await onlyTask();
@@ -155,11 +124,7 @@ describe('what closes a task', () => {
     });
 
     it('is a no-op on a task staff already closed, and keeps their notes', async () => {
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
+        await openSystemTask(opening(), { eventId: nextEventId() });
         const { _id } = await onlyTask();
         await taskRepository.appendNote(String(_id), { body: 'looked into it', at: new Date() });
         await taskModel.updateOne(
@@ -174,7 +139,7 @@ describe('what closes a task', () => {
             }
         );
 
-        await emitDomainEvent('account.export_ready', { userId: USER, exportId: 'ex2' });
+        await close();
 
         const task = await onlyTask();
         expect(task.resolution).toBe(TaskResolution.staff);
@@ -186,16 +151,8 @@ describe('dedup', () => {
     it('touches the open task on a repeat of the situation, and announces nothing twice', async () => {
         const opened = watchOpened();
 
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
+        await openSystemTask(opening(), { eventId: nextEventId() });
+        await openSystemTask(opening(), { eventId: nextEventId() });
 
         await settleOutboxNudges();
 
@@ -211,11 +168,7 @@ describe('dedup', () => {
             if (attempts === 1) throw new Error('listener down');
         });
 
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
+        await openSystemTask(opening(), { eventId: nextEventId() });
         await settleOutboxNudges();
 
         // The first pass failed: the row waits, with its backoff, instead of being lost.
@@ -237,18 +190,10 @@ describe('dedup', () => {
 
     it('ignores a redelivery of the same event, even after the task closed', async () => {
         const eventId = nextEventId();
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId }
-        );
-        await emitDomainEvent('account.export_ready', { userId: USER, exportId: 'ex2' });
+        await openSystemTask(opening(), { eventId });
+        await close();
 
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId }
-        );
+        await openSystemTask(opening(), { eventId });
 
         const tasks = await allTasks();
         expect(tasks).toHaveLength(1);
@@ -256,17 +201,9 @@ describe('dedup', () => {
     });
 
     it('opens a new task when the same situation returns after it closed', async () => {
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
-        await emitDomainEvent('account.export_ready', { userId: USER, exportId: 'ex2' });
-        await emitDomainEvent(
-            'account.export_failed',
-            { userId: USER, exportId: 'ex1' },
-            { eventId: nextEventId() }
-        );
+        await openSystemTask(opening(), { eventId: nextEventId() });
+        await close();
+        await openSystemTask(opening(), { eventId: nextEventId() });
 
         const tasks = await allTasks();
         expect(tasks.map(({ status }) => status)).toEqual([TaskStatus.resolved, TaskStatus.new]);
@@ -274,16 +211,8 @@ describe('dedup', () => {
 
     it('opens one task when two events race', async () => {
         await Promise.all([
-            emitDomainEvent(
-                'account.export_failed',
-                { userId: USER, exportId: 'ex1' },
-                { eventId: nextEventId() }
-            ),
-            emitDomainEvent(
-                'account.export_failed',
-                { userId: USER, exportId: 'ex1' },
-                { eventId: nextEventId() }
-            )
+            openSystemTask(opening(), { eventId: nextEventId() }),
+            openSystemTask(opening(), { eventId: nextEventId() })
         ]);
 
         const task = await onlyTask();
@@ -292,11 +221,7 @@ describe('dedup', () => {
 
     it('remembers only the last events, so a task does not grow without bound', async () => {
         for (let index = 0; index < 25; index++)
-            await emitDomainEvent(
-                'account.export_failed',
-                { userId: USER, exportId: 'ex1' },
-                { eventId: nextEventId() }
-            );
+            await openSystemTask(opening(), { eventId: nextEventId() });
 
         expect(await eventIdsOnly()).toHaveLength(20);
     });
@@ -306,14 +231,14 @@ describe('replacing the open task of a situation', () => {
     const NOTE = 'Out of date: replaced.';
 
     it('closes the open task as cleared, with the note, and opens the new one in its place', async () => {
-        await openSystemTask(exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()), {
+        await openSystemTask(opening(), {
             eventId: nextEventId()
         });
         const auditSpy = observePort(auditPort.emitAuditEvent);
 
         await openSystemTask(
             {
-                ...exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
+                ...opening(),
                 message: 'The newer facts.'
             },
             { eventId: nextEventId() },
@@ -334,11 +259,11 @@ describe('replacing the open task of a situation', () => {
     });
 
     it('without the option, only touches the open task: nothing is replaced', async () => {
-        await openSystemTask(exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()), {
+        await openSystemTask(opening(), {
             eventId: nextEventId()
         });
 
-        await openSystemTask(exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()), {
+        await openSystemTask(opening(), {
             eventId: nextEventId()
         });
 
@@ -348,7 +273,7 @@ describe('replacing the open task of a situation', () => {
 
     it('opens a task when nothing is open to replace', async () => {
         await openSystemTask(
-            exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
+            opening(),
             { eventId: nextEventId() },
             { replaceOpen: { note: NOTE } }
         );
@@ -358,13 +283,13 @@ describe('replacing the open task of a situation', () => {
     });
 
     it('touches the open task, same id, when the new message is the same', async () => {
-        await openSystemTask(exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()), {
+        await openSystemTask(opening(), {
             eventId: nextEventId()
         });
         const [original] = await allTasks();
 
         await openSystemTask(
-            exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
+            opening(),
             { eventId: nextEventId() },
             { replaceOpen: { note: NOTE } }
         );
@@ -378,20 +303,14 @@ describe('replacing the open task of a situation', () => {
         const first = { eventId: nextEventId() };
         const second = { eventId: nextEventId() };
         const newer = {
-            ...exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
+            ...opening(),
             message: 'The newer facts.'
         };
-        await openSystemTask(
-            exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
-            first
-        );
+        await openSystemTask(opening(), first);
         await openSystemTask(newer, second, { replaceOpen: { note: NOTE } });
 
         await openSystemTask(newer, second, { replaceOpen: { note: NOTE } });
-        await openSystemTask(
-            exportFailedOpening({ userId: USER, exportId: 'ex1' }, new Date()),
-            first
-        );
+        await openSystemTask(opening(), first);
 
         const tasks = await allTasks();
         expect(tasks.map((task) => task.status)).toEqual([TaskStatus.resolved, TaskStatus.new]);

@@ -9,14 +9,17 @@ What kinds of task exist, which staff may take them, and how a task moves from o
 
 ## System tasks {#system-tasks}
 
-A producer module announces a situation through the outbox; `tasks` subscribes (`module.ts`,
-`services/system.ts`) and opens **one task per situation**. The event that ends the situation
+A producer module announces a situation through the outbox; a listener module (`shop-tasks`, or
+[`account-tasks`](./account-tasks.md) for the data export) hands it to `tasks` (`services/system.ts`),
+which opens **one task per situation**. The event that ends the situation
 closes it as `resolved` with `resolution: cleared`, so "the system closed it" shows, and its notes
 are kept. The producers never import `tasks`.
 
 | Kind            | Opens on                | Cleared by                                          | Due (`dueAt`) |
 | --------------- | ----------------------- | --------------------------------------------------- | ------------- |
 | `export_failed` | `account.export_failed` | a later `account.export_ready` for the same account | +72 h         |
+
+`export_failed` links to the person (`{ type: 'user', id }`), so a second failure of the same person touches the open to-do instead of opening another. A to-do opened before that change keeps its `export` link and is closed by hand.
 
 **One situation is a task or a notice, never both.** `shop-tasks`' `account_review` is opened only by
 the review flag that pauses nothing; the automatic hold already tells the staff who can place a

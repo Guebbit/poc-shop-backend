@@ -12,11 +12,7 @@
  */
 
 import type { PermissionSetName } from '@api/permission-vocabulary';
-import { TaskKind, TaskLinkType } from '@types';
-import { HOUR_MS } from '@domain-primitives/time';
-
-/** How long a person has to look at a failed export. */
-const REVIEW_WINDOW_MS = 72 * HOUR_MS;
+import type { TaskKind, TaskLinkType } from '@types';
 
 /** The first facts of a system task. */
 export interface SystemOpening {
@@ -42,22 +38,3 @@ export interface SystemOpening {
     /** Set for a task that waits on someone else for weeks: no "due soon" reminder is sent. */
     noDueSoon?: true;
 }
-
-/**
- * A data export that could not be built: the person is still owed their file.
- *
- * @param failure.userId - whose export it is
- * @param now - the clock
- */
-export const exportFailedOpening = (
-    failure: { userId: string; exportId: string },
-    now: Date
-): SystemOpening => ({
-    kind: TaskKind.export_failed,
-    routeSet: 'UserErasure',
-    link: { type: TaskLinkType.export, id: failure.exportId },
-    subjectId: failure.userId,
-    subject: 'Data export failed',
-    message: `The data export of account ${failure.userId} failed. The person is owed their file within a month: ask them to request it again, or find out why it failed.`,
-    dueAt: new Date(now.getTime() + REVIEW_WINDOW_MS)
-});

@@ -2,18 +2,15 @@
  * @module
  * Contact requests: anyone may file one, admins read and triage them. A message sent while signed
  * in records the sender's account; an anonymous one only the address typed. The export and the
- * erasure take both (see `./domain/ownership`). Announces `task.opened` / `task.assigned`; `notifications` does the telling. Opens and closes system tasks from other modules' events (`./services/system`).
+ * erasure take both (see `./domain/ownership`). Announces `task.opened` / `task.assigned`; `notifications` does the telling.
  *
  * @see docs/modules/tasks.md#its-neighbourhood
  */
 
 import path from 'node:path';
 import type { AppModule } from '@kernel/registry';
-import { onDomainEvent } from '@kernel/events';
-import { ACCOUNT_EXPORT_FAILED, ACCOUNT_EXPORT_READY } from '@modules/account';
 import { router } from './routes';
 import { tasksJobs } from './jobs';
-import { systemTasks } from './services/system';
 import { tasksRateLimits } from './rate-limits';
 import { taskService } from './services';
 import { tasksConfig } from './config';
@@ -48,11 +45,6 @@ export default {
             collect: (subject) => taskService.findSystemTasksForExport(subject)
         }
     ],
-    /** Each situation's opening event and the event that ends it: see `./services/system`. */
-    subscribe: () => {
-        onDomainEvent(ACCOUNT_EXPORT_FAILED, systemTasks.onExportFailed);
-        onDomainEvent(ACCOUNT_EXPORT_READY, systemTasks.onExportReady);
-    },
     locales: path.join(__dirname, 'locales'),
     templates: path.join(__dirname, 'templates')
 } satisfies AppModule;
