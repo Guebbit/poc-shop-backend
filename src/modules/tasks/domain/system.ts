@@ -1,8 +1,10 @@
 /**
  * @module
- * What each situation this module owns opens, as pure data: the kind, the record it is about, the
- * set that works it, the words staff read and the date it is due. A producer's event goes in; a
- * task's first facts come out. The dedup key and the write are other files' business.
+ * The first facts of a system task, as pure data.
+ *
+ * Shape:    `SystemOpening`, what every opener hands to `taskService.openSystemTask`.
+ * Openers:  `shop-tasks`, `account-tasks`; each declares its own and is tested beside it.
+ * Not here: the dedup key and the write.
  *
  * Every opener names its own route set, so jurisdiction needs no table of kinds here: a module
  * that adds kinds (see `shop-tasks`) hands its own `SystemOpening` to `taskService`.
