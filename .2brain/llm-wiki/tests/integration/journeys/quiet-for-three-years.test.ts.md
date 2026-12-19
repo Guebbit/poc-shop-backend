@@ -1,39 +1,41 @@
 ---
 source: tests/integration/journeys/quiet-for-three-years.test.ts
-source_sha256: e02cb8b4741a09da787fb5e0dd1a5b0f8a6d48f13912af7bb7acf80dc3612e9e
-context_sha256: 4f7e144f4385be17c7853d6340d87bc9ec79041b2f94d33db47852238dc61fe6
-generated_at: 2026-12-14T15:40:50.515054+00:00
+generated_at: 2026-12-19T12:35:43.240693+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/quiet-for-three-years.test.ts
 
 ## Purpose
-An end-to-end integration "journey" test for inactive-account handling. It moves a frozen clock forward over several years and checks that the shop lets go of dormant accounts in stages (minimise, warn, soft-delete, hard-delete). Each stage has a way back until the last. Staff accounts are never swept while they keep signing in. It checks the chain across modules (addresses, orders, wishlist, users, signup). Each stage's own rule is tested elsewhere.
+An integration "journey" test for the staged handling of inactive accounts. When nobody signs in for years, the shop minimises, then warns, then deactivates, then deletes. Each stage can be reversed by signing in, except the last. The test checks that this chain works across modules (addresses, orders, wishlist, users, signup). Each stage's own rule is tested elsewhere.
 
 ## Key elements
-- `it('lets go in stages, with a way back until the last')`: the single test. It seeds one product, an admin, and three shoppers (`minimisedThenBack`, `silent`, `warnedThenBack`). Each shopper adds the product to their wishlist and places an order. It then steps the clock and runs the `reap:inactive-accounts` job.
-- `beforeEach`: switches mail to the outbox and sets `NODE_INACTIVE_ACCOUNT_DAYS` to `'1460'`. The default of 0 disables deletion, and minimising starts at 1095 days.
-- `afterEach`: restores real timers with `jest.useRealTimers()`.
-- `DAY_MS`: one day in milliseconds, used for clock jumps.
-- `NOTHING`: a zeroed result (`minimised`, `warned`, `softDeleted`, `hardDeleted`). Each stage's expectation spreads it and overrides one counter.
-- `staffNow()`: a local helper that logs the admin in again after each clock jump, since every account ages with the clock.
+- **Single test `lets go in stages, with a way back until the last`**: runs the whole timeline against a frozen clock.
+- **Setup**: creates a product, an admin, and three shoppers (`minimisedThenBack`, `silent`, `warnedThenBack`). Each shopper adds the product to their wishlist and places an order.
+- **`staffNow()`**: a local helper that logs the admin in again after each clock jump, because every account ages with the clock and sessions expire after a day.
+- **`DAY_MS`**: milliseconds in a day, used with `advanceDate`.
+- **`NOTHING`**: the baseline result of `reap:inactive-accounts` (all counts zero). Each stage spreads it and overrides one count.
+- **Environment**: `NODE_INACTIVE_ACCOUNT_DAYS` is set to `'1460'`. The file's comment says the default of 0 turns deletion off and that minimising starts at 1095 days.
+
+Timeline asserted:
+1. +1096 days: 3 accounts minimised, and no warning mail yet. One shopper then signs in. Their address book is empty, while their order and wishlist item are kept.
+2. +365 days: 2 accounts warned. The shopper who came back gets no warning.
+3. One warned shopper signs in. After +31 days, 1 account is soft-deleted. The silent shopper's login returns 401, and the other two can still log in.
+4. After another +31 days, 1 account is hard-deleted. Staff search finds nothing for that email, and the address can sign up again (201).
 
 ## Relationships
-- `@tests/setup-test-db`: `setupTestDb()` provides the database.
-- `@tests/contract`: imported for its side effects.
-- `@tests/http`: supplies `api`, `authenticateAs` and `loginBearer` for requests and sign-ins.
-- `@tests/clock`: `freezeDate` and `advanceDate` drive the timeline.
-- `@tests/drain`: `runJob` runs `reap:inactive-accounts`. `drain` flushes queued work such as warning mail.
-- `@tests/journey-mail`: `useOutboxMail` and `mailsTo` check for warning mails sent to the shoppers.
-- `@tests/journey-orders`: `newShopper` and `placeOrder` create the shoppers and their orders.
-- `@tests/environment`: `setEnvironment` sets the retention threshold.
-- `@tests/body-of`: `bodyOf` parses responses (addresses, orders, wishlist, user search) against response schemas.
-- `@modules/users/tests/factories`: `PLAIN_PASSWORD`, used for the 401 login check and re-signup.
-- `@modules/products/tests/factories`: `createProduct` seeds the product.
+- `tests/support/http.ts`: provides `api`, `authenticateAs` and `loginBearer` for requests and sign-ins.
+- `tests/support/clock.ts`: `freezeDate` and `advanceDate` drive the timeline. `afterEach` restores real timers.
+- `tests/support/drain.ts`: `runJob('reap:inactive-accounts')` runs the reaper. `drain()` flushes queued work, such as warning mails, before the assertions.
+- `tests/support/journey-mail.ts`: `useOutboxMail` and `mailsTo` check mails of the type `account.inactivity-warning`.
+- `tests/support/journey-orders.ts`: `newShopper` and `placeOrder` create the shoppers and their orders.
+- `tests/support/body-of.ts`: `bodyOf` parses responses against the Zod response schemas.
+- `tests/support/environment.ts`: `setEnvironment` sets the inactivity threshold.
+- `tests/support/setup-test-db.ts`: `setupTestDb` provides the database lifecycle.
+- `tests/support/contract.ts`: imported for its side effects (`@tests/contract`).
+- Factories: `createProduct` (products), `seedStartingRates` (tax-rules, run in `beforeEach`) and `PLAIN_PASSWORD` (users).
 
 ## Notes
-- Timeline: +1096 days gives 3 minimised and no warning. +365 days gives 2 warned. +31 days gives 1 soft-deleted. Another +31 days gives 1 hard-deleted. The soft-deleted `silent` user gets a 401 on login, and after hard deletion staff search finds nothing and the same email can sign up again (201).
-- After minimising, the returning shopper's addresses are empty, but their orders and wishlist are kept.
-- The clock only moves forward. Sessions expire after a day, so staff and any account meant to stay active must sign in again after each jump.
-- The shoppers who sign in again (`minimisedThenBack`, `warnedThenBack`) are not soft-deleted.
+- The clock only moves forward, so each jump must be followed by a fresh sign-in for any account meant to stay active.
+- The shop's staff are not swept while they keep working, which is why `staffNow()` runs before every reaper job.
+- Warning mails are delivered through the outbox, so assertions must follow `drain()`.

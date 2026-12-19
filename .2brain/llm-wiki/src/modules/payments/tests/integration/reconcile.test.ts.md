@@ -1,45 +1,49 @@
 ---
 source: src/modules/payments/tests/integration/reconcile.test.ts
-source_sha256: d0b72e6af3e0be5d1fddfce207669e89913f8d1b73ff337ede6e4c8a1164fc1c
-context_sha256: 788928a3fc1c4c44c5a394716df32867689239f5177dd77ab172fa18675827a6
-generated_at: 2026-11-22T06:58:28.680306+00:00
+source_sha256: 866f573156a324c479c2b7883e54902f6bdb017d9b77d0064d7902a4dc50a024
+context_sha256: 3c1a49d0afe27f2de73b0a847231b2fd83b106bf097c709e59e4bf868fe62b4d
+generated_at: 2026-12-19T12:01:00.383700+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/reconcile.test.ts
 
 ## Purpose
-Integration tests for recovering from payment webhooks that never arrived. They cover the reconciliation sweep (`paymentService.reconcileStalePayments`), which asks the provider about stale unsettled payments. They also cover the order-cancel path, which asks the provider once when it refuses to close an intent that already succeeded. A "lost webhook" is simulated by confirming the payment at the fake PSP without telling the application.
+Integration tests for the payment reconciliation path. They check that money isn't stranded when the provider never delivers a webhook. This covers the `reconcileStalePayments` sweep, the order-cancel path when the provider's intent already succeeded, and the `payments_stuck_in_flight` metrics gauge. A "lost webhook" is simulated by confirming at the fake provider without notifying the application.
 
 ## Key elements
-- `chargedAtProvider()`: helper that creates a user, product (25.00, 10 on hand) and order. It then creates a payment intent and confirms it at the fake provider with `pm_card_visa`, so no webhook is seen. Returns `{ user, orderId }`.
-- `unconfirmedIntent()`: helper that creates an order and an intent but never presents a card. Returns `{ user, orderId, paymentId }`.
-- `paymentStatusOf` / `orderStatusOf`: helpers that read the payment status or order status for an order id, or `undefined` if missing.
-- `describe('reconcileStalePayments')`:
-  - settles a provider-charged payment: the payment becomes `succeeded` and the order `paid`, with 1 payment moved.
-  - requests at most 200 payments per run: it spies on `paymentRepository.findStaleInFlight` and expects it to be called with `(Date, 200)`.
-  - leaves payments younger than the grace window alone (returns 0, order stays `pending`).
-  - is idempotent: a second sweep after settlement returns 0.
-- `describe('... on a payment nobody attempted or that stopped')`:
-  - an unconfirmed intent stays `requires_confirmation`, and its reservation `expiresAt` is unchanged.
-  - a `declined` payment stays declined even when `retrieve` is mocked to return `open`.
-  - a payment stuck at `requires_action` (`pm_card_authentication_required`) is settled to `succeeded`/`paid` once the provider has succeeded.
-- `describe('cancelling an order whose intent already succeeded at the provider')`: `orderService.cancelOnRequestById` succeeds. After `settleOutboxNudges()`, the payment is `succeeded` and the order is `canceled`.
+- `chargedAtProvider()`: creates a user, product (25.00, onHand 10) and order, then creates a payment intent. It confirms the intent at the fake provider with `pm_card_visa` and sends no webhook. Returns `{ user, orderId }`.
+- `unconfirmedIntent()`: creates an order and an intent that was never attempted. Returns `{ user, orderId, paymentId }`.
+- `paymentStatusOf` / `orderStatusOf`: helpers that return the payment or order status, or `undefined` if missing.
+- `stuckInFlight()`: reads the `payments_stuck_in_flight` value from `metricsRegistry.getMetricsAsJSON()`. The gauge computes its value on `get`.
+- `ageThePayment(orderId, provider?)`: backdates `updatedAt` by 2 hours with a raw `paymentModel.collection.updateOne`, which bypasses mongoose. It can also overwrite `provider`.
+- Test groups:
+  - `reconcileStalePayments`:
+    - Settles a charged-but-unseen payment (payment `succeeded`, order `paid`).
+    - Requests at most 200 payments per run, checked via a spy on `paymentRepository.findStaleInFlight`.
+    - Ignores payments younger than the grace window.
+    - Is idempotent once settled.
+  - `reconcileStalePayments` on payments nobody attempted or that stopped:
+    - An unconfirmed intent is left alone, and its reservation `expiresAt` is unchanged.
+    - A `declined` payment stays declined even if the provider's `retrieve` is mocked to return `open`.
+    - A `requires_action` payment settles once the provider has succeeded.
+  - Cancelling an order whose intent already succeeded at the provider: the payment ends `succeeded` and the order `canceled`.
+  - `payments_stuck_in_flight`: reads 1 for a payment unsettled for over an hour. It reads 0 for a fresh payment, for a `manual` provider, and for an uninstalled provider (`not-installed`).
 
 ## Relationships
-- `paymentService` (`payments/services`) provides `createIntent`, `confirmPayment` and `reconcileStalePayments`. These are the code under test.
-- `paymentRepository` (`payments/repository`) is used to read payments (`findByOrderId`) and is spied on for `findStaleInFlight`.
-- `orderService` (`orders`) provides `getById` and `cancelOnRequestById`.
-- `scenarios/support/doubles/payments/fake.ts` supplies `fakePaymentProvider`, the fake PSP. The tests call its `confirm` and spy on its `retrieve`.
-- `kernel/events` (`resetDomainEvents`) is called after each test. `kernel/outbox` (`settleOutboxNudges`) is awaited so that outbox-delivered events reach their listeners.
-- `tests/checkout-modules` (`registerCheckoutModules`) registers `payments/module` before each test.
-- `tests/callers` provides `asCustomer` and `testCallerContext`.
-- The users, products and orders `tests/factories` files supply `createUser`, `createProduct`, `createOrder` and `toOrderItem`.
-- `inventory/tests/factories` supplies `reservationRepository`, used to check reservation expiry.
-- `@tests/setup-test-db` (`setupTestDb`) and `@tests/environment` (`withEnvironmentOverrides`) are imported from outside the listed neighbors.
+- `@modules/payments/services` (`paymentService`): `createIntent`, `confirmPayment` and `reconcileStalePayments` are the code under test.
+- `@modules/payments/repository` (`paymentRepository`): reads payment state and is spied on (`findStaleInFlight`).
+- `@modules/payments/model` (`paymentModel`): used for the direct backdating write.
+- `@modules/payments/module`: registered with `registerCheckoutModules([paymentsModule])` before each test.
+- `@scenarios/support/doubles/payments/fake` (`fakePaymentProvider`): `confirm` simulates the charge, and `retrieve` is mocked in one test.
+- `@modules/orders` (`orderService`): `getById` and `cancelOnRequestById`. The order factories (`createOrder`, `toOrderItem`) come from the orders test factories.
+- User and product test factories: `createUser` and `createProduct`.
+- Inventory: the `reservationRepository` import comes from `@modules/inventory/tests/factories`. It is used to check reservation expiry.
+- `@kernel/events` (`resetDomainEvents`): called after each test.
+- `@kernel/outbox` (`settleOutboxNudges`): awaited in the cancel test before asserting, so the outbox is flushed first.
+- `@infrastructure/observability/metrics-registry`: source of the `payments_stuck_in_flight` gauge.
 
 ## Notes
-- Sweep tests set `NODE_PAYMENT_RECONCILE_MINUTES: '0'` through `withEnvironmentOverrides` to make payments stale immediately. The grace-window test deliberately does not set it.
-- `reservationRepository` is imported from the inventory *tests/factories* module, not from `src/modules/inventory/repository.ts`.
-- Spies (`findStaleInFlight`, `retrieve`) are restored manually with `mockRestore()` inside the tests.
-- The cancel test expects the payment to remain `succeeded` while the order becomes `canceled`. The test title says the money is "returned", but it asserts only these two statuses.
+- Tests that need a stale payment use `withEnvironmentOverrides({ NODE_PAYMENT_RECONCILE_MINUTES: '0' }, ...)` to remove the grace window. The "younger than grace window" test runs without the override.
+- In the cancel test, the file's comment says `order.canceled` reaches its listener through the outbox, so `settleOutboxNudges()` must be awaited before asserting.
+- `setupTestDb()` handles database setup. The `jest.spyOn` mocks are restored manually with `mockRestore()`.

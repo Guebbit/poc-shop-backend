@@ -1,41 +1,40 @@
 ---
 source: src/infrastructure/http/sse.ts
 source_sha256: 5c5eb5847a579939ca200feb2183c2b1852ed7d04f66a7e709194f96655051a5
-context_sha256: eb9843b973a10229d3b6adef94ccb24a93191565a889bdc4c3db1af8fa5f2ec0
-generated_at: 2026-12-14T11:06:02.145742+00:00
+context_sha256: a37cc9d9f88d33103aac66c06acdc909f975bd880eca84bea0cc6cf8b25e8c94
+generated_at: 2026-12-19T11:02:25.250509+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/http/sse.ts
 
 ## Purpose
-Shared plumbing for every Server-Sent Events stream: response headers, per-process and per-user connection caps, a periodic fail-closed permission recheck, and teardown. What each stream writes (frames, heartbeat) and its own connection registry stay with the owning module.
+Holds the parts of a Server-Sent Events stream that every stream shares: response headers, per-process and per-user connection caps, a periodic permission recheck that fails closed, and teardown. What each stream writes (frames, heartbeat) and its own connection registry stay in the module that owns the stream.
 
 ## Key elements
-- `openSseStream(response, userId, reverify)`: admits the stream against the caps, sets SSE headers, flushes them, and starts a 30 s recheck timer. Returns an `SseStream` handle, or `undefined` if a cap refused the open (the 429/503 has already been sent, so the caller must return without registering anything).
-- `SseStream`: the handle returned to the owner.
-  - `onClose(cleanup)` registers cleanup that runs once when the stream ends (client gone or access revoked).
-  - `end()` ends the stream server-side with a jittered `retry:` field, for an owner whose frame source is gone.
-- `endSseStreams()`: ends every open stream in the process, each with a jittered `retry:`. Intended to be called once the shutdown delay is over, because `server.close()` waits on open streams.
-- `admit` / `release` (internal): maintain `openTotal` and the `openPerUser` map. A full process gets a 503 via `rejectServiceUnavailable`. A user at their share gets a 429 with `Retry-After` of 30 s.
-- Limits come from `sseConfig()`: `NODE_SSE_MAX_STREAMS` and `NODE_SSE_MAX_STREAMS_PER_USER`.
-- Headers set: `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`, and `Connection: keep-alive` unless the server is draining.
-- Constants: `REVERIFY_INTERVAL_MS` (30 s), `DRAIN_RETRY_MIN_MS` (1000) and `DRAIN_RETRY_MAX_MS` (5000, exclusive). The drain retry delay is `randomInt` between the two, so the streams of one stopped copy don't all reconnect in the same second.
+- **`openSseStream(response, userId, reverify)`**: Admits the stream against the caps, then sets status 200 and the SSE headers and flushes them. It starts a 30 s `reverify` interval and returns an `SseStream` handle. It returns `undefined` if a cap refused the open. The 429 or 503 has already been sent in that case, so the caller must not register anything.
+  - Headers set: `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, and `X-Accel-Buffering: no`.
+  - `Connection: keep-alive` is set only while the server is not draining.
+- **`SseStream`** (interface):
+  - `onClose(cleanup)` registers cleanup to run once when the stream ends.
+  - `end()` ends the stream from the server side with a jittered `retry:` field, so the client reconnects and re-reads.
+- **`endSseStreams()`**: Ends every open stream in this process, each with a jittered `retry:` delay. It is meant to run once the shutdown delay is over.
+- **`admit` / `release`** (private): Track `openTotal` and the `openPerUser` map. A full process gets a 503 via `rejectServiceUnavailable`. A user at their share gets a 429 with `Retry-After` of 30 s.
+- **Module state**: the `drainers` set holds one drain callback per open stream. The constants are `REVERIFY_INTERVAL_MS` (30 s), `PER_USER_RETRY_AFTER_SECONDS` (30), and a `retry:` range of 1000–5000 ms (upper bound exclusive).
 
 ## Relationships
-- `src/infrastructure/http/config.ts`: supplies `sseConfig()` for the caps.
+- `src/infrastructure/http/config.ts`: `sseConfig()` supplies `NODE_SSE_MAX_STREAMS` and `NODE_SSE_MAX_STREAMS_PER_USER`.
 - `src/infrastructure/http/errors.ts`: `rejectServiceUnavailable` sends the 503 when the process is full.
 - `src/infrastructure/http/response.ts`: `generateRateLimited` and `rejectResponse` build and send the per-user 429.
 - `src/infrastructure/runtime/readiness.ts`: `isServerDraining()` decides whether to offer keep-alive.
-- `src/infrastructure/runtime/server-lifecycle.ts`: the shutdown path that drains streams via `endSseStreams` (per the doc comment; the call site isn't in this file).
-- `src/modules/notifications/services/stream.ts` and `src/modules/observability/services/stream.ts`: the stream owners that call `openSseStream` (inferred from the module doc: they own frames and registries).
-- `docs/understand/defences/real-time.md` and `docs/understand/defences/denial-of-service.md`: the design rationale. The module doc links to `real-time.md#opening-the-stream`.
-- Tests: `tests/unit/infrastructure/http/sse.test.ts` (and `tests/unit/infrastructure/runtime/server-lifecycle.test.ts` for the drain interaction).
+- `src/infrastructure/runtime/server-lifecycle.ts`: By the file's own docs, `endSseStreams` is called after the shutdown delay, because closing the HTTP server waits on streams that never end on their own.
+- `src/modules/notifications/services/stream.ts` and `src/modules/observability/services/stream.ts`: These are the stream owners. They own the frames, heartbeat and registry, and call `openSseStream` and use the returned handle.
+- `tests/unit/infrastructure/http/sse.test.ts` and `tests/unit/infrastructure/runtime/server-lifecycle.test.ts`: These cover this file's behavior and its use at shutdown.
 
 ## Notes
-- Fail closed: `reverify` returning `false` or rejecting ends the stream. The file takes `reverify` as a plain callback so it stays agnostic of how a caller is authenticated.
-- Teardown is idempotent. A revoked stream ends itself, and the later `close` event would otherwise release the slot twice.
-- The `close` event handles any disconnect (tab closed, navigation, network drop, proxy timeout).
-- Cap state (`openTotal`, `openPerUser`, `drainers`) is module-level and per-process, not shared across server copies.
-- `no-transform` stops proxy rewriting (e.g. gzip) but not buffering. `X-Accel-Buffering: no` is what stops nginx buffering.
-- `endSseStreams` deletes from the `drainers` set while iterating it, which is safe for a `Set`.
+- `reverify` is a plain callback, so this file knows nothing about how a caller is authenticated. A rejected promise counts as "not allowed" and ends the stream.
+- Teardown is idempotent. A revoked stream ends itself, and the later `close` event would otherwise free the slot twice.
+- Teardown frees the slot, removes the drainer, clears the timer, and runs the registered cleanups.
+- Caps and drain bookkeeping are in-memory and per process. Nothing is shared across copies.
+- Drain jitter uses `randomInt`, so the clients of one stopped copy do not all reconnect in the same second.
+- `endSseStreams` iterates `drainers` while each drain deletes its own entry. This is safe for a `Set`.

@@ -1,23 +1,23 @@
 ---
 source: src/modules/tasks/staff-pages.ts
-source_sha256: 3a186e41c48553a4240b62786006a97109a9306770c87e84db3f06f4a30c4064
-context_sha256: fbdde9f09dc3f5d70f50310b7c7f0869dd41cf6da77d13a8cdc7ae9a7e92a027
-generated_at: 2026-12-14T14:27:14.138827+00:00
+source_sha256: 10c7cc42938a5f2a8c3db5badc910f4c626210faa92b10a311a982892d500d66
+context_sha256: a7ffd4dd03d6fe9909d970ef097483c6def310eee7576f0de0577ee0f7cc2f10
+generated_at: 2026-12-19T12:15:49.851365+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/staff-pages.ts
 
 ## Purpose
-Declares the two staff-facing screens the tasks module links people to: a single task page and a single account (user) page, such as the sender of a contact message. The link rows are read from this module's `frontend-links.yaml`.
+Declares the staff-facing page link(s) the tasks module redirects people to. It reads them from the module's own `frontend-links.yaml` and exposes them as a validated constant. The module fails at boot if the row is missing.
 
 ## Key elements
-- `STAFF_PAGES`: the exported result of `ownLinkRows('staffPages', { task: linkTemplate, user: linkTemplate })`. It holds the `task` and `user` link templates, each validated as a `linkTemplate`.
+- `STAFF_PAGES`: the result of `ownLinkRows('staffPages', { task: linkTemplate })`. It is the module's `staffPages` row from `frontend-links.yaml`, and it expects one entry, `task`, shaped as a `linkTemplate`.
 
 ## Relationships
-- Imports `linkTemplate` and `ownLinkRows` from `src/infrastructure/http/frontend-link.ts`, which supply the row-loading and template-validation mechanism.
-- `src/infrastructure/config/shared-rules/frontend-links.ts` is a graph neighbor. This file does not import it directly, so any connection is through the frontend-link infrastructure.
-- `src/modules/tasks/emails.ts` and `src/modules/tasks/services/system.ts` are graph neighbors. This file does not show how they use `STAFF_PAGES`.
+- Imports `linkTemplate` and `ownLinkRows` from `src/infrastructure/http/frontend-link.ts`. These do the row lookup and the template typing and validation.
+- `src/infrastructure/config/shared-rules/frontend-links.ts` is a graph neighbor in the frontend-links config area. The file's content shows no direct interaction with it.
+- `src/modules/tasks/emails.ts` is a sibling in the tasks module. The file's content shows no direct interaction with it.
 
 ## Notes
-- The rows are checked at load time. The module fails at boot if either the `task` or `user` row is missing from the `staffPages` section of the YAML.
+- The boot-time failure on a missing row comes from the "checked row" behavior of `ownLinkRows`. Add the `staffPages.task` entry to the module's `frontend-links.yaml` before relying on this constant.

@@ -6,61 +6,81 @@ tags:
 type: module
 module: src/modules/returns/
 files: 94
-updated: 2026-12-15T06:52:52.145359+00:00
+updated: 2026-12-19T12:57:05.074310+00:00
 ---
 
 # src/modules/returns/
 
 ## Purpose
 
-The `returns` module handles customers sending goods back and the EU withdrawal button. A withdrawal is a return opened with `reason: withdrawal`, not a separate endpoint. It also covers cancelling the unshipped remainder of a fulfillment order. It owns the `Return` record, its lifecycle (request, approve or decline, receive, cancel, close), and the rules for what can be returned, restocked and refunded. It also owns the related notice emails and webhook and domain events. Returns are keyed by `orderId`, never `userId`, so erasing an account leaves the record without a personal link. It is kept as a legal/accounting record.
+The `returns` module handles goods sent back after an order ships. That covers return requests, staff decisions, receiving the goods (restock and refund), and the EU withdrawal button. The button is a return with `reason: withdrawal`, not a separate endpoint. The module also handles cancelling the unshipped remainder of a fulfillment order, which is stored as a `Return` with `kind: 'cancellation'`. Each `Return` is keyed by `orderId`, never `userId`. Erasing an account therefore leaves no personal link, and the record is kept as a legal/accounting record.
 
 ## Key parts
 
-- **Module wiring** (`module.ts`, `index.ts`, `routes.ts`, `jobs.ts`, `config.ts`, `rate-limits.ts`): `module.ts` is the manifest the kernel uses to wire in routes, jobs, config, rate limits, public webhook events, event subscriptions, data export, locales, templates and a dev scenario. `index.ts` is the only surface sibling modules may import. `routes.ts` puts every route behind authentication. Staff routes require permission keys, and money-moving or legal-record routes require a fresh session (step-up). `jobs.ts` declares the free-text scrub job, and `config.ts` holds the retention window for that free text.
-- **Controllers** (`controllers/`): thin Express handlers for opening a return (`POST /returns`), listing and reading returns, getting return options, and the staff actions (approve, decline, receive, close, cancel, record proof of sending). They delegate to the services.
-- **Services** (`services/`): the business flows, including opening returns, cancelling a remainder (`cancel-remainder.ts`), staff cancel (`cancel.ts`) and the options read. `cancel-right.ts` is a single "who may cancel a remainder" rule shared by the refusing and offering paths, so the UI never offers what the backend rejects. This directory has more files than the ones summarized here.
-- **Domain** (`domain/`): pure rules with no Express, Mongoose or tier dependencies, so they can be unit-tested without a database.
-  - Lifecycle table: `lifecycle.ts` defines the statuses each move may start from. It backs the conditional write that makes each decision exactly-once.
-  - Quantities and restock: `quantities.ts`, `accounting.ts` and `restock.ts`.
-  - Money: `refund-amount.ts` (integer minor units), `refund-due.ts` (legal due date) and `receipt.ts`.
-  - Reasons and statement: `reasons.ts` (the two deadlines) and `statement.ts`.
-  - Order status: `status-projection.ts` collapses an order's returns into one status word for `orders`.
-- **Persistence** (`model.ts`, `repository.ts`): the `Return` model plus a small internal lock model used when opening returns. The repository adds `claimStatus`, a conditional write for exactly-once status moves, and per-order reads for the quantity check.
-- **Presentation and messaging** (`presenter.ts`, `emails.ts`, `events.ts`, `audit.ts`): `presenter.ts` turns a stored document into the `Return` contract type. `emails.ts` builds localized notice content with a single template. `events.ts` declares the domain event name constants, and `audit.ts` registers audit actions through TypeScript module augmentation.
-- **Contracts and authorization** (`openapi.yaml`, `asyncapi.*.yaml`, `authorization.yaml`, `authorization-roles.yaml`): the HTTP contract and its error codes, the domain-event and webhook fragments (`return.requested`, `return.received`, `return.closed`), and the permission model. The permission model has a custom `receive` action, tenant-scoped rules on `Return`, and separate grants for seeing, deciding and receiving. The fragments and roles are merged into shared files, and the roles file during `npm run regenerate`.
+- **Contracts and declarations**
+  - `openapi.yaml` is the HTTP contract.
+  - `asyncapi.domain-events.yaml` and `asyncapi.webhooks.yaml` are fragments for internal domain events and for the outbound webhooks `return.requested`, `return.received` and `return.closed`.
+  - `authorization.yaml` and `authorization-roles.yaml` declare permissions and role grants.
+  - `audit.ts` declares audit actions.
+  - `events.ts` holds the event name constants.
+- **Wiring**
+  - `module.ts` is the `AppModule` manifest. It lists routes, jobs, config, rate limits, public webhook events, event subscriptions, data export, locales/templates and a demo scenario.
+  - `routes.ts` is the route table. Every route requires authentication. Staff routes need a permission key, and money-moving or legal-record paths also need a fresh session (step-up).
+  - `rate-limits.ts`, `config.ts` and `jobs.ts` hold the rate limit on `POST /returns`, the free-text retention window, and the free-text scrub job.
+- **Controllers (`controllers/`)**
+  - These are thin Express handlers over the services. They cover opening a return (`POST /returns`), listing, reading, the options read, approve/decline, proof of sending, receive, cancel and close.
+- **Services (`services/`)**
+  - They implement the workflows: opening a return, cancelling a remainder, staff cancel, and reads.
+  - `cancel-right.ts` is one rule shared by the cancel door and the options read, so the UI cannot offer a cancellation the backend rejects.
+- **Domain (`domain/`)**
+  - These are pure rules with no Express, Mongoose or tier dependencies, which lint enforces. They are unit-testable without a database.
+  - `lifecycle.ts` defines the status transition table. It is the real concurrency guard, because each move backs a conditional write.
+  - `quantities.ts` and `accounting.ts` decide what can still be returned or canceled.
+  - `reasons.ts` and `refund-due.ts` encode the EU withdrawal and conformity deadlines.
+  - `refund-amount.ts` and `receipt.ts` do the refund maths and decide what receipt means for money, using integer minor units.
+  - `restock.ts` decides how many units go back on sale.
+  - `statement.ts` sets the request date and channel.
+  - `status-projection.ts` collapses an order's returns into one status word.
+- **Persistence**
+  - `model.ts` defines the `Return` record. Its lifecycle is `requested → approved → received → closed`, `requested → declined`, or `approved → canceled`.
+  - `repository.ts` offers CRUD plus `claimStatus`, a conditional write that makes each status decision exactly-once. It also has per-order reads for the quantity check.
+  - `presenter.ts` converts stored documents to the `Return` contract type.
+- **Emails**
+  - `emails.ts` builds fully localized notice content. All notices share the `returns.notice` template and differ only in copy from the locale files.
+- **Public surface**
+  - `index.ts` is the only barrel a sibling module may import. It exposes the service layer, domain, events and emails, but only the model's types. The repository stays internal, so returns can only be opened, decided or received through the services.
 
 ## How it connects
 
-The dependency graph links this module to `orders`, `delivery`, `inventory`, `payments`, `invoicing`, `products` and `users`. Only some of the relationships are documented in the files above:
-
-- **orders**: `status-projection.ts` produces the status word `orders` shows beside its own status. Returns are scoped to the caller's own orders, and the withdrawal deadlines are frozen on the order at delivery.
-- **inventory, delivery, payments**: cancelling a remainder touches delivery, inventory, the `Return` record and the refund. Receiving a return restocks units and refunds the customer, and the amounts quoted must match what `payments` sends. If the provider refuses a refund, the return stays `received` for a later sweep.
-- **Shared kernel** (`src/`, `src/infrastructure/`, `src/modules/`): the module satisfies `AppModule` and hands its jobs, rate limits and webhook events to shared registries. It uses the shared `buildRateLimiter` factory and merges its contracts into `shared/` files. The `webhooks` module's event catalogue is built from this module's `publicEvents`.
-
-The files shown don't spell out how `invoicing`, `products` or `users` are used, so this page makes no claim about them.
+- **`orders`**: `module.ts` says `returns` depends on `orders`, and `orders` knows nothing of `returns`, so the dependency points one way. `domain/status-projection.ts` produces the single return status that `orders` shows beside its own status.
+- **`inventory`, `payments`, `delivery`**: these are named in `module.ts` as dependencies. Receiving a return restocks the units and refunds the customer. Cancelling a remainder touches delivery, inventory, the `Return` record and the refund. `refund-amount.ts` computes the amount that `payments` sends.
+- **`shared/`**: the AsyncAPI fragments are merged into `shared/contracts/asyncapi.domain-events.yaml`. Role grants are merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. Audit actions register with the shared audit infrastructure through TypeScript module augmentation.
+- **Kernel and `webhooks`**: `module.ts` hands routes and jobs to the kernel registry. It projects the event constants into the `webhooks` module's public event catalogue through `publicEvents`.
 
 ## Where to start
 
-- `module.ts`: shows everything the module exposes and subscribes to in one place.
-- `domain/lifecycle.ts`: the status table that governs every return move and its concurrency guard. Then read `services/` for the flows that use it.
+- `module.ts`: shows everything the module contributes and its declared dependencies.
+- `domain/lifecycle.ts`: the status transitions and concurrency guard that every service and controller builds on.
+- `docs/modules/returns.md` is referenced for the two-deadlines background.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_returns["src/modules/returns/"]
-    m_scenarios["scenarios/<br/>57 files"]
+    m_scenarios["scenarios/<br/>58 files"]
+    m_shared["shared/<br/>55 files"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules["src/modules/<br/>267 files"]
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules["src/modules/<br/>301 files"]
     m_src_modules_delivery["src/modules/delivery/<br/>102 files"]
-    m_src_modules_inventory["src/modules/inventory/<br/>70 files"]
-    m_src_modules_invoicing["src/modules/invoicing/<br/>59 files"]
-    m_src_modules_orders["src/modules/orders/<br/>159 files"]
-    m_src_modules_payments["src/modules/payments/<br/>125 files"]
-    m_src_modules_products["src/modules/products/<br/>80 files"]
-    m_src_modules_users["src/modules/users/<br/>96 files"]
+    m_src_modules_inventory["src/modules/inventory/<br/>71 files"]
+    m_src_modules_invoicing["src/modules/invoicing/<br/>60 files"]
+    m_src_modules_orders["src/modules/orders/<br/>160 files"]
+    m_src_modules_payments["src/modules/payments/<br/>129 files"]
+    m_src_modules_products["src/modules/products/<br/>79 files"]
+    m_src_modules_users["src/modules/users/<br/>97 files"]
     m_src_modules_returns --- m_scenarios
+    m_src_modules_returns --- m_shared
     m_src_modules_returns --- m_src
     m_src_modules_returns --- m_src_infrastructure
     m_src_modules_returns --- m_src_modules
@@ -74,14 +94,14 @@ flowchart LR
     style m_src_modules_returns stroke-width:3px
 ```
 
-[[target-repo_ROOT|/ (repository root)]] · [[target-repo_scenarios|scenarios/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_delivery|src/modules/delivery/]] · [[target-repo_src_modules_inventory|src/modules/inventory/]] · [[target-repo_src_modules_invoicing|src/modules/invoicing/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_payments|src/modules/payments/]] · [[target-repo_src_modules_products|src/modules/products/]] · [[target-repo_src_modules_users|src/modules/users/]]
+[[target-repo_ROOT|/ (repository root)]] · [[target-repo_scenarios|scenarios/]] · [[target-repo_shared|shared/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_delivery|src/modules/delivery/]] · [[target-repo_src_modules_inventory|src/modules/inventory/]] · [[target-repo_src_modules_invoicing|src/modules/invoicing/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_payments|src/modules/payments/]] · [[target-repo_src_modules_products|src/modules/products/]] · [[target-repo_src_modules_users|src/modules/users/]]
 
 ## Files
-- `src/modules/returns/asyncapi.domain-events.yaml` — An AsyncAPI fragment (not a full document) declaring the domain events the returns module emits. Per its header comment, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only. It documents each event's channel, operation and payload schema.
-- `src/modules/returns/asyncapi.webhooks.yaml` — Declares the returns module's outbound webhook events (`return.requested`, `return.received`, `return.closed`) as an AsyncAPI fragment. Each event is a Standard Webhooks envelope `{ type, timestamp, data }`. The file puts the events in the public contract only while the module exists.
+- `src/modules/returns/asyncapi.domain-events.yaml` — AsyncAPI fragment declaring the domain events the returns module emits. Per its header, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml`, is backend-only, and is not a standalone document.
+- `src/modules/returns/asyncapi.webhooks.yaml` — AsyncAPI fragment declaring the returns module's outbound webhook events: `return.requested`, `return.received` and `return.closed`. Each event uses the Standard Webhooks envelope `{ type, timestamp, data }`. It is a fragment, not a standalone document. The event contract exists only while the returns module does.
 - `src/modules/returns/audit.ts` — Declares the audit action strings the returns module emits. It also registers them with the shared audit infrastructure through TypeScript module augmentation, not a shared enum. The header points to `src/modules/account/audit.ts` for the reasoning. The `admin.` prefix marks actions only staff can perform.
 - `src/modules/returns/authorization-roles.yaml` — Declares which permissions each role holds for the returns module. Its entries are merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. The header points to `docs/understand/authorization-model.md` for background.
-- `src/modules/returns/authorization.yaml` — Declares the authorization model for the `returns` module: one custom action (`receive`), three tenant-scoped rules on the `Return` subject, and three permission sets that bundle those rules for assignment. It splits "see returns", "decide returns" and "receive returned goods" into separate grants.
+- `src/modules/returns/authorization.yaml` — Declares the permission model for the `returns` module: one custom action (`receive`), three tenant-scoped rules on the `Return` subject, and three permission sets that bundle those rules for assignment to roles.
 - `src/modules/returns/config.ts` — Defines the `returns` module's configuration: the retention window for free text stored on returns. The value is read on each call rather than cached at import time. The file's header comment describes this as a pattern set by another module's config, so tests can vary it per case.
 - `src/modules/returns/controllers/get-return-options.ts` — Express controller for `GET /returns/options?orderId=`. It reports what an order can still send back and still cancel, along with the refund each cancel would owe. The server computes these values and the client only displays them.
 - `src/modules/returns/controllers/get-return.ts` — Express controller for `GET /returns/:id`. It returns a single return along with the caller's `actions`. A return on someone else's order gets the same 404 as a nonexistent one. On success it also records a staff-read audit entry that names the order's buyer as the subject.
@@ -107,9 +127,9 @@ flowchart LR
 - `src/modules/returns/events.ts` — Declares the domain event name constants that the `returns` module emits. The events themselves are defined in `./asyncapi.domain-events.yaml`. Each constant is projected into the `webhooks` module's public event catalogue by `publicEvents` in `module.ts`.
 - `src/modules/returns/index.ts` — Public barrel for the Returns module. Per its header comment, it is the only surface a sibling module may import. It re-exports the service layer, domain, events and emails, and exposes the model as types only. `returnRepository` and the model's runtime stay internal. The comment gives the reason: returns should only be opened, decided or received through the service rules that make each of those steps exactly-once.
 - `src/modules/returns/jobs.ts` — Declares the scheduled jobs owned by the `returns` module. Currently it contains a single job: the free-text scrub, which removes or scrubs free-text data on returns. It exists so the module can hand its job declarations to the kernel's job registry.
-- `src/modules/returns/model.ts` — Defines the persisted `Return` — a request to send goods back (or to cancel an unshipped remainder) and where it stands. There is one document per request, keyed by `orderId` and never by `userId`. Erasing an account therefore leaves the record with no personal link, as a legal/accounting record kept under the Art. 17(3)(b)/(e) retention exemption. The file also defines a small internal lock model used when opening returns.
-- `src/modules/returns/module.ts` — Manifest entry for the `returns` module (customer returns and the EU withdrawal button). It declares everything the kernel needs to wire the module in: routes, jobs, config, rate limits, public webhook events, event subscriptions, personal-data export, locales, templates and a dev scenario. It is the default export and must satisfy `AppModule`.
-- `src/modules/returns/openapi.yaml` — OpenAPI 3.1 contract for the `returns` module. It defines the HTTP surface for sending goods back, including the EU "withdraw from contract" button, which is a return with `reason: withdrawal` rather than a separate endpoint. It also defines the module's error codes and its section of the account data export.
+- `src/modules/returns/model.ts` — Defines the persisted `Return` record: a request to send goods back, plus a cancellation of an unshipped remainder, and where it stands in its lifecycle. There is one document per request, keyed by `orderId` and never by `userId`. Erasing an account therefore leaves no personal link, as a legal/accounting record under the Art. 17(3)(b)/(e) retention exemption. Lifecycle: `requested → approved → received → closed`, `requested → declined`, or `approved → canceled`. A withdrawal is born `approved` after dispatch and `closed` before it.
+- `src/modules/returns/module.ts` — Manifest entry for the `returns` module (returns of goods and the EU withdrawal button). It default-exports an `AppModule` that tells the kernel registry what the module contributes: routes, jobs, config, rate limits, public webhook events, event subscriptions, personal-data export, locales/templates, and a demo scenario. The module doc says it depends on `orders`, `inventory`, `payments` and `delivery`, and that `orders` knows nothing of it, so the dependency arrow only points this way.
+- `src/modules/returns/openapi.yaml` — OpenAPI 3.1.0 contract for the `returns` module (`returns — module contract`, version `0.1.0`). It defines the module's HTTP operations, its error codes and its contribution to the account data export. This includes the EU "withdrawal button", which is modelled as a return with `reason: withdrawal` and not as a separate endpoint.
 - `src/modules/returns/presenter.ts` — Single place where a stored return document is converted into the `Return` contract type, plus a helper that builds a slim list row. The read service builds on this to add the `actions` a caller may take.
 - `src/modules/returns/rate-limits.ts` — Defines the Returns module's rate-limit budget and turns it into Express middleware for `POST /returns`. The budget is plain data (`RateLimitBudget`) built into middleware by `buildRateLimiter`, the same factory every other module's budgets use. Each opened return costs staff a row to read and costs the shop a mail to send. The limit is therefore set well above a real customer's handful of returns and well below the global brake.
 - `src/modules/returns/repository.ts` — Persistence layer for returns. It exposes the generic CRUD surface built by `createRepository`, plus the primitives the returns services use to drive lifecycle moves: `claimStatus`, a conditional write that makes a status decision exactly-once, and the per-order reads used by the quantity check.
@@ -136,9 +156,9 @@ flowchart LR
 - `src/modules/returns/services/refund-due.ts` — Computes the legal refund deadline that the `returns` module stamps on a refund when it is opened. The rule table itself is pure and lives in `src/modules/returns/domain/refund-due.ts`. This file adds the one input a domain file cannot reach: the shop's calendar (timezone).
 - `src/modules/returns/services/retention.ts` — Implements the retention policy for free text on returns. A return row is a legal record and is kept. Only the text a person typed, or staff wrote about them, is wiped once the return has been quiet long enough. The file backs the `reap:returns` sweep.
 - `src/modules/returns/services/stats.ts` — Statistics queries over returned goods. A return counts on the day its goods were received (`receivedAt`), the same moment the stock went back on sale. The file wraps `returnRepository.sumReceived` with three different aggregation shapes and maps the raw rows into plain result objects.
-- `src/modules/returns/services/withdraw.ts` — Implements the "withdrawal before dispatch" flow. It cancels and refunds an order in full through `orders`' own cancel, and writes a `Return` that is closed at birth. That record has no lines and serves as the dated proof of the withdrawal. It also enqueues the acknowledgement mail. Staff can record a withdrawal the buyer stated by phone, email or letter, with the stated day and channel on the record.
+- `src/modules/returns/services/withdraw.ts` — Implements the "withdrawal before dispatch" flow. It cancels and fully refunds an order through the `orders` module and writes a `Return` that is closed at birth. That record has no lines and serves as dated proof of the withdrawal. It also enqueues the acknowledgement mail. Staff use the same path to record a withdrawal the buyer stated by phone, email or letter. The record carries the stated date and channel.
 - `src/modules/returns/tests/contract/api.contract.test.ts` — Contract tests for the `/returns` HTTP API. Requests go over real HTTP, and importing `@tests/contract` makes every response get checked against the API spec automatically. The tests make sure each contract branch is reached: the 201 with its `Location` header, a withdrawal before dispatch (which yields an already-closed return), staff decisions, and the refusals a client has to handle.
-- `src/modules/returns/tests/factories.ts` — Test fixtures for the returns module, intended for tests in other modules. It writes minimal return documents straight into the database, bypassing the service layer. This suits tests that count returns by status and age and don't need lines, orders, or money.
+- `src/modules/returns/tests/factories.ts` — Test fixtures for code outside the returns module. It writes minimal return rows straight into the database, bypassing the service and validation. It suits tests that count returns by status and age and don't need lines, orders or money.
 - `src/modules/returns/tests/integration/cancel-remainder.test.ts` — Integration test suite for cancelling what has not shipped: a Return with `kind: 'cancellation'` that is closed at creation. It runs against a real test database and the real `fake` payment provider. It pins that lines, stock, the order summary and the Return row commit together; that money (canceled lines, plus delivery only on the cancel or return that takes the last unit) is refunded once; that the buyer's path and staff's path (under the refund key) differ in who may use them; and that what `GET /returns/options` quotes matches what the cancel then refunds.
 - `src/modules/returns/tests/integration/cancel.test.ts` — Integration tests for `returnService.cancelReturn`: cancelling an approved return whose goods never arrived (`approved → canceled`). The tests pin down that this is bookkeeping only: it writes an audit row and one order-timeline row, but moves no money or stock, publishes no event, and sends no mail.
 - `src/modules/returns/tests/integration/close-by-hand.test.ts` — Integration tests for `returnService.closeReturnByHand`, the manual way out for a `received` return whose refund was canceled or paid outside the app. The tests pin down that closing moves no money or stock, announces no `return.closed` event (whose mail says the money went back), and keeps the operator's note only in the audit row.
@@ -150,15 +170,15 @@ flowchart LR
 - `src/modules/returns/tests/integration/receive-paid-outside.test.ts` — Integration test suite for receiving a return when buyer staff has already paid the refund outside the application (`paidOutside`). It checks that the refund record is created already settled by hand inside the receipt's transaction, that the card is never refunded a second time, and that the return closes in the same step. It runs against a real test database, the real `fake` payment provider and the real credit-note listener.
 - `src/modules/returns/tests/integration/receive.test.ts` — Integration tests for `returnService.receiveReturn`, run against a real test database and the real `fake` payment provider. They check that the status move and the restock happen in one transaction. They also check that the refund is opened on the payment, carrying the return's id, before the provider is asked. A return the provider refused should be closed later by the refund that finally lands, not left stuck.
 - `src/modules/returns/tests/integration/remedy.test.ts` — Integration tests for the remedy ladder on faulty or wrong items (Directive 2019/771 Art. 13). Staff can give a replacement or a repair instead of a refund. A replacement reopens the returned units on the same order and ships them again through the normal delivery flow. A repair extends the guarantee by 12 months, once. Neither moves money, and the units stay returnable afterwards. A withdrawal always gets a refund and has no remedy choice. Tests run against a real database and the real `fake` payment provider.
-- `src/modules/returns/tests/integration/repository.test.ts` — Integration tests for the per-order read methods of `returnRepository`, run against a real test database. They check that returns come back oldest first regardless of write order, that a `reason` filter is matched exactly as written, and that a read inside a transaction sees that transaction's own uncommitted write.
+- `src/modules/returns/tests/integration/repository.test.ts` — Integration tests for the per-order reads of `returnRepository`, run against a real test database. They check three behaviors. Returns come back oldest first regardless of the order they were written in. A `reason` filter under a status sort matches the whole value as written. A read inside a transaction sees that transaction's own uncommitted write.
 - `src/modules/returns/tests/integration/restock.test.ts` — Integration tests for the returns module's "restock count" behaviour when staff receive an approved return. Staff can choose how many returned units go back on sale per line; a broken unit set to 0 never reaches the shelf, so it is never handed to a backorder buyer in the same transaction. The refund amount is independent of the restock choice.
 - `src/modules/returns/tests/integration/retention.test.ts` — Integration test, run against a real test database, for the return free-text retention job (`reap:returns`). It checks four things. Text older than the retention window is removed. Text inside the window is kept. No other field on the return changes. A rerun changes nothing.
 - `src/modules/returns/tests/integration/return-refund-retry.test.ts` — Integration test for a withdrawn-order return whose refund the payment provider refuses or whose post-commit work fails. It checks that the goods are still received, that the refund stays open on the payment carrying the return's id, and that the real payment sweep (`retryOpenRefunds`) completing it is what closes the return. `returns` depends on `payments`, so both modules are registered and the real sweep runs.
-- `src/modules/returns/tests/integration/service.test.ts` — Integration tests for the returns service (`returnService`) running against a real test database. Only the mail queue and the audit port are mocked. The tests check the conditional writes and scoping: a withdrawal before dispatch cancels the order and refunds the payment, a return on shipped goods writes lines and quantities, and two staff deciding the same request race.
+- `src/modules/returns/tests/integration/service.test.ts` — Integration tests for the returns service, run against a real test database. Only the mail queue and the audit port are mocked. The tests check the conditional writes and scoping: a withdrawal before dispatch cancels the order and refunds the payment, a return on shipped goods writes lines and quantities, and two staff deciding the same request race.
 - `src/modules/returns/tests/integration/short-refund.test.ts` — Integration test, run against a real test database and the real `fake` payment provider, for returns whose payment cannot cover the full refund because part of it already went back another way (goodwill refund) or because no payment exists. It pins that a receipt opening no refund leaves the return `received` with no "refunded" mail and no `return.closed` event, and writes exactly one `payment.return_refund_short` outbox fact. A partially covered refund still closes the return, and a hand close emits only an internal event.
 - `src/modules/returns/tests/integration/staff-opens.test.ts` — Integration tests for staff (support/moderator) acting on a buyer's behalf in the returns module. They cover opening a return the way a phone call would ask for it, waiving the shop's deadline and the Art. 16 exclusion with the waiver recorded on the return, and recording a withdrawal the buyer stated outside the shop. The withdrawal is judged on the day it was sent, not the day it was read.
 - `src/modules/returns/tests/integration/stats.test.ts` — Integration test for the grouped "returned units" reads that the stats service builds from returns. It checks which returns count (goods actually received, within the window) and which shop day (Europe/Rome) their units land on. It runs against a real test database.
-- `src/modules/returns/tests/integration/withdrawal-before-dispatch.test.ts` — Integration test for a customer withdrawal on a paid order before dispatch. It checks that the order is canceled, the full payment is refunded through the order's own refund path, and the return record is written already closed. It pins what crosses module boundaries, so that a refund and a return never announce the same money twice: one `payment.refunded` event, one credit note, and one mail from `returns`.
+- `src/modules/returns/tests/integration/withdrawal-before-dispatch.test.ts` — Integration test for a customer withdrawing from a paid order before dispatch. The order is canceled, the payment is refunded in full through the order's own refund path, and the return is written already closed. The file pins what crosses module lines: one `payment.refunded` event, one credit note, and one mail from `returns`, so a refund and a return never announce the same money twice.
 - `src/modules/returns/tests/spec-world.ts` — Declares what the `returns` module contributes to the shared "spec world" used by the sweeps (generic test runs over the API). It seeds a return that the sweep's account opened on a delivered order of its own. No path names the return, because a path naming a return would reach real rows and require generated request bodies to carry state they cannot.
 - `src/modules/returns/tests/unit/deadlines.test.ts` — Unit tests for how the `returns` module reads deadlines off an order. They pin down that the withdrawal deadline is moved to the instant the window really closes (the announced day plus one silent UTC day), while the guarantee (conformity) deadline stays as given.
 - `src/modules/returns/tests/unit/domain.test.ts` — Unit tests for the pure rules in the returns domain: which status a new return starts in, which lines a return may contain, how much of an order is still returnable, and how existing returns and cancellations are accounted for. No database is involved, so every boundary can be exercised directly.

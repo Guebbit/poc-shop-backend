@@ -1,47 +1,45 @@
 ---
 source: src/modules/orders/tests/integration/outbox.test.ts
-source_sha256: 3d88f3e1bcdbe0e202e0ad55c99903e15092c63c920e1dbbcd4ee2de7d24dc71
-context_sha256: da4ec4ce1e9af92f2fe370711ee04cad1c3b86205ee63fbfc9105643d368a876
-generated_at: 2026-11-22T06:30:50.980027+00:00
+source_sha256: 58f912e4a35eaff78d2c89fc17d4d5a0b381edf19f33f5dd1c7e99e319a64e1a
+context_sha256: b2702679c220488ba778bc538e8490ba6d1b5a1d67a4a0e7097879fe93e8dead
+generated_at: 2026-12-19T11:48:13.998580+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/outbox.test.ts
 
 ## Purpose
-Integration tests (real Mongo) proving that order events ride the transactional outbox. For each operation that moves an order, the test checks two things. When the write lands, the matching outbox row appears. When the outbox write fails, the order write is rolled back too.
+Integration test (real Mongo) for the orders module's transactional outbox. Each code path that moves an order is tested twice. A successful write must produce the matching outbox event row. A failed outbox write must roll back the order write too. The file's doc comment points to `docs/understand/outbox.md#what-it-guarantees`.
 
 ## Key elements
-- `setupTestDb()` – prepares the test database. An `afterEach` calls `jest.restoreAllMocks()`.
-- `failNextOutboxWrite()` – spies on `outboxEventModel.create` and rejects once with `Error('disk full')`, simulating a database failure mid-transaction.
-- `rowsNamed(name)` – returns the outbox rows for one event name, sorted by `_id` ascending.
-- `place()` – creates a user and a product (`onHand: 10`), then places a one-item order via `orderService.create` as an admin caller.
-- `pendingOrderOfBuyer()` – creates a user, a product and a pending order, and returns `{ user, order }`.
+- `failNextOutboxWrite()`: spies on `outboxEventModel.create` and rejects the next call with `Error('disk full')`, which simulates a database dying mid-transaction.
+- `rowsNamed(name)`: returns the outbox rows for one event name, oldest first.
+- `place()`: creates a user and a product (`onHand: 10`), then places a real order through `orderService.create` with an admin caller context.
+- `pendingOrderOfBuyer()`: creates a user, a product and a pending order, and returns `{ user, order }` so the buyer can cancel it.
 - Test groups:
-  - **Status moves** (`markPaid`, `markProcessing`, `markShipped`, `markDelivered`, `markFulfillmentComplete`):
-    - `markPaid` writes one `ORDER_STATUS_CHANGED` row with `aggregateId`, `orderId`, `from: 'pending'` and `to: 'paid'`.
-    - A move that loses its race (`markPaid` on a canceled order returns a null result) writes no event.
-    - An `it.each` table covers all five moves. When the outbox write fails, each rejects with `disk full`, the order keeps its original status, and no outbox rows exist.
-  - **Admin override** (`overrideStatus`):
-    - Success writes one `ORDER_STATUS_CHANGED` row.
-    - On a failed outbox write, the order status stays `paid` and `timelineOf` is empty.
-  - **Placing an order**:
-    - Success writes one `ORDER_CREATED` row with payload `{ orderId }`.
-    - On a failed outbox write, `countOrders()` is 0 and no outbox rows exist.
-  - **Cancelling an order** (`orderService.cancelOnRequestById` as a customer):
-    - Success writes one `ORDER_CANCELED` row with payload `{ orderId, refund: true, cause: 'customer', informedAt: <string> }`.
-    - On a failed outbox write, the order stays `pending` and no outbox rows exist.
+  - **Status move reported to orders**:
+    - `markPaid` writes one `order.status_changed` row. The row is keyed by `aggregateId` = order id, with payload `{orderId, from: 'pending', to: 'paid'}`.
+    - A move that lost its race (`markPaid` on a canceled order) returns a null result and writes no event.
+    - An `it.each` over `markPaid`, `markProcessing`, `markShipped`, `markDelivered` and `markFulfillmentComplete` checks that a failed event write leaves the order in its original status and the outbox empty.
+  - **Admin override**: `overrideStatus` writes `order.status_changed`. If the event write fails, the order status is unchanged and its timeline is empty.
+  - **Placing an order**: writes `order.created` with payload `{orderId}`. If the event write fails, no order is created (`countOrders()` is 0).
+  - **Cancelling an order**: `cancelOnRequestById` by the customer writes `order.canceled` with payload `{orderId, refund: true, cause: 'customer', informedAt}`. If the event write fails, the order stays `pending`.
 
 ## Relationships
-- `@kernel/outbox` supplies `outboxEventModel`, which is queried and spied on, and `settleOutboxNudges`, which is awaited before reading rows.
-- `@infrastructure/runtime/database` supplies `withTransaction`, used to call `markFulfillmentComplete` with a session.
-- The units under test are `orderService` (`services/index`), `markPaid` (`friends/payments`), `overrideStatus` (`services/override`), and `markShipped`, `markDelivered` and `markFulfillmentComplete` (`services/status`).
-- `orders/events` provides the event name constants `ORDER_CREATED`, `ORDER_CANCELED` and `ORDER_STATUS_CHANGED`. `OrderStatus` comes from `@types`.
-- Test factories from `orders/tests/factories`, `products/tests/factories` and `users/tests/factories` seed and read data (`seedOrder`, `seedDigitalOrder`, `readOrder`, `countOrders`, `timelineOf`, `createUser`, `createProduct`).
-- `@tests/callers` supplies `callerContextAs` and `asCustomer`. `@tests/setup-test-db` supplies `setupTestDb`.
+- `src/kernel/outbox.ts`: supplies `outboxEventModel`, which the tests query, count and spy on. It also supplies `settleOutboxNudges`, which the tests await after successful writes before asserting.
+- `src/modules/orders/events.ts`: supplies the event-name constants `ORDER_CREATED`, `ORDER_CANCELED` and `ORDER_STATUS_CHANGED`.
+- Order code under test:
+  - `src/modules/orders/services/index.ts` (`orderService`: `create`, `markProcessing`, `cancelOnRequestById`).
+  - `src/modules/orders/services/status.ts` (`markShipped`, `markDelivered`, `markFulfillmentComplete`).
+  - `src/modules/orders/services/override.ts` (`overrideStatus`).
+  - `src/modules/orders/friends/payments.ts` (`markPaid`).
+- `src/infrastructure/runtime/database.ts`: supplies `withTransaction`, which is used to wrap `markFulfillmentComplete` with a session.
+- `tests/support/setup-test-db.ts`: `setupTestDb()` provides the Mongo test database.
+- `tests/support/callers.ts`: supplies `callerContextAs` and `asCustomer` for caller contexts.
+- Factories (`src/modules/orders/tests/factories.ts`, `src/modules/users/tests/factories.ts`, `src/modules/products/tests/factories.ts`, `src/modules/tax-rules/tests/factories.ts`): seed users, products, orders and starting tax rates (`seedStartingRates` runs in `beforeEach`). The order factories also provide `readOrder`, `countOrders` and `timelineOf` for assertions.
+- `src/types/index.ts`: supplies the `OrderStatus` enum.
 
 ## Notes
-- Events are only read after `await settleOutboxNudges()` on the success paths.
-- `markFulfillmentComplete` is seeded with `seedDigitalOrder`, while the other moves use `seedOrder`.
-- The failure tests assert both that the domain write is rolled back and that no outbox row exists, which shows the two share one transaction.
-- The `informedAt` comment in the cancel test says it marks the day the buyer's cancel started the 14-day refund clock.
+- `afterEach` calls `jest.restoreAllMocks()`, so the `create` spy never leaks between tests.
+- The failure case for `markFulfillmentComplete` seeds a digital order (`seedDigitalOrder`). The other cases use `seedOrder`.
+- Success-path tests call `settleOutboxNudges()` before asserting. Failure-path tests don't.

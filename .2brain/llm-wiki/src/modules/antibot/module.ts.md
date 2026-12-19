@@ -1,30 +1,30 @@
 ---
 source: src/modules/antibot/module.ts
 source_sha256: 7aa244df20493dd10777dcd65b14a86b3f1b3aa8b4fff25554cb3e4c6caf45c2
-context_sha256: 92c5867f05c19110eaac126097e014cfef80597a4d36a16fa531a6bbca9922ea
-generated_at: 2026-12-14T12:05:46.899802+00:00
+context_sha256: 6a7ca7a2a61ebb56e06442ec1f1223d6c3bd672a3aed02905583428ef2fc341e
+generated_at: 2026-12-19T11:19:35.193660+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/antibot/module.ts
 
 ## Purpose
-Manifest for the `antibot` module. It publishes which human-challenge provider is active, so a frontend knows whether to render a challenge widget before submitting a guarded form. The gate that enforces the challenge is a separate cross-cutting middleware (`humanChallengeGate`), not part of this module.
+Module manifest for the `antibot` module. It publishes which human-challenge provider is active, so a frontend knows whether to render a widget before submitting a guarded form. It deliberately contains no boot-time checks. The gate itself is a cross-cutting middleware (`humanChallengeGate`), and `account` and `tasks` depend on `infrastructure/adapters/antibot-providers` directly. `src/app/config.ts` validates the provider selection and its secrets.
 
 ## Key elements
-- **Default export** is an object that `satisfies AppModule`, the module's entry for the kernel registry.
+- **Default export** is an object that `satisfies AppModule`. It is the module's registry entry:
   - `name: 'antibot'`.
-  - `mounts`: a single mount at `/antibot` using the `router` from `./routes`.
-  - `publicConfig`: calls `antibotService.config()` and wraps the result as `{ antibot }` for `GET /config`. The promise rejects if `NODE_ANTIBOT_PROVIDER` or `NODE_ANTIBOT_EMAIL_POLICY` names something this build doesn't have.
-  - `personalData: 'none'`: the module has no persistence and collects no data. The challenge is stateless and issued to a caller who has no account yet.
+  - `mounts`: one mount at `/antibot` using the `router` from `./routes`.
+  - `publicConfig`: calls `antibotService.config()` and wraps the result as `{ antibot }`, for the `GET /config` response. It rejects if `NODE_ANTIBOT_PROVIDER` or `NODE_ANTIBOT_EMAIL_POLICY` names something this build doesn't have.
+  - `personalData: 'none'`: the module has no persistence and collects no data. It issues a stateless challenge to a caller who has no account yet.
 
 ## Relationships
 - `src/kernel/registry.ts`: supplies the `AppModule` type that the manifest must satisfy.
-- `./routes`: supplies `router`, which is mounted at `/antibot`.
-- `./service`: supplies `antibotService`, whose `config()` backs `publicConfig`.
-- `src/modules/antibot/module.yaml`: sits alongside this manifest. This file doesn't reference it.
+- `src/modules/antibot/routes.ts`: supplies the `router` mounted at `/antibot`.
+- `src/modules/antibot/service.ts`: supplies `antibotService`, whose `config()` backs `publicConfig`.
+- `src/modules/antibot/openapi.yaml`: no import appears in this file. It is a sibling in the same module directory.
 
 ## Notes
-- The manifest has no boot-time checks. `src/app/config.ts` validates the provider selection and its secrets, because the gate keeps running even if this module's HTTP route isn't mounted.
-- `account` and `tasks` depend on `infrastructure/adapters/antibot-providers` directly, not on this module.
-- The module declares no persistence and no locales.
+- This module has no persistence and no locales. It doesn't enforce the challenge. The gate keeps running even if this module's HTTP route isn't mounted.
+- Provider and secret validation lives in `src/app/config.ts`, not here.
+- Further background is in `docs/modules/antibot.md#its-neighbourhood`.

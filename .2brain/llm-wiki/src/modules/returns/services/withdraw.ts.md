@@ -1,59 +1,53 @@
 ---
 source: src/modules/returns/services/withdraw.ts
-source_sha256: b381969a0fd47a3f12b9abd2f5df67a35effd6ded5fc39001c6801ee2def138c
-context_sha256: 1f549cd7568e880fbe4a151b5668a6023641760de0235a4624de9cd504340443
-generated_at: 2026-12-14T14:06:01.912053+00:00
+source_sha256: 2e0ac150ce4737bbeab176e720ce61bb9ee736b5c7462fcb0d2fda799b3e00c1
+context_sha256: 76835dafbd6eb2ddea8695429168a31d83b89eb09287155718de82d0f3e76f53
+generated_at: 2026-12-19T12:07:40.777890+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/returns/services/withdraw.ts
 
 ## Purpose
-Implements the "withdrawal before dispatch" flow. It cancels and refunds an order in full through `orders`' own cancel, and writes a `Return` that is closed at birth. That record has no lines and serves as the dated proof of the withdrawal. It also enqueues the acknowledgement mail. Staff can record a withdrawal the buyer stated by phone, email or letter, with the stated day and channel on the record.
+Implements the "withdrawal before dispatch" flow. It cancels and fully refunds an order through the `orders` module and writes a `Return` that is closed at birth. That record has no lines and serves as dated proof of the withdrawal. It also enqueues the acknowledgement mail. Staff use the same path to record a withdrawal the buyer stated by phone, email or letter. The record carries the stated date and channel.
 
 ## Key elements
-- **`withdrawBeforeDispatch(order, input, opener, authContext, context, openAsReturn)`** – the exported entry point. It chooses one of three paths:
-  - If the shop has started on the order and some items are excluded from withdrawal (made to order), it calls `withdrawEligibleGroups`.
-  - If staff are recording the withdrawal, it checks they hold the required keys. If a key is missing, it returns `forbidden(...)`.
-  - Otherwise it runs `cancelAndRecord`. On success it nudges the outbox, calls `recordOpened`, awaits the cancel's `settle()` and returns `opened(created)`.
-- **`cancelAndRecord`** – one `withTransaction`, taken under the order's lock row (`returnRepository.lockOrder`). Inside it:
-  - The orders module's `withdrawWithin` cancels the order.
-  - `returnRepository.create(withdrawalRow(...))` writes the closed return.
-  - `enqueueRequested` and then `enqueueClosed` add the outbox rows.
-  - If the cancel is refused, nothing is written.
-- **`withdrawalRow`** – builds the Return document:
-  - `status: 'closed'`, `reason: 'withdrawal'`, `lines: []`.
-  - `returnPostage` comes from `returnPostagePayer()`.
-  - `requestedAt` and the optional `statedVia` come from the opener's statement.
-  - `openedBy` is `'staff'` or `'buyer'`.
-  - `decidedAt` and `closedAt` are both set to now.
-  - `refundAmount` comes from `refundOwedOn`.
-- **`refundOwedOn`** – the full `orderTotal` if the order has `paidAt`. Otherwise it is a zero amount padded to the order's currency.
-- **`withdrawEligibleGroups`** – for orders with made-to-order goods. It gets shipment groups from the delivery module's `remainderOptions`, drops any group containing an excluded product, and calls `createCancellation` for each remaining group in sequence (`kind: 'cancellation'`, `reason: 'withdrawal'`). It returns the first refusal, the last cancellation written, or `nothingToCancel()` if no eligible group is left.
-- **`missingKeyOf`** – returns the first key the staff member lacks, `'create:Refund'` or `'update:Order'`, or `undefined` if they hold both.
+- **`withdrawBeforeDispatch(order, input, opener, authContext, context, openAsReturn)`** is the only export and the entry point. It decides which of three paths to take:
+  - **Made-to-order goods already started.** If the shop has started on the order, some items are excluded from withdrawal, and live groups hold those goods, it calls `withdrawEligibleGroups`.
+  - **Staff without the needed permissions.** It returns `forbidden(...)` if a staff opener lacks a required key.
+  - **Normal path.** It looks up the refundable amount, runs `cancelAndRecord`, then on success calls `nudgeOutbox`, `recordOpened`, and the cancel's `settle()`, and returns `opened(created)`.
+- **`withdrawEligibleGroups`** handles partial withdrawal. It cancels each eligible shipment group in turn through `createCancellation` (`kind: 'cancellation'`, `reason: 'withdrawal'`). The made-to-order group stays and the order remains `processing`. It returns the last outcome or the first refusal. If no group is left live, it returns `nothingToCancel()`.
+- **`cancelAndRecord`** runs one transaction (`withTransaction`). It does these steps in order:
+  1. Lock the order row.
+  2. Run the order's withdrawal cancel.
+  3. Create the closed return.
+  4. Enqueue `return.requested` and then `return.closed`.
+  
+  If the cancel is refused, it returns `{ canceled }` and writes nothing.
+- **`withdrawalRow`** builds the closed `Return` document. It sets `reason: 'withdrawal'`, empty `lines`, `returnPostage` from `returnPostagePayer()`, the `requestedAt` and optional `statedVia` from the opener's statement, `openedBy` of `'buyer'` or `'staff'`, `decidedAt`/`closedAt` set to now, and `refundAmount`.
+- **`missingKeyOf`** returns `'create:Refund'` or `'update:Order'` if the staff member lacks it, using `holds` and `callerForSubject`.
 
 ## Relationships
-- **`orders`** (`@modules/orders`): supplies the cancel used inside the transaction, plus `orderTotal`, `hasShopStarted`, `isBeforeDispatch`, `isExcludedFromWithdrawal` and the `OrderDocument` type.
-- **`delivery`** (`@modules/delivery`): supplies the shipment groups used for partial withdrawal.
-- **`kernel/permissions` and `kernel/ability`**: `callerForSubject` and `holds` check staff permissions.
-- **`kernel/outbox`**: `nudgeOutbox` is called after commit.
-- **`domain-primitives/money`**: `padDecimal` produces the zero refund amount.
-- **`infrastructure/runtime/database`**: `withTransaction` wraps the cancel and record.
-- **`infrastructure/http/response`**: `ResponseReject` is the type of the cancel's refusal.
-- **Sibling files in `returns`**:
-  - `../repository` (`returnRepository`)
-  - `../model` (`ReturnDocument`)
-  - `./cancel-remainder` (`createCancellation`)
-  - `./ownership` (`openableOrder`)
-  - `./outcome` (outcome constructors, outbox enqueue helpers, and the `Opener` and input types)
-- **`@modules/shop`**: `returnPostagePayer`.
+- **Orders** (`@modules/orders`): the order service does the cancel. `hasShopStarted`, `isExcludedFromWithdrawal` and `isBeforeDispatch` drive branching. `OrderDocument` is the input type.
+- **Delivery** (`@modules/delivery`): the delivery service supplies the live shipment groups, typed as `RemainderOption`.
+- **Shop** (`@modules/shop`): `returnPostagePayer`.
+- **Sibling return services**:
+  - `../repository` provides the order lock and return creation.
+  - `./cancel-remainder` provides `createCancellation`.
+  - `./ownership` provides `openableOrder`.
+  - `./outcome` provides the outcome builders and the `Opener`, `CreateReturnInput` and `CreateReturnOutcome` types.
+- **Kernel and infrastructure**:
+  - `@kernel/outbox` provides `nudgeOutbox`.
+  - `@kernel/permissions` and `@kernel/ability` provide the staff permission checks.
+  - `@infrastructure/runtime/database` provides `withTransaction`.
+  - `@domain-primitives/money` provides `padDecimal`, which formats the refund amount for the order's currency.
+  - `@infrastructure/http/response` provides `ResponseReject`, the type of a refused cancel.
 
 ## Notes
-- **Atomicity:** the order cancel, the Return row and both outbox rows commit together or not at all. A refused cancel (a shipment landed first) writes nothing.
-- **Race fallback:** if the cancel is refused, the order is re-read with `openableOrder`. If it is no longer before dispatch, the `openAsReturn` callback opens the request as an ordinary return. Otherwise the cancel's refusal is returned. `openableOrder` is used rather than `ownOrder` so the fallback also works for staff.
-- **Required staff keys:** `create:Refund` and `update:Order`. Staff withdrawals run the cancel on the operator's scope.
-- **Mails:** the acknowledgement is the only mail about the withdrawal itself and has no postage line. The refund's own `order-refunded` mail follows when the money settles.
-- **Partial withdrawal:** on the made-to-order path the order itself stays `processing`, and the made-to-order group is not canceled.
-- **Unpaid orders:** the refund owed is zero. The cancel releases the stock hold and nothing more.
-- Refunds are carried by the cancel's pending-refund marker and the payment sweep, not by this file.
-- The module doc links to `docs/modules/returns.md#the-withdrawal-button`.
+- **Race with shipment.** If the cancel is refused because a shipment landed first, the code re-reads the order with `openableOrder`. If the order is no longer before dispatch, it calls the supplied `openAsReturn()` callback, which opens the request as a return of goods. Otherwise it returns the cancel's refusal. It uses `openableOrder` and not `ownOrder` so staff are handled too.
+- **Atomicity.** The cancel, the return row and both outbox events commit together, so there is never a canceled order without a record, or a record without a cancel. `nudgeOutbox`, `recordOpened` and `settle()` run only after the commit.
+- **Refund mail.** The acknowledgement is the only mail about the withdrawal itself. The `order-refunded` mail follows when the money settles.
+- **Refund amount on the record.** It is whatever the payment still had to give back, so it can be less than the order total if part was already refunded. It is `'0'` for an unpaid order.
+- **Sequential cancels.** Group cancels run one after another because each takes the order's lock row.
+- **Staff recording.** The order's withdrawal cancel is told whether the opener is staff and is passed the stated date. The return's `openedBy` is `'staff'` when `opener.staffId` is set.
+- **Docs.** The file points to `docs/modules/returns.md#the-withdrawal-button`.

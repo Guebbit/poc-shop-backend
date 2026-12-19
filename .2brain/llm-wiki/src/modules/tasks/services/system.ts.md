@@ -1,54 +1,50 @@
 ---
 source: src/modules/tasks/services/system.ts
-source_sha256: ca39fb3e67ead39568ed426d10b1d160b466357ae98c97bc866077939c4bd30d
-context_sha256: 0d6f6da08f91e5441fd27da225264513508df46f3738110bd2af393fa3cec073
-generated_at: 2026-12-14T14:26:50.137701+00:00
+source_sha256: 4fac8e18c095df99b43b9c12dd5e6db6295feb339a909790e0bc8c0e0924849c
+context_sha256: b590fec5052b7efea056cce00164485c788699d786ef5975dfd0dfd42d6374d0
+generated_at: 2026-12-19T12:15:46.298417+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/services/system.ts
 
 ## Purpose
-Opens and closes tasks that the system itself manages, regardless of who owns the underlying situation. A producer's event opens (or touches) one task per situation. The event that ends the situation closes it as `cleared`. Both halves are idempotent: a redelivered event (same `eventId`) changes nothing, racing events open a single task (unique `openKey`), and clearing a task staff already closed is a no-op.
+Service for tasks the system opens and closes on its own, regardless of which module owns the situation. A producer's event opens (or touches) one task per situation. The event that ends the situation closes it as `cleared`. Both halves are idempotent. A redelivered event (same `eventId`) changes nothing. Two racing events open one task, because `openKey` is unique. A clearing event on a task staff already closed is a no-op.
 
 ## Key elements
-- `OpenSystemTaskOptions` – options for opening; `replaceOpen: { note }` closes an open task of the same situation as `cleared` (with the note) and opens a new one in the same transaction, but only if the message differs. If the message is the same, the task is only touched.
-- `openSystemTask(opening, meta, options?)` – derives `openKey` from `openKeyOf(kind, link)`, then:
-  - If `meta.eventId` was already seen (`sawEvent`), does nothing.
-  - Otherwise opens the task inside `announceInTransaction`: it optionally clears the old one, calls `insertSystem`, and emits `task.opened` through the outbox.
-  - After commit, writes audit lines (`SYSTEM_TASK_OPENED`, plus `SYSTEM_TASK_CLEARED` if a task was replaced).
-  - A duplicate-key error (lost race) falls back to `touchOpen`.
-- `clearSystemTasks(kinds, link, note?)` – exported door for modules that own a situation's ending. It closes open tasks of the given kinds on one record, with no permission check.
-- `systemTasks` – event handlers subscribed by `module.ts`:
-  - `onExportFailed` opens an export-failed task, with `work` set to the staff user page.
-  - `onExportReady` clears open `export_failed` tasks whose `subjectId` is the user.
-- Internal helpers:
-  - `closeSystemTask` – one conditional write via `moveFrom` with `clear(now)`, then an optional system note via `appendNote`.
-  - `clearOpenByKey` – finds the open task for a key and closes it inside a session.
-  - `clearMatching` – finds open system tasks by filter, closes each, and audits each close.
-  - `auditCleared` – writes the audit line for a system close.
-  - `guarded` – logs a handler failure and rethrows so the outbox redelivers.
-  - `userWork` – builds the staff user page path with `fillPath` and `STAFF_PAGES.user`.
+- **`openSystemTask(opening, meta, options?)`**: Opens one task for a situation, or stamps the already-open one as seen again.
+  - It builds `openKey` with `openKeyOf(kind, link)`.
+  - If `meta.eventId` was already seen (`taskRepository.sawEvent`), it does nothing.
+  - Otherwise it inserts the task with `taskRepository.insertSystem` inside `announceInTransaction`. The `task.opened` outbox row commits together with the task.
+  - If the insert hits a duplicate key (`isDuplicateKey`), the whole transaction rolls back and the call falls back to `touchOpen`.
+  - After the commit it records a `SYSTEM_TASK_OPENED` audit line.
+- **`OpenSystemTaskOptions.replaceOpen`**: `{ note }`.
+  - If the open task for the same key has a different `message`, it is closed as `cleared` with the note and the new task is opened in the same transaction. The cleared task is audited after the commit.
+  - If the message is the same, the task is only touched, so staff keep it and its assignee.
+  - The check runs after the redelivery check.
+- **`clearSystemTasks(kinds, link, note?)`**: Closes open tasks of the given kinds on one record as `cleared`. It matches on `openKey $in` the keys built for each kind. It does no permission check, because an ending is a fact and not a request.
+- **`clearMatching(filter, note?)`** (private): Finds open system tasks with `findOpenSystem`, closes each one, and audits each close that succeeded.
+- **`closeSystemTask`** (private): Closes a task with one conditional write via `taskRepository.moveFrom(id, status, clear(now))`. If it won, it appends an optional system note (no author) with `appendNote`. It returns `null` if staff moved the task first.
+- **`clearOpenByKey`** (private): Finds the open task for a key in the given session and closes it.
+- **`auditCleared`** (private): Records `SYSTEM_TASK_CLEARED` under `systemCallerContext('Task')`.
 
 ## Relationships
-- **`../repository`** (`taskRepository`): all persistence – `findOpenByKey`, `findOpenSystem`, `insertSystem`, `touchOpen`, `sawEvent`, `moveFrom`, `appendNote`.
-- **`../domain`** (`clear`, `openKeyOf`, `exportFailedOpening`, `SystemOpening`): lifecycle transition, dedup key, and the opening built from an export-failed event.
-- **`../events`**: `TASK_OPENED` and `taskFactOf` build the outbox event announced when a task is opened.
-- **`@kernel/outbox`** (`announceInTransaction`): commits the task and its outbox row together.
-- **`@kernel/events`**: `DomainEventMap` and `DomainEventMeta` types for the handler payloads and delivery facts.
-- **`@kernel/permissions`** (`systemCallerContext('Task')`): the caller context for audit records.
-- **`@infrastructure/observability/audit`** (`recordAudit`) and **`../audit`** (`tasksAuditActions`): audit lines.
-- **`@infrastructure/persistence/mongo-errors`** (`isDuplicateKey`): detects a lost open race.
-- **`@infrastructure/http/frontend-link`** (`fillPath`) and **`../staff-pages`**: staff page links.
-- **`@infrastructure/adapters/logger`**: logs handler failures.
-- **`../model`**: `TaskDocument` type.
-- **`../module`**: subscribes the `systemTasks` handlers.
+- **`../repository`**: All persistence goes through `taskRepository`: `sawEvent`, `findOpenByKey`, `findOpenSystem`, `insertSystem`, `touchOpen`, `moveFrom`, `appendNote`.
+- **`../domain`**: Supplies `openKeyOf`, `clear` (the transition to `cleared`) and the `SystemOpening` type.
+- **`../events`**: Supplies `TASK_OPENED` and `taskFactOf`, used to build the outbox event payload.
+- **`@kernel/outbox`**: `announceInTransaction` writes the event row in the same transaction as the insert.
+- **`@kernel/events`**: Supplies the `DomainEventMeta` type, whose `eventId` is the idempotency key.
+- **`@kernel/permissions`**: `systemCallerContext('Task')` gives the audit caller identity.
+- **`@infrastructure/observability/audit`** and **`../audit`**: `recordAudit` and `tasksAuditActions`.
+- **`@infrastructure/persistence/mongo-errors`**: `isDuplicateKey` detects a lost race.
+- **`../model`**: Supplies the `TaskDocument` type.
+- **`src/modules/tasks/tests/integration/system-sources.test.ts`**: Integration test that covers this behavior.
 
 ## Notes
-- Audit lines are written after the transaction commits, so a rolled-back task is never audited.
-- The duplicate-key catch wraps the whole transaction, so a lost race also rolls back its outbox row, then falls through to a touch.
-- With `replaceOpen`, the redelivery check runs first, so a redelivered event cannot close the task its first delivery opened.
-- With `replaceOpen` and an unchanged message, the existing task is only touched, so staff keep it and its assignee.
-- Closes are conditional on the status as read, so a staff close at the same moment wins and the system close steps aside.
-- `guarded` rethrows after logging because a missed open would be a lost task.
-- Only `meta.eventId` being falsy skips the redelivery check.
+- Audit lines are written only after the transaction commits, so a rolled-back task is never audited.
+- The duplicate-key catch wraps the whole transaction, so a lost race rolls back its outbox row as well.
+- The redelivery check runs before `replaceOpen`, so a redelivered event can never close the task its first delivery opened.
+- Without a `meta.eventId`, the redelivery check is skipped and treated as "not seen".
+- In `replaceOpen` mode the current task is read outside the transaction to compare messages. The close is then re-read inside the transaction.
+- `clearMatching` does not run in a transaction and emits no outbox event. It only closes tasks and audits each close.
+- Per its doc comment, the module is documented further in `docs/modules/tasks.md#system-tasks`.

@@ -1,73 +1,35 @@
 ---
 source: scripts/scaffold/plan.ts
-source_sha256: f232427feeeaa633f0350f1ba077d7d2239416bbd28dbe2a6ed54c12bb456eff
-context_sha256: adb47ae0a7f4bd3f0fa19d191dea7e1a350b7be858e857a010270ea3b0182a7c
-<<<<<<< HEAD
-generated_at: 2026-12-15T06:00:06.233018+00:00
-=======
-generated_at: 2026-12-19T06:07:28.487066+00:00
->>>>>>> core
+generated_at: 2026-12-19T10:44:58.638182+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/scaffold/plan.ts
 
 ## Purpose
-<<<<<<< HEAD
-Describes, as pure data, every file that scaffolding a new module will create: a list of repo-relative paths with unformatted content. Because it does no I/O, a unit test can assert the plan without touching a disk. The CLI is left with only the refusal check, the writes (after running Prettier) and the process calls.
+Describes, as pure data, which files scaffolding a new module will create. It returns a list of repo-relative paths with unformatted content. A unit test can therefore assert the plan without touching a disk. The CLI only has to do the refusal check, the writes and the process calls.
 
 ## Key elements
-- `PlannedFile` — `{ path, content }`. The path is repo-relative with forward slashes. The content is unformatted.
-- `ScaffoldPlan` — `{ names, files }`: the module's `ModuleNames` and the files to create.
-- `planModule(options, labelled = new Set())` — the main export. It derives names with `deriveNames(options.name, options.entity)` and concatenates the file groups below. `labelled` is the set of request fields that some dictionary already labels.
-- `runtimeFiles` (internal) — files every module gets under `src/modules/<kebab>/`:
-  - `module.yaml`, `module.ts`, `index.ts`, `model.ts`, `repository.ts`, `presenter.ts`, `routes.ts` and `factories.ts`
-  - `services/` (`index`, `crud`, `actions`) and `domain/` (`index`, `rules`)
-  - an English and an Italian locale file under `locales/`
-  - five controllers: get-list, get-item, post, update and delete
-- `declarationFiles` (internal) — the module's OpenAPI fragment, `authorization.yaml` and `authorization-roles.yaml`. When `options.audit` is set, it also adds the audit files.
-- `auditFiles` (internal) — `rules.yaml`, `rules.schema.ts`, a generated rules file and `audit.ts`. The generated file is rendered up front with `renderGenerated`, exporting `<pluralCamel>AuditActions` as a `keyed-list` of the `audit` field. This lets the module compile before the first regenerate.
-- `testAndDocumentFiles` (internal) — unit tests (routes, factories, domain), an integration service test, a contract test, and `docs/modules/<kebab>.md`.
-- `collidingSchemas(names, taken)` — returns which of the module's contract schema names already appear in `taken`. The names checked are the entity name, the entity name followed by `Actions` or `Sort`, `<Plural>Response`, and the entity name wrapped as `Create<Entity>Request`, `Replace<Entity>Request` and `Update<Entity>Request`. The caller uses this to refuse a scaffold before any file is written.
+- `PlannedFile`: one file to create, with `path` (repo-relative, forward slashes) and `content`. The CLI runs Prettier over the content before writing.
+- `ScaffoldPlan`: the result, holding the module's `names` (`ModuleNames`) and the `files` array.
+- `planModule(options, labelled = new Set())`: the main export. It derives names with `deriveNames(options.name, options.entity)` and concatenates the file groups below. It plans only files inside the module folder, plus the test files and a docs page under `docs/modules/`. Edits outside the folder belong to `registerModule`.
+- `collidingSchemas(names, taken)`: returns which of the module's schema names already exist in `taken`, the set of schema names declared in existing contract fragments. The names checked are the entity name, its `Actions` and `Sort` variants, the plural name with a `Response` suffix, and the `Create`, `Replace` and `Update` request schemas for the entity. An empty result means the plan is safe. This lets a scaffold be refused before any file is written.
+- Internal group builders:
+  - `runtimeFiles`: `module.yaml`, `module.ts`, `index.ts`, model, repository, presenter, services (`index`, `crud`, `actions`), domain (`index`, `rules`), routes, factories, `en`/`it` locale JSON, and five controllers (get list, get item, post, update, delete).
+  - `declarationFiles`: the OpenAPI fragment, `authorization.yaml` and `authorization-roles.yaml`. It adds the audit files when `options.audit` is set.
+  - `auditFiles`: a rules YAML, a rules schema file, a generated rules file and `audit.ts`.
+  - `testAndDocumentFiles`: unit tests (routes, factories, domain), an integration service test, a contract API test, and the docs page.
 
 ## Relationships
-- `names.ts` — `deriveNames` and the `ModuleNames` type supply every spelling used in paths and templates.
-- `options.ts` — `ScaffoldOptions` supplies `name`, `entity`, `tier` and `audit`, plus the options passed to some templates.
-- `templates-code.ts` — imported as `code`. It supplies the content for the runtime, authorization and audit files.
-- `templates-contract.ts` — `openapiFragment(names, tier)` supplies the OpenAPI fragment.
-- `templates-documentation-tests.ts` — imported as `documentation`. It supplies the tests and the docs page.
-- `scripts/contracts/shared-rules-render.ts` — `renderGenerated` produces the content of the generated rules file.
-- `apply.ts` — the writing side of the scaffolder. It consumes the plan; `apply.test.ts` covers that side.
-- `plan.test.ts` — unit-tests the plan without a disk.
+- `names.ts`: `deriveNames` and the `ModuleNames` type supply every path and identifier spelling.
+- `options.ts`: provides the `ScaffoldOptions` type. `tier`, `audit` and the CRUD options affect which content is generated.
+- `templates-code.ts`: supplies the content for the runtime, authorization, rules and audit files.
+- `templates-contract.ts`: `openapiFragment(names, tier)` produces the module's OpenAPI fragment.
+- `templates-documentation-tests.ts`: supplies the smoke tests and the docs page.
+- `scripts/contracts/shared-rules-render.ts`: `renderGenerated` produces the generated rules file now, so the module compiles before the first regenerate.
+- `apply.ts` and `tests/unit/scripts/scaffold/apply.test.ts`: the apply side consumes the plan. `apply.ts` does the writing and refusal. This page does not show how it calls the plan.
+- `tests/unit/scripts/scaffold/plan.test.ts`: the unit test for this module.
 
 ## Notes
-- The plan covers only files inside the module folder (plus its docs page). Edits outside the folder belong to `registerModule`, not this file.
-- Audit files are planned only when `options.audit` is true.
-=======
-Describes, as pure data, what scaffolding a new module writes: a list of files (repo-relative path plus unformatted content). Keeping it pure lets a unit test assert the plan without touching disk, so the CLI only has to do the refusal check, the writes and the process calls.
-
-## Key elements
-- `PlannedFile` — one file to create: `path` (repo-relative, forward slashes) and `content` (unformatted; the CLI runs Prettier before writing).
-- `ScaffoldPlan` — the result of planning: the module's `names` (`ModuleNames`) and its `files`.
-- `planModule(options, labelled = new Set())` — the main export. It derives names with `deriveNames(options.name, options.entity)` and concatenates the file groups below. It plans only files inside the module's folder. Edits outside the folder belong to `registerModule`.
-- `collidingSchemas(names, taken)` — returns which of the module's schema names already appear in `taken`, the set of schema names declared in existing contract fragments. The checked names are `names.entity`, `${names.entity}Actions`, `${names.entity}Sort`, `${names.plural}Response`, and `Create/Replace/Update${names.entity}Request`. An empty result means the plan is safe.
-- Internal file-group builders (not exported):
-  - `runtimeFiles` — always planned under `src/modules/<kebab>/`: `module.yaml`, `module.ts`, `index.ts`, `model.ts`, `repository.ts`, `presenter.ts`, `services/{index,crud,actions}.ts`, `domain/{index,rules}.ts`, `routes.ts`, `factories.ts`, `locales/{en,it}.json`, and five controllers (get list, get item, post, update, delete).
-  - `declarationFiles` — `openapi.yaml`, `authorization.yaml` and `authorization-roles.yaml`. When `options.audit` is set, it also adds the audit files.
-  - `auditFiles` — `rules.yaml`, `rules.schema.ts`, a generated rules file and `audit.ts`. The generated file is rendered immediately with `renderGenerated`, so the module compiles before the first regenerate.
-  - `testAndDocumentFiles` — unit tests (routes, factories, domain), an integration service test, a contract test, and `docs/modules/<kebab>.md`.
-
-## Relationships
-- `names.ts` supplies `deriveNames` and the `ModuleNames` type that every builder takes.
-- `options.ts` supplies the `ScaffoldOptions` type. Its `audit` flag affects the plan, and the options are passed to several templates.
-- `templates-code.ts` (imported as `code`) supplies the content for the runtime, authorization, rules and audit files.
-- `templates-contract.ts` supplies `openapiFragment`, which receives the module's names and the tier option.
-- `templates-documentation-tests.ts` supplies the test files and the docs page.
-- `scripts/contracts/shared-rules-render.ts` supplies `renderGenerated`, which produces the generated rules file.
-- `apply.ts` consumes the plan and does the writes. The tests `plan.test.ts` and `apply.test.ts` exercise the plan and its application. The source file itself doesn't show how `apply.ts` calls it.
-
-## Notes
-- `labelled` defaults to an empty set. It records request fields that an existing dictionary already labels and is passed only to the locale files.
-- Audit files are generated only when `options.audit` is true.
-- The plan content is unformatted. Formatting happens in the CLI, not here.
->>>>>>> core
+- `labelled` defaults to an empty set. It is passed only to the locale files, which use it for request fields that a dictionary already labels.
+- The generated rules file content is rendered from the audit entries, with the export named `<pluralCamel>AuditActions` and the field `audit`.

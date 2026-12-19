@@ -1,52 +1,51 @@
 ---
 source: src/modules/locales/module.ts
 source_sha256: a666556d0f44b481dcf1924be3c64e941f88b3c6eb99eaff95f3767595196995
-context_sha256: d67d28f77b935ca77d84e8a05daa01a5120721758f015c0ccfca296e14eb665e
-generated_at: 2026-12-14T12:52:44.528688+00:00
+context_sha256: 8c7532bfae1946297be99dc38a0f0fa4779c9c46cc9ce9b797d68feb96af621c
+generated_at: 2026-12-19T11:34:46.249842+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/locales/module.ts
 
 ## Purpose
-Manifest entry for the `locales` module. It declares the module's routes, config, own message files and personal-data handling. Its `onRegistered` hook installs the module's kernel ports and wires the i18n and locale-middleware pieces that need the full list of enabled modules. The header comment describes two tiers that never merge: deployed dictionary files loaded into i18next at boot, and runtime overrides stored by this module. Neither is awaited on the request path.
+Manifest entry for the `locales` module. It declares the module's routes, config, and personal-data handling. It also wires the module into the kernel once every enabled module is known, by installing the translation port and the locale override provider. Per the header, the module has two tiers that never merge: deployed files loaded into i18next at boot, and runtime overrides stored one row per (language, app, key). Neither tier is awaited on the request path.
 
 ## Key elements
-- **`onRegistered(modules)`** runs once every enabled module is known. It:
-  - registers the locale override provider (`() => localeService.readLocaleOverlay()`) with `@infrastructure/i18n`;
-  - registers the translation port with the kernel;
-  - calls `localeService.setTranslatables(resolveTranslatables(modules))`;
-  - calls `setLanguageNeutralReads(resolveLanguageNeutralReads(modules))`.
-- **Translation port** (`registerTranslationPort`) has these members:
-  - `resolve` → `translationRepository.resolveEntityFields`
-  - `removeAll` → `removeEntityTranslations`
-  - `search` → `findEntityIdsByFieldMatch`
-  - `plan` / `write` → `planForPort` / `writeForPort`
-  - `readAll` → `findEntityTranslations`, mapped to `Map<locale, fields>`
-  - `readServed` → `findServedEntityTranslations`, mapped the same way
-  - `canPreviewDrafts` → `!hasAnonymousReadScope(localeService.callerScope, caller)`
-- **Default export** (`satisfies AppModule`):
-  - `name: 'locales'`
-  - `mounts`: `router` at `/locales`
-  - `languageNeutralReads`: `/locales`, `/locales/apps`, `/locales/{locale}`, `/locales/{locale}/messages`, `/locales/{locale}/dictionary`
-  - `config: [localesConfig.slice]`
-  - `onRegistered`
-  - `locales`: the module's own `locales` directory, `path.join(__dirname, 'locales')`
-  - `personalData`: one section, `translationAttribution`
+- **`onRegistered(modules)`** runs after all enabled modules are known. It does four things:
+  - Registers a locale override provider that calls `localeService.readLocaleOverlay()`.
+  - Registers the translation port (see below).
+  - Passes `resolveTranslatables(modules)` to `localeService.setTranslatables`.
+  - Passes `resolveLanguageNeutralReads(modules)` to `setLanguageNeutralReads`.
+- **Translation port**, registered with `registerTranslationPort`. Its members are:
+  - `resolve` batches translation lookups for read-path decorators.
+  - `removeAll` deletes an entity's translations during hard delete or erasure.
+  - `search` finds entity ids by field match.
+  - `plan` and `write` come from `services/translations` (`planForPort`, `writeForPort`). Callers use them to validate and apply the translations half of a write.
+  - `readAll` returns a `Map` of locale to fields, for admin language tabs.
+  - `readServed` returns the same kind of `Map`, built from served translations.
+  - `canPreviewDrafts` is true unless `hasAnonymousReadScope(localeService.callerScope, caller)`.
+- **Default export** is an object that `satisfies AppModule`. Its fields are:
+  - `name: 'locales'`.
+  - `mounts`: the `router` at `/locales`.
+  - `languageNeutralReads`: `/locales`, `/locales/apps`, `/locales/{locale}`, `/locales/{locale}/messages`, `/locales/{locale}/dictionary`.
+  - `config`: `[localesConfig.slice]`.
+  - `onRegistered`.
+  - `locales`: the module's own `locales` directory, used for its own error messages.
+  - `personalData`: a `translationAttribution` section.
 
 ## Relationships
-- `@kernel/registry` supplies the `AppModule` type, `resolveTranslatables` and `resolveLanguageNeutralReads`.
-- `@kernel/translation` supplies `registerTranslationPort`.
-- `@infrastructure/i18n` supplies `registerLocaleOverrideProvider`.
-- `@infrastructure/http/middlewares/locale` supplies `setLanguageNeutralReads`, which `attachLocale` needs because it runs before routing.
-- `@kernel/access/query` supplies `hasAnonymousReadScope`, used for draft previews.
-- `./routes` supplies `router`, and `./config` supplies `localesConfig`.
-- `./services` supplies `localeService`, and `./services/translations` supplies `planForPort` and `writeForPort`.
-- `./repository` supplies `translationRepository`, which backs the port and the personal-data erasure.
-- The integration tests `product-write`, `erasure` and `erased-staff-attribution` exercise this module.
+- **`./routes`, `./services`, `./repository`, `./config`**: the module supplies its router, `localeService`, `translationRepository`, and config slice.
+- **`./services/translations`**: supplies `planForPort` and `writeForPort` for the port's `plan` and `write`.
+- **`@kernel/registry`**: provides the `AppModule` type and the `resolveTranslatables` and `resolveLanguageNeutralReads` helpers.
+- **`@kernel/translation`**: `registerTranslationPort` installs this module's implementation. Callers such as product create and update reach it through the port.
+- **`@infrastructure/i18n`**: `registerLocaleOverrideProvider` feeds runtime overrides into `t()`.
+- **`@infrastructure/http/middlewares/locale`**: `setLanguageNeutralReads` tells `attachLocale` which reads carry no language, since it runs before routing.
+- **`@kernel/access/query`**: `hasAnonymousReadScope` supports the draft-preview check.
+- **`openapi.yaml`**: documents the module's HTTP surface.
+- **Integration tests**: `erasure`, `erased-staff-attribution`, and `product-write` cover this module's behavior.
 
 ## Notes
-- Ports are registered inside `onRegistered`, not at import time. Importing the file (for a type or a test) installs nothing.
-- Nothing outside the module imports `localeService`. Other code reaches i18n through `@infrastructure/i18n`. The `app` tier is the only exception, because it alone knows which modules exist and supplies the `translatables` lookup.
-- Personal data: `translatedBy` is a staff user-id pointer, set by `src/modules/locales/services/translations.ts`. `collect` resolves `undefined`, so the section never appears in an export. `erase` calls `translationRepository.forgetTranslator(userId, session)`.
-- The module ships its own `locales` directory so its 409 key-collision errors reach admins in their requested language.
+- Ports are registered inside `onRegistered`, not at import time. Importing this file, for a type or in a test, installs nothing. Only `registerModules` running `onRegistered` does.
+- The header says nothing outside the module imports `localeService` or the model types from `./index.ts`. Other code reaches i18n through `@infrastructure/i18n`. The one exception is the `app` tier, which supplies the `translatables` lookup this module cannot collect itself.
+- `personalData.collect` resolves `undefined`, so the section appears in no export. `erase` calls `translationRepository.forgetTranslator(userId, session)`, which clears the staff `translatedBy` pointer when that account is erased. The pointer is a user id, not a copy of any data, and is not end-customer data.

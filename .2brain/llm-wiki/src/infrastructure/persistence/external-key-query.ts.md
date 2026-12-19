@@ -1,24 +1,24 @@
 ---
 source: src/infrastructure/persistence/external-key-query.ts
 source_sha256: 6704500e914e5864f3d6bf22c75b9e5134a5428bea70059cfad28df0f7bf343a
-context_sha256: 02036af8996bc2339a0badd1ea11aaab0a78ac9161bcf20fe675a0f5a8ce8d78
-generated_at: 2026-12-14T11:11:36.862953+00:00
+context_sha256: d9bf7ee6bc257586982b0a30b38b1a65c87dd353185cd39fa625b46690740316
+generated_at: 2026-12-19T11:04:21.096958+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/external-key-query.ts
 
 ## Purpose
-Defines a single shared Mongoose query option for lookups keyed by a value an outsider supplied (a provider reference, an email, or a federated identity). It acts as a second line of defence against NoSQL operator injection. Zod validation at the edge remains the primary guard.
+Defines a shared Mongoose query option for lookups keyed by a value that an outsider supplied, such as a provider reference, an email or a federated identity. It turns on Mongoose's `sanitizeFilter` for those queries. This acts as a second line of defense against operator injection. For example, `{ "$ne": null }` in place of a string matches nothing instead of everything.
 
 ## Key elements
-- `EXTERNAL_KEY_QUERY` — a `{ sanitizeFilter: true } as const` object, meant to be passed as a per-query option. With `sanitizeFilter` on, any nested object in the filter whose key starts with `$` is wrapped in `$eq`. A payload such as `{ "$ne": null }` standing where a string belongs then matches nothing instead of everything.
+- `EXTERNAL_KEY_QUERY`: a constant `{ sanitizeFilter: true }` (`as const`). Pass it as the per-query option. With it, any nested object in the filter whose key starts with `$` is wrapped in `$eq`.
 
 ## Relationships
-- `src/modules/payments/repository.ts` and `src/modules/users/repository.ts` are the neighbors in the dependency graph. They are the likely consumers, since they do lookups by provider reference, email and federated identity. The file content itself does not show how they use it.
-- `docs/understand/defences/injection.md` is the related documentation on injection defences. This option is one such defence.
+- `src/modules/payments/repository.ts` and `src/modules/users/repository.ts` are the graph neighbors. They are the likely consumers for provider-reference, email and federated-identity lookups. The file content does not show how they use it.
 
 ## Notes
-- The option is per query, not global. Apply it only to queries keyed by external input.
-- A filter that carries its own legitimate `$` operators must wrap them with `trusted()` from mongoose. Otherwise `sanitizeFilter` neutralises them too and they stop working.
-- This option does not replace edge validation. The source describes it as the second guard, with Zod as the main one.
+- Zod validation at the edge is the primary guard. This option is only the second layer.
+- It applies per query, not globally.
+- A filter that deliberately carries its own `$` operators must wrap them with mongoose's `trusted()`. Otherwise they are neutralized too and stop working.
+- Mongoose reference: https://mongoosejs.com/docs/api/query.html#Query.prototype.sanitizeFilter()

@@ -1,33 +1,30 @@
 ---
 source: src/modules/orders/domain/export.ts
 source_sha256: 2cbd0634c5bc6e3d6e05cc98b43c8d75e05e3baf74500d92c5d2c2ae948c74b4
-context_sha256: d45ff3ff210b8c07dd63dbc70cd29d06cde96eb3819b22dbae6cd51c07bec236
-generated_at: 2026-12-15T06:19:13.112864+00:00
+context_sha256: 2604110f2b0d7210428fe6ead3850ef30395c109e0d758cf56e3eced3acf3e30
+generated_at: 2026-12-19T11:40:38.060076+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/domain/export.ts
 
 ## Purpose
-Defines what one line of the orders CSV export contains and how an order becomes a row. The columns mirror the orders list, plus `currency`, since a total is meaningless without it. Addresses are deliberately left out because they are field-encrypted at rest, and an export is not a reason to decrypt them. See `docs/modules/orders.md#the-csv-export`.
+Defines the shape of one line of the orders CSV export: which columns exist, their order, and how an order maps to a row. The columns mirror the orders list, plus `currency` so a total is meaningful. Addresses are deliberately left out because they are field-encrypted at rest and an export is not a reason to decrypt them.
 
 ## Key elements
-- `ORDER_CSV_COLUMNS`: a readonly tuple of the 13 columns in file order. Each key is also the header: `createdAt`, `orderNumber`, `status`, `paymentStatus`, `fulfillmentStatus`, `returnStatus`, `email`, `lines`, `units`, `total`, `currency`, `paymentMethod`, `paidAt`.
-- `OrderCsvColumn`: the union type of those column names.
-- `OrderCsvSource`: the input shape. It is a `Pick` of `Order` (status fields, `email`, `totalItems`, `totalQuantity`, `totalPrice`, `currency`, `paymentMethod`) plus optional `createdAt` and `paidAt`, each a `string | Date`. A normalized repository row carries a `Date`, and a serialized one carries an ISO string.
-- `toOrderCsvRow(order)`: a pure function that returns a `Record<OrderCsvColumn, string | number>`.
-  - `lines` comes from `totalItems`, which counts order lines.
-  - `units` comes from `totalQuantity`, which is the quantity across all lines.
-  - `total` comes from `totalPrice`.
-  - A missing `paymentMethod` becomes `''`.
-- `isoOf` (private): formats a date as ISO 8601 in UTC, or `''` when the value is undefined.
+- `ORDER_CSV_COLUMNS` – the columns in file order (`createdAt`, `orderNumber`, `status`, `paymentStatus`, `fulfillmentStatus`, `returnStatus`, `email`, `lines`, `units`, `total`, `currency`, `paymentMethod`, `paidAt`). Each key doubles as the header.
+- `OrderCsvColumn` – union type of those column names.
+- `OrderCsvSource` – the subset of `Order` a row needs (a list row as the repository normalizes it). `createdAt` and `paidAt` are optional and may be a `Date` (normalized row) or an ISO string (serialized row).
+- `toOrderCsvRow(order)` – pure function that returns a `Record<OrderCsvColumn, string | number>`. `lines` comes from `totalItems`, `units` from `totalQuantity`, and `total` from `totalPrice`. A missing `paymentMethod` becomes `''`.
+- `isoOf` (private) – formats a date or ISO string as UTC ISO 8601, or `''` if undefined.
 
 ## Relationships
-- Imports the `Order` type from `@types` (`src/types/index.ts`) and uses it only as a type.
-- `src/modules/orders/domain/index.ts` is the domain module's entry point and is a graph neighbor of this file. The file itself does not show how it is re-exported.
-- `src/modules/orders/tests/unit/export.test.ts` is the unit test for this file.
+- Imports the `Order` type from `@types` (`src/types/index.ts`).
+- Consumed by the export service (`src/modules/orders/services/export.ts`) and covered by `src/modules/orders/tests/unit/export.test.ts`.
+- Probably re-exported through the domain barrel `src/modules/orders/domain/index.ts`. The file content doesn't show this.
 
 ## Notes
-- This file does not escape formulas. The email is in the export, and `zod.email()` accepts values like `+cmd@example.com`, so a cell can start a formula. Escaping is the CSV writer's job (`escape_formulas`).
-- Because row keys are typed against `ORDER_CSV_COLUMNS`, adding a column means changing the tuple and `toOrderCsvRow` together.
-- `new Date(value).toISOString()` throws a `RangeError` on an unparseable date string. Only `undefined` is treated as empty.
+- Formula injection is not handled here. The email is included in the file, and `zod.email()` accepts values like `+cmd@example.com`, so a cell can start a formula. Escaping is the CSV writer's job (`escape_formulas`).
+- `isoOf` passes the value to `new Date(...)`. An unparseable string would make `toISOString()` throw.
+- Missing `createdAt` or `paidAt` becomes an empty cell. Only `paymentMethod` is explicitly defaulted. The other fields are passed through as-is.
+- Background on the export is referenced in the module doc's `@see` tag: `docs/modules/orders.md#the-csv-export`.

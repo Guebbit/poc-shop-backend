@@ -1,36 +1,35 @@
 ---
 source: src/modules/payments/authorization.yaml
-source_sha256: f0b08fec7abc3f37d042240a02a0f60115629aef8263b8bf21939ab9d23f1a75
-context_sha256: 62d764393ee0da21039dbc3efc17114b11ba364a660832f19b4d94b901af337f
-generated_at: 2026-12-14T13:37:40.229699+00:00
+source_sha256: 9baaeb172d75cd69974ebacd346d9da2c9c6ad497e9029445b7459599ec93df0
+context_sha256: 4caa80be25d4183b11b9351d531d7e788e1242ad3e7c219c707c754ebcf19009
+generated_at: 2026-12-19T11:51:57.610093+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/authorization.yaml
 
 ## Purpose
-Declares the authorization rules and rule sets for the `payments` module. Each rule names an action on a subject (`Payment` or `Refund`) at tenant scope, and each set bundles rules under a name so permissions can be granted as units.
+Declares the payments module's authorization model in YAML. It defines the permission rules (action, subject, scope, optional conditions and step-up requirement) and groups them into named sets. Each set wraps a single rule, so access can be granted at a fine-grained level.
 
 ## Key elements
-**Rules** (all `module: payments`, `scope: tenant`):
-- `read:Payment`: read the caller's own payments. It has `credential: false` and the condition `userId: $caller.id`.
-- `display:Payment`: read every payment in the shop. The description names the support desk and shop managers as the intended users.
-- `create:Payment`: record a payment that arrived outside the provider (cash, transfer, by hand). It requires `stepUp: critical`.
-- `create:Refund`: return money to the payer, in whole or in part. It requires `stepUp: critical`.
-
-**Sets**, each wrapping exactly one rule:
-- `PaymentOwn` contains `read:Payment`.
-- `PaymentDisplay` contains `display:Payment`.
-- `PaymentRecording` contains `create:Payment`.
-- `PaymentRefunding` contains `create:Refund`.
+- **`rules`**: five tenant-scoped permission rules for the payments module:
+  - `read:Payment`: read the caller's own payments. It has `credential: false` and the condition `userId: $caller.id`.
+  - `display:Payment`: read every payment in the shop. The description names support desk and shop manager use.
+  - `create:Payment`: record a payment that arrived outside the provider (cash, transfer, by hand). Requires `stepUp: critical`.
+  - `create:Refund`: return money to the payer, in whole or in part. Requires `stepUp: critical`.
+  - `update:Payment`: mark a payment refunded past what was paid as reconciled, with a reason. It has no step-up.
+- **`sets`**: named bundles, each containing one rule referenced as `action:Subject`:
+  - `PaymentOwn` → `read:Payment`
+  - `PaymentDisplay` → `display:Payment`
+  - `PaymentRecording` → `create:Payment`
+  - `PaymentRefunding` → `create:Refund`
+  - `PaymentReconciling` → `update:Payment`
 
 ## Relationships
-- `authorization-roles.yaml` is the likely place where these sets are assigned to roles. This file doesn't reference it.
-- `openapi.yaml` is the payments API spec. This file doesn't reference it, so any link between its operations and these rules is not visible here.
-- `src/modules/returns/authorization.yaml` and `src/modules/returns/openapi.yaml` are the returns module's counterparts. Nothing in this file references them.
+- Its neighbor `authorization-roles.yaml` sits in the same module directory. This file doesn't reference it, and nothing in this file shows how the two connect. By their names, roles are the likely consumer of these sets, but that isn't visible here.
 
 ## Notes
-- `stepUp: critical` appears only on `create:Payment` and `create:Refund`. The comments say these are the highest-risk actions. Recording a payment commits the shop to money it must actually have received. A refund is money leaving the shop and can't be undone by another request. The comments say a stolen access token isn't enough proof to perform either.
-- Only `read:Payment` has an ownership condition (`userId: $caller.id`). `display:Payment` has no conditions.
-- Only `read:Payment` sets `credential: false` explicitly. The other rules leave it unset.
-- Set rule entries use the `action:Subject` format.
+- The comments say `create:Payment` and `create:Refund` share the `critical` step-up tier. The reasons given are that money is leaving the shop or that the shop is now on the hook for money it has to have received, and that an admin's fresh confirmation is the only proof.
+- `update:Payment` deliberately has no step-up. The comment says it moves no money and writes an audit row with the reason.
+- Only `read:Payment` has `conditions` (an ownership check on `$caller.id`) and `credential: false`. The other rules are not restricted per caller in this file.
+- Rule references in sets use the `action:Subject` form.

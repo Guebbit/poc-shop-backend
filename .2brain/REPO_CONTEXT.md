@@ -23,124 +23,103 @@ Artifacts describe commit `411d7d2f05bb1e4d78404ea10b0859c026d063e6`. Before rel
 
 ## Most-used code
 Change these with care — widely depended on:
-<<<<<<< HEAD
-- `setupTestDb()` (496 edges)
-- `createUser()` (477 edges)
-- `api()` (435 edges)
-- `createProduct()` (374 edges)
-- `t` (370 edges)
-- `catchAs()` (336 edges)
-- `generateReject()` (287 edges)
-- `successResponse()` (266 edges)
+- `setupTestDb()` (507 edges)
+- `createUser()` (486 edges)
+- `api()` (440 edges)
+- `createProduct()` (384 edges)
+- `t` (379 edges)
+- `catchAs()` (344 edges)
+- `generateReject()` (296 edges)
+- `successResponse()` (268 edges)
 - `asStub()` (262 edges)
-- `refused()` (253 edges)
-=======
-- `api()` (252 edges)
-- `asStub()` (227 edges)
-- `setupTestDb()` (208 edges)
-- `t` (192 edges)
-- `createUser()` (192 edges)
-- `setEnvironment()` (155 edges)
-- `catchAs()` (143 edges)
-- `Logger` (142 edges)
-- `successResponse()` (125 edges)
-- `generateReject()` (125 edges)
->>>>>>> core
+- `refused()` (261 edges)
 
 ## Cross-cutting flows
-- Scheduled workflows that report red runs through notify-failure
-- Mutation sweep pipeline
+- Scheduled workflows reporting red runs through notify-failure
 - Compose base plus dev and production overlays
-- Local observability pipeline (OTel Collector, Tempo, Prometheus scrape, service graph)
-- Alert rules bundle, root sources and promtool tests
-- Account session subsystem pages (modes, step-up, strategy port)
-- Two-factor account security controls
-- Audit trail write and read path
-- Checkout safety pipeline: price check, order placement, conditional cart clear
-- Late preorder, backorder and lost-parcel promise handling
-- Exactly-once stock reservation correctness (conditional claim, ledger, counter table)
-- Invoice, credit note and correction lifecycle with VAT rule
+- Logs to Loki rules to Alertmanager routing and Gatus heartbeat
+- Trace pipeline from app to Tempo and Prometheus service graph
+- Alert rules root, generated bundle and promtool tests
+- Session revocation via epoch, causes and rotation
+- Export failure to-do open/close flow
+- Account events driving API key revocation
+- Audit trail write sink and read doors
+- Checkout cross-module read-then-write sequence
+- Exactly-once stock hold lifecycle
+- Lost parcel owed-stock flow across delivery and inventory
+- Order cancel flow: doors, lifecycle, refund policy and mails
+- Delivery reports fulfilment, orders settles status
 - SSE stream pattern shared by notifications and observability
-- Order cancel flow: doors, lifecycle, refund and mails
-- Offline and bank-transfer settlement flow
-- Refund lifecycle from record to settlement, failure and reversal
-- Return withdrawal, deadline and refund flow
-- Shop-tasks staff work flow (to-dos, notices, digest, badge)
-- Task opened, due-soon and overdue reminder flow
+- Payments module documentation set
+- Refund lifecycle across payments and returns
+- Return deadlines and refund clocks
+- Shop-tasks staff attention pipeline (to-dos, notices, digest, badge)
+- Task open, remind, overdue and notify flow
 - Webhook delivery safety (lease, auto-disable, SSRF, signing)
-- Zammad erasure and retention deletion flow
-- Restore and erasure re-application flow
-- Backup run pipeline (dump, restic, heartbeat)
-- Observability stack documentation set
-- Backup toolchain (restic, rclone, mongo tools)
-- Deployment path documentation
-- Generation and regeneration workflow docs
-- HTTP API contract conventions (success, errors, sorting, field limits)
-- Application boot chain
-- Analytics emit, consent and provider pipeline
-- Rule, permission set, role authorization model
-- Account erasure, ledger and backup restore flow
-- Free-text fields with their own end-date clock
-- Order personal-data retention flow (register, due table, invoice clock)
-- Attack-defence family pages indexed by the A-to-Z catalog
-- Session credential lifecycle defences
-- Conditional-write defence against races and replays
-- Request-bounding controls against denial of service
-- Log and span redaction sharing one sensitive-field list
-- Upload pipeline: declared type, byte sniff, re-encode
-- Seven recording signals and their destinations
+- Zammad personal-data lifecycle (erase, retention, export, replay)
+- Backup, restore and verification pipeline
+- Self-hosted observability stack (traces, metrics, logs, UI)
+- Backup toolchain (restic, rclone, mongo tools, Garage mirror)
+- First production deploy document set
+- Zammad helpdesk operations lifecycle
+- Deployment target options
+- Contract sources to bundles to generated code
+- Contract regeneration pipeline (bundle, generate, sync)
+- Analytics emit flow (caller context, consent gate, provider)
+- Test harness safety rules (warnings, sandbox, no blocking)
+- Rule, permission set and role: the three-layer authorization model
+- Empty to core to shop fork tiers with merge-forward fixes
+- Account self-deletion, erasure ledger and post-restore re-application
+- Free-text fields with their own end-date clock and reaper job
+- Tier import rules enforced by lint and dependency-cruiser
 - Image upload quarantine, digest and writeback flow
-- Module manifest, extension points and collectors
+- Four-tier downward-only dependency hierarchy
+- Redis cache documentation set
 - Transactional outbox delivery flow
-- Job dispatch, retry and parking flow
-- Redis response cache key, scope and refresh path
-- Rate-limit budgets: global, api-key and upload limiters
-- Observability pipeline: logs, metrics and traces into Grafana
-- Conditional write protocol: ETag, editRevision and If-Match
-- Staff troubleshooting pages for refunds, returns, orders and delivery
+- Sign-in session and credential flow
+- Rate-limit budget family
+- Module boundary enforcement
+- Write methods documentation set (hub, POST, conditional, refusals)
+- Session credential lifecycle defences
+- Optimistic locking write pipeline
+- Conditional-write defences against races and replays
+- Request-bounding controls against denial of service
+- SSRF outbound guard flow
+- Staff troubleshooting pages under When something goes wrong
+- Staff role guides covered by the permission matrix
+- Refund failure and reconciliation paths
 - App-code workloads sharing the app image, env ConfigMaps, secrets and data claim
-- Public traffic path: Gateway, HTTPRoute, media and app Services
-- Public traffic path: Gateway, HTTPRoute, allow-gateway policies
+- Public traffic path: Gateway, HTTPRoute, allow-gateway policies, media and app Services
 - Local kind rig: cluster, Envoy proxy, GatewayClass, overlay
+- Seed thumbnails v1 paired with their full-size seed photos
+- Seed thumbnails v1 stock photo batch
 - Audit skills governed by shared RULES.md
 - API standards registry consumed by api-http and api-style
 - Compliance registry consumed by backend and frontend audits
 - Audit skills governed by shared RULES.md
-- Authorization keys assembly pipeline and conformance cases
+- Shared conformance cases both backends must answer identically
 - Spectral contract lint rulesets
-- Authorization roles merged from root and module fragments
-- Cookies merged from root and account module
-- Frontend links merged from root and account module
-- Per-module authorization rules merged into generated role grants
+- Root fragment plus module fragments merged into generated shared rules
+- account module alerts, tests and domain events
+- Log redaction inputs: redaction list, cookie secrets and semantic names
+- Two-factor lockout, delivered-code and code-cleaning rules
+- Module authorization-roles fragments merged into generated role grants
 - Module alert fragments joined into the Prometheus alert bundle
-- Modules the cart checkout depends on
-- Inventory hold-expiry flow (alert, domain event, module job)
-- SSE stream contracts (notifications, observability)
-- Orders purchase-hold review flow
-- Payments money alerts and their tests
-- Payment events: outbox domain events, webhooks, REST contract
-- Critical step-up for money-moving actions
-- User erasure event and webhook flow
+- Order cancel and reservation-expiry event flow
+- Module authorization rules and role grants pattern
+- Orphaned stock hold detection and alerting
+- Payments money alerts and their promtool tests
+- Payment events: domain events, webhooks and REST contract
+- Shop-tasks notification and task contract extensions
 - Webhook delivery, retry and auto-disable flow
 - Zammad hand-over and erasure sweeps with their alerts
-- Favicon and app icon set of the teal g logo
-- Seed original full-size JPEG photos
-- Seed thumbnails v1 WebP batch
-- Seed thumbnails v1 stock photo batch
-- PaymentProvider port contract members
-- Entry points converging on the single settlement
-- Idempotency and money-safety rules preventing double money movement
+- Task opened, due-soon and overdue reminder flow
 
 ## Index Metadata
 - Provider: `claude-code`
 - Model: `claude-sonnet-5-5`
-<<<<<<< HEAD
-- Index revision: `f2ff059e27be600df61e47ebe583321552a32a9f53db98a42e801dfc6d9d13de`
-- Indexed chunks: `23781`
-=======
-- Index revision: `6a561e746e91c897b35dd8844ffaf1a4a4616ffe63b4f46afdd63f9c01355ed2`
-- Indexed chunks: `14812`
->>>>>>> core
+- Index revision: `7211d34f6bf96f9c3cdc25c58b79c2350ce110a558499980d8fff937f21b97a9`
+- Indexed chunks: `24079`
 - Memory entries: `0`
 
 ## Query

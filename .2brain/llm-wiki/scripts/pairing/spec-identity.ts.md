@@ -2,84 +2,42 @@
 source: scripts/pairing/spec-identity.ts
 source_sha256: 12aee8162a41339152e60239371d82b4c58e9f3a36bb8f2fc2917c231b54bbab
 context_sha256: 98d78408a0ce35f595ac52f37a019efcbbc4c0f58306bfd40611aaf21ab7f825
-<<<<<<< HEAD
-generated_at: 2026-12-14T10:29:06.171994+00:00
-=======
-generated_at: 2026-12-19T06:06:43.271565+00:00
->>>>>>> core
+generated_at: 2026-12-19T10:44:05.632406+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scripts/pairing/spec-identity.ts
 
 ## Purpose
-<<<<<<< HEAD
-Implements the cross-repo contract check. A set of files (OpenAPI/AsyncAPI specs, generated YAML, demo TLS certs) must be byte-for-byte identical in this backend repo and the paired frontend. The file holds the shared-file list and compares sha256 hashes of each pair. It tests IDENTITY, not semantic equivalence, so a key-order difference still counts as a fork. The frontend carries a near-copy of this file (different `THIS_REPO`, plus a `fingerprint` export).
+Implements the cross-repo contract check. A set of files must be byte-for-byte identical in this backend repo and the paired frontend, because codegen on both sides reads them. A one-line edit on one side would otherwise fork what both believe they share, and neither CI would notice. The check tests identity (sha256 of file bytes), not semantic equivalence. The frontend carries a near-copy of this file. `THIS_REPO` differs there, and the frontend's copy also exports a `fingerprint` that this repo doesn't have.
 
 ## Key elements
-- `RepoRole` — `'backend' | 'frontend'`.
-- `SharedFile` — one shared file with a `backend` path and a `frontend` path. Two paths are needed because the locations can differ.
-- `THIS_REPO` — `'backend'`. This is the one value that differs from the frontend's copy.
-- `siblingRole(role)` — returns the opposite role.
-- `SHARED_FILES` — the list of pairs that must match:
-  - `openapi.yaml`
-  - the public half of the async contract, which the frontend receives as its own `asyncapi.yaml`
-  - authorization keys
-  - frontend links
-  - cookies
-  - the three webhook-sink TLS PEM files
-- `SpecComparisonStatus` / `SpecComparison` — the per-file result: `file`, `siblingFile`, optional `ours`/`theirs` hashes, and a status of `match`, `drift`, `missing-here` or `missing-there`.
-- `hashFile(path)` — sha256 hex digest of a file.
-- `compareSharedFiles(siblingRoot, here?, role?)` — compares every shared file against the sibling checkout. `here` defaults to `process.cwd()` and `role` to `THIS_REPO`. It never throws on a missing file and reports a status instead.
-- `sharedFileProblems(comparisons)` — filters out the `match` results.
-- `formatSharedFileProblems(comparisons, siblingRoot)` — builds the human-readable failure message. It returns `''` when there are no problems. The message includes remediation steps: `npm run contracts:bundle`, `npm run sync:frontend`, then `npm run gen:api && npm run gen:asyncapi`.
-
-## Relationships
-- `check-spec-identity.ts` and `sync-to-frontend.ts` sit next to this file in `scripts/pairing/`. The check script is the natural consumer of `compareSharedFiles` and the formatter. The sync script is the `sync:frontend` copy step that the failure message points to. The `SHARED_FILES` comment says `sync:frontend` applies the "backend is right" rule.
-- `tests/unit/scripts/pairing/spec-identity.test.ts` is the unit test for this module.
-- `tests/cross-cutting/contract-bundles.test.ts` and `tests/unit/scripts/mutation/ci/waves.test.ts` are graph neighbors. Nothing in this file shows how they use it.
-
-## Notes
-- Membership rule is NECESSITY: a fork would break something silently. Every entry is produced in the backend and copied to the frontend, so the backend copy is always the source of truth.
-- Deliberately excluded:
-  - the generated asyncapi types file, an output of inputs that are already compared. The two sides are not meant to match, and it is gitignored.
-  - The `contract.<tool>.*` collections, which are generated from `openapi.yaml`.
-- A missing file is a status, not an exception. If everything is `missing-there`, the sibling checkout is probably in the wrong place. If only one file is, it was probably deleted.
-- Hashing uses sha256 instead of md5 so that checksums pasted into issues don't invite questions about a deprecated digest.
-- When a file is added to `SHARED_FILES` here, the same entry must be copied to the frontend's list.
-=======
-Implements the cross-repo contract check. A fixed set of files (OpenAPI/AsyncAPI specs, authorization keys, frontend links, cookies, demo webhook TLS pair) must be byte-for-byte identical in this backend repo and the paired frontend. Codegen on both sides reads these files, and a forked spec is still a valid spec, so neither CI would notice the fork. The check compares identity (hash equality), not semantic equivalence. The frontend carries a near-copy of this file.
-
-## Key elements
-- `RepoRole` (`'backend' | 'frontend'`): which side a checkout is.
-- `SharedFile`: one shared file with a `backend` path and a `frontend` path. Two paths are needed because the locations can differ.
-- `THIS_REPO`: set to `'backend'`. This is the value that differs in the frontend's copy.
-- `siblingRole(role)`: returns the opposite role.
-- `SHARED_FILES`: the list of files that must match. Each is produced in the backend and copied to the frontend. Entries:
+- `RepoRole` (`'backend' | 'frontend'`) and `THIS_REPO` (`'backend'` here). `siblingRole(role)` returns the other side.
+- `SharedFile` is `{ backend, frontend }`, two paths per file because identity doesn't imply a shared location.
+- `SHARED_FILES` is the list of files that must match. Membership rule: a fork would break something silently, and the file is produced in the backend and copied to the frontend. Entries:
   - `openapi.yaml`
   - the public half of the async contract, which lands in the frontend as `asyncapi.yaml`
-  - the authorization keys
-  - `frontend-links`
-  - `cookies`
-  - three webhook-sink TLS files (CA, cert, key)
-- `SpecComparisonStatus` (`match | drift | missing-here | missing-there`) and `SpecComparison` (`file`, `siblingFile`, `ours`, `theirs`, `status`): the shape of one comparison result.
-- `hashFile(path)`: returns the sha256 hex digest of a file.
-- `compareSharedFiles(siblingRoot, here = process.cwd(), role = THIS_REPO)`: compares every shared file against the sibling checkout. It never throws on a missing file and reports a status instead.
-- `sharedFileProblems(comparisons)`: filters out the `match` results.
-- `formatSharedFileProblems(comparisons, siblingRoot)`: builds the human-readable failure message. It returns `''` when there are no problems. The message lists forked files with both hashes, files absent here, and files absent from the sibling. It ends with remediation commands: `npm run contracts:bundle`, `npm run sync:frontend`, then `npm run gen:api && npm run gen:asyncapi`.
-- `describe` (internal): names a pair as one path, or as `a ↔ b` when the paths differ.
+  - the authorization-keys YAML
+  - the frontend-links YAML
+  - the cookies YAML
+  - the three webhook-sink TLS files (CA, cert, key)
+- `SpecComparisonStatus` (`'match' | 'drift' | 'missing-here' | 'missing-there'`) and `SpecComparison` (`file`, `siblingFile`, optional `ours`/`theirs` hashes, `status`).
+- `hashFile(path)` returns the sha256 hex digest of a file.
+- `compareSharedFiles(siblingRoot, here = process.cwd(), role = THIS_REPO)` compares every shared file against the sibling checkout and returns one `SpecComparison` each.
+- `sharedFileProblems(comparisons)` filters out the `match` results.
+- `formatSharedFileProblems(comparisons, siblingRoot)` renders the problems as a human-readable message. It returns `''` when nothing is wrong, so callers can branch on truthiness.
 
 ## Relationships
-The neighbor list gives no import edges, so these links are inferred from file names and from the text of this file.
-- `check-spec-identity.ts` is the likely CLI entry point that runs the comparison and prints the formatted problems.
-- `sync-to-frontend.ts` is the likely counterpart that copies the files. The failure message tells users to run `sync:frontend`, and it relies on the rule that every entry is produced in the backend.
-- Tests: `tests/unit/scripts/pairing/spec-identity.test.ts` covers this module. `tests/cross-cutting/contract-bundles.test.ts` and `tests/unit/scripts/mutation/ci/waves.test.ts` are also graph neighbors.
+The graph neighbors are the consumers of this module. Beyond the file contents, only the filenames and the message text support the following:
+- `check-spec-identity.ts` and `sync-to-frontend.ts` sit in the same pairing directory. The remediation message names `npm run sync:frontend` as the command that copies files across.
+- `tests/unit/scripts/pairing/spec-identity.test.ts` is the module's unit test.
+- `tests/cross-cutting/contract-bundles.test.ts` and `tests/unit/scripts/mutation/ci/waves.test.ts` also depend on it. The file doesn't show how.
 
 ## Notes
-- Membership rule: a file belongs on the list only if forking it would silently break something, and it must be produced in the backend. Convenience copies and anything regenerable from a listed file are excluded. The file's header comments point to a pairing-and-ports doc for the reasoning.
-- The generated async types file and the `contract.<tool>.*` collections are deliberately absent. They are outputs of listed files, and the types file is gitignored.
-- A `missing-there` result for every entry means the sibling checkout was not found where expected. A single `missing-there` result means one file was deleted. The "never throws" design exists to keep these two cases distinct.
-- The frontend's copy of the file also exports a `fingerprint`, which this repo does not need.
-- `sha256` is used instead of `md5` so that digests pasted into issues and commit messages do not raise questions about a deprecated algorithm.
-- The failure message states the file count from `SHARED_FILES.length`.
->>>>>>> core
+- `compareSharedFiles` never throws on missing files. It reports `missing-here` or `missing-there` instead, so "sibling checkout not found" (every entry `missing-there`) can be told apart from "one file deleted" (a single entry).
+- The `role` and `here` parameters let `compareSharedFiles` be run from either side's perspective, for example in tests.
+- Every shared file is produced in the backend, so the remediation text is always "rebuild and sync from the backend". The message prescribes `npm run contracts:bundle`, then `npm run sync:frontend`, then `npm run gen:api && npm run gen:asyncapi` in each repo.
+- Deliberately excluded:
+  - The generated asyncapi types file under `src/types`, an output whose inputs are already compared. This repo's version carries queue payloads, so the two aren't meant to match. It is also gitignored.
+  - The `contract.<tool>.*` collections, which are generated from `openapi.yaml`.
+- Adding a shared file means editing the list here and in the frontend's copy. The module's docs point to a pairing-and-ports page under `docs/build` for the reasoning behind the membership rule.

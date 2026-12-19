@@ -1,67 +1,35 @@
 ---
 source: shared/rules/frontend-links.generated.yaml
-<<<<<<< HEAD
-source_sha256: b5fe85d6ec4235477691550397b1f785e039be561a57cf595812574160d57a8d
+source_sha256: df4b68bc76f48fbf0e1a021b1c4ef8545152d399f9ab035392cc84987d847b64
 context_sha256: 41fedabddd74f8ee357cfd7c22b6e85c4e573d671245d2f5a4cb2a280f4191c4
-generated_at: 2026-12-14T10:39:39.582391+00:00
-=======
-source_sha256: e3b63b109f5ece184f3ca7e2c15b79daeb085932443a99553fb73e75ce9241f6
-context_sha256: 41fedabddd74f8ee357cfd7c22b6e85c4e573d671245d2f5a4cb2a280f4191c4
-generated_at: 2026-12-19T06:10:21.822754+00:00
->>>>>>> core
+generated_at: 2026-12-19T10:50:39.970587+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # shared/rules/frontend-links.generated.yaml
 
 ## Purpose
-<<<<<<< HEAD
-A generated registry of the frontend paths the backend embeds in emails, sitemaps and staff notices. It exists so the backend and the paired frontend agree on routes: a path the router lacks would be a 404 in a reader's inbox. The frontend receives this file too (`sync:frontend`), and its tests walk the router against it. The file must not be edited by hand.
+A generated YAML file that lists the frontend route paths the backend uses when it builds links in mail, sitemaps and staff notices. Paths are relative to the paired frontend's `/<locale>/`. The file exists so the backend and frontend share one list. The frontend receives a copy (`sync:frontend`), and its tests walk the router against the list. That check stops a link from pointing at a route that doesn't exist (a 404 in someone's inbox).
 
 ## Key elements
-- `links` — user-facing paths under `/<locale>/`, used in mail and sitemap links. `{token}` and `{id}` are placeholders the backend fills in. Keys:
-  - Token links: `verify`, `reset`, `setup`, `restore`, `emailChange`, `emailUndo`. The token goes in the URL fragment (`#token=`), which browsers never send to a server.
-  - Id links: `notePublished` (public page), `order`, `product`.
-  - Fixed links: `export`, `terms`, `privacy`, and `contact` (pre-filled with `?category=account`).
-  - `setup` is the first password of a staff-created account. It uses the same token and endpoint as a reset, on its own page.
-- `staticPages` — public pages with no id: home (`''`), `terms`, `products`, `about`, `faq`, `privacy`, `legal`, `contact`.
-- `staffPages` — staff screens that work-notice mails point to:
-  - Id-based: `webhookSubscription`, `return`, `order`, `user`, `task`.
-  - Plain screens: `inventory`, `salesPayments`, `heldAccounts`.
-  - Eleven summary-row keys for the "{n} things need you" digest: `transfersDue`, `preordersLate`, `deliveryHoldsOpen`, `returnsAwaitingGoods`, `returnsProofGoodsLate`, `returnsUndecided`, `lowStock`, `unshipped`, `awaitingTracking`, `undelivered`, `staleRefunds`. Each opens a list pre-filtered with query keys the list's own URL state reads.
+- **`links`**: paths for mail and sitemap links. Examples: `verify`, `reset`, `setup`, `restore`, `emailChange`, `emailUndo`, `export`, `terms`, `notePublished`, `order`, `contact`, `product`, `privacy`.
+  - `{token}` and `{id}` are placeholders the backend fills in.
+  - Tokens go in the URL fragment (`#token=`), so the browser never sends them to a server.
+  - `contact` is pre-filled with `?category=account`.
+  - An env var can still override each `links:` entry. The env var names are defined per backend.
+- **`staticPages`**: public pages that take no id. The empty string `''` is the home page. The others are `terms`, `products`, `about`, `faq`, `privacy`, `legal` and `contact`.
+- **`staffPages`**: staff screens that work-notice mails point to.
+  - Plain screens and id screens: `webhookSubscription`, `return`, `order`, `inventory`, `salesPayments`, `heldAccounts`, `taxRules`, `task`, `user`.
+  - Eleven summary rows for the "{n} things need you" digest: `transfersDue`, `preordersLate`, `deliveryHoldsOpen`, `returnsAwaitingGoods`, `returnsProofGoodsLate`, `returnsUndecided`, `lowStock`, `unshipped`, `awaitingTracking`, `undelivered`, `staleRefunds`. Each opens a list filtered by query keys that the list's own URL state reads.
 
 ## Relationships
-- `shared/rules/frontend-links.root.yaml` — source input. It holds the rows that no single module owns.
-- `src/modules/account/frontend-links.yaml` — source input. It is one of the per-module `frontend-links.yaml` files, which declare the rows for pages that module owns or reads. The header names every module's file as an input; this one is the account module's.
-- `npm run regenerate` merges the root file and all module files into this output.
+- **`shared/rules/frontend-links.root.yaml`**: the source for rows that no single module owns. It is merged into this file on regeneration.
+- **`src/modules/account/frontend-links.yaml`**: one of the per-module `frontend-links.yaml` files that are merged in. A row is declared by the module that owns its page, or else by the module that reads it. The account module likely supplies account-related rows such as `restore` and `emailChange`, but the file doesn't say which rows come from where.
 
 ## Notes
-- Edit a source file and regenerate. Direct edits are overwritten.
-- Each `links` entry can be overridden by an env var, with names kept per backend. `staffPages` cannot be overridden, because a staff screen is not a deployment's choice.
+- Do not edit this file by hand. Edit the root file or a module's `frontend-links.yaml`, then run `npm run regenerate`.
+- `staffPages` can't be overridden by env var, because a staff screen is not a deployment's choice.
 - The bell and the digest mail share the summary-row paths, so the two cannot drift.
-- Some summary rows open a wider list than their count. For example, `unshipped` shows every age.
-- `awaitingTracking` and `undelivered` have the same path (`sales/orders?status=shipped`).
-- The `links` value is written as a flow-style mapping, and `export`, `terms`, `contact` and `privacy` are unquoted. The generated formatting is what it is, so do not hand-tidy it.
-=======
-A generated rules file listing the frontend paths the backend puts in mail and sitemap links, under the paired frontend's `/<locale>/`. Each path is a route the frontend actually serves, since a path the router lacks would be a 404 in the reader's inbox. The frontend receives this file too (`sync:frontend`), and its tests walk the router against it.
-
-## Key elements
-- `links`: path templates for mail links. `{token}` and `{id}` are filled in by the backend.
-  - Token links: `verify`, `reset`, `setup`, `restore`, `emailChange`, `emailUndo`. Each carries its token in the URL fragment (`#token=`), which browsers never send to a server.
-  - `setup` is the first password of an account staff created. It uses the same token and endpoint as a reset, but has its own page.
-  - Plain pages: `export` (`account-export`), `terms`, `privacy`.
-  - `notePublished` (`notes/published/{id}`) is a published note's public page, open to anyone.
-  - `privacy` is `site`'s page, and `users`' mails link to it.
-- `staticPages`: public pages with no id, as paths under `/<locale>/`: `''` (home), `terms`, `privacy`, `legal`.
-- `staffPages`: staff screens that work-notice mails point at. Currently only `user: users/{id}`, the staff screen of one account. To-dos, tickets and mails that point staff at a person link here.
-
-## Relationships
-- Generated by `npm run regenerate` from `shared/rules/frontend-links.root.yaml` and every module's `frontend-links.yaml`.
-- `frontend-links.root.yaml` holds the rows that no single module owns.
-- `src/modules/account/frontend-links.yaml` is one of the module files that feed this output. Its owner module declares rows for its own pages, or for pages it reads.
-- A row is declared by the module that owns its page, or else by the module that reads it.
-
-## Notes
-- Do not edit this file. Edit a source file and regenerate.
-- Each `links` entry can still be overridden by an env var under `links:`, and the env var names stay per backend. `staffPages` is not env-overridable, because a staff screen is not a deployment's choice.
->>>>>>> core
+- Some summary rows open a list wider than their count. For example, `unshipped` covers every age.
+- `awaitingTracking` and `undelivered` currently share the same path, `sales/orders?status=shipped`.
+- `links` is written as a flow-style mapping, with quotes only on values that contain special characters.

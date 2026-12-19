@@ -1,32 +1,33 @@
 ---
 source: src/modules/inventory/authorization.yaml
 source_sha256: 19ba2c8372a7dc3702c166b5fd6a3a704fd3422dc39ebdb8d9869c7232082ad4
-context_sha256: fc6534b14cf2aedf97e7f65a8dfd19b90a425413d9193f81434037beca4a7c4b
-generated_at: 2026-12-14T12:38:05.874056+00:00
+context_sha256: 6a16c687aa15d42b359cba8f0a4d6b5adc5d8b2b29101ab9094b8a17a6b1f2b6
+generated_at: 2026-12-19T11:30:27.024066+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/inventory/authorization.yaml
 
 ## Purpose
-Declares the inventory module's authorization vocabulary: the non-CRUD actions it adds, the individual permission rules (action + subject), and named sets that bundle those rules. Roles are not defined here. They are defined in the neighboring `authorization-roles.yaml`.
+Declares the inventory module's permission model: the custom action verbs, the individual permission rules (action + subject), and the named sets that bundle those rules. It is the source of truth for what can be authorized within inventory.
 
 ## Key elements
-- **`actions:`** lists one custom action, `sweep`. It clears expired reservation holds on a schedule. It creates no noun, and no row update names it.
-- **`rules:`** has four permission entries. Each has an `action`, `subject`, `module: inventory`, `scope: tenant`, and a `description`.
-  - `read:StockLevel` reads stock levels and the movements behind them.
-  - `create:StockMovement` records a receipt or an adjustment. Stock never moves without one.
-  - `update:StockLevel` edits a product's stock level, i.e. sets its preorder limit. The counters change only through stock movements.
-  - `sweep:StockLevel` clears expired reservation holds. It guards the one route that does this on a schedule (see `src/modules/inventory/routes.ts`).
-- **`sets:`** has three named bundles of rules, referenced as `action:Subject`.
-  - `InventoryDisplay` contains `read:StockLevel`.
-  - `InventoryManagement` contains `create:StockMovement` and `update:StockLevel`.
-  - `InventorySweep` contains `sweep:StockLevel`.
+- **`actions`**: Lists non-CRUD verbs. Only `sweep` is declared. It clears expired reservation holds on a schedule and has no associated noun to create.
+- **`rules`**: Each rule has `action`, `subject`, `module: inventory`, `scope: tenant` and a `description`.
+  - `read:StockLevel`: read stock levels and the movements behind them.
+  - `create:StockMovement`: record a receipt or adjustment. Stock never changes without one.
+  - `update:StockLevel`: edit a product's stock level (set its preorder limit). The counters change only through stock movements.
+  - `sweep:StockLevel`: clear expired reservation holds.
+- **`sets`**: Named bundles of rules.
+  - `InventoryDisplay`: `read:StockLevel`.
+  - `InventoryManagement`: `create:StockMovement` and `update:StockLevel`.
+  - `InventorySweep`: `sweep:StockLevel`.
 
 ## Relationships
-- `authorization-roles.yaml` is the neighboring file. The `sweep` comment says that, among preset roles, only `admin` holds the permission, and holds it by name like every other key. The role definitions live in that file, so this page does not describe them.
+- The neighbors `authorization-roles.yaml` and `openapi.yaml` are not shown, so the exact link is not visible here. A comment says `sweep` is granted to no preset role except `admin`, who holds it by name like every other key. That points to the roles file.
+- A comment says `sweep` guards the one route that clears expired reservation holds on a schedule.
 
 ## Notes
-- `sweep` is not a CRUD verb. It is declared under `actions:` so it can be used in a rule.
-- Every rule is scoped to `tenant`.
-- Stock counters have no direct edit permission. The only write on `StockLevel` is `update`, which covers the preorder limit. Quantities change through `create:StockMovement`.
+- All rules are tenant-scoped.
+- `sweep` is meant for the scheduled expiry tick, not as a tool for an ordinary role. `InventorySweep` is a separate set, so it can be granted on its own.
+- Stock levels are read and have their preorder limit edited through `StockLevel`. Quantities change only by creating `StockMovement` records.

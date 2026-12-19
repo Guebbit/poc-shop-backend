@@ -1,31 +1,28 @@
 ---
 source: shared/contracts/asyncapi.root.yaml
-source_sha256: b4aeae2525ab7c67c5f4433701682403048020e9572882b7ba8525cc89ea82ae
-context_sha256: 00f3f042cece2b4f893ef1113df9ccef3e81cba9bc23d646fbfe2ce0fcccf116
-generated_at: 2026-11-22T02:22:49.621247+00:00
+generated_at: 2026-12-19T10:48:30.036801+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # shared/contracts/asyncapi.root.yaml
 
 ## Purpose
-The preamble of the service's AsyncAPI 3.0.0 contract. It declares facts about the service itself (version, application `id`, `info` prose, tags, default content type) once, so domain modules don't restate them. It is the async twin of `openapi.root.yaml`.
+The preamble of the service's AsyncAPI 3.0.0 contract. It holds the facts about the service itself (`id`, `info`, tags, default content type) so that domain modules don't restate them. It is the async twin of `openapi.root.yaml`. It declares no channels and no servers.
 
 ## Key elements
-- `asyncapi: 3.0.0` — spec version.
-- `id: 'urn:boilerplate-node-backend:asyncapi:contracts'` — the application identifier; both the full and public bundles carry it, since they describe one backend (one partially).
-- `info` — title ("Boilerplate Node Backend Async Contracts"), version `0.1.0` (alpha, matching `openapi.root.yaml` and the module fragments), contact, AGPL-3.0 license, and a description of the real-time/event-driven flows.
-- `tags` — a single `implemented` tag: contracts already implemented in the backend runtime.
+- `asyncapi: 3.0.0`: the spec version.
+- `id: 'urn:boilerplate-node-backend:asyncapi:contracts'`: the application identifier. Both bundles carry it, because they describe one backend and one of them describes it only partly.
+- `info`: title ("Boilerplate Node Backend Async Contracts"), version `0.1.0`, contact, license (AGPL-3.0) and a description saying every listed channel is implemented in the runtime.
+- `info.tags`: a single `implemented` tag.
 - `defaultContentType: application/json`.
 
 ## Relationships
-- `asyncapi.workers.yaml` (sibling) — holds the channels for queues no domain owns, plus the `rabbitmqLocal` server.
-- `asyncapi.domain-events.yaml` — a sibling contract file; per the header, channels belong to the owners of the events, not this root. The root file itself doesn't reference it.
-- `spectral.asyncapi.modules.yaml` — lint ruleset for the module documents. The header says modules are valid standalone and linted that way, whereas this root is not.
-- A bundler merges the root with the module and worker sections to produce the full bundle and the public bundle.
+- **`asyncapi.workers.yaml`**: sits beside this file and holds the channels for queues no domain owns. It also declares the `rabbitmqLocal` server.
+- **`asyncapi.domain-events.yaml`**: another section of the contract, merged with this root by the bundler. Channels come from the sections, never from this file.
+- **`spectral.asyncapi.modules.yaml` and `spectral.asyncapi.names.yaml`**: Spectral lint rulesets for the async contracts. The file doesn't say which rules apply to this root.
 
 ## Notes
-- Deliberately has no `channels` and no `servers`, so it is **not a valid standalone AsyncAPI document**. It becomes valid only after the bundler merges the sections in.
-- Servers live with the channels bound to them. This lets the public bundle omit brokers that API clients can't reach.
-- Module fragments own their channels; the observability module declares the `sseLocal` server.
-- The breaking-change check ignores `info.version`.
+- This file is not a valid standalone AsyncAPI document, because it has no `channels` until the bundler merges the sections in. Module documents are valid alone and are linted that way.
+- Module fragments (`src/modules/<name>/asyncapi.yaml`) own their domain's channels. The observability module declares the `sseLocal` server.
+- Servers live with the channels bound to them, not here. This lets the bundler produce a public bundle (`asyncapi.public.yaml`) without advertising a broker that API clients can't open.
+- `0.1.0` is deliberately the same version as `openapi.root.yaml` and the module fragments (alpha, SemVer `0.y.z`). The breaking-change check ignores this field.

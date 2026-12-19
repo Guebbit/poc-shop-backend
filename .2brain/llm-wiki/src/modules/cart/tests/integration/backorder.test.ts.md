@@ -1,48 +1,45 @@
 ---
 source: src/modules/cart/tests/integration/backorder.test.ts
-source_sha256: cf13a49fe7cad787611c1588c682ba1060ef6879973c4ff270d70653dfd84661
-context_sha256: 93195c909f21b810f05a9b9743a63e369605321527b86d7cd0134ebf04a61d5e
-generated_at: 2026-12-14T12:23:05.372208+00:00
+source_sha256: 9b9aeb977ec8642d32e2540c34dfbd62460cc86b72cd60f16f869890637b162d
+context_sha256: ba0bb7d0f02491192a5b323f9ddfe1901eee217af868ce91c86ba8b871045395
+generated_at: 2026-12-19T11:24:34.815123+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/integration/backorder.test.ts
 
 ## Purpose
-Integration tests for how the cart handles backorderable products. They cover three things. The first is how a cart line reports stock (shelf units, backordered units, and the cap). The second is how adds are clamped to shelf plus backorder room. The third is how checkout (`orderConfirm`) takes shelf units, claims the rest against the cap, and freezes the owed quantity and promise date on the order. The file header references `docs/modules/cart.md#line-availability`.
+Integration tests for how the cart handles backordered products. They cover three stages: what a cart line reports (availability, `quantityAvailable`, `quantityBackordered`), how adds are clamped to the shelf plus the backorder cap, and what checkout (`cartService.orderConfirm`) freezes on the order. The frozen values are the quantity owed and the promised date. The module doc links to `docs/modules/cart.md#line-availability`.
 
 ## Key elements
-- `setupTestDb()` and a `beforeEach` that calls `resetDomainEvents()` and `registerCheckoutModules([paymentsModule])`.
-- `DAY_MS`: milliseconds per day, used for restock and promise dates.
-- `backorderProduct(onHand, limit, restockInDays?)`: creates a product with `allowBackorder: true` and an optional restock date. It then sets the backorder limit through `inventoryService.setBackorderLimit`. A `null` limit means uncapped.
-- `lineStockOf(userId)`: reads the cart via `cartService.getForView` and returns `quantity`, `availability`, `quantityAvailable` and `quantityBackordered` for the first line.
-- `shopperWith(productId, quantity)`: creates a user with an address, adds the item, and sets the shipping method to `'pickup'` via `cartRepository.setShippingMethod`.
-- `describe('a backorder line')` covers these cases:
-  - The shelf covers the quantity: `in_stock`, no backordered units, `quantityAvailable` = shelf + cap.
-  - Units past the shelf are counted as `quantityBackordered`.
-  - An empty shelf gives availability `backorder` with the whole line owed.
-  - An uncapped backorder accepts any quantity and has no `quantityAvailable`.
-  - An add is clamped to shelf plus cap, with a `MERCHANDISE_NOT_ENOUGH_STOCK` warning.
-  - An empty shelf with a closed cap adds nothing and warns `MERCHANDISE_OUT_OF_STOCK`.
-- `describe('checking out a backorder')` covers these cases:
-  - Shelf units are reserved, and `backorderedQuantity`, `promisedAt` and `promiseDated` are frozen on the line. The inventory level then shows `reserved`, `available` and `backordered` as expected.
+- `backorderProduct(onHand, limit, restockInDays?)` creates a product with `allowBackorder: true` and an optional restock date. It then sets the cap with `inventoryService.setBackorderLimit`. A `null` limit means uncapped.
+- `lineStockOf(userId)` reads the first line from `cartService.getForView` and returns `quantity`, `availability`, `quantityAvailable` and `quantityBackordered`.
+- `shopperWith(productId, quantity)` creates a user with an address and the product in their cart, and sets the shipping method to `'pickup'`. The user is then ready for checkout.
+- `DAY_MS` is the number of milliseconds in a day. It is used for restock dates and the 30-day promise checks.
+- `describe('a backorder line')` tests the cart view and the add path:
+  - Shelf stock covers the line: `in_stock`, nothing owed.
+  - Part of the line is past the shelf: `in_stock` with a `quantityBackordered`.
+  - Empty shelf: availability is `backorder`.
+  - Uncapped backorder: any quantity is accepted, there is no `quantityAvailable`, and the cart is `checkoutable`.
+  - Add clamped to shelf plus cap: the response carries a `MERCHANDISE_NOT_ENOUGH_STOCK` warning.
+  - Empty shelf and a cap of 0: nothing is added and the warning is `MERCHANDISE_OUT_OF_STOCK`.
+- `describe('checking out a backorder')` tests `orderConfirm`:
+  - The order takes the shelf units and freezes `backorderedQuantity` and `promisedAt`. The inventory level shows `reserved`, `available` and `backordered`.
   - With no restock date, the promise is 30 days out and `promiseDated` is `false`.
   - On the wire (`toJSON`), `promisedAt` is a `YYYY-MM-DD` shop day, including for the 30-day default.
-  - Nothing is frozen when the shelf covers the whole line.
-  - If shelf plus cap can no longer cover the basket, checkout returns 409 with per-line details, and no stock is held.
+  - A line fully covered by the shelf has no `backorderedQuantity` and no `promisedAt`.
+  - A basket that the shelf and cap together cannot cover is refused with a 409. The error details list the lines with `requested` and `quantityAvailable`, and nothing is reserved.
 
 ## Relationships
-- `@modules/cart/services` (`cartService`): `addItemById`, `getForView` and `orderConfirm` are the code under test.
-- `cartRepository` (`src/modules/cart/repository.ts`): used only to set the shipping method.
-- `inventoryService` (`@modules/inventory`): sets backorder limits and lists levels to assert reservations. `forceStockLevel` (`src/modules/inventory/tests/factories.ts`) simulates a sale after the add.
-- `shopDayOf` (`@modules/shop`): computes the expected wire-format promise day.
-- `paymentsModule` and `registerCheckoutModules` (`tests/support/checkout-modules.ts`): register the modules checkout needs.
-- `resetDomainEvents` (`src/kernel/events.ts`): clears domain events between tests.
-- `setupTestDb` and `testCallerContext` (`tests/support/`): provide the database and the caller context.
-- The users, products and addresses test factories (`createUser`, `createProduct`, `giveAddress`) provide the fixtures.
+- Drives `cartService` (`src/modules/cart/services/index.ts`) for `addItemById`, `getForView` and `orderConfirm`. It also uses `cartRepository` (`src/modules/cart/repository.ts`) directly to set the shipping method to `'pickup'`.
+- Uses `inventoryService` (`src/modules/inventory/index.ts`) to set backorder limits and list stock levels. `forceStockLevel` from the inventory test factories forces stock levels to simulate a later sale.
+- Test data comes from the factories for products, users, addresses and tax rules (`seedStartingRates`).
+- `shopDayOf` from `src/modules/shop/index.ts` is used to compute the expected wire-format date.
+- `registerCheckoutModules([paymentsModule])` from `tests/support/checkout-modules.ts` registers the payments module (`src/modules/payments/module.ts`) for checkout. `resetDomainEvents` from `src/kernel/events.ts` clears domain events before each test.
+- `setupTestDb` and `testCallerContext` come from the shared test support (`tests/support/callers.ts` provides the caller context).
 
 ## Notes
-- The backorder allowance is stored on the inventory level, not the product. That is why `setBackorderLimit` is called separately after `createProduct`.
-- A `null` limit (uncapped) is distinct from `0` (closed). The tests assert that "no limit is not nothing".
-- The 30-day promise assertions use the wall-clock `Date.now()`. They have a 1-second upper tolerance.
-- The refusal test lowers stock and the cap after the add, to simulate drift between add and checkout.
+- The backorder allowance is stored on the stock level, not on the product. This is why the helper calls `setBackorderLimit` after creating the product.
+- A `null` limit means uncapped, which is different from `0`, a closed cap. The "no limit is not nothing" test covers this.
+- The refusal test lowers the stock and the cap after the item is added, to simulate a change between add and checkout.
+- The file imports `@tests/*` aliases, which correspond to the `tests/support/*` neighbors.

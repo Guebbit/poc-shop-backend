@@ -1,80 +1,41 @@
 ---
 source: tests/integration/scripts/db/index-sync.test.ts
-<<<<<<< HEAD
-generated_at: 2026-12-15T06:40:11.507547+00:00
-=======
-generated_at: 2026-12-19T06:30:42.579810+00:00
->>>>>>> core
+generated_at: 2026-12-19T12:38:03.125536+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/scripts/db/index-sync.test.ts
 
 ## Purpose
-<<<<<<< HEAD
-Integration suite for the `db:sync` index reconciliation. Other suites run on a fresh `mongodb-memory-server`, where Mongoose's `autoIndex` builds every declared index unopposed. This file instead builds databases whose stored indexes disagree with the schemas (a declared index that is missing, or an index deleted from a schema but still in the collection) and asserts that `db:sync` resolves them. The header states it tests one author: a module's `model.ts` declares an index and `db:sync` makes it so. It does not test a hand-written migration creating the same key under another name. It also covers the embedded-schema case, where Mongoose copies an embedded schema's indexes onto the parent. It references `docs/reference/data.md#schema-db-sync`.
+Integration test for the `db:sync` index reconciliation script. Other suites run on a fresh `mongodb-memory-server`, where Mongoose's `autoIndex` builds every declared index unopposed. None of them sees a database whose stored indexes disagree with the schemas. This file builds that state on purpose, for example an undeclared leftover index or a declared index with changed options. It asserts that the sync resolves it. It also guards against embedded schemas leaking indexes onto a parent model.
 
 ## Key elements
-- `nativeDb()`: returns the native driver `db` handle from `mongoose.connection`. It throws if the connection is not open.
-- `dropAllIndexes()`: drops every droppable index on every collection, so a case can set up its starting state by hand.
-- `RegisteredModel`: a narrow local interface (`collection.name`, `collection.indexes()`, `schema.indexes()`). It is declared so `mongoose.models`' `Model<any>` doesn't leak `any` into the assertions.
-- `storedKeys(model)`: the set of stored index key specs, `_id_` excluded. It treats a missing collection (error code 26) as having none.
-- `declaredKeys(model)`: the set of key specs the model's schema declares.
-- `models()`: every registered model, narrowed to `RegisteredModel[]`.
-- `probe()` and `probeModels()`: register two throwaway models (`IndexSyncProbe` on `email`, `IndexSyncOther` on `tag`), each with one unique index. They are registered once and their `init()` is awaited. They exist so the pre-flight (unique-index duplicate check) doesn't depend on a shipped model.
-- `describe('db:sync')` cases visible here:
-  - Canary: the registry holds at least as many models as enabled modules that have a `model.ts` on disk. The count comes from the disk, not a literal.
-  - Building every declared index from an empty state.
-  - Each collection holds exactly its declared indexes, compared by key rather than name.
-  - An undeclared index (a TTL index on `notes`) is kept and reported in `kept`. Keeping it is not a change, so `hasChanges` is false.
-  - `prune: true` drops the undeclared index.
-  - A declared index whose options changed (made `sparse` by hand) is replaced. Afterwards `planIndexSync()` resolves to `[]`.
-  - A case about dropping a name its model retired, and only that name (starts at the end of the visible content).
-
-## Relationships
-- `scripts/db/index-sync.ts`: the unit under test. The file uses `applyIndexSync`, `planIndexSync` (with `{ prune }`), `hasChanges` and `findBlockingDuplicates`. Plan entries expose `collection`, `kept`, `toDropUndeclared` and `toReplace`.
-- `src/infrastructure/persistence/retired-indexes.ts`: imports `retireIndexes`, which supports the retired-name case.
-- `src/modules.ts`: `enabledModules` supplies the module names for the registry canary. Models register through the sync script's import of it.
-- `tests/support/database.ts`: `connect` and `disconnect` are wired to `beforeAll` and `afterAll`.
-- `tests/support/paths.ts`: `MODULES_ROOT` is where the canary looks for `model.ts` files.
-
-## Notes
-- Indexes are compared by key spec (JSON-stringified), not by name.
-- Cases run against shared state, since `mongoose.models` is shared across the file. They start by calling `dropAllIndexes()` and `applyIndexSync()`. An earlier case may have dropped a collection, which is why `storedKeys` tolerates code 26.
-- Mongo cannot change options such as `expireAfterSeconds` in place. The sync therefore drops and rebuilds the index, and the test simulates the difference with `sparse`.
-- The add-only default keeps undeclared indexes. They are removed only with `prune`.
-=======
-Integration test for the `db:sync` script (`scripts/db/index-sync.ts`). Other suites run on a fresh `mongodb-memory-server`, where Mongoose's `autoIndex` builds every declared index with nothing to conflict with. This file instead builds databases whose stored indexes disagree with the schemas, which is the normal state of a real deployment. It then asserts that the sync reconciles them. It assumes a single author for indexes (each module's model file declares them and `db:sync` applies them). It does not test hand-written migrations that create the same key under another name. It also guards against embedded schemas silently adding indexes to a parent schema. The file points to `docs/reference/data.md#schema-db-sync`.
-
-## Key elements
-- `nativeDb()`: returns the raw driver `db` handle from `mongoose.connection`. It throws if the connection is not open. Tests use it to build states only the driver can create.
-- `dropAllIndexes()`: drops every index on every collection except `_id_`, so a case can set up its own starting state.
-- `RegisteredModel`: a local interface for the parts of a model the tests read (`collection.name`, `collection.indexes()`, `schema.indexes()`). It avoids spreading `any` from `mongoose.models`.
-- `storedKeys(model)`: the set of stored index keys as JSON strings, with `_id_` excluded. It treats a missing collection (error code 26, NamespaceNotFound) as having no indexes.
-- `declaredKeys(model)`: the set of index keys the model's schema declares.
+- `nativeDb()`: returns the raw driver `db` handle from `mongoose.connection`. It throws if the connection isn't open. Tests use it to create states only the driver can build.
+- `dropAllIndexes()`: drops every index (except `_id_`) on every collection, so each case starts from a known state.
+- `RegisteredModel`: a locally declared interface covering only the parts of a model the tests read (`collection.name`, `collection.indexes()`, `schema.indexes()`). It avoids laundering `any` from `mongoose.models`.
+- `storedKeys(model)`: the stored index keys as JSON strings, excluding `_id_`. A missing collection (error code 26) counts as having none.
+- `declaredKeys(model)`: the index keys the model's schema declares, as JSON strings.
 - `models()`: every model registered in `mongoose.models`, typed as `RegisteredModel[]`.
-- `probe()` / `probeModels()`: register two throwaway models (`IndexSyncProbe` with unique `email`, `IndexSyncOther` with unique `tag`) once each and wait for `init()`. They are defined so tests do not depend on a shipped model having a unique index.
-- `beforeAll(connect)` / `afterAll(disconnect)`: open and close the test database connection.
-- `describe('db:sync')` cases visible here:
-  - Canary: the number of registered models is at least the number of enabled modules that have a `model.ts` on disk.
-  - From an empty database, `applyIndexSync` builds every declared index.
-  - A fresh sync leaves each collection with exactly its declared indexes.
-  - An undeclared index (a TTL index `notes_orphan` on `notes`) is kept and reported in `kept`. Because keeping is not a change, `hasChanges` is false for it.
-  - With `prune: true`, `planIndexSync` lists the orphan under `toDropUndeclared`, and `applyIndexSync` drops it.
-  - A declared index whose options changed (made `sparse` by hand) is listed in `toReplace`, then rebuilt. After the rebuild, `planIndexSync()` resolves to `[]`.
-  - A retired index name is dropped, and only that name. This case starts with the `notes` model and its body is not shown here.
+- `probe()` / `probeModels()`: register two throwaway models, `IndexSyncProbe` and `IndexSyncOther`. Each has one unique index, and `probeModels()` waits for `init()` so index builds don't race later drops. This lets pre-flight checks work without depending on a shipped model. They are defined in the part of the file shown.
+- `describe('db:sync')` cases visible:
+  - A canary that models from every enabled module with a `model.ts` were registered. It counts against the disk (`MODULES_ROOT`), not a hard-coded number.
+  - Builds all declared indexes from an empty database.
+  - After a sync from nothing, each collection holds exactly the declared indexes, compared by key rather than name.
+  - Keeps an undeclared index (an orphan TTL index on `notes`) and reports it in the plan's `kept` list. Kept indexes are not "changes", so `hasChanges` is false.
+  - Drops an undeclared index when `prune: true`.
+  - Replaces a declared index whose options changed. It builds a `sparse` variant by hand and expects `toReplace` in the plan. After applying, `planIndexSync()` resolves to `[]`.
+  - A case about dropping a retired index name and only that name. It starts on `notes` and is cut off in the content shown.
 
 ## Relationships
-- `scripts/db/index-sync.ts`: the system under test. The file imports `applyIndexSync`, `findBlockingDuplicates`, `hasChanges` and `planIndexSync` from it.
-- `src/infrastructure/persistence/retired-indexes.ts`: supplies `retireIndexes`, used by the retired-name case.
-- `src/modules.ts`: supplies `enabledModules`. The canary test uses it to decide which modules should own a `model.ts`.
-- `tests/support/database.ts`: supplies `connect` and `disconnect` (imported as `@tests/database`).
-- `tests/support/paths.ts`: supplies `MODULES_ROOT` (imported as `@tests/paths`). The canary test scans this directory on disk.
+- `scripts/db/index-sync.ts`: the system under test. The file uses `planIndexSync`, `applyIndexSync` and `hasChanges`, and imports `findBlockingDuplicates`. Importing it also registers models, since it walks `enabledModules`.
+- `src/modules.ts`: provides `enabledModules`. The canary test uses it to decide which module directories should own a `model.ts`.
+- `src/infrastructure/persistence/retired-indexes.ts`: provides `retireIndexes`, which is imported for the retired-name case.
+- `tests/support/database.ts`: provides `connect` and `disconnect`, run in `beforeAll` and `afterAll`.
+- `tests/support/paths.ts`: provides `MODULES_ROOT`, the directory scanned for module `model.ts` files.
 
 ## Notes
-- The canary test counts modules by scanning the disk instead of using a hard-coded number. That way a new domain does not make the test go stale, and a module that stops registering its model is caught.
-- Tests share one Mongoose connection and `mongoose.models`, and they mutate indexes. Each case therefore starts by calling `dropAllIndexes()` and `applyIndexSync()`.
-- Indexes are compared by key spec, not by name, so the result does not depend on how names are derived.
-- The sync is add-only by default. Undeclared indexes are kept unless `prune` is set.
-- Mongo cannot change options such as `expireAfterSeconds` in place, so the sync drops and recreates the index.
->>>>>>> core
+- The tests mutate shared database state, so each one starts with `dropAllIndexes()` followed by `applyIndexSync()`. Ordering assumptions are handled by `storedKeys` tolerating dropped collections.
+- The header says the file tests one author of indexes: a module's `model.ts` declaring them and `db:sync` making them so. It does not cover a hand-written migration that creates the same key under another name.
+- The embedded-schema case is described in the header, where Mongoose copies an embedded schema's indexes onto the parent. Its assertion is not visible in the content shown.
+- `mongoose.models` is shared across the whole file, so probe models are registered only once.
+- Docs reference: `docs/reference/data.md#schema-db-sync`.

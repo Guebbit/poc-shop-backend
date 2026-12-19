@@ -1,32 +1,34 @@
 ---
 source: shared/rules/defaults.yaml
 source_sha256: 691cf5262ab61b23a3a34700627f01840a5600e8e0b215541325c4469051d6ed
-context_sha256: 77926a1c026ee9650ef3ae1184efc1855168e8ab45114392840a7d8f8eac7592
-generated_at: 2026-11-22T02:25:41.799774+00:00
+context_sha256: 48dfc4ec336fa88aefd2465ff76668715f330a0320fe9c9ab3d31db6b1b6e67b
+generated_at: 2026-12-19T10:50:32.617232+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # shared/rules/defaults.yaml
 
 ## Purpose
-Holds the plain-number default values that both backends start from. Each value has an environment variable that overrides it. The number in this file is what the setting means when that variable is unset.
+Holds the plain-number defaults that both backends start from. Each value has an environment variable that overrides it, and the number in this file is what an unset variable means. The file is not read at boot. `npm run regenerate` generates a TypeScript defaults file from it, as the file's header comment describes.
 
 ## Key elements
-All values sit under a top-level `defaults:` key.
+All values sit under a top-level `defaults:` key. The environment variable that overrides each one is in parentheses.
 
-- `responseCache.devTtlMaxSeconds` (30): the longest TTL a development run may request, in seconds. Env var: `NODE_REDIS_CACHE_DEV_TTL_MAX`.
-- `responseCache.maxBytes` (262144, 256 KiB): the largest body the cache stores. Env var: `NODE_REDIS_CACHE_MAX_BYTES`.
-- `idempotency.retentionHours` (24): hours a stored response can be replayed. Env var: `NODE_IDEMPOTENCY_RETENTION_HOURS`.
-- `pagination.pageSize` (10): rows per page when the caller gives no limit. Env var: `NODE_SETTINGS_PAGINATION_PAGE_SIZE`.
-- `images.maxInputPixels` (50000000): the most pixels a decoder may open, which acts as a decompression-bomb cap. Env var: `NODE_IMAGE_MAX_INPUT_PIXELS`.
-- `images.maxDimension` (2048): the longest side of a stored original. Env var: `NODE_IMAGE_MAX_DIMENSION`.
-- `images.thumbnailDimension` (320): the longest side of a thumbnail. Env var: `NODE_IMAGE_THUMBNAIL_DIMENSION`.
-- `images.quarantineRetentionHours` (24): hours a quarantined upload is left alone before it counts as abandoned. Env var: `NODE_QUARANTINE_RETENTION_HOURS`.
-- `uploads.maxBytes` (5242880, 5 MiB): the largest accepted upload body. Env var: `NODE_MAX_UPLOAD_BYTES`.
+- `responseCache.devTtlMaxSeconds`: 30. The longest TTL a development run may ask for, in seconds (`NODE_REDIS_CACHE_DEV_TTL_MAX`).
+- `responseCache.maxBytes`: 262144 (256 KiB). The largest body the cache stores (`NODE_REDIS_CACHE_MAX_BYTES`).
+- `idempotency.retentionHours`: 24. How many hours a stored response can be replayed (`NODE_IDEMPOTENCY_RETENTION_HOURS`).
+- `pagination.pageSize`: 10. Rows per page when the caller gives no limit (`NODE_SETTINGS_PAGINATION_PAGE_SIZE`).
+- `images.maxInputPixels`: 50000000. The most pixels a decoder may open, which acts as a decompression-bomb cap (`NODE_IMAGE_MAX_INPUT_PIXELS`).
+- `images.maxDimension`: 2048. The longest side of a stored original (`NODE_IMAGE_MAX_DIMENSION`).
+- `images.thumbnailDimension`: 320. The longest side of a thumbnail (`NODE_IMAGE_THUMBNAIL_DIMENSION`).
+- `images.quarantineRetentionHours`: 24. Hours a quarantined upload is left alone before it counts as abandoned (`NODE_QUARANTINE_RETENTION_HOURS`).
+- `uploads.maxBytes`: 5242880 (5 MiB). The largest accepted upload body (`NODE_MAX_UPLOAD_BYTES`).
 
 ## Relationships
-- `shared/rules/images.yaml` is a sibling rules file. The `images.*` defaults here are image-related numbers, and the graph links the two files. This file does not show how they interact, so check `images.yaml` for that.
+- `shared/rules/images.yaml` is a neighboring rules file. The `images.*` defaults here are about image handling. The content shown does not say how the two files reference each other.
+- `shared/rules/vat.yaml` is a neighboring rules file. Nothing in this file refers to it.
 
 ## Notes
-- The file is not read at boot. Per its header comment, `npm run regenerate` generates a TypeScript defaults file from it, so edits take effect only after regeneration.
-- The comments in the file document each value's environment variable, so keep them accurate when adding or renaming settings.
+- Editing this file changes nothing at runtime until `npm run regenerate` is run. Don't edit the generated output by hand.
+- The file holds only defaults. An environment variable that is set overrides the value here.
+- Size limits are written in raw bytes, and the comments give the human-readable size (256 KiB, 5 MiB).

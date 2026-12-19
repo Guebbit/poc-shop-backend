@@ -1,40 +1,30 @@
 ---
 source: src/modules/orders/tests/unit/snapshot.test.ts
-source_sha256: 9effbcca3315f1524cb530d087a84e727518a396c07188f574448ce1cda53cb5
-context_sha256: 9e44ec8925786dc59d13d67f9d7a2c131afaeed66f6999727321bdd3f3b8b584
-generated_at: 2026-12-14T13:35:43.999175+00:00
+source_sha256: 12e0cb8044989e2f6cf67af5c56fe2e061548fc78fca2bdefa3aae1671f8caee
+context_sha256: c7b00b63e4708653d272c47b53db525793f082870597aa47445493d017fb7295
+generated_at: 2026-12-19T11:49:52.470260+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/unit/snapshot.test.ts
 
 ## Purpose
-Unit tests for the order-line snapshot logic in `src/modules/orders/services/snapshot.ts`: `resolveSnapshotProducts` (buyer-language resolution) and `freezeOrderLines` (freezing product fields onto order lines). A fake `TranslationPort` replaces `@modules/locales`, so the tests need no database. Inputs are assumed to be plain objects already, so hydrated documents are not tested.
+Unit tests for `resolveSnapshotProducts`, the function that resolves products into the buyer's language before an order line snapshot is frozen and embedded. A fake `TranslationPort` replaces `@modules/locales`, so the tests run without a database. They cover the fallback-chain wiring, binding to the explicit locale, and preservation of the product's `_id`.
 
 ## Key elements
-- `fakePort(overrides)`: builds a `TranslationPort` double with jest-mocked methods (`resolve`, `removeAll`, `search`, `plan`, `write`, `readAll`, `readServed`, `canPreviewDrafts`). Each test can override individual methods.
-- `afterEach(() => registerTranslationPort(undefined))`: unregisters the port after every test. The `freezeOrderLines` block repeats this.
-- `describe('resolveSnapshotProducts')` covers:
-  - Resolved fields are overlaid onto the product, keyed by its own id.
-  - The port is asked for the full fallback chain, e.g. `['it-CH', 'it', 'en']`.
-  - A product with no translation row is returned unchanged.
-  - The explicit locale argument is used even when `runWithLocale('en', …)` (from `@infrastructure/i18n`) sets a different ambient locale.
-  - The product's own `ObjectId` `_id` is preserved, not replaced.
-- `describe('freezeOrderLines — the VAT rate')` covers:
-  - An absent `taxClass` resolves to `NODE_VAT_RATE_DEFAULT` (0.22).
-  - `'reduced'` resolves to `NODE_VAT_RATE_REDUCED` (0.1).
-  - `weight`, `sku` and `rateType` are frozen onto the line, and each stays `undefined` when the product has none.
-  - `rateType` is carried as-is, unlike `taxClass`, which is resolved to `taxRate` and then dropped.
-  - `taxClass` never appears on the frozen product.
-  - Nested preorder block: a future `releaseDate` freezes `preorder: true` plus the date. A past or missing date leaves `preorder` undefined.
+- `fakePort(overrides)`: builds a `TranslationPort` double. Every method is a `jest.fn()` with an empty default (`resolve` and `readAll` return empty Maps, `canPreviewDrafts` returns `false`). Individual tests override methods as needed.
+- `afterEach(() => registerTranslationPort(undefined))`: unregisters the port after each test so state doesn't leak between tests.
+- Test cases in `describe('resolveSnapshotProducts')`:
+  - Overlays resolved fields (e.g. `title`) onto the product, keyed by its own id, and leaves other fields such as `price` untouched.
+  - Calls `resolve` with `'product'`, the product ids as strings, and the full locale chain `['it-CH', 'it', 'en']`, plus `undefined` as the fourth argument.
+  - Returns a product unchanged, but still returned, when the port has no translation for it.
+  - Uses the locale passed as an argument rather than the ambient one. Inside `runWithLocale('en', ...)` (imported dynamically from `@infrastructure/i18n`), calling with `'it'` produces the chain `['it', 'en']`.
+  - Keeps the product's original `Types.ObjectId` `_id` (same instance, not a new one).
 
 ## Relationships
-- `src/modules/orders/services/snapshot.ts`: the code under test (`resolveSnapshotProducts`, `freezeOrderLines`).
-- `src/kernel/translation.ts`: supplies the `TranslationPort` type and `registerTranslationPort`. The tests register the fake port there and clear it after each test.
-- `tests/support/environment.ts`: imported as `@tests/environment`. `setEnvironment` sets the VAT rate env vars.
+- `src/modules/orders/services/snapshot.ts`: the code under test. The tests import `resolveSnapshotProducts` from it.
+- `src/kernel/translation.ts`: provides the `TranslationPort` type and `registerTranslationPort`. The tests use it to inject the fake port and to reset it.
 
 ## Notes
-- The expected `resolve` call shape is `('product', [ids], [localeChain], undefined)`.
-- `freezeOrderLines` takes `(locale, products, quantities)`. The tests pass quantities as `[1]` or `[1, 1]`.
-- Some tests return promise chains with `.then` instead of using `async/await`.
-- The VAT tests call `setEnvironment` with no visible reset. Whether it is restored between tests depends on `tests/support/environment.ts`, which isn't shown here.
+- The inputs are plain objects. The file's header says plain input is the function's own contract, so there is no test for hydrated documents.
+- The ambient-locale test exists because order creation resolves the buyer's locale, which can differ from the request's own locale.

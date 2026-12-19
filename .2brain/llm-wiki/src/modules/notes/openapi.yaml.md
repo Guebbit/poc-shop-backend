@@ -1,45 +1,42 @@
 ---
 source: src/modules/notes/openapi.yaml
 source_sha256: 7a333fdfbde9946d259f9c9ec6862db7cd3f37888ff8fbbc4aecc7061f94e23a
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-12-14T13:00:49.163894+00:00
+context_sha256: 63cca66716a399950ca7c1762e5596dc0feccb7bf8dea7e9a9cca4f2cbe285c6
+generated_at: 2026-12-19T11:36:31.628678+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notes/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract for the `notes` module (version `0.1.0`). It describes the module's HTTP operations, error codes and its slice of the account data export. The module is meant as the small, complete domain to copy when starting a new one. It is also the anchor of the core tests. It is standalone: it depends on no module and no module depends on it.
+The OpenAPI 3.1 contract for the `notes` module (version `0.1.0`). It declares the module's tag, error codes, account-export section and HTTP paths. The module is described as the small, complete reference domain to copy when starting a new one. It is the anchor of the core tests and stays standalone: it depends on no module, and no module depends on it.
 
 ## Key elements
-- **`tags`**: a single `Notes` tag (`x-family: Core`) that all operations file themselves under.
-- **`x-error-codes`**: module-specific 409 codes for status transitions:
+- **`tags`**: a single `Notes` tag, `x-family: Core`.
+- **`x-error-codes`**: module-specific 409 codes for state-transition conflicts. Each carries `errors[].details = { status }`, the note's current status.
   - `NOTE_NOT_PUBLISHABLE`: only a draft can be published.
   - `NOTE_NOT_ARCHIVABLE`: only a draft or published note can be archived.
   - `NOTE_NOT_UNARCHIVABLE`: only an archived note can go back to draft.
-  - Each returns `errors[].details` as `{ status }`, the note's current status. The matching `Note.actions.publish|archive|unarchive` flag says whether the transition is open.
-- **`x-personal-data`**: adds a `notes` array (items `ExportNote`) to `AccountExportResponse` for `POST /account/export`. It covers every note the account owns, drafts and archived included, and is empty rather than absent.
-- **Paths visible in this excerpt**:
-  - `GET /notes` (`listNotes`): `read:Note`. It lists the caller's own notes, newest first by default. Callers with `display:Note` see everyone's. It takes page, page size, `sort`, `text` and `status` query parameters. `sort` uses JSON:API grammar such as `-createdAt,title`.
-  - `POST /notes` (`createNote`): `create:Note`. It creates a draft owned by the caller and supports `Idempotency-Key`. It returns 201 with a `Location` header, and can also return 409 (key in flight), 422 (including a key reused with a different body) and 429.
-  - `POST /notes/search` (`searchNotes`): the JSON-body form of the list filters, marked `x-alias-of: listNotes`.
-  - `GET /notes/{id}` (`getNoteById`): open to anonymous callers, bearer and cookie auth. A published note is public. Drafts and archived notes are visible only to the owner or to a `display:Note` holder. Anything else returns 404, never 403.
-  - `PUT /notes/{id}` (`replaceNoteById`): requires `title` and `body`. Status changes go through `POST /notes/{id}/publish|archive|unarchive`.
-  - `PATCH /notes/{id}` (`updateNoteById`): RFC 7396 merge-patch, accepting `application/json` or `application/merge-patch+json`.
-  - `DELETE /notes/{id}` (`deleteNoteById`): `delete:Note`. It removes the note and its cover image.
-- **Schemas referenced**: `Note`, `NotesResponse`, `NoteSort`, `NoteStatus`, `CreateNoteRequest`, `SearchNotesRequest`, `ReplaceNoteRequest`, `UpdateNoteRequest` and `ExportNote`, all under `#/components/schemas`.
+  - Each description points to the matching `Note.actions.*` field, which says whether the action is open.
+- **`x-personal-data.notes`**: this module's section of `POST /account/export`. It is an array of `ExportNote` and covers every note the account owns, drafts and archived included. It is empty, never absent. The bundler adds it to `AccountExportResponse`.
+- **`/notes`**
+  - `GET listNotes` is `x-cache: private-no-cache` and needs `read:Note`. It takes page, page size, `sort` (JSON:API style, e.g. `-createdAt,title`), `text` and `status` parameters. Callers see their own notes unless they hold `display:Note`. It returns `NotesResponse`.
+  - `POST createNote` needs `create:Note`. It creates a draft owned by the caller. It accepts an `Idempotency-Key` header and returns 201 with a `Location` header. It can return 409 `IDEMPOTENCY_IN_FLIGHT`, 422 `IDEMPOTENCY_KEY_MISMATCH` and 429 (a `createNoteLimiter` sits in front of it, per a comment pointing to `routes.ts`).
+- **`/notes/search`**: `POST searchNotes` is the request-body form of `GET /notes` (`x-alias-of: listNotes`) and needs `read:Note`.
+- **`/notes/{id}`**
+  - `GET getNoteById` has `security: [{}, bearerAuth, cookieAuth]`, so it is open to anonymous callers. Published notes are readable by anyone. The owner, or a `display:Note` holder, can also read drafts and archived notes. Anything else returns 404, never 403.
+  - `PUT replaceNoteById` needs `update:Note`. `title` and `body` are required, and status is not changed here.
+  - `PATCH updateNoteById` needs `update:Note`. It does an RFC 7396 merge and accepts both `application/json` and `application/merge-patch+json`.
+  - `DELETE deleteNoteById` needs `delete:Note`. It permanently removes the note and its cover image.
+- **Referenced schemas**: `Note`, `NotesResponse`, `NoteSort`, `NoteStatus`, `CreateNoteRequest`, `SearchNotesRequest`, `ReplaceNoteRequest`, `UpdateNoteRequest` and `ExportNote`, all under `#/components/schemas`.
 
 ## Relationships
-- The dependency graph lists no neighbors for this file.
-- The file `$ref`s shared parameters, responses and headers (such as `PageParam`, `IdPathParam`, `Unauthorized` and `ValidationError`) from a shared root contract, but that file is not a graph neighbor.
-- A bundler reads the `x-` extensions:
-  - `x-versioned` adds `ETag` and `Content-Location` on `POST /notes` 2xx answers.
-  - On `/notes/{id}`, `x-versioned` adds `If-Match` and 412 to the listed writes, and `ETag` to the 200s.
-  - `x-personal-data` is merged into `AccountExportResponse`.
+- The `/notes/{id}/publish|archive|unarchive` transitions are mentioned in the PUT description, so they are defined elsewhere in the contract.
+- The neighbors `asyncapi.domain-events.yaml`, `authorization.yaml`, `frontend-links.yaml`, `module.yaml` and `rules.yaml` are not referenced directly in the visible content.
+- The `read:Note`, `create:Note`, `update:Note`, `delete:Note` and `display:Note` scopes used in `security` are presumably defined alongside the module's authorization config, but that is not shown here.
 
 ## Notes
-- `x-cache: private-no-cache` is set on the `GET` operations. The by-id read varies by caller and language, so it is never shared-cached.
-- `text` filtering matches a note's title and body, and its title in the request's language.
-- 404 instead of 403 on by-id reads is deliberate, so an id reveals nothing about ownership or draft existence.
-- A comment in the file says a `createNoteLimiter` rate limiter sits in front of `POST /notes`, which is why that operation documents 429.
-- Per `x-personal-data`, removing the module removes its export section.
+- `x-versioned` is declared on `/notes` (`[post]`) and `/notes/{id}` (`[get, put, patch, delete]`). The bundler adds `ETag`, `Content-Location`, the `If-Match` parameter and a 412 response for these. These are not written out in this file.
+- Shared parameters, responses and headers (such as `PageParam`, `IdPathParam`, `IdempotencyKeyHeader`, `Unauthorized` and `ValidationError`) are pulled in by `$ref` from a shared root contract file under `shared/contracts`.
+- Responses for the by-id read vary by caller and language, so they are never shared-cached.
+- The 404-not-403 behavior on `GET /notes/{id}` is deliberate, so an id reveals nothing about ownership or whether a draft exists.

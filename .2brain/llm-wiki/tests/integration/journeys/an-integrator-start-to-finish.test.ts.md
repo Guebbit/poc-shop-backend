@@ -1,44 +1,45 @@
 ---
 source: tests/integration/journeys/an-integrator-start-to-finish.test.ts
-source_sha256: 1bccaf34a78d9bbd74af0513d255ba90853fff192ae59a351062ddb56d5145be
-context_sha256: 68fe283dec5d8297080de2ed8c76d66ed53df48391ef57a8ac7e1be6a1afbc3c
-generated_at: 2026-12-14T15:40:15.957322+00:00
+source_sha256: d9823aaf09f3fab5556069c48f78878e53aa5aeb0d8bc05a128d9250d319fd89
+context_sha256: dea04e44ba168b03c75e3d3caf7cf13bafaf7e25931416e125abd05a1c367aed
+generated_at: 2026-12-19T12:35:27.716402+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/an-integrator-start-to-finish.test.ts
 
 ## Purpose
-An end-to-end integration journey that walks an API integrator through the whole lifecycle: an admin mints a machine credential (API key), the integrator uses it to subscribe a webhook endpoint to all events (`*`), a customer then runs through buying, a failed card, payment, shipping, delivery, return and cancellation, and finally the key is revoked. It verifies that the endpoint receives every event exactly once, signed, and in the order the shop caused them. Replay is deliberately not covered here (the frontend's journeys cover it).
+An end-to-end integration journey. An admin mints a machine API key, and the integrator uses it to subscribe a webhook endpoint to all events (`*`). A customer then buys, fails a card, pays, receives, returns and cancels, and the delivery sweep runs after every step. The test asserts that the endpoint gets each event once, signed, in the order the shop caused them, and that revoking the key cuts off access. Replay is deliberately not covered (the frontend journeys walk it).
 
 ## Key elements
-- **`delivers every event once, signed, in causal order`**: the main test.
-  - Creates a product (price 20.00, 10 on hand) and logs in as admin.
-  - Mints an API key with these permissions: `create:WebhookSubscription`, `read:WebhookSubscription`, `display:Order`, `display:Payment`, `read:Return`, `read:User`. It then creates a `*` subscription with that key and asserts a signing `secret` is returned.
-  - `arrivals()` drains `sweep:webhook-retries`, then returns the event types received since the last call, sorted by name.
-  - Order A: placed, declined card (`pm_card_declined`), good card, `/process`, ship (with `Idempotency-Key`), deliver, customer return, staff receive.
-  - Order B: placed, then canceled before payment.
-  - Asserts the per-step arrivals list, that every delivery is signed, that event ids are unique, and that 11 distinct event types were seen.
-  - Finally checks the key works (200), revokes it via `DELETE /api-keys/:id` (204), and checks it then gets 401.
-- **`adminWithKey(n)`**: helper that creates a verified admin user, logs in, and mints a `read:WebhookSubscription` key. It returns `{ user, key }`.
-- **`a key follows its minter`**: a test in which one minter is demoted to `editor` and another is deactivated. The demoted minter's key then gets 403, and the banned minter's key gets 401. Neither key is touched.
-- **`inAWeek()`**: returns an ISO expiry timestamp one week out.
-- **`receiver` / `afterEach`**: holds the webhook receiver and stops it after each case.
+- **`setupTestDb()` / `beforeEach(seedStartingRates)`**: set up the test database and seed the starting tax rates for every case.
+- **`receiver` / `afterEach`**: holds the `WebhookReceiver` for the current case and stops it after each test.
+- **`inAWeek()`**: returns an ISO timestamp 7 days ahead, used as a key's `expiresAt`.
+- **Test `delivers every event once, signed, in causal order`**:
+  - The admin creates an API key via `POST /api-keys`. Its permissions are the webhook create/read rules plus the read rules for each event (`display:Order`, `display:Payment`, `read:Return`, `read:User`).
+  - The key creates a `*` webhook subscription pointing at the receiver, and the response must carry a signing `secret`.
+  - The local `arrivals()` helper drains `sweep:webhook-retries`, takes only the events that arrived since its last call (tracked with the `seen` counter), and returns their types sorted by name.
+  - The journey runs in this order: order A is placed, a card is declined, then a good card pays. Staff process, ship and deliver it. The customer opens a return and staff receive it, which triggers the refund. Order B is placed, then canceled.
+  - Per-step event lists are compared with an exact expected sequence (for example `['order.paid', 'payment.succeeded']`).
+  - Across all events, every one must be signed, event ids must be unique, and 11 distinct event types must appear.
+  - Finally the key works (200), the admin deletes it (204), and the key then gets 401.
+- **`adminWithKey(n)`**: creates a verified admin user, logs in, and mints a key with only `read:WebhookSubscription`. It returns `{ user, key }`.
+- **Test `a key follows its minter`**: one key's minter is demoted to `editor` and the other's is deactivated. The demoted minter's key then gets 403, and the banned minter's key gets 401.
 
 ## Relationships
-- `tests/support/setup-test-db.ts`: `setupTestDb()` sets up the database for the suite.
-- `tests/support/http.ts`: provides `api()`, `authenticateAs`, and `loginBearer` for making requests and getting bearer tokens.
-- `tests/support/body-of.ts`: `bodyOf` parses responses against the expected response schemas.
-- `tests/support/drain.ts`: `drain` runs the `sweep:webhook-retries` delivery sweep.
-- `tests/support/webhook-receiver.ts`: `startWebhookReceiver` is the local endpoint. It exposes `url`, `received([secret])` and `stop()`, and each received item has `type`, `id` and `signed`.
-- `tests/support/journey-orders.ts`: shopper and order helpers `newShopper`, `placeOrder`, `openIntent` and `confirmCard`.
-- `tests/support/contract.ts`: imported for its side effects via `@tests/contract`.
-- `src/modules/products/tests/factories.ts`: `createProduct` seeds stock.
-- `src/modules/users/tests/factories.ts`: `createUser` builds the admin minters.
-- `tests/support/api.ts`: not imported directly by this file.
+- `tests/support/http.ts`: provides `api`, `authenticateAs` and `loginBearer` for requests and auth.
+- `tests/support/body-of.ts`: `bodyOf` validates response bodies against generated Zod response schemas.
+- `tests/support/contract.ts`: imported for its side effects (`@tests/contract`).
+- `tests/support/setup-test-db.ts`: `setupTestDb` handles DB lifecycle.
+- `tests/support/drain.ts`: `drain` runs the `sweep:webhook-retries` job to deliver pending webhooks.
+- `tests/support/webhook-receiver.ts`: `startWebhookReceiver` is the local endpoint that records and verifies signed deliveries (`received([secret])`).
+- `tests/support/journey-orders.ts`: `newShopper`, `placeOrder`, `openIntent` and `confirmCard` drive the customer's shopping flow.
+- `tests/support/api.ts`: a graph neighbor, but not imported directly by this file.
+- `src/modules/users/tests/factories.ts`: `createUser` creates the admin users for the key tests.
+- `src/modules/products/tests/factories.ts`: `createProduct` creates the dog food product.
+- `src/modules/tax-rules/tests/factories.ts`: `seedStartingRates` seeds the tax rates.
 
 ## Notes
-- The key needs the read rule for each event type beside the webhook ones, because `*` subscribes to every event.
-- A banned minter's key is refused as a credential (401). A demoted minter's key still resolves but lacks the permission (403).
-- Event order is asserted per step with sorted type names, so events within one step are not order-checked against each other.
-- The test relies on the sweep running after every step, rather than on a background worker.
+- The key needs the read rule for each event type besides the webhook rules, because `*` subscribes to all events (see the in-code comment).
+- A banned minter's key yields 401 because the key no longer resolves as a credential. A demoted minter's key yields 403 because the permission rule fails. Neither key is modified directly.
+- Event assertions are sorted by name within each step, so ordering is checked between steps rather than within one.

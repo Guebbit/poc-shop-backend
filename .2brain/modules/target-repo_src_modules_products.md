@@ -5,82 +5,66 @@ tags:
   - project/target-repo
 type: module
 module: src/modules/products/
-files: 80
-updated: 2026-12-15T06:52:39.690707+00:00
+files: 79
+updated: 2026-12-19T12:56:52.951189+00:00
 ---
 
 # src/modules/products/
 
 ## Purpose
 
-The `products` module owns the product catalogue: public, unauthenticated reads (browse, search, facets, single product), admin writes (create, update, soft delete, hard delete, restore), and product translations. It also holds the catalogue's own business rules: availability, preorder and backorder, stock quantities, and per-caller allowed actions. The product itself stores no stock. Availability combines the product's own settings with counts supplied by `inventory`.
+The `products` module owns the product catalogue: public, unauthenticated reads (list, search, facets, single product) and admin writes (create, replace, patch, soft delete, restore, hard delete). It also owns the catalogue's own rules, such as availability wording, preorder and backorder logic, and per-caller allowed actions. It holds no stock, because `inventory` owns counts. Cart, orders and stock conform to this model.
 
 ## Key parts
 
-- **Manifest and public surface**
-  - `module.ts` declares what the module contributes to the kernel registry: routes, config, locales, image targets, sitemap entries, translatable fields and scenario subjects.
-  - `index.ts` is the only surface sibling modules may import. It exports the service layer, events, selected config/tax helpers, and domain and model types. The model's runtime pieces (repository, schema, model) are kept internal.
-- **HTTP layer**
-  - `routes.ts` defines the Express router. Reads are public and cached where the response doesn't depend on the caller. Writes need authentication and permissions. Static paths (`/search`, `/facets`) are declared before `/:id`.
-  - `controllers/` has thin controllers, mostly wired onto shared factories (`createSearchController`, `createItemController`, `createUpdateController`, `createDeleteController`, `createRestoreController`). They cover list/search, get, facets, create, PUT/PATCH, delete and restore.
-- **Domain rules (`domain/`)**
-  - Pure, I/O-free logic with the clock passed in: `availability.ts`, `preorder.ts`, `backorder.ts`, `stock.ts` and `actions.ts` (permissions and soft-delete state to `ProductActions` flags).
-  - `cases/availability.cases.yaml` is the fixture table that specifies the availability outputs. These map to Google Merchant's `availability` and `availability_date` and to Shopify's `quantityAvailable`.
-- **Services (`services/`)**
-  - `index.ts` assembles `productService` from `search`, `read`, `translated-write`, `remove` and `lookups`.
-  - `translated-write.ts` and `crud.ts` write a product and its translation rows in one transaction.
-  - `remove.ts` handles soft delete, hard delete and restore, and announces each through the transactional outbox.
-  - `translation-view.ts` limits the full `translations` view to callers holding `read:Translation`.
+- **HTTP surface**: `routes.ts` wires the Express router. Static segments like `/search` and `/facets` come before `/:id`, and caller-independent responses are cached. `controllers/` holds thin adapters, mostly configuring shared factories (`createSearchController`, `createItemController`, `createUpdateController`, `createDeleteController`, `createRestoreController`). `openapi.yaml` is the contract, and `probes.ts` adds hand-written requests the contract can't express.
+- **Model and persistence**: `model.ts` defines the Mongoose schema, the Zod schemas for create/PUT/PATCH, and the serialization transform that stamps the derived `currency` and `actions`. `repository.ts` defines `productRepository` with visibility scoping, facets, a sitemap page query and the image writeback. `presenter.ts` is the single place a document becomes the `Product` contract.
+- **Services** (`services/`): `index.ts` assembles `productService` from per-flow files.
+  - `search.ts` does locale-aware search and facets.
+  - `read.ts` handles single-product reads. `translation-view.ts` limits the full `translations` view to callers with `read:Translation`.
+  - `translated-write.ts` writes a product and its translation rows in one transaction, using the steps in `crud.ts`.
+  - `remove.ts` handles soft delete, hard delete and restore.
+  - `lookups.ts` is the read and cache door for sibling modules.
   - `actions.ts` stamps `actions` onto a product for the caller.
-  - `lookups.ts` is the read door for sibling modules.
-- **Data and presentation**
-  - `model.ts` holds the Mongoose schema, the Zod request validation and the serialization transform that stamps the derived `currency` and `actions`.
-  - `repository.ts` is the data-access layer, with public-visibility scoping, facets, a sitemap page query and image writeback.
-  - `presenter.ts` is the single place a product document becomes the `Product` contract.
-- **Events, audit, config**
-  - `events.ts` holds the typed event-name constants. `asyncapi.domain-events.yaml` declares them and is merged into `shared/contracts/asyncapi.domain-events.yaml`.
-  - `audit.ts` registers write-only audit actions through TypeScript module augmentation.
-  - `config.ts` holds the two VAT rates and the product page path template. `tax` (`resolveTaxRate`) is the only reader of the rates.
-- **Declarative contracts and config**
-  - `openapi.yaml` is the HTTP contract, and `probes.ts` holds hand-written requests for cases the contract can't describe.
-  - `authorization.yaml` and `authorization-roles.yaml` define rules, rule sets and per-role grants. They are merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`.
-  - `frontend-links.yaml` and `sitemap.ts` cover product page URLs and sitemap entries.
-- **Test support**
-  - `factories.ts` builds catalogue fixture rows for the `shop` scenario and for tests.
+- **Domain rules** (`domain/`): pure, clock-injected logic with no I/O. It covers `actions`, `stock`, `preorder`, `backorder` and `availability`, which uses Google Merchant's vocabulary plus Shopify-style `quantityAvailable`. `cases/availability.cases.yaml` is the table of test cases that pins the availability behaviour.
+- **Events**: `events.ts` holds the typed event-name constants. `asyncapi.domain-events.yaml` declares them as an AsyncAPI fragment merged into the shared contract, and every channel uses `x-transport: outbox`.
+- **Audit and authorization**: `audit.ts` registers write-only audit actions through TypeScript module augmentation. `authorization.yaml` defines the rules and rule sets on the `Product` subject. `authorization-roles.yaml` assigns those sets to roles and audiences, and is merged into the generated shared roles file by `npm run regenerate`.
+- **Config and discovery**: `config.ts` holds one setting, the product page link template, and exposes `productPagePath`. `frontend-links.yaml` declares frontend URL patterns. `sitemap.ts` supplies the sitemap source for the public catalogue.
+- **Fixtures**: `factories.ts` builds catalogue rows for the `shop` scenario and for tests.
+- **Wiring**: `module.ts` is the manifest entry. `index.ts` is the public barrel and the only surface siblings may import. It deliberately keeps the model's runtime pieces (`productRepository`, `productSchema`, `applyProductTransform`, `productModel`) internal.
 
 ## How it connects
 
-- **`inventory`, `cart`, `orders`, `wishlist`:** these modules read product data through `services/lookups.ts` and the `index.ts` barrel, not by querying the products collection. Per the module docs, cart, orders and stock conform to the product model. Stock is not exported here, and availability combines the product's terms with `inventory`'s counts. The domain layer imports no other module, so the counts are passed in.
-- **`locales`:** products supply translatable fields and translation rows, and reads resolve text in the caller's locale chain.
-- **`scenarios/`:** `factories.ts` feeds the `shop` scenario's catalogue (`scenarios/products.ts`).
-- **`src/infrastructure/` and the kernel registry:** `module.ts` registers routes, config and sitemap sources. The services also use the shared repository/controller factories, the transactional outbox and the audit type system.
-- **Events:** the module emits `product.created` and `product.deleted` instead of importing sibling modules. Per the module doc, it reads only `shop`.
-- **`users` and `account`:** these appear in the dependency graph. The files here show only that writes depend on caller authentication and permission keys, defined in `authorization*.yaml`. I did not confirm any direct code-level link.
-- **`delivery`, `invoicing`, `payments`, `returns`:** the dependency graph lists these, but nothing in the supplied files shows how they relate.
+- **Sibling modules** (`inventory`, `orders`, `cart`, `wishlist`, sitemap) reach products only through `index.ts` and the functions in `services/lookups.ts`. They don't query the products collection directly.
+- **Events** are the module's own communication channel. It reads only `shop` and announces `product.created` and `product.deleted` through the transactional outbox instead of importing siblings.
+- **`inventory`** owns stock. Availability combines products' own terms with inventory's counts, passed in to `domain/availability.ts`, which imports no other module.
+- **`locales`**: search and reads resolve text through the caller's locale chain, and translation rows hold the non-default languages.
+- **`scenarios/`**: the `shop` scenario seeds the catalogue using `factories.ts`.
+- **`src/infrastructure/` and the shared contracts**: the module builds on shared controller, repository and outbox factories. Its OpenAPI, AsyncAPI and authorization files are fragments merged into the `shared/` contracts.
 
 ## Where to start
 
-- `module.ts`: the manifest shows everything the module contributes in one place.
-- `routes.ts`, then `services/index.ts`: these trace a request from the HTTP surface through `productService`. After them, read `domain/availability.ts` and its `cases/availability.cases.yaml` for the core catalogue rules.
+- `module.ts`, for the module's scope and its boundaries, followed by `index.ts` for what it exposes.
+- `routes.ts` and `services/index.ts`, to follow a request from the endpoint down to `productService`. Then read `domain/availability.ts` for the core catalogue rules.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_products["src/modules/products/"]
-    m_scenarios["scenarios/<br/>57 files"]
+    m_scenarios["scenarios/<br/>58 files"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules["src/modules/<br/>267 files"]
-    m_src_modules_account["src/modules/account/<br/>221 files"]
-    m_src_modules_cart["src/modules/cart/<br/>82 files"]
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules["src/modules/<br/>301 files"]
+    m_src_modules_account["src/modules/account/<br/>220 files"]
+    m_src_modules_cart["src/modules/cart/<br/>83 files"]
     m_src_modules_delivery["src/modules/delivery/<br/>102 files"]
-    m_src_modules_inventory["src/modules/inventory/<br/>70 files"]
-    m_src_modules_invoicing["src/modules/invoicing/<br/>59 files"]
-    m_src_modules_locales["src/modules/locales/<br/>58 files"]
-    m_src_modules_orders["src/modules/orders/<br/>159 files"]
-    m_src_modules_payments["src/modules/payments/<br/>125 files"]
+    m_src_modules_inventory["src/modules/inventory/<br/>71 files"]
+    m_src_modules_invoicing["src/modules/invoicing/<br/>60 files"]
+    m_src_modules_locales["src/modules/locales/<br/>57 files"]
+    m_src_modules_orders["src/modules/orders/<br/>160 files"]
+    m_src_modules_payments["src/modules/payments/<br/>129 files"]
     m_src_modules_returns["src/modules/returns/<br/>94 files"]
-    m_src_modules_users["src/modules/users/<br/>96 files"]
+    m_src_modules_users["src/modules/users/<br/>97 files"]
     m_src_modules_products --- m_scenarios
     m_src_modules_products --- m_src
     m_src_modules_products --- m_src_infrastructure
@@ -101,12 +85,12 @@ flowchart LR
 [[target-repo_ROOT|/ (repository root)]] · [[target-repo_scenarios|scenarios/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_cart|src/modules/cart/]] · [[target-repo_src_modules_delivery|src/modules/delivery/]] · [[target-repo_src_modules_inventory|src/modules/inventory/]] · [[target-repo_src_modules_invoicing|src/modules/invoicing/]] · [[target-repo_src_modules_locales|src/modules/locales/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_payments|src/modules/payments/]] · [[target-repo_src_modules_returns|src/modules/returns/]] · [[target-repo_src_modules_users|src/modules/users/]]
 
 ## Files
-- `src/modules/products/asyncapi.domain-events.yaml` — AsyncAPI fragment (not a standalone document) declaring the domain events the products module emits. It is merged into the backend-only `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml`. It defines the channels, send operations, messages and payload schemas for product lifecycle and availability-related changes.
+- `src/modules/products/asyncapi.domain-events.yaml` — An AsyncAPI fragment (not a full document) declaring the domain events the products module emits. Per its header, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only. All channels use `x-transport: outbox`, so events are written in the same transaction as the change that triggers them.
 - `src/modules/products/audit.ts` — Declares the audit actions the products module emits and registers them with the app-wide audit type system via TypeScript module augmentation, rather than through a shared enum. It covers writes only: reading the catalogue is public and unauthenticated, so there is no actor to record and nothing a compliance query would ask about.
 - `src/modules/products/authorization-roles.yaml` — Declares which authorization rule sets each role and audience gets from the products module. Its contents are merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. The authorization model is described in `docs/understand/authorization-model.md`.
-- `src/modules/products/authorization.yaml` — Declares the authorization rules and rule sets for the `products` module. Rules are the individual permissions (action on a subject), and sets bundle them into named groups that can be granted together.
-- `src/modules/products/cases/availability.cases.yaml` — A table of test cases (fixtures) that specify what a shopper is told about one product's stock. Each case gives a product's settings and inventory counts and states the expected availability. Cases are judged at a fixed `now = 2026-10-12T10:00:00Z`, with 30 days promised when a backorder names no restock date. The outputs map to Google Merchant's `availability` and `availability_date` and to Shopify's `quantityAvailable`.
-- `src/modules/products/config.ts` — Declares the `products` module's environment-backed configuration: the two VAT rates a deployment charges and the template for a product page's frontend path. Values are read per call rather than captured at import, so tests can vary a rate per case. A rate change reaches production only with a restart. The module owns this config because `resolveTaxRate` (`./tax`) is the only reader of the rates.
+- `src/modules/products/authorization.yaml` — Declares the authorization rules and rule sets for the `products` module. It defines the permitted actions on the `Product` subject and groups them into named sets for assignment elsewhere.
+- `src/modules/products/cases/availability.cases.yaml` — A table of test cases that pins down what a shopper is told about one product's stock. Each case maps product settings (`terms`) and inventory levels (`counts`) to the expected outcome (`expect`). The outcomes are Google Merchant's `availability` and `availability_date`, plus Shopify's `quantityAvailable`. Every case is judged at a fixed clock of `now = 2026-10-12T10:00:00Z`, and a backorder with no restock date is promised 30 days out.
+- `src/modules/products/config.ts` — Declares the `products` module's configuration, a single setting for the product page link template. It also exposes `productPagePath`, which turns that template into a concrete page path for a product id. The module doc says VAT rates are deliberately not configuration, because they are dated entries in `tax-rules`.
 - `src/modules/products/controllers/delete-products.ts` — Admin controller for deleting products in the catalogue. It is thin wiring that configures the shared `createDeleteController` factory for the `product` entity. It handles `DELETE /products/:id`, where `?hardDelete=true` deletes permanently and the default is a soft delete.
 - `src/modules/products/controllers/get-catalog-facets.ts` — Express controller for `GET /products/facets`. It returns the category and tag facet counts for the public catalogue, which the storefront uses as filter chips. It is a thin adapter from the product service's `facets()` to the standard success and error response shapes.
 - `src/modules/products/controllers/get-product.ts` — Controller for `GET /products/:id`. It is a thin wiring of the shared `createItemController` factory to the product service. Visibility is scoped to the caller, so only callers whose scope allows it can see non-active or deleted products.
@@ -124,9 +108,9 @@ flowchart LR
 - `src/modules/products/factories.ts` — Builds a product fixture row for the `shop` scenario's catalogue (`scenarios/products.ts`) and for any test that needs a catalogue row. It sets only the required `title` and `price` placeholders and leaves all other fields to the schema's own defaults, so integration tests read seeded rows back through the real serializer.
 - `src/modules/products/frontend-links.yaml` — A small YAML configuration for the products module. It declares the frontend URL patterns for product pages and lists the module's static pages.
 - `src/modules/products/index.ts` — Public barrel for the products module, and the only surface sibling modules may import. It re-exports the service layer, events, selected config/tax helpers, domain types, and model types. The model's runtime pieces (`productRepository`, `productSchema`, `applyProductTransform`, `productModel`) are deliberately kept internal. Stock isn't here either; it lives in `@modules/inventory`.
-- `src/modules/products/model.ts` — Defines the product Mongoose schema and its Zod request validation. The schema also holds the serialization transform that stamps the derived `currency` and `actions` fields. The product holds no stock. Availability is read from `inventory`.
-- `src/modules/products/module.ts` — Manifest for the `products` module: the product catalogue, with public reads, admin writes, and soft delete with restore. It declares to the kernel registry what the module contributes (routes, config, locales, image targets, sitemap entries, translatable fields, scenario subjects). Other contexts (cart, orders, stock) conform to this model. The module reads only `shop` and emits `product.deleted` and `product.created` events instead of importing sibling modules.
-- `src/modules/products/openapi.yaml` — OpenAPI 3.1.0 contract for the `products` module (version `0.1.0`). It describes the catalogue endpoints: browsing, searching and managing products and their images. It is the module's source of truth for paths, parameters, request and response schemas, security requirements and error codes.
+- `src/modules/products/model.ts` — Defines the product Mongoose schema and its TypeScript types. It also defines the Zod validation schemas for create, PUT and PATCH, and the serialization transform that stamps the derived `currency` and `actions`. The product holds no stock. Availability is read from `inventory`.
+- `src/modules/products/module.ts` — Manifest entry for the `products` module: the product catalogue (public read, admin write, soft delete with restore). Other contexts (cart, orders, stock) conform to this model. It reads only `shop` and communicates through the `product.created` and `product.deleted` events rather than importing sibling modules. It holds no stock; `inventory` owns counts.
+- `src/modules/products/openapi.yaml` — The OpenAPI 3.1.0 contract (v0.1.0, titled "products — module contract") for the products module. It defines the catalogue endpoints, their security, parameters, responses, caching behavior and error codes. Shared parameters, responses, headers and schemas are pulled in from `shared/contracts/openapi.root.yaml` by `$ref`.
 - `src/modules/products/presenter.ts` — Single place where a product document becomes the `Product` contract. Every read path that builds from a document (including `getById` in the products read service) uses it instead of a hand-written `.toJSON() as Product` cast. The product carries no stock: availability is `inventory`'s own read, so the only derived fields are the live `currency` and `actions`.
 - `src/modules/products/probes.ts` — Defines the products module's "probes": hand-written HTTP requests for cases the OpenAPI contract cannot describe (invalid payloads, headers applied globally, optional query filters, visibility edge cases). The header defers to `scripts/contracts/client-collections-bundle.ts` for what a probe is, where probes are emitted, and which `{{seedToken}}` placeholders they may use.
 - `src/modules/products/repository.ts` — Defines `productRepository`, the data-access layer for the product catalogue. It extends the generic repository from `createRepository` with product-specific query rules: public-visibility scoping, scoped id lookups, a sitemap page query, category/tag facets, translatable-column metadata and the image writeback. The exported type is written out explicitly because Mongoose's generics are too large for TypeScript to infer at an export boundary (TS7056).
@@ -141,11 +125,11 @@ flowchart LR
 - `src/modules/products/services/translated-write.ts` — Implements the product module's multilingual write doors. `create` and `updateById` write a product and its translation rows in a single transaction. The product's own `title`/`description` are the default language. The translation rows hold the other languages. Each row is stamped with the digest of the text the save left on the product.
 - `src/modules/products/services/translation-view.ts` — Decides who may see every language of a product. The editor's tabs need each locale's copy, drafts included, which is more than the resolved `title`/`description` a shopper reads. So the full `translations` view is limited to callers holding `read:Translation`.
 - `src/modules/products/sitemap.ts` — Defines the `products` sitemap source: the products a search engine may find, meaning the public catalogue (active and not deleted), each listed at its product page path. It supplies the kernel's sitemap machinery with a count and a paged list of entries.
-- `src/modules/products/tax.ts` — Resolves a product's tax class into the decimal VAT rate actually charged. It lives with the product model rather than in `orders` because "every product resolves to a rate" is a catalogue invariant. `orders` freezes whatever this returns and does not decide it.
+- `src/modules/products/tax.ts` — Resolves a product's tax class into the decimal VAT rate it is currently charged. It lives in the products module because the class-to-rate lookup belongs to the catalogue, not to any single order. `orders` freezes whatever this returns and does not decide it.
 - `src/modules/products/tests/contract/actions.contract.test.ts` — Contract tests for the `actions` flags on products. These are the per-row booleans `update`, `delete`, `restore` and `hardDelete`, which tell the caller which buttons they may press. The tests check that guests and customers always see every flag `false`, that staff see the real flags, and that a deleted row offers restore instead of delete. They also check that the cache shared with guests never leaks staff flags.
 - `src/modules/products/tests/contract/api.contract.test.ts` — Contract tests for the `/products` HTTP endpoints. They check the shape of the wire response against `openapi.yaml`, including `additionalProperties: false`, which catches a field leaking into a payload. Behavioural rules, such as which products a role may see, are tested in the unit and service suites. These tests exist so that each contract branch is exercised at least once.
 - `src/modules/products/tests/contract/stock-visibility.contract.test.ts` — Contract test asserting that the product API answer (detail and list) carries no stock data for any caller. Stock lives in the `inventory` module's own reads (`/products/{id}/availability` for shoppers, `/inventory/levels/{id}` for stock readers). The only differences allowed between roles are the `actions` the caller holds and the translator-only `translations` and `source`.
-- `src/modules/products/tests/factories.ts` — Test-database product factories for the `products` module. The pure builder (`makeProduct`) lives one level up in `src/modules/products/factories.ts`, which the demo catalogue is also built from. This file persists what that builder returns and seeds the matching stock level row. Sibling module tests use it to create, read, save, delete and inspect products and their stock counters without importing other modules' models.
+- `src/modules/products/tests/factories.ts` — Test-only helpers that persist product fixtures to the test database. The pure builder (`makeProduct`) lives one level up, in `src/modules/products/factories.ts` (imported here as `../factories`). That file is also used to build the demo catalogue. This file only inserts what the builder returns. It also seeds the matching stock-level row, since stock belongs to `@modules/inventory` and not to the product.
 - `src/modules/products/tests/integration/api-key-reads.test.ts` — Integration tests showing that an `sk_...` API key is treated like a session on product reads. `callerScope` operates on `request.caller`, which both sessions and keys resolve to. A key holding `display:Product` therefore sees drafts and soft-deleted rows. A key without it sees only the published catalogue that a guest sees.
 - `src/modules/products/tests/integration/backorder.test.ts` — HTTP-level integration tests for a product's `allowBackorder` and `restockDate` fields via `PATCH /products/:id`. They cover writing and reading back the switch and date, the one-year-ahead limit on the date, acceptance of a past date, and the `product.restock_date_changed` outbox events. How a backorder reads (availability) is tested elsewhere, in `src/modules/products/tests/unit/availability.test.ts`.
 - `src/modules/products/tests/integration/delete-outbox.test.ts` — Integration test verifying that the `product.deleted` event is delivered through the transactional outbox on both delete paths (soft and hard). It checks that an outbox row exists exactly when the delete committed, and that a failing consumer is retried by the relay rather than lost.
@@ -163,6 +147,7 @@ flowchart LR
 - `src/modules/products/tests/integration/schema-contract.test.ts` — Integration test that checks the product Mongoose schema's declarations (defaults, `required`, `select: false`) against a real MongoDB. It deliberately avoids mocks: these are Mongoose behaviours, and a mocked model would only assert the mock's own interpretation. It is distinct from the sibling specs in the folder, which cover transforms.
 - `src/modules/products/tests/integration/service.test.ts` — Integration tests for `productService` against a real test database. They cover input validation, the caller-scoped visibility rules of `search` and `getById`, and the create, update and remove flows. The flows' side effects on the image store are also covered. For hard delete, the tests also cover the effect on carts holding the product.
 - `src/modules/products/tests/integration/sitemap.test.ts` — Integration tests for `productsSitemapSource`, which supplies the products module's entries to the sitemap: the public catalogue, with each product listed at its own page. The tests run against a real test database. The sitemap's own files have their own tests, so this file covers only the source.
+- `src/modules/products/tests/integration/tax.test.ts` — Integration tests for `resolveTaxRate`, the single place that decides which VAT rate a product gets. The tests check that the rate comes from the shop's dated entry for the product's tax class, read as of today. They also check that a class with no entry in force is refused with an error and not priced at zero.
 - `src/modules/products/tests/integration/terms-changed.test.ts` — Integration tests for the `product.terms_changed` event, which is written to the outbox in the same transaction as a product edit. The event is sent when a setting that decides availability changes, and on a restore. It is not sent for edits that leave those settings alone. Per the module doc, the `inventory` module listens for the event and deletes the product's cached availability.
 - `src/modules/products/tests/integration/transactional-write.test.ts` — Integration test (real Mongo) verifying that a product write, its translation rows, and the event it announces via the transactional outbox commit together or not at all. The translation port is replaced by a test double whose `write` can be forced to fail, simulating a locales store dying mid-write. It references `docs/understand/outbox.md#what-it-guarantees`.
 - `src/modules/products/tests/integration/translation-search.test.ts` — Integration test verifying that the product list's free-text search (`text=`) and the `title=` filter follow the caller's locale. A translated word reaches the product, an own-column match still works, and the two results are unioned. It is the products counterpart to the notes translations test (`src/modules/notes/tests/integration/translations.test.ts`).
@@ -173,14 +158,12 @@ flowchart LR
 - `src/modules/products/tests/unit/availability-conformance.test.ts` — A conformance test that runs the shared YAML cases in `src/modules/products/cases/availability.cases.yaml` against `availabilityOf`. The header comment says the PHP twin's availability rule must answer the same cases identically, so this file checks the TypeScript implementation against the same fixtures.
 - `src/modules/products/tests/unit/availability.test.ts` — Unit tests for `availabilityOf` from the products domain. That function derives Google Merchant's `availability` and `availabilityDate` from a product's settings ("terms") and its inventory counts. It is pure, so every case runs against a fixed clock (`NOW`) and a fixed promise window.
 - `src/modules/products/tests/unit/backorder.test.ts` — Unit tests for `isBackorder` from the products domain. The function is pure, so the tests pin the clock to a fixed instant (`NOW`, 2026-10-12T10:00:00Z) and exercise each edge of the backorder rule.
-- `src/modules/products/tests/unit/config.test.ts` — Unit tests for the products module's VAT-rate boot gate: the two rates (default and reduced) declared on the module manifest and range-checked by its slice check. It also covers how the rates are read at runtime.
 - `src/modules/products/tests/unit/factories.test.ts` — Unit tests for `makeProduct`, the catalogue fixture builder in `src/modules/products/factories.ts`. The builder is not test-only: `scenarios/products.ts` also uses it to seed the shipped demo catalogue, so a defect in it reaches every seeded product. The tests pin down the rule that any field a record doesn't state is left to the schema's `default:`.
 - `src/modules/products/tests/unit/preorder.test.ts` — Unit tests for the pure `isPreorder` and `latestReleaseDate` functions from the products domain. Every case runs against a fixed clock (`NOW`), so the date-based rules are deterministic.
 - `src/modules/products/tests/unit/product-page-path.test.ts` — Unit tests for `productPagePath`, the function that builds the path of a product's page. Per the file's header comment, this is the single setting that both the sitemap and the back-in-stock mail read, so these tests pin its behavior.
 - `src/modules/products/tests/unit/routes.test.ts` — Unit test for the product catalogue's route table. It guards against failures a type checker can't catch: a dropped admin guard, a static path such as `/search` shadowed by a later `/:id`, or a cache tag renamed on the writer but not the reader. It inspects the router's middleware chains and never issues HTTP requests.
 - `src/modules/products/tests/unit/schema-contract.test.ts` — Unit tests that pin down the product schema's contract: which fields are required, what each default means when a field is never set, which indexes exist, and what the serialization transform adds to the output. The defaults carry business meaning (for example, a new product is published unless told otherwise).
 - `src/modules/products/tests/unit/stock.test.ts` — Unit tests for the two pure stock helpers in `src/modules/products/domain/stock.ts`: `availableStock` and `preorderAllowanceLeft`. No database is involved. The tests cover the cases that callers (`@modules/inventory`, `@modules/cart`) can pass in.
-- `src/modules/products/tests/unit/tax.test.ts` — Unit tests for `resolveTaxRate`, the single place that decides which tax rate a product gets. The suite checks that an absent or known tax class always resolves to a real numeric rate, driven by environment-variable configuration.
 
 ---
 [[target-repo_INDEX|← target-repo index]]

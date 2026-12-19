@@ -1,73 +1,36 @@
 ---
 source: src/modules/webhooks/tests/integration/subscriptions.test.ts
-source_sha256: 3f9d7616c8ebfab954bb43b0df69e44328eb7cd9ba86c0d69c5def060c97cb01
-context_sha256: 5cf9708fbde63589d0fe8b033ff8d2decec8891d96df02f7a32a7816489d1199
-<<<<<<< HEAD
-generated_at: 2026-12-14T15:00:34.654903+00:00
-=======
-generated_at: 2026-12-19T06:27:03.068961+00:00
->>>>>>> core
+generated_at: 2026-12-19T12:27:36.045628+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/webhooks/tests/integration/subscriptions.test.ts
 
 ## Purpose
-<<<<<<< HEAD
-Integration tests for `create` in `src/modules/webhooks/services/subscriptions.ts`, run against a real test database. The main test covers the subscription cap's race guard. `create` checks the tenant's count before inserting, then re-checks by insertion rank afterwards. A mocked repository can't reproduce two writers landing at the same instant, so this suite exercises that second check directly. It also verifies how the creating caller's id is stored as the subscription owner.
+Integration tests for `create` in `src/modules/webhooks/services/subscriptions.ts`, run against a real test database. The main test covers the subscription cap's race guard: `create` checks the tenant's count before inserting, then re-checks by insertion rank afterward. A mocked repository can't reproduce two writers landing at the same moment, so this suite exercises that second check. It also verifies that the creating caller's id is stored as the subscription owner.
 
 ## Key elements
-- `setupTestDb()`: called at module level to set up the test database.
-- `context`: a manager caller (`callerAs('manager')`) with `analyticsConsent: false`, shared by the cap tests.
-- `subscriptionBody(url)`: builds a `CreateWebhookSubscriptionRequest` with the given url and `eventTypes: ['*']`.
-- `describe('create — the subscription cap boundary')`: sets `NODE_WEBHOOK_SUBSCRIPTION_CAP` to `'1'` in `beforeEach`. It then fires two `create` calls with `Promise.all` and asserts:
-  - Exactly one succeeds and one is rejected.
-  - The rejection has status 409 and error code `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED`, with the message "This organisation has reached its webhook subscription limit."
-  - Only one row remains stored for `TEST_TENANT_ID`, which shows the loser's row was rolled back.
-- `describe('create — captures the owner id')`:
-  - A test with a real user created via `createUser` checks that `ownerUserId` is persisted as `String(user._id)`. It also checks that `toJSON()` omits `ownerUserId`.
-  - A test with the default stub caller checks that the id `'test-user'` (not a real ObjectId) is stored as-is, with no lookup at creation.
+- `setupTestDb()` is called at module level and provides the database lifecycle.
+- `context` is a shared manager caller with `analyticsConsent: false`.
+- `subscriptionBody(url)` builds a valid `CreateWebhookSubscriptionRequest` that subscribes to `['*']`.
+- `describe('create — the subscription cap boundary')` sets `NODE_WEBHOOK_SUBSCRIPTION_CAP` to `'1'` in `beforeEach`. Its one test fires two `create` calls through `Promise.all` and asserts:
+  - exactly one succeeds and one is rejected;
+  - the rejection has status `409` and error code `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED`, with the message "This organisation has reached its webhook subscription limit.";
+  - only one row remains in the repository afterwards, so the loser's rollback really deletes its row.
+- `describe('create — captures the owner id')` has two tests:
+  - A real user from `createUser` is the caller. The stored `ownerUserId` equals the user's `_id`, and `toJSON()` omits `ownerUserId`.
+  - The default stub caller (`'test-user'`, not a real ObjectId) is stored as-is, because creation does no lookup of the owner.
 
 ## Relationships
-- `src/modules/webhooks/services/subscriptions.ts`: the unit under test (`create`).
-- `src/modules/webhooks/repository.ts`: `webhookSubscriptionRepository` is used to inspect persisted state directly after `create` runs.
-- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
-- `tests/support/callers.ts`: provides `callerAs` and `TEST_TENANT_ID`.
-- `tests/support/environment.ts`: provides `setEnvironment`, used to set the cap.
-- `src/modules/users/tests/factories.ts`: provides `createUser` for the owner-id test.
-- `src/types/index.ts`: provides the `CreateWebhookSubscriptionRequest` type, imported as `@types`.
+- Calls `create` from `src/modules/webhooks/services/subscriptions.ts`, the code under test.
+- Uses `webhookSubscriptionRepository` (`search`, `findById`) from `src/modules/webhooks/repository.ts` to inspect persisted rows.
+- Uses `callerAs` and `TEST_TENANT_ID` from `tests/support/callers.ts` to build callers and scope the tenant query.
+- Uses `setEnvironment` from `tests/support/environment.ts` to set the cap.
+- Uses `setupTestDb` from `tests/support/setup-test-db.ts` for the test database.
+- Uses `createUser` from `src/modules/users/tests/factories.ts` to create a real owner.
+- Imports the `CreateWebhookSubscriptionRequest` type from `src/types/index.ts`.
 
 ## Notes
-- The race test relies on the cap being set to 1. With a count-then-insert pre-check alone, both calls would read `0` and both would succeed.
-- Results are a discriminated `success` union. The tests use explicit `throw` guards for type narrowing after asserting the outcome.
-- `ownerUserId` is deliberately not exposed on the wire. The test comments attribute this to `applyWebhookSubscriptionTransform` in `model.ts`.
-=======
-Integration tests (real test DB) for `create` in the webhook subscriptions service. They cover the subscription cap's race guard: `create` counts the tenant's subscriptions before inserting, then re-checks by insertion rank afterward. Two writers landing at the same instant can't be reproduced with a mocked repository, so this suite exists to exercise that second check. It also verifies that the creating caller's id is stored as the subscription owner.
-
-## Key elements
-- `setupTestDb()` — called at module level to set up the test database.
-- `context` — a manager caller (`callerAs('manager')`) with `analyticsConsent: false`, shared by the cap test.
-- `subscriptionBody(url)` — builds a `CreateWebhookSubscriptionRequest` with the given URL and `eventTypes: ['*']`.
-- `describe('create — the subscription cap boundary')`
-  - `beforeEach` sets `NODE_WEBHOOK_SUBSCRIPTION_CAP` to `'1'` via `setEnvironment`.
-  - The test runs two `create` calls through `Promise.all`. It expects exactly one success and one failure.
-  - The failure must have status `409` and an error with code `WEBHOOK_SUBSCRIPTION_LIMIT_REACHED`. The message is "This organisation has reached its webhook subscription limit."
-  - It then searches the repository for the tenant and expects only one stored row, which shows the loser's row was rolled back.
-- `describe('create — captures the owner id')`
-  - One test creates a real user and calls `create` as that user's id. It checks that `toJSON()` omits `ownerUserId` and that the stored record's `ownerUserId` equals the user's id.
-  - The other test uses the default stub caller id (`'test-user'`, not a real ObjectId). It checks that the id is stored as-is, since creation does no lookup.
-
-## Relationships
-- `src/modules/webhooks/services/subscriptions.ts` — the unit under test (`create`).
-- `src/modules/webhooks/repository.ts` — `webhookSubscriptionRepository` (its `search` and `findById` methods) is used to inspect persisted rows.
-- `tests/support/setup-test-db.ts` — provides `setupTestDb`.
-- `tests/support/callers.ts` — provides `callerAs` and `TEST_TENANT_ID`.
-- `tests/support/environment.ts` — provides `setEnvironment`, used to set the cap.
-- `src/modules/users/tests/factories.ts` — provides `createUser`, used to get a real owner id.
-- `src/types/index.ts` — provides the `CreateWebhookSubscriptionRequest` type.
-
-## Notes
-- The cap is set to 1 so the race has exactly one available slot. The pre-check alone would let both calls through, because both read a count of 0.
-- Failure results are narrowed with `if (...) throw new Error('unreachable ...')` guards so TypeScript can access `status` and `errors`.
-- `ownerUserId` is kept off the wire by `applyWebhookSubscriptionTransform` in `model.ts`. The test confirms this by checking `toJSON()`.
->>>>>>> core
+- Results are a discriminated union (`success`, then `status`/`errors` or `data`). The tests narrow it with `if (...) throw new Error('unreachable ...')` guards.
+- The comments say `applyWebhookSubscriptionTransform` (in the webhooks module's `model.ts`, referenced as `../../model.ts`) strips `ownerUserId` from the wire output.
+- A comment says the non-ObjectId owner id is harmless because nothing resolves it.

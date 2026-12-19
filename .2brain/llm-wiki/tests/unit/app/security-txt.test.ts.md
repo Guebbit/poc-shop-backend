@@ -1,52 +1,27 @@
 ---
 source: tests/unit/app/security-txt.test.ts
-<<<<<<< HEAD
-generated_at: 2026-12-15T06:42:30.323199+00:00
-=======
-generated_at: 2026-12-19T06:33:40.786659+00:00
->>>>>>> core
+generated_at: 2026-12-19T12:42:17.906385+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/app/security-txt.test.ts
 
 ## Purpose
-<<<<<<< HEAD
-Unit tests for `buildSecurityTxt`, the pure function that renders the body of a `security.txt` file from settings and a supplied clock. The tests pin down when the file is published (RFC 9116 requires `Contact` and `Expires`) and what it contains.
+Unit tests for `buildSecurityTxt`, the pure function that builds the body of a `security.txt` file (RFC 9116) from environment-style settings and a supplied current time. The tests pin down when the file is published, which fields it contains, and how expiry is handled.
 
 ## Key elements
-- `NOW` — fixed `Date` (`2026-09-29T00:00:00Z`) passed as the second argument, so expiry checks are deterministic.
-- Test cases in `describe('buildSecurityTxt')`:
+- `NOW`: fixed `Date` (`2026-09-29T00:00:00Z`) passed to every call, so expiry checks are deterministic.
+- `describe('buildSecurityTxt')` cases:
   - Returns `undefined` when `NODE_SECURITY_CONTACT` is not set.
-  - Returns `undefined` when `NODE_SECURITY_EXPIRES` is missing or unparseable (e.g. `'soon'`).
-  - With only the two required settings, the output is exactly `Contact: ...\nExpires: <ISO>\nPreferred-Languages: en\n`. A date-only `2027-01-01` is normalized to `2027-01-01T00:00:00.000Z`. Unset optional fields are omitted.
-  - Returns `undefined` when `Expires` is in the past or equal to the supplied date.
-  - Expiry is judged against the date passed on each call: one second before `Expires` gives a body, and one second after gives `undefined`.
-  - `Policy:` is added when `NODE_SECURITY_POLICY_URL` is set. `Canonical:` is added, built from `NODE_URL` as `https://api.x.test/.well-known/security.txt`.
+  - Returns `undefined` when `NODE_SECURITY_EXPIRES` is missing or unparseable (e.g. `'soon'`), because RFC 9116 requires `Expires`.
+  - With only contact and expires, emits exactly `Contact`, `Expires` (normalized to ISO, e.g. `2027-01-01` becomes `2027-01-01T00:00:00.000Z`) and `Preferred-Languages: en`, each line ending in `\n`. Unset optional fields are omitted.
+  - Returns `undefined` once `Expires` has passed. Expiring at exactly `NOW` also counts as expired.
+  - Expiry is judged against the date passed as the second argument on each call. With `Expires` of `2026-10-01T00:00:00Z`, a call at `2026-09-30T23:59:59Z` returns a body and one at `2026-10-01T00:00:01Z` returns `undefined`.
+  - Adds `Policy:` from `NODE_SECURITY_POLICY_URL`. Adds `Canonical:` from `NODE_URL`, as `<NODE_URL>/.well-known/security.txt`, with no doubled slash when `NODE_URL` ends in `/`.
 
 ## Relationships
-- Imports `buildSecurityTxt` from `@app/security-txt` (`src/app/security-txt.ts`), the only unit under test. It is called directly with a plain settings object and a `Date`, with no server or HTTP layer involved.
+- Imports `buildSecurityTxt` from `@app/security-txt` (`src/app/security-txt.ts`), the only module under test. The tests call it with plain settings objects and a `Date`, with no I/O or mocking.
 
 ## Notes
-- The tests pass the date as an argument, and one test is titled "is judged against the clock at each call, so a running server stops publishing". The function therefore evaluates expiry at call time rather than once at startup.
-- Settings are passed as plain objects with `NODE_SECURITY_*` and `NODE_URL` keys.
-=======
-Unit tests for `buildSecurityTxt`, the pure function that renders the body of a `security.txt` file (RFC 9116, served at the `.well-known` path) from environment-style settings and a supplied clock. The tests pin down when the file is published, which fields it emits, and when it is withheld.
-
-## Key elements
-- `NOW`: fixed `Date` (`2026-09-29T00:00:00Z`) passed into every call so expiry checks are deterministic.
-- `describe('buildSecurityTxt')` with these cases:
-  - Returns `undefined` when `NODE_SECURITY_CONTACT` is not set.
-  - Returns `undefined` when `NODE_SECURITY_EXPIRES` is missing or unparsable (e.g. `'soon'`), since RFC 9116 requires `Expires`.
-  - With only contact and expires, outputs exactly `Contact`, `Expires` (normalized to ISO, e.g. `2027-01-01` becomes `2027-01-01T00:00:00.000Z`) and `Preferred-Languages: en`, each on its own line ending in `\n`. Unset optional fields are omitted.
-  - Returns `undefined` once `Expires` has passed. Expiring at exactly `NOW` counts as expired.
-  - Expiry is judged against the date passed as the second argument on each call: just before `Expires` the file is produced, just after it is `undefined`.
-  - Adds `Policy:` from `NODE_SECURITY_POLICY_URL`, and `Canonical:` from `NODE_URL` as `<NODE_URL>/.well-known/security.txt`. A trailing slash on `NODE_URL` does not produce a double slash.
-
-## Relationships
-- Imports `buildSecurityTxt` from `@app/security-txt` (`src/app/security-txt.ts`), the only unit under test. It is called as `(settings, date)` and returns a string or `undefined`.
-
-## Notes
-- The tests never read the real clock or `process.env`. Settings are plain objects and time is injected.
-- `undefined` is the signal for "do not serve". The tests don't show how the caller turns it into a response.
->>>>>>> core
+- The function takes the clock as an argument, so a long-running server stops publishing the file once `Expires` passes without a restart.
+- Input keys are `NODE_SECURITY_CONTACT`, `NODE_SECURITY_EXPIRES`, `NODE_SECURITY_POLICY_URL` and `NODE_URL`.

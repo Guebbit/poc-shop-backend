@@ -1,24 +1,24 @@
 ---
 source: src/modules/tasks/frontend-links.yaml
-source_sha256: 667a3825dd6be0e3305d99df7c22374068a2e4d348097bd42d89a72de708f938
-context_sha256: ac5f1271228eda85c586ff402771742b49f0038ad25c4290f28e42c82e41fa42
-generated_at: 2026-12-14T14:23:06.288957+00:00
+source_sha256: 25779a9ff7067248b03105fbac9500e3279af55c62443f84e3d55e618c393a2c
+context_sha256: 64cd9dc17d47472db384effbef01a44e749d12703bb89c2feed5d422b99a7110
+generated_at: 2026-12-19T12:14:47.020680+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/frontend-links.yaml
 
 ## Purpose
-Declarative configuration listing the frontend routes associated with the tasks module: public static pages and staff-facing page URL templates for linked entities.
+Declares the frontend routes the tasks module exposes: one static page and one staff-only page. It is a small config file that maps the module's pages to URL paths.
 
 ## Key elements
-- `staticPages`: list of static page slugs. Currently only `contact`.
-- `staffPages`: map of entity type to staff page path template, where `{id}` is a placeholder for the entity's identifier:
-  - `user`: `users/{id}`
-  - `task`: `tasks/{id}`
+- `staticPages`: list of static page names. It currently holds one entry, `contact`.
+- `staffPages`: map of page keys to path templates. It currently holds `task: tasks/{id}`, a task detail page. `{id}` is a path parameter placeholder.
 
 ## Relationships
-- Neighbor `src/modules/users/module.ts` belongs to the users module. The `user: users/{id}` entry points at a users-related staff page, so the two are conceptually related. The file content does not show how, or whether, the module loads this YAML.
+- `src/modules/users/frontend-links.yaml` is the users module's equivalent file. The two files appear to be sibling per-module link declarations.
+- `src/modules/tasks/openapi.yaml` is the tasks module's API spec. Both files belong to the same module. The content shown doesn't reference it directly.
 
 ## Notes
-- Paths are relative (no leading slash), and `{id}` substitution is presumably done by whatever code consumes the file. That code is not visible here.
+- The `{id}` placeholder must be filled in by whatever consumes this file. The file doesn't say how.
+- The file doesn't define how `staticPages` and `staffPages` are consumed, or how staff access is enforced.

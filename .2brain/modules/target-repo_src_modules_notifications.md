@@ -6,69 +6,75 @@ tags:
 type: module
 module: src/modules/notifications/
 files: 41
-updated: 2026-12-15T06:51:52.425198+00:00
+updated: 2026-12-19T12:56:07.390798+00:00
 ---
 
 # src/modules/notifications/
 
 ## Purpose
 
-The notifications module owns each user's in-app inbox and the staff "work notices" that sit alongside it. A notification is stored as a `code` plus `params`, never as translated text, so the frontend translates it from its own locale files. The module serves a REST API under `/notifications`, pushes changes live over a per-user Server-Sent Events stream, and turns domain events into inbox rows, with an optional email for urgent staff notices.
+The notifications module is the per-user inbox. It stores one row per message per user, holding a `code` and `params` rather than translated text, so the frontend translates from its own locale files. It also carries staff "work notices" (`audience: staff`). A row stays until its owner deletes it, the per-user cap pushes it out, or the account is removed. Domain events create most rows, so event producers don't depend on the inbox. Every change is pushed live to the owner's open Server-Sent Events (SSE) streams.
 
 ## Key parts
 
-- **Contracts**: `openapi.yaml` describes the REST endpoints, the module's tag and its section of the account data export. `asyncapi.yaml` describes the SSE stream at `/notifications/stream`.
-- **Wiring**: `module.ts` is the manifest. It registers routes, the config slice, personal-data handling, domain-event subscriptions, and the locale and template directories. `routes.ts` defines the `/notifications` route table, and every route needs only a signed-in account. `config.ts` sets the inbox cap, the staff-notice cap and the notice lifetime, all read from environment variables. `index.ts` is the public barrel for sibling modules.
-- **Controllers** (`controllers/`): thin HTTP adapters for list, get, delete one, delete all (dismiss, optionally by `audience`), read-all, and opening the stream. The stream authenticates by refresh cookie, because an `EventSource` cannot send an `Authorization` header.
-- **Data layer**: `model.ts` holds the Mongoose model and types. `repository.ts` keys nearly every method by `userId`, so another user's row simply comes back "not found". `deleteSummaries`, which is keyed by `dedupeKey`, is the exception. `presenter.ts` builds the response field by field so nothing outside the contract can leak.
-- **Services** (`services/`):
-  - `inbox.ts` writes, reads, deletes and erases notifications, and publishes each change to the owner's open streams.
-  - `staff.ts` finds the members whose role does a given kind of work and writes one deduplicated notice per recipient. The email is a best-effort courtesy.
-  - `stream.ts` delivers frames over SSE, routed by user. Across processes it uses Redis pub/sub.
-  - `subscribers.ts` maps core domain events to staff notices. These are webhook auto-disabled, outbox event dead, and task opened, due soon, overdue and assigned.
-  - `index.ts` assembles these into the single `notificationsService` facade.
-- **Staff notice routing**: `staff-routing.ts` is the one place to audit who is told for the core notices. For each it declares the audience, whether it is mailed, the severity and the frontend link. `emails.ts` builds the one email a notice can send, in the recipient's language. Only routes marked `email: 'now'` are mailed. `frontend-links.yaml` maps frontend page identifiers to URL path templates.
-- **Test support**: `factories.ts` builds notification rows. It is deliberately kept out of the barrel and bypasses the cap and live push. `tests/factories.ts` persists those rows, and `tests/spec-world.ts` seeds one unread notification for the sweeps. The test suites cover contract, integration (service, staff notices, stream cap, task alerts, due-soon and overdue) and unit (presenter, repository, routes, schema, routing).
+- **Contracts** (`openapi.yaml`, `asyncapi.yaml`): the OpenAPI contract covers the inbox endpoints, the schemas and the module's section of the account data export. The AsyncAPI document describes the per-user SSE stream at `/notifications/stream`.
+- **HTTP layer** (`routes.ts`, `controllers/`, `presenter.ts`):
+  - Routes are mounted at `/notifications` and need only a signed-in account. The module declares no permission rule.
+  - Controllers are thin adapters over `notificationsService`. They list, get, delete one, delete all (optionally per `audience`), mark all read, and open the stream.
+  - The stream authenticates by refresh cookie because `EventSource` cannot send an `Authorization` header.
+  - The presenter builds responses field by field, so nothing outside the contract can leak.
+- **Data** (`model.ts`, `repository.ts`, `config.ts`): the Mongoose model, and a repository where nearly every method is keyed by `userId`. Another user's row therefore reads as "not found" because of how the query is built. The exception is `deleteSummaries`, which is keyed by `dedupeKey` across all recipients. `config.ts` sets the inbox cap, the staff work-notice cap and the notice lifetime, all from environment variables.
+- **Services** (`services/`): `index.ts` assembles `notificationsService` from the sibling files.
+  - `inbox.ts` writes, reads, deletes and erases notifications, and publishes each change to the owner's streams.
+  - `staff.ts` finds the site members whose role does a given kind of work and writes one deduplicated notice per recipient. It can also send an email, and a failure to queue that email is logged, never raised.
+  - `stream.ts` delivers SSE frames routed by user. Across processes, frames travel over Redis pub/sub.
+  - `subscribers.ts` maps core domain events to staff notices: webhook auto-disabled, outbox event dead, and task opened, due soon, overdue and assigned.
+- **Staff routing and mail** (`staff-routing.ts`, `emails.ts`, `frontend-links.yaml`): `staff-routing.ts` is the one place to audit who is told for the core notices. It sets audience, whether the notice is mailed, severity and frontend link. Only routes with `email: 'now'` are mailed, and `emails.ts` builds that email in the recipient's language. Modules that add their own notices keep their own routing tables.
+- **Entry points** (`module.ts`, `index.ts`): `module.ts` is the manifest, and `subscribe()` there wires the handlers to the event bus. `index.ts` is the only surface sibling modules may import.
+- **Test support** (`factories.ts`, `tests/`): `factories.ts` is a seed and test builder that is kept out of the barrel. It writes rows directly, so it bypasses the cap and the live push. The `tests/` folder has unit, contract and integration suites, plus `spec-world.ts`, which seeds one unread notification for the contract sweeps. The integration suites cover ownership, the cap, stream limits, staff notices and the task alerts.
 
 ## How it connects
 
-- **`src/modules/tasks/`**: task events (opened, assigned, due soon, overdue) become staff notices through `subscribers.ts`. The integration tests drive them via the tasks service, for example `taskService.remindDueSoon()` and `taskService.remindOverdue()`.
-- **`src/modules/webhooks/`**: its events, a webhook being auto-disabled and an outbox event going dead, are among the core notices that `subscribers.ts` handles.
-- **`src/modules/users/` and `src/modules/account/`**: `staff.ts` finds recipients by role and permission set within a site. Account and session handling supplies the signed-in caller and the refresh-cookie auth. The account data export includes this module's section, and erasing a user's notifications is part of its personal-data handling. These links come from the module's description and the dependency graph, so check the code for the exact calls.
-- **`src/infrastructure/`**: provides config validation, the kernel registration that `module.ts` plugs into, and the Redis pub/sub used for cross-process stream delivery. The email queue is also part of this layer. This is inferred from the descriptions, not confirmed.
-- **Other modules**: they reach this one only through `index.ts`. They usually emit a domain event, and this module subscribes, so producers don't depend on the inbox. A module that adds its own notices calls `notificationsService.notifyStaff` or `create` with its own routing.
+- **`src/infrastructure/`**: supplies the shared config validation, and Redis is used for cross-process stream delivery. The stream also follows the same pattern as the observability stream.
+- **`src/modules/tasks/`, `webhooks/`, `observability/`**: events from these modules are turned into staff notices by `subscribers.ts`. The task-related integration tests drive the real tasks flows (`taskService.remindDueSoon()` and `remindOverdue()`). Observability's stream service is the model for this module's stream.
+- **`src/modules/account/` and `users/`**: the module contributes a section to the account data export. Inbox rows are erased when an account is removed. Staff recipients are found by role and permission set.
+- **`src/modules/orders/`**: it is a graph neighbour, but the evidence here shows no specific relationship.
+- **Sibling modules in general**: they import only `index.ts`. They normally emit domain events. A module that writes a notice itself, or reads who works a set, calls `notificationsService` (`notifyStaff` / `create`) with its own routing.
 
 ## Where to start
 
-- `module.ts` shows what the module registers and how events, routes and config fit together.
-- `services/index.ts`, followed by `services/inbox.ts` and `services/staff.ts`, shows the public service API and the two kinds of notification.
-- `staff-routing.ts` is also worth a read if you are touching staff notices.
+- `services/index.ts`: shows the whole service facade, and from it you can follow `inbox`, `staff`, `stream` and `subscribers`.
+- `module.ts`, with `staff-routing.ts`: the first gives the module's purpose and how events are wired in. The second shows who gets told what.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_notifications["src/modules/notifications/"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules["src/modules/<br/>267 files"]
-    m_src_modules_account["src/modules/account/<br/>221 files"]
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules["src/modules/<br/>301 files"]
+    m_src_modules_account["src/modules/account/<br/>220 files"]
+    m_src_modules_observability["src/modules/observability/<br/>44 files"]
+    m_src_modules_orders["src/modules/orders/<br/>160 files"]
     m_src_modules_tasks["src/modules/tasks/<br/>69 files"]
-    m_src_modules_users["src/modules/users/<br/>96 files"]
+    m_src_modules_users["src/modules/users/<br/>97 files"]
     m_src_modules_webhooks["src/modules/webhooks/<br/>72 files"]
     m_src_modules_notifications --- m_src
     m_src_modules_notifications --- m_src_infrastructure
     m_src_modules_notifications --- m_src_modules
     m_src_modules_notifications --- m_src_modules_account
+    m_src_modules_notifications --- m_src_modules_observability
+    m_src_modules_notifications --- m_src_modules_orders
     m_src_modules_notifications --- m_src_modules_tasks
     m_src_modules_notifications --- m_src_modules_users
     m_src_modules_notifications --- m_src_modules_webhooks
     style m_src_modules_notifications stroke-width:3px
 ```
 
-[[target-repo_ROOT|/ (repository root)]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_tasks|src/modules/tasks/]] · [[target-repo_src_modules_users|src/modules/users/]] · [[target-repo_src_modules_webhooks|src/modules/webhooks/]]
+[[target-repo_ROOT|/ (repository root)]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_observability|src/modules/observability/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_tasks|src/modules/tasks/]] · [[target-repo_src_modules_users|src/modules/users/]] · [[target-repo_src_modules_webhooks|src/modules/webhooks/]]
 
 ## Files
-- `src/modules/notifications/asyncapi.yaml` — The notifications module's AsyncAPI 3.0.0 contract for the per-user SSE stream served at `/notifications/stream`. It is a complete, standalone document (lintable via `npm run lint:asyncapi:modules`), mirroring how `./openapi.yaml` is a complete OpenAPI document. The bundler merges its channels, operations and components into the repo-root contracts. A frame reaches only the connections of the user it concerns.
+- `src/modules/notifications/asyncapi.yaml` — The notifications module's AsyncAPI 3.0.0 contract for the per-user SSE stream served at `/notifications/stream`. It is a complete, standalone document, so it can be linted (`npm run lint:asyncapi:modules`) and read on its own. The bundler merges its channels, operations and components into the repo-root contracts. A frame reaches only the connections of the user it concerns.
 - `src/modules/notifications/config.ts` — Declares the notifications module's configuration: how many notifications a user keeps in their inbox, and how many staff "work notices" a staff member keeps alongside them, plus how long those notices live. Values come from environment variables, validated and given defaults by the shared config infrastructure.
 - `src/modules/notifications/controllers/delete-notification.ts` — Express controller for `DELETE /notifications/:id`. It is a thin HTTP adapter over `notificationsService.remove`, letting a caller delete one of their own notifications. An id belonging to another user gets the same 404 as one that does not exist.
 - `src/modules/notifications/controllers/delete-notifications.ts` — Express controller for `DELETE /notifications`. It is a thin HTTP adapter that deletes (dismisses) all of the caller's notifications, optionally limited to a single `audience`, by delegating to `notificationsService.dismissAll`.
@@ -76,13 +82,13 @@ flowchart LR
 - `src/modules/notifications/controllers/get-notifications-stream.ts` — Express controller for `GET /notifications/stream`. It opens the caller's Server-Sent Events (SSE) stream and ties the stream's periodic permission recheck to the same refresh cookie that authenticated the request. Cookie auth is used because an `EventSource` cannot send an `Authorization` header.
 - `src/modules/notifications/controllers/get-notifications.ts` — Controller for `GET /notifications`. It is a thin HTTP adapter that returns the authenticated user's own inbox plus the work notices they hold the sets for, newest first. All logic lives in the notifications service.
 - `src/modules/notifications/controllers/post-read-all.ts` — Express controller for `POST /notifications/read-all`. It is a thin HTTP adapter that marks every unread notification of the authenticated caller as read by delegating to `notificationsService.readAll`.
-- `src/modules/notifications/emails.ts` — Builds the single email that a staff work notice can send: a short "what happened" summary plus a link to the screen where the notice is handled, written in the recipient's language. Only notices whose route says `email: 'now'` are mailed. The others appear in the bell only. Wording comes from dictionary paths derived from the notice code, so a module that adds notices ships its own copy alongside them.
+- `src/modules/notifications/emails.ts` — Builds the single email that a staff work notice can send: a short "what happened" summary plus a link to the screen where the notice is handled, written in the recipient's language. Only notices whose route says `email: 'now'` are mailed. The rest appear in the bell only. Wording comes from dictionary paths derived from the notice code, so a module that adds notices ships its own copy beside them.
 - `src/modules/notifications/factories.ts` — Test and seed helper that builds notification rows. It is reachable at `@modules/notifications/factories` and is deliberately kept out of the module barrel. It writes rows directly, so it bypasses the cap and the live push that a service enforces.
-- `src/modules/notifications/frontend-links.yaml` — A small YAML configuration file that maps frontend page identifiers to URL path templates for the notifications module. It currently defines links to staff-facing pages.
+- `src/modules/notifications/frontend-links.yaml` — Holds frontend link templates for the notifications module. It currently maps a staff-facing page to a URL path pattern, so other code can build links to that page.
 - `src/modules/notifications/index.ts` — Public barrel for the notifications module. Per its doc comment, it is the only surface sibling modules may import. A sibling that wants to tell a user something usually emits a domain event. One that writes a notice itself, or reads who works a set, calls the service published here.
 - `src/modules/notifications/model.ts` — Defines the Mongoose model and TypeScript types for notifications. A notification is one row per message per user. It stores a `code` and its `params`, never the translated sentence. The frontend translates the code from its own locale files, so stored rows survive language changes.
-- `src/modules/notifications/module.ts` — Manifest entry for the notifications module, which owns the per-user notifications inbox. It registers the module's routes, config slice, personal-data handling, domain-event subscriptions, and locale/template directories with the kernel. Events write inbox rows, so producing modules don't depend on the inbox. The module also carries staff work notices (`audience: staff`).
-- `src/modules/notifications/openapi.yaml` — This is the OpenAPI 3.1 contract for the notifications module. It defines the REST endpoints for the signed-in user's in-app notifications, including the staff "work notices". It also declares the module's tag, its section of the account data export, and the schemas used only by these paths. The live SSE stream is documented separately in `asyncapi.yaml`.
+- `src/modules/notifications/module.ts` — Manifest entry for the notifications module, which is the per-user inbox. It holds one row per message per user. A row stays until its owner deletes it, the per-user cap pushes it out, or the account is removed. The module also carries work notices for staff (`audience: staff`). Domain events create the rows, so event producers don't depend on the inbox. A sibling module that writes a notice itself calls `notificationsService`.
+- `src/modules/notifications/openapi.yaml` — OpenAPI 3.1 contract for the notifications module. It defines the signed-in user's in-app notification inbox (their own notices, plus work notices for staff), the live SSE stream endpoint, and the module's schemas. It also contributes this module's section to the account data export.
 - `src/modules/notifications/presenter.ts` — Converts stored notification documents into the wire shape declared by `openapi.yaml`. The response is built field by field rather than serialized, so a field the contract doesn't name can never leak through.
 - `src/modules/notifications/repository.ts` — Notification repository: the factory's standard CRUD plus the inbox-specific writes. Nearly every method is keyed by `userId`, so reading or removing another user's row yields "not found" because of how the query is built, not because a caller remembered to check. The exception is `deleteSummaries`, which is keyed by `dedupeKey` across all recipients.
 - `src/modules/notifications/routes.ts` — Defines the Express route table for the notifications module, mounted at `/notifications`. Every route needs only a signed-in account. Inboxes are scoped to the caller by the service, so the module declares no permission rule.

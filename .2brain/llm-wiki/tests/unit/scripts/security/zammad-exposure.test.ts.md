@@ -1,54 +1,54 @@
 ---
 source: tests/unit/scripts/security/zammad-exposure.test.ts
-source_sha256: b2ae315bdf584676338860546441c0eb7d36ae7dbcbabbc31fd27e4a99851c0d
+source_sha256: 24660f8ee01a2f84a89c0014bdede57234e37eab48a140cbd33ffdf675372c51
 context_sha256: 61fba549cecadc423cd7df19cb3eaf4fe95f315011d0753784854f9d65f4dce6
-generated_at: 2026-12-14T16:50:49.442794+00:00
+generated_at: 2026-12-19T12:50:53.673830+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/unit/scripts/security/zammad-exposure.test.ts
 
 ## Purpose
-Jest unit tests for `scripts/security/zammad-exposure.ts`, a script that checks whether the Zammad version pinned in the production compose file is affected by published GitHub security advisories. The tests cover reading the pin, matching version ranges, paginating advisories, and fetching a page over HTTP.
+Unit tests for `scripts/security/zammad-exposure.ts`, which checks the Zammad version pinned in the compose file against GitHub security advisories. The tests cover reading the pin, matching version ranges, paging through advisories, and the HTTP fetch wrapper.
 
 ## Key elements
 - **Fixture helpers**
-  - `advisory(id, ...ranges)` builds a GitHub-shaped advisory with one vulnerability per range. `null` means no published range.
-  - `composeLine(tag)` builds an `x-zammad-image` line with a sha256 digest.
-  - `xp9w(patched)` models GHSA-xp9w-hhf3-vfxx, whose range is a plain list (`7.0.2, 7.1.0`) with patches `7.0.3, 7.1.1`.
-  - `listed(id, range, patched)` builds an advisory with its own range and patched versions.
-  - `ids(list)` maps advisories to GHSA ids for assertions.
-- **`readZammadPin`**
-  - Strips the build suffix (`7.2.3-0017` → `7.2.3`).
-  - Accepts the same pin repeated on several services.
-  - Throws (`found 0` / `found 2`) when there is no pin or when two different versions are pinned.
-- **`findExposure`** returns `{ exposed, unreadable }`. Tests cover:
-  - Bounded ranges whose bounds carry a build suffix.
-  - The patched version itself being clear.
-  - Ranges that end below the pin, or sit on another release line.
-  - The `<=`, `=` and bare-version forms.
-  - Two-part versions read as `.0`.
-  - An advisory with several vulnerabilities, where any one covering the pin flags it.
-  - Unparseable or `null` ranges, and advisories with no vulnerabilities, landing in `unreadable`.
-  - A matching entry winning over an unreadable one.
-- **"a plain list of affected versions"** (nested in `findExposure`)
-  - A pin that is listed is exposed.
-  - A pin past the patch of its own line is cleared.
-  - Ambiguous cases go to `unreadable` instead of being cleared. These are a missing or odd patch list, a list mixing an operator with a version, a non-full version entry, a line not covered by the patches, and patches below a listed version.
-- **`checkZammadAdvisories(fetchPage, composeText)`**
-  - Follows `next` links until there are none.
-  - Returns `pin` and `exposed`.
-  - Rejects on a never-ending cursor ("after 50 pages").
-  - Rejects on a non-list body.
-- **`fetchPage`**
-  - Rejects on a non-2xx status ("GitHub answered 403").
-  - Parses `rel="next"` out of a multi-entry `Link` header.
-  - Returns `next: undefined` when there is no `Link` header.
+  - `advisory(id, ...ranges)` builds a `ZammadAdvisory` with one vulnerability per range. A `null` range means the advisory published no range.
+  - `composeLine(tag)` builds an `image: ghcr.io/zammad/zammad:<tag>@sha256:…` line.
+  - `xp9w(patched?)` models GHSA-xp9w-hhf3-vfxx: a plain list of affected versions (`7.0.2, 7.1.0`) with patches `7.0.3, 7.1.1`.
+  - `listed(id, range, patched)` builds an advisory with a version list and its own patched versions.
+  - `ids(list)` maps an advisory list to GHSA ids for readable assertions.
+- **`readZammadPin` tests**
+  - The build suffix is stripped (`7.2.3-0017` becomes `7.2.3`).
+  - The same pin on several services is accepted.
+  - Zero pins, or two different pins, throw. The errors match `found 0` and `found 2`.
+- **`findExposure` tests** return `{ exposed, unreadable }`.
+  - Bounded ranges, including bounds with a build suffix.
+  - The patched version itself is not flagged.
+  - Ranges that end below the pin, or sit on another release line, are not flagged.
+  - The `<=`, `=` and bare-version forms, and two-part versions read as `.0`.
+  - An advisory is exposed if any one of its vulnerabilities covers the pin.
+  - Unparseable ranges, null ranges and advisories with no vulnerabilities go to `unreadable`.
+  - A matching entry wins over an unreadable one.
+- **"A plain list of affected versions" sub-suite**
+  - A listed pin is exposed.
+  - A pin past its own line's patch is cleared even if unlisted.
+  - Ambiguous cases go to `unreadable`: missing or odd patches, mixed operator and version lists, a non-full version such as `7.1`, a line the patches don't cover, and patches below a listed version.
+- **`checkZammadAdvisories` tests**
+  - It follows `next` links with an injected `fetchPage` mock.
+  - It reports `pin` and `exposed`.
+  - It rejects an endless cursor with an error matching `after 50 pages`.
+  - It rejects a body that is not an advisory list.
+- **`fetchPage` tests** spy on `globalThis.fetch`.
+  - A non-2xx response rejects with `GitHub answered <status>`.
+  - The `rel="next"` URL is extracted from a multi-entry `Link` header.
+  - A missing `Link` header gives `next: undefined`.
 
 ## Relationships
-- Imports `checkZammadAdvisories`, `fetchPage`, `findExposure`, `readZammadPin` and the types `AdvisoryPage` and `ZammadAdvisory` from `scripts/security/zammad-exposure.ts`. That script is the only module under test.
-- None of the other listed neighbors (job store, cart, inventory, invoicing, notes, notifications, returns, concurrency tests) are imported or exercised here.
+- Its only real dependency is `scripts/security/zammad-exposure.ts`. The tests import `checkZammadAdvisories`, `fetchPage`, `findExposure`, `readZammadPin` and the `AdvisoryPage` and `ZammadAdvisory` types from it.
+- The other listed graph neighbors (job store, cart, inventory, invoicing, notes, notifications, returns, concurrency tests) are not imported or referenced in this file.
 
 ## Notes
-- `fetchPage` tests spy on `globalThis.fetch` with `jest.spyOn` and reset it in `afterEach`, so no real network calls are made.
-- The design is conservative. When a range cannot be interpreted with confidence, it is reported as `unreadable` instead of being skipped or treated as safe.
+- `fetchPage` is tested against a `jest.spyOn(globalThis, 'fetch')` spy that is reset in `afterEach`. No real network calls are made.
+- Inside the `checkZammadAdvisories` test, a local `fetchPage` mock shadows the imported `fetchPage`.
+- Version-list ranges are matched by exact listing. A pin that is not listed is cleared only when it is past a patch on its own line. Anything else is reported as `unreadable` rather than silently passed.

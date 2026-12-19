@@ -1,34 +1,35 @@
 ---
 source: tests/contract/ownership-shop.contract.test.ts
-source_sha256: 5e38d7a0bbc1a22fd0199cc85d644f0e1c009529966eeff04004ebdde480b012
-context_sha256: 8061f65cf287384e2d1a34abd45ce0c15c7a42055b26a9371e6d4325c1bfa314
-generated_at: 2026-12-15T06:36:43.632688+00:00
+generated_at: 2026-12-19T12:30:39.361932+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/contract/ownership-shop.contract.test.ts
 
 ## Purpose
-The shop half of the ownership sweep. It checks that customer B, acting over HTTP, cannot reach customer A's notification, saved address, order, payment, refund, credit note, shipment, fulfillment order or return. This applies whether the id is in the URL, the body or a list filter. Every such attempt must answer exactly as an id that doesn't exist does (404). It is a separate file because tiers without the shop have no test that imports a shop module, and this one does. The completeness check, the core families and the shared vocabulary live in `ownership-contract.test.ts` and `@tests/ownership-sweep`.
+This is the shop half of the ownership sweep. It checks that one customer can't reach another customer's notification, saved address, order, payment, refund, credit note, shipment, fulfillment order or return. That holds whether the id comes in the URL, the body or a list filter. The response must be the same 404 an id that doesn't exist gets. It is a separate file because a tier without the shop has no test that imports a shop module, and this file does. The completeness check, the core families and the shared vocabulary live in `ownership-contract.test.ts` and `@tests/ownership-sweep`. The id lists live in `@tests/owned-ids`.
 
 ## Key elements
-- `SHOP_MODULES` – the set of module names whose routes this file sweeps (addresses, cart, delivery, invoicing, notifications, orders, payments, returns, shop-tasks, stock-alerts, wishlist).
-- `mine(entries)` – filters `OwnedId` entries (`OWNED_PATH`, `OWNED_BODY`, `OWNED_FILTER`, `OWNED_LIST`, `OWNED_WRITE`) to the shop modules that `isDeployed` in this checkout, returning their keys.
-- `paidDeliveredOrder`, `partlyShippedOrder`, `deliveredOrder` – build A's orders through real flows. The first is paid, invoiced, delivered and partly refunded, and waits for a credit note. The second is partly shipped through `deliveryService.shipFulfillmentOrder`. The third reaches `delivered` unpaid, as a return requires.
-- `seedShop()` – builds the world: victim A (`authenticateAs('user')`), attacker B (`authenticateAsRole('customer')`), and a third "shopper" customer used only for checkouts. It creates A's order, notification, payment, refund, credit note, fulfillment order, shipment, return and address. It returns all their ids. `ShopWorld` is its return type.
-- `watching(world)` – returns a function that reads A's rows plus B's and the shopper's own cart, orders and returns. This lets a case verify nothing was changed.
-- `pathCase(key, victim, attacker, body?)` – builds an `OwnedCase` from an `OWNED_PATH` key like `"PUT /account/addresses/:addressId"`. The verb is the key's first word. Each `:param` takes A's value when foreign, or `MISSING_ID` otherwise. The expected answer is `NOT_FOUND` (404).
-- `shopPathCases(world)` – lists the path cases for notifications, addresses, orders, credit notes and so on. Writes carry minimal valid bodies, so a 422 would mean the lookup was never reached.
-- Small helpers: `idOf`, `firstId`, `readAs`, `created`, `found`, `one`, `list` (the last two shape filter values).
+- `SHOP_MODULES` / `mine(entries)`: restricts `OWNED_*` entries to shop modules (addresses, cart, delivery, invoicing, notifications, orders, payments, returns, shop-tasks, stock-alerts, wishlist). It also drops modules not deployed in this checkout, using `isDeployed`.
+- `Customer`, `NOT_FOUND`, `idOf`: a logged-in customer type, the expected `{ status: 404 }` answer, and a helper that reads an `id` from a response body.
+- `paidDeliveredOrder(customer)`: builds an order through the real doors. It creates the order, pays by card, settles outbox nudges, waits for the invoice, carries the order to `delivered`, partly refunds it (5.00), then waits until a credit note is listed.
+- `partlyShippedOrder(customer)`: builds a `processing` order whose first product shipped through `deliveryService.shipFulfillmentOrder`. It returns the order and fulfillment order ids.
+- `deliveredOrder(customer)`: builds an unpaid order carried to `delivered`, which a return needs.
+- `firstId(path, bearer)`: reads the first `items` row id of a list route.
+- `seedShop()`: builds customer A's world (victim), the attacker B, and a third `shopper`. The shopper only checks out, so B's own unpaid orders don't use up the open-unpaid-order limit (`NODE_MAX_OPEN_UNPAID_ORDERS_PER_ACCOUNT`). A's world has a paid delivered order, notification, payment, refund, credit note, fulfillment order, shipment, return and address. The ids come from API calls or factories. `ShopWorld` is the resulting type.
+- `readAs(path, bearer)` and `watching(world)`: snapshot A's rows and the cart, orders and returns of B and the shopper. This lets a case show that an attack changed nothing.
+- `pathCase(key, victim, attacker, body?)`: builds an `OwnedCase` from an `OWNED_PATH` key such as `"GET /orders/:id"`. The verb is the key's first word. Each `:param` gets A's value for a foreign attempt, or `MISSING_ID` for the control. The expected answer is 404.
+- `created`, `found`, `one`, `list`: small predicates and filter-value shapers (a value sent as it is, or wrapped in a one-item list).
+- `shopPathCases(world)`: one path case per shop `OWNED_PATH` entry, covering notifications, the address book (GET/PUT/PATCH/DELETE/default) and orders (cancel, timeline, invoice, credit notes). The rest of the list is cut off in the supplied content.
 
 ## Relationships
-- **Test factories**: A's world is built with the factories at `src/modules/products/tests/factories.ts`, `src/modules/orders/tests/factories.ts`, `src/modules/payments/tests/factories.ts`, `src/modules/invoicing/tests/factories.ts` (`waitForInvoice`), `src/modules/notifications/tests/factories.ts` and `src/modules/delivery/tests/factories.ts` (`carryOrderTo`, `fulfillmentOrdersOf`). Only setup uses them. The attacks themselves go through routes only.
-- **`src/modules/delivery/index.ts`** (`deliveryService`): used to ship part of an order.
-- **`src/kernel/outbox.ts`**: `settleOutboxNudges` is called after payment, before waiting for the invoice.
-- **`src/modules/notifications/services/index.ts`**: imported here as `notificationsService`.
-- **`@tests/*` shared helpers**: `owned-ids`, `ownership-sweep` (`judge`, `OwnedCase`, `Verb`), `list-sweep` (`judgeList`, `judgeWrite`, `reader`, `world`), `http`, `callers`, `eventually`, `paths`, `ids`, `notification-stream`, `checkout-as` and `setup-test-db`.
+- Uses the `tests/factories.ts` files of the orders, products, payments, invoicing, delivery and notifications modules to build A's world: orders and products (`createOrder`, `createProduct`), payments (`payByCard`, `refundOrderPayment`), invoicing (`waitForInvoice`), delivery (`carryOrderTo`, `fulfillmentOrdersOf`) and notifications (`createNotification`). Tax rules (`seedStartingRates`) and users (`createUser`) come from their own modules' factories.
+- Imports `deliveryService` from `@modules/delivery` to ship a fulfillment order directly. It imports `notificationsService` from `@modules/notifications/services`.
+- Imports `settleOutboxNudges` from `@kernel/outbox` so the post-payment events (the invoice) have run before the order is carried on.
+- Depends on the shared test harness: `@tests/ownership-sweep` (`judge`, `OwnedCase`, `Verb`), `@tests/list-sweep` (`judgeList`, `judgeWrite`, `reader`, `world`, `ListCase`, `WriteCase`), `@tests/owned-ids` (`OWNED_BODY`, `OWNED_FILTER`, `OWNED_LIST`, `OWNED_PATH`, `OWNED_WRITE`), `@tests/http`, `@tests/callers`, `@tests/eventually`, `@tests/notification-stream` and `@tests/checkout-as`.
+- The attacks go over HTTP only. The factories and services are used just to build the victim's state.
 
 ## Notes
-- Besides path, body and filter cases, the file also covers lists and id-less writes (`OWNED_LIST`, `OWNED_WRITE`). B's rows, seeded through the modules' spec-world entries, must never appear in A's list.
-- The third "shopper" account exists because each successful checkout leaves an unpaid order, and an account may only hold a few (`NODE_MAX_OPEN_UNPAID_ORDERS_PER_ACCOUNT`). B's own orders use that allowance up.
-- `mine` skips modules that aren't deployed, so the file adapts to a checkout that lacks some modules.
+- It also covers the lists and writes that carry no id (`OWNED_LIST`, `OWNED_WRITE`). B's rows, seeded through the modules' spec-world entries, must never show in A's list.
+- `pathCase` writes carry a minimal valid body. A 422 would mean the ownership lookup was never reached.
+- `setupTestDb()` runs in this file, and `seedStartingRates` runs before each test.

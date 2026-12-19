@@ -1,51 +1,42 @@
 ---
 source: src/modules/orders/authorization.yaml
 source_sha256: c65279a95221ea3cadf89712375d1e811a3044c2ed4d030b348b6334670f592b
-context_sha256: 406bc2a2dc66e5b8bb8868e27ca8db55c3acc1ecb662ba12e9275f2e120885c7
-generated_at: 2026-12-14T13:18:19.072921+00:00
+context_sha256: 1323224f4f579dcf7836dce27dfd80a1c97527413ff91343af727ea8f3d25776
+generated_at: 2026-12-19T11:39:59.435821+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/authorization.yaml
 
 ## Purpose
-Declares the authorization surface of the `orders` module in YAML. It defines two custom actions, the permission rules for `Order` and `PurchaseHold` subjects, and named sets that bundle those rules.
+Declares the orders module's authorization vocabulary in YAML. It lists the custom actions, the permission rules (action + subject), and the named sets that bundle those rules. The sets are the units that can be granted to users.
 
 ## Key elements
-- **`actions`**: custom actions beyond the standard ones.
-  - `override` skips the normal lifecycle gate to force a delivery move or correct a status by hand, with a recorded reason.
+- **`actions`**: adds two actions beyond the standard ones.
+  - `override` skips the normal lifecycle gate, with a recorded reason.
   - `export` takes every customer's order out of the application as a file.
-- **`rules`**: each rule has `action`, `subject`, `module: orders`, `scope: tenant` and a `description`. The rules are:
-  - `Order`:
-    - `read` is limited to the caller's own orders. It has `credential: false` and the conditions `userId: $caller.id` and `deletedAt: null`.
-    - `display` reads every order in the shop. Support and warehouse staff use it.
-    - `create` raises an order on someone else's behalf. The description says checking out is not this key.
-    - `update` moves an order along its status path.
-    - `delete` removes an order.
-    - `override` has `stepUp: critical`.
-    - `export` produces a CSV that includes customer emails. It has `stepUp: sensitive`, and its description says an API key cannot use it because the step-up needs a person.
-  - `PurchaseHold`:
-    - `read` shows which accounts are held or flagged for review.
-    - `update` pauses or lifts a customer's checkout.
-- **`sets`**: named bundles, each wrapping a single rule.
-
-| Set | Rule |
-|---|---|
-| `OrderOwn` | `read:Order` |
-| `OrderDisplay` | `display:Order` |
-| `OrderCreation` | `create:Order` |
-| `OrderEditing` | `update:Order` |
-| `OrderRemoval` | `delete:Order` |
-| `OrderOverride` | `override:Order` |
-| `OrderExport` | `export:Order` |
-| `PurchaseHoldDisplay` | `read:PurchaseHold` |
-| `PurchaseHoldManagement` | `update:PurchaseHold` |
+- **`rules`**: each has `action`, `subject`, `module: orders`, `scope: tenant` and a `description`. Some also have `conditions`, `credential` or `stepUp`.
+  - **Order rules**:
+    - `read:Order` is limited to the caller's own orders. It uses conditions `userId: $caller.id` and `deletedAt: null`, and sets `credential: false`.
+    - `display:Order` reads every order in the shop. It is meant for the support desk and the warehouse.
+    - `create:Order` raises an order on someone else's behalf. Checking out is not this key.
+    - `update:Order` moves an order along its status path.
+    - `delete:Order` removes an order.
+    - `override:Order` has `stepUp: critical`.
+    - `export:Order` exports all orders as a CSV, customer emails included. It has `stepUp: sensitive`, and an API key cannot use it because the step-up needs a person.
+  - **PurchaseHold rules**:
+    - `read:PurchaseHold` shows which accounts are held or flagged for review.
+    - `update:PurchaseHold` pauses or lifts a checkout.
+- **`sets`**: each set has one rule.
+  - Order sets: `OrderOwn`, `OrderDisplay`, `OrderCreation`, `OrderEditing`, `OrderRemoval`, `OrderOverride`, `OrderExport`.
+  - PurchaseHold sets: `PurchaseHoldDisplay` and `PurchaseHoldManagement`.
 
 ## Relationships
-- `authorization-roles.yaml` is the sibling file in the same module. This file defines the rules and sets, so that file presumably grants them to roles. The content here doesn't show that.
+- `src/modules/orders/authorization-roles.yaml` is the sibling file in the same module. It is the likely place where these sets are assigned to roles, though that file's content isn't shown here.
+- `src/modules/delivery/module.ts`, `src/modules/delivery/openapi.yaml` and `src/modules/invoicing/module.ts` are graph neighbors. Their content isn't shown, so the exact interaction is not visible from this file. The `override` action is described as forcing a delivery move, which fits the delivery module as a consumer. The comments also say `create:Refund` uses the same step-up reasoning, and `create:Refund` is not defined in this file.
 
 ## Notes
-- Rules are identified as `action:Subject` (for example `read:Order`), and sets refer to rules by that key.
-- `read:Order` is the only rule with `conditions`. It limits access to the caller's own, non-deleted orders. Seeing every order needs the separate `display` action.
-- Only `override` (`critical`) and `export` (`sensitive`) require step-up authentication. The comments say this is because a stolen access token says nothing about how recently the user typed their password. They also say that exporting everyone's orders needs at least as much proof as the self-service `POST /account/export`, which is also `sensitive`.
-- The `override` comment says it shares its step-up tier with `create:Refund`. That rule is not in this file.
+- `read:Order` (own orders) and `display:Order` (all orders) are separate rules. Holding one does not give the other.
+- `create:Order` is for raising orders on behalf of others, not for normal checkout.
+- `stepUp` tiers: `override` needs `critical`, and `export` needs `sensitive`. The comments say this matches the account self-export (`POST /account/export`), which is also `sensitive`.
+- The comments say `override` exists as its own action so that bypassing the ordinary rule is visible, rather than being hidden under `update`.

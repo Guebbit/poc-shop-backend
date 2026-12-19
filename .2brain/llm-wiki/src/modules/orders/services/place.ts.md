@@ -1,50 +1,51 @@
 ---
 source: src/modules/orders/services/place.ts
-source_sha256: dbd471f3668c527b5ad9ea78bce67b682417f456ea4835c3a0f218f7ae6fc4c2
-context_sha256: dc4cfcea1e342cf54edf9f94cb0fd3e1b1612d40c48da2a0623b15afc7322823
-generated_at: 2026-11-22T06:22:03.707478+00:00
+source_sha256: d6e428994c6ceef15d65127f63c2150197dd66bfd11f579abaa21ad96d707e04
+context_sha256: 6855e6d25249db2b823020e9e34525083b4a8cbe7010f8a31042d86390de55db
+generated_at: 2026-12-19T11:45:46.710776+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/place.ts
 
 ## Purpose
-Houses `placeOrder`, the single function that writes a new order. Both the admin `create` in `crud.ts` and `@modules/cart` checkout go through it, so the write exists in one place. It freezes the lines, holds the stock, allocates an order number, and writes the order row. It returns a plain verdict rather than an HTTP response.
+Holds `placeOrder`, the single function that writes a new order. Both the admin `create` in `crud.ts` and `@modules/cart` checkout go through it, so the write happens in one place. It freezes the lines, holds stock, allocates the order number and writes the row. It returns a plain verdict instead of an HTTP response, and each caller maps that verdict to its own wire format.
 
 ## Key elements
-- **`placeOrder(input)`** – the main export. Returns a `PlaceOrderOutcome` and does not reject on refusals. Steps:
-  1. Validate lines with `checkOrderLines`.
-  2. Freeze the lines with `freezeOrderLines`.
-  3. Pre-generate the order `_id`.
-  4. Call `inventoryService.reserveForOrder`.
-  5. Derive owed (backorder) lines.
-  6. Inside a `try`, allocate the order number and build and write the order draft.
-- **`PlaceOrderInput`** – the input shape: `userId?`, `email`, `locale`, `lines`, `paymentMethod?`, `shipping?`, `billingAddress?`, `notes?`, `termsAccepted?`, and `commitWith?`.
-- **`PlaceOrderLine`** – `{item: {productId, quantity}, product, backorder?}`. `product` may be `null` or `undefined` when the reference no longer resolves. `backorder` is set by the caller when the product is released and open to backorder, optionally with a `restockDate`.
-- **`PlaceOrderShipping`** – `address?`, `method?: {id, priceFor(frozenLines)}`, and `holdMinutes?`. Shipping is priced from the frozen lines.
-- **`PlaceOrderOutcome`** – a union: `ok: true` with the order, or `ok: false` with a reason. The reasons are `no-lines`, `product-missing`, `insufficient-stock` (with `shortfalls`), and `superseded`.
-- **`OrderSuperseded`** – an internal `Error` subclass. It is thrown inside the transaction to abort it when `commitWith` reports a lost race.
-- **`withOwedLines`** – an internal helper. It merges each line's owed quantity and promised date into the frozen items using `owedLineOf` and `BACKORDER_PROMISE_DAYS`.
+- **`placeOrder(input)`**: the main export. It returns a `PlaceOrderOutcome` and does not reject on refusals. In the visible code, the steps run in this order:
+  1. `checkOrderLines` validates the lines.
+  2. `missingRates` checks that every tax class has a VAT rate in force. If any is missing, it emits `ORDER_TAX_RATE_MISSING` and returns `tax-rate-missing`.
+  3. `freezeOrderLines` freezes the lines.
+  4. `resolveTaxRate('standard')` resolves the standard rate.
+  5. A new `ObjectId` is generated up front.
+  6. `inventoryService.reserveForOrder` takes the stock hold. A refused hold returns `insufficient-stock` with shortfalls.
+- **`PlaceOrderInput`**: the input type. Its fields are `userId?`, `email`, `locale`, `lines`, `paymentMethod?`, `shipping?`, `billingAddress?`, `notes?`, `termsAccepted?` and `commitWith?`.
+- **`PlaceOrderLine`**: one line, made of `{productId, quantity}`, its resolved `ProductSnapshot` (which may be null or undefined) and an optional `backorder: { restockDate? }`.
+- **`PlaceOrderShipping`**: the shipping half of an order, already resolved by the caller. It holds `address?`, `method?` (an id plus `priceFor(frozenLines)`) and `holdMinutes?`.
+- **`PlaceOrderOutcome`**: the verdict union. It is `ok: true` with the order, or `ok: false` with one of these reasons: `no-lines`, `product-missing`, `insufficient-stock` (with `shortfalls`), `tax-rate-missing` (with `lines`) or `superseded`.
+- **`MissingRateLine`**: a line whose tax class has no rate, with `productId`, `title` and `taxClass`.
+- **`missingRates`** (internal): looks up the rate for each product's tax class, and always includes `'standard'`, via `taxRulesService.rateFor`.
+- **`withOwedLines`** (internal): after the hold, it adds owed-quantity and promise-date data to the frozen lines. It uses `owedLineOf` and `BACKORDER_PROMISE_DAYS`.
+- **`OrderSuperseded`** (internal): an error thrown inside the transaction to abort it when `commitWith` returns `false`.
 
 ## Relationships
-- **`../domain/rules`** – `checkOrderLines` validates the lines first.
-- **`../domain/backorder`** – `owedLineOf` computes the owed-line fields.
-- **`@modules/inventory`** (`inventoryService`, `StockShortfall`) – `reserveForOrder` holds stock before the write. Its result supplies `expiresAt` (used as `payBy`), `owed`, and `shortfalls`. Lines are marked `kind: 'backorder'` for preorder products and `spill: true` for backorder lines.
-- **`./snapshot`, `./order-numbering`, `./timeline`** – these provide `freezeOrderLines`, `allocateOrderNumber`, and `appendTimeline`.
-- **`./announce`** and **`@kernel/outbox`** – `createdEvent` and `announceInTransaction` are imported to announce the order's creation inside the order's transaction.
-- **`../repository`** (`orderRepository`) and **`../model`** – these persist the order and supply the `OrderDocument` and `OrderDocumentItem` types.
-- **`@infrastructure/persistence/create-repository`** – `toObjectId` coerces `userId`.
-- **`@infrastructure/adapters/logger`** – the logger is imported. The visible part of the file does not show how it is used.
-- **`@modules/account`** – `termsVersion()` freezes the Terms version when `termsAccepted` is set.
-- **`@modules/shop`** – `shopCurrency()` and `BACKORDER_PROMISE_DAYS`.
-- **`src/modules/cart/services/checkout.ts`** – a caller. It passes `commitWith` to clear the cart in the same transaction.
+- **`domain/rules`**: `checkOrderLines` pre-validates the lines.
+- **`domain/backorder`**: `owedLineOf` computes the owed units and promise date for backorder lines.
+- **`model`**: supplies the `OrderDocument` and `OrderDocumentItem` types.
+- **`events`**: supplies `ORDER_TAX_RATE_MISSING`, which is emitted through `@kernel/events` (`emitDomainEvent`).
+- **`@kernel/outbox`**: `announceInTransaction` is imported.
+- **`@modules/inventory`**: `inventoryService` takes the stock hold, and the `StockShortfall` type is used for refusals.
+- **`@modules/account`**: `termsVersion` supplies the Terms version that is frozen when `termsAccepted` is set.
+- **`@infrastructure/persistence/create-repository`**: `toObjectId` coerces `userId`.
+- **`@infrastructure/adapters/logger`**: `logger` is imported.
+- **`@modules/cart/services/checkout`**: a caller. Its cart clear is passed in as `commitWith`.
+- **Other imports, not in the neighbor list**: `./snapshot`, `./order-numbering`, `./announce`, `./timeline`, `../repository`, `@modules/products`, `@modules/tax-rules` and `@modules/shop`.
 
 ## Notes
-- **Hold before write.** A refused hold writes no row and spends no order number. If the order number allocation or the write fails after the hold, the code is meant to release the hold. A crash between the two leaves only a hold, which the reservation sweep expires.
-- **Held stock is not sold.** Stock stays on the shelf until payment lands or the hold ends.
-- **Hold expiry.** The hold's `expiresAt` becomes `payBy` for every payment method.
-- **Guest orders.** An order with no `userId` (walk-in, staff-placed) gets `piiClockStartedAt` set immediately, so the email follows the retention cleanup.
-- **`commitWith` aborts the transaction.** If it resolves `false` or rejects, the order and its `order.created` event are rolled back. A `false` result gives the `superseded` verdict.
-- **Out of scope.** Payment-method validation, the open-order cap, shipping address and method resolution, cart pre-flight, and cart clearing all stay with the caller.
-- **Optional fields.** The order draft uses conditional spreads, so optional fields such as `notes`, `paymentMethod`, and the addresses are omitted entirely when absent.
-- **Lint suppression.** The `try` block carries an `eslint-disable no-restricted-syntax` comment because of the partial-rollback pattern.
+- **Hold before write.** A refused hold burns neither an order row nor an order number. If the write fails after a successful hold, the hold has to be unwound by hand. A crash between the two leaves only a hold, which expires through the reservation sweep.
+- **Stock is reserved, not sold.** Units stay on the shelf until payment lands or the hold ends.
+- **Preorder and backorder lines.** A preorder line claims the allowance with `kind: 'backorder'`. A backorder line takes the shelf first (`spill: true`) and claims only the rest.
+- **Caller responsibilities.** Payment-method validation, the open-order cap, resolving the shipping address and method, cart pre-flight and cart clearing all stay with the caller.
+- **`commitWith` semantics.** It runs inside the order's transaction after the write. Resolving `false` or rejecting aborts everything, so nothing is written or announced, and the verdict is `superseded`.
+- **Walk-in orders.** Orders with no `userId` are stamped for retention immediately.
+- **`paymentMethod` default.** `undefined` behaves like `'card'`.

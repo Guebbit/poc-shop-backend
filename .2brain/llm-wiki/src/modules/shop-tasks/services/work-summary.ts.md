@@ -1,39 +1,35 @@
 ---
 source: src/modules/shop-tasks/services/work-summary.ts
-source_sha256: 1ed96f850f76f1e16ebcb74df84048791a1c09d151e8c59ecb77a76766c0dde7
-context_sha256: e9d499c4d3a414fd0319aeb330bdfb47051b88d6b72209d37c9346e18c3aee06
-generated_at: 2026-12-14T14:11:30.076696+00:00
+generated_at: 2026-12-19T12:10:26.261274+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/services/work-summary.ts
 
 ## Purpose
-Computes the counts behind the staff navigation badges (open work waiting on each screen). Each count is read through the owning module's own list service as the caller, so a badge and the screen it points to stay consistent. Only badges for screens the caller is allowed to open are included.
+Computes the counts behind the staff navigation badges (open work waiting on each screen). Each count is read through the owning module's own list as the caller, so a badge and the screen it points to stay in agreement. The result only includes badges for screens the caller is allowed to open.
 
 ## Key elements
-- `workSummary(caller)` — the sole export. Filters `BADGES` to those whose `opens(caller)` is true, runs each `count(caller)` in parallel, and returns the results as a `ShopWorkSummary` via `Object.fromEntries`. A key is present only when permitted; a zero count is returned as `0`.
-- `Badge` (internal interface) — `key` (a `keyof ShopWorkSummary`), `opens` (permission check), and `count` (async count).
-- `BADGES` — the five badges, in navigation order:
-  - `salesOrders`: orders with `fulfillmentStatus: 'awaiting_shipment'`, deleted excluded. Gate: `display:Order`.
-  - `salesPayments`: length of `paymentService.listAttention()` items. Gate: `display:Payment`.
-  - `returns`: returns with `status: 'requested'`. Gate: `read:Return`.
-  - `salesPreorders`: preorder fulfillment orders with `late: true`. Gate: `display:Order`.
-  - `inventory`: stock levels with `lowOnly: true`. Gate: `read:StockLevel`.
-- `mayOpen(action, subject)` — builds an `opens` predicate using `holds(callerForSubject(caller, subject), action, subject)`.
-- `ONE_ROW` / `totalOf` — request `pageSize: 1` and read `meta.totalItems` as the count, so no full list is fetched.
+- `workSummary(caller)` (exported): Filters the badge list to those the caller may open, runs each badge's count in parallel, and returns the entries as a `ShopWorkSummary` object. A count of zero is returned as zero. A key is absent only when the caller cannot open that screen.
+- `Badge` (internal interface): `key` (a key of `ShopWorkSummary`), `opens(caller)` (permission check), and `count(caller)` (async count).
+- `BADGES`: The five badges, in navigation order:
+  - `salesOrders`: orders with `fulfillmentStatus: 'awaiting_shipment'`, excluding deleted. Requires `display:Order`.
+  - `salesPayments`: the sum of `count` across `paymentService.attentionCounts().items`. Requires `display:Payment`.
+  - `returns`: returns with status `requested`. Requires `read:Return`.
+  - `salesPreorders`: preorder fulfillment orders with `late: true`. Requires `display:Order`.
+  - `inventory`: stock levels with `lowOnly: true`. Requires `read:StockLevel`.
+- `mayOpen(action, subject)`: Builds an `opens` predicate. It calls `holds(callerForSubject(caller, subject), action, subject)`.
+- `ONE_ROW` / `totalOf`: Requests a page size of 1 and reads `meta.totalItems`, so only the total is needed and not the rows.
 
 ## Relationships
-- `src/kernel/ability.ts` — provides `holds`, used for the permission check.
-- `src/kernel/permissions.ts` — provides `callerForSubject` and the `ActionOn` / `PermissionSubject` types.
-- `src/modules/orders`, `delivery`, `payments`, `returns`, `inventory` (via their `index.ts`) — supply `orderService`, `deliveryService`, `paymentService`, `returnService` and `inventoryService`, which are the data sources for the counts.
-- `src/types/auth-context.ts` — `AuthContext` is the caller type; `ShopWorkSummary` is the result type, imported from `@types`.
-- `src/modules/shop-tasks/controllers/get-shop-work-summary.ts` — the neighboring controller for this endpoint.
-- `src/modules/shop-tasks/services/index.ts` — the services barrel for the module.
+- `src/kernel/ability.ts` (`holds`) and `src/kernel/permissions.ts` (`callerForSubject`, `ActionOn`, `PermissionSubject`) provide the permission checks that decide which badges appear.
+- `src/types/auth-context.ts` relates to the `AuthContext` type used for the caller; `ShopWorkSummary` is the result type, both imported from `@types`.
+- Reads from the `orderService`, `paymentService`, `returnService`, `deliveryService` and `inventoryService` exports of the `orders`, `payments`, `returns`, `delivery` and `inventory` modules (`src/modules/<module>/index.ts`). It uses the module index files, not their internals.
+- `src/modules/shop-tasks/controllers/get-shop-work-summary.ts` is the related controller neighbor in the same module. `src/modules/shop-tasks/services/index.ts` sits alongside this file.
 
 ## Notes
-- The gate for orders and payments is `display:*`, not `read:*`. The `read:Order` permission is held by every signed-in account and would not restrict access.
-- `orderService.search` is deliberately called without a third (caller context) argument. Passing one would fire an `orders_viewed` analytics event, and a badge refresh is not a person viewing orders. Scope comes from `orderService.callerScope(caller)` instead.
-- `salesPayments` is the only badge that counts `items.length` of its list rather than `meta.totalItems`. It also ignores `caller` for its count.
-- The `as ShopWorkSummary` cast exists because `Object.fromEntries` types its keys as `string`.
-- Further documentation is referenced at `docs/modules/shop-tasks-todos.md#the-nav-badge-summary`.
+- The orders badge calls `orderService.search` with only two arguments, using `orderService.callerScope(caller)`. A third argument carrying the caller context would fire an `orders_viewed` analytics event, and a badge refresh is not a person viewing orders.
+- The gate is `display:Order` (and `display:Payment`), by name. `read:Order`, which every signed-in account holds, would not satisfy it.
+- The payments and inventory counts do not use the caller. Payments uses `attentionCounts()` and inventory uses `listLevels` without a caller argument.
+- `Object.fromEntries` is cast to `ShopWorkSummary` because it types its keys as `string`.
+- See `docs/modules/shop-tasks-todos.md#the-nav-badge-summary` for the design background.

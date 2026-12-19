@@ -1,32 +1,35 @@
 ---
 source: shared/cases/request-headers.cases.yaml
 source_sha256: ef1c6c0b5444ec5315cb01ff9e81334acc7a29c219d5e908751cd771dde1928c
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-12-14T10:36:10.778656+00:00
+context_sha256: 2a88736e3f167c159c4f844ecb84b950245555befd2e88bf24e18c9e7663c3bc
+generated_at: 2026-12-19T10:48:13.838071+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # shared/cases/request-headers.cases.yaml
 
 ## Purpose
-A shared, data-driven test-case table for two HTTP request-header readers: `If-Match` (RFC 9110 §13.1.1) and `x-request-id`. Each entry gives an input header and the expected parse result, so implementations can be checked against one definition of the behavior.
+A shared, data-only table of test cases for two request-header readers: `If-Match` parsing on writes and `x-request-id` handling. Each case is a named input/expected-output pair, so implementations can be checked against the same expectations.
 
 ## Key elements
-- `cases:` — the single top-level list. Every entry has `name`, `kind`, and kind-specific fields.
-- `kind: if-match` cases — fields `header` (omitted means no header) and `expect`:
-  - `unconditional`: no header, so the write runs without a check.
-  - `any`: header is `*` (surrounding spaces are tolerated).
-  - `tags`: the exact listed entity-tags, with quotes and `W/` prefix kept, in `tags`. Lists are split on commas and trimmed.
-- `kind: request-id` cases — fields `header`, `trustedIngress` (bool), `clientRequestId`, `requestId`:
-  - `clientRequestId`: `kept` for a canonical UUID (any version, either case), otherwise `dropped`.
-  - `requestId`: `generated` (a fresh id), or `client` when the id is kept and `trustedIngress` is true.
+All entries live under a top-level `cases:` list. Each has a `name` and a `kind`.
+
+- **`kind: if-match`** reads `If-Match` per RFC 9110 §13.1.1. Fields: optional `header`, `expect`, and `tags` (used when `expect` is `tags`).
+  - `expect: unconditional`: no header, so the write runs without a check.
+  - `expect: any`: the header is `*` (surrounding spaces are tolerated), so any current version matches.
+  - `expect: tags`: exactly the listed entity-tags. Quotes and the `W/` weak prefix are kept. Lists are split on commas and trimmed.
+  - Headers that don't parse give `tags` with `tags: []`. Cases: unquoted tag, `*` mixed with a tag, trailing comma, empty header. Nothing matches, so the write is refused (412) rather than run unconditionally.
+  - An empty quoted tag `""` is valid.
+- **`kind: request-id`** covers `x-request-id`. Fields: optional `header`, `trustedIngress` (bool), `clientRequestId`, `requestId`.
+  - `clientRequestId: kept` means a canonical UUID (any version, either case) is recorded as the caller's id. `dropped` means anything else, including a missing header.
+  - `requestId: generated` means the service answers with a fresh id. `requestId: client` means the client's id is used, and only when `trustedIngress: true` and the id is a valid UUID.
+  - Dropped cases: not a UUID, a UUID plus a trailing newline, trailing text, no hyphens, a non-hex digit, or no header.
 
 ## Relationships
-None. The file has no dependency-graph neighbors and is plain data with no imports or references in its content.
+- `shared/contracts/openapi.root.yaml` is the API contract neighbor in the dependency graph. These cases presumably exercise header behavior described by that contract. This file doesn't reference it directly.
 
 ## Notes
-- An `If-Match` header that does not parse yields `expect: tags` with `tags: []`. Nothing matches, so the write is refused (412) rather than running unconditionally. Unparseable inputs covered: unquoted tag, `*` mixed with a tag, trailing comma, empty header.
-- An empty quoted tag `""` is a valid tag. A weak tag `W/"a"` is kept with its prefix, so it never equals the strong `"a"`.
-- A malformed id is dropped even behind a trusted ingress. Dropped inputs covered: non-UUID text, trailing text, no hyphens, a non-hex digit, and a UUID followed by `\n`. The newline case enforces that `$` must not match before a trailing newline.
-- A missing `request-id` header is treated as no client id (`dropped`).
-- The `header` key is omitted, not empty, to mean "no header". An empty-string header is a distinct `if-match` case.
+- A trailing `\n` after a UUID must be rejected. The header comment says `$` must not match before a trailing newline, a common regex pitfall. The case uses a double-quoted YAML string so the `\n` is a real newline.
+- A malformed id is dropped even behind a trusted ingress.
+- A weak tag (`W/"a"`) never equals a strong one because the prefix is kept.
+- `header` is omitted, not empty, to mean "no header". An explicit `''` for `if-match` is the "empty header does not parse" case.

@@ -1,39 +1,39 @@
 ---
 source: src/infrastructure/adapters/filesystem.ts
 source_sha256: c0d573b85e18894f0c81b3e06be3455668f19165ac85364c76618aee9664ab1f
-context_sha256: d5deabf1c7a8c28bd10c4dcca2db2f55a0b69eb16a30bfdb765f3d89fca0f8bf
-generated_at: 2026-12-14T10:47:40.888280+00:00
+context_sha256: db15474b18c17cd308a011c5800aa8e19b996b4b4eed1a1c9beb12aa61932c64
+generated_at: 2026-12-19T10:54:40.487456+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/adapters/filesystem.ts
 
 ## Purpose
-Small, dependency-light filesystem helpers that other disk-touching adapters build on: a cross-mount move, a never-throwing delete, an atomic write, a path-separator normalizer, and two directory sweeps (age-based and reference-based). It centralizes the EXDEV fallback and the log-and-swallow pattern so they aren't re-derived elsewhere.
+Small, dependency-light filesystem helpers shared by the other disk-touching adapters. It centralizes a cross-mount move (the `EXDEV` fallback), delete helpers that log instead of throwing, an atomic write, a URL-path converter, and two directory sweeps (age-based and reference-based). Adapters use these instead of re-implementing each pattern.
 
 ## Key elements
-- `moveFile(source, destination)`: tries `rename`; on `EXDEV` only, falls back to `copyFile` then `unlink` (so a crash leaves a stale source rather than a lost upload). Any other error, and any failure of the move, **throws**. The destination directory must exist.
-- `deleteFile(filePath)`: wraps the toolkit's `deleteFile` from `@guebbit/js-toolkit`. Errors are logged at `error` level via `logger` and never thrown. Used to clean up multer uploads after failed validation.
-- `unlinkIfPresent(filePath, message, fields)`: unlinks a file and resolves `true` if deleted. `ENOENT` is treated as success-without-log (resolves `false`). Any other error is logged as a warning, using the caller-supplied `message` and `fields`, and also resolves `false`. Never throws.
-- `writeFileAtomically(target, write)`: calls `write` with a sibling temp path (`<target>.<12 hex chars>.tmp`), then renames it over `target`. On failure it removes the temp file via `unlinkIfPresent` and rethrows the original error.
-- `toPosixPath(value)`: replaces every `\` with `/`. Used instead of `path.posix.normalize()`, which leaves backslashes alone.
+- `moveFile(source, destination)`: tries `rename`. On `EXDEV` only, it copies and then unlinks the source. Copy comes first, so a crash leaves a stale staged file rather than a lost upload. It **throws** on failure. The destination directory must already exist.
+- `deleteFile(filePath)`: wraps the toolkit's `deleteFile` from `@guebbit/js-toolkit`. Errors go to `logger.error` and are never thrown. It is meant for cleaning up multer uploads after a failed request.
+- `unlinkIfPresent(filePath, message, fields)`: unlinks a file and resolves to `true` if it was deleted. `ENOENT` is treated as success-without-logging and returns `false`. Any other error logs a warning built from the caller's `message` and `fields`, then returns `false`. It never throws.
+- `writeFileAtomically(target, write)`: passes a sibling temp path (`target.<random hex>.tmp`) to the caller's `write` callback, then renames it over `target`. If the write or rename fails, it removes the temp file and rethrows the original error.
+- `toPosixPath(value)`: replaces every `\` with `/`.
 - `ReapResult`: `{ checked, reaped }` counts returned by the sweeps.
-- `reapDirectory(root, cutoffMs, label)`: deletes regular files directly under `root` whose `mtimeMs <= cutoffMs`. A missing `root` is logged at info level and reported as `{ checked: 0, reaped: 0 }`. Subdirectories are skipped. Files that vanish mid-sweep (`ENOENT`) are ignored. Other errors propagate.
-- `pruneUnreferenced(root, keep, minAgeMs = 0)`: deletes regular files directly under `root` whose basename isn't in `keep`. Files younger than `minAgeMs` are spared. A missing `root` yields zero counts silently. Subdirectories are skipped.
+- `reapDirectory(root, cutoffMs, label)`: deletes regular files directly under `root` whose `mtime` is at or before `cutoffMs`. A missing `root` is logged at info level and reports zero. Subdirectories are skipped. A file that vanishes mid-sweep (`ENOENT`) is ignored. Other errors propagate.
+- `pruneUnreferenced(root, keep, minAgeMs = 0)`: deletes files directly under `root` whose basename is not in the `keep` set. A missing `root` yields an empty result. Files younger than `minAgeMs` are spared. If a file can't be stat'ed for any reason other than `ENOENT`, it is left in place and a warning is logged.
 
 ## Relationships
-- Imports `logger` from `src/infrastructure/adapters/logger.ts` for all error, warn and info output.
-- Imports `deleteFile` from `@guebbit/js-toolkit` and wraps it.
-- The doc comments tie it to other parts of the codebase:
-  - **Uploads:** `moveFile` and `deleteFile` serve the upload flow (multer, tmpfs staging, public volume). `src/infrastructure/http/middlewares/upload.ts` and `docs/understand/defences/files-and-uploads.md` are the likely related upload code and doc.
-  - **Stores and jobs:** `reapDirectory` is described as serving the `reap:quarantine` retention reaper, and `pruneUnreferenced` as serving `reap:orphaned-images`. `src/app/jobs.ts` is the likely job registration point.
-  - **Adapters and services:** `image-store.ts`, `remote-image.ts`, `export-store.ts` and `document-store.ts` are listed as graph neighbors and likely consumers. The file itself doesn't say which helper each uses.
-  - **Docs:** `docs/understand/defences/runtime.md` is also a graph neighbor.
+- Uses `src/infrastructure/adapters/logger.ts` for all error, warn and info logging.
+- Uses `@guebbit/js-toolkit` for the underlying `deleteFile` implementation.
+- The doc comments name the intended callers:
+  - Upload handling (cleanup after validation failures, and the cross-mount move from tmpfs staging to the public directory) relates to `src/infrastructure/http/middlewares/upload.ts`.
+  - `reapDirectory` serves the `reap:quarantine` retention reaper.
+  - `pruneUnreferenced` serves `reap:orphaned-images` (promoted images and thumbnails).
+- The other graph neighbors (`src/app/jobs.ts`, `src/infrastructure/adapters/image-store.ts`, `src/infrastructure/adapters/remote-image.ts`, `src/modules/account/services/export-store.ts`, `src/modules/invoicing/providers/document-store.ts`) are related through the dependency graph. The file's source doesn't show which helpers each one uses.
 
 ## Notes
-- Throwing vs. swallowing is deliberate: `moveFile` and `writeFileAtomically` throw, because a failed move or write means the data isn't where the database expects. `deleteFile` and `unlinkIfPresent` never throw.
-- `deleteFile` logs the `Error` nested under `error`, never spread into fields. This keeps `redactFormat` and `serializeError` in control of stack traces in production logs.
-- Atomic write relies on `rename` being atomic within one directory on POSIX. The random temp suffix keeps concurrent writers of the same name from colliding.
-- Both sweeps are flat only: no recursion. `pruneUnreferenced` applies the age check only when `minAgeMs > 0`. If `stat` fails with anything but `ENOENT`, it logs a warning and leaves the file.
-- `reapDirectory` doesn't use `unlinkIfPresent` and doesn't catch unlink errors other than `ENOENT`, so one failing file rejects the whole sweep.
-- `// Stryker disable` comments mark log calls excluded from mutation testing.
+- Failure handling differs on purpose. `moveFile` and `writeFileAtomically` throw, because a failed move or write means the stored data is wrong. `deleteFile` and `unlinkIfPresent` swallow errors and log them.
+- `deleteFile` keeps the `Error` nested under the `error` key. The comments say this lets `redactFormat`/`serializeError` keep stacks and container paths out of production logs.
+- `writeFileAtomically` relies on `rename` being atomic within a single directory on POSIX. The temp file sits beside the target for that reason.
+- `toPosixPath` is a literal replace. The comments say it's safe because upload filenames are random hex and never contain a backslash.
+- The `minAgeMs > 0` check in `pruneUnreferenced` means that with no grace period, a file stamped in the same millisecond is not treated as young.
+- Both sweeps are flat. They don't recurse into subdirectories.

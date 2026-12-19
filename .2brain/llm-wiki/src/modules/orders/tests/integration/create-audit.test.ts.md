@@ -1,37 +1,32 @@
 ---
 source: src/modules/orders/tests/integration/create-audit.test.ts
-source_sha256: 2f270cc5b2fa9c38ae9d680ba7ed48867cab7d96566650ed0bf1c3792a8ad012
-context_sha256: 1470624692da46b93eacc36e1fa70a7c83c2d182323b63f3372370927832492d
-generated_at: 2026-11-22T06:26:57.538876+00:00
+source_sha256: c638334014f6c503b1bec5a84bd8dd40700ecf22572ea455c046b883b5aa5521
+context_sha256: 2421d763bb7eb24944fc08ec9862b39801f5b250d3223b1047fcfda65aacaf3d
+generated_at: 2026-12-19T11:47:36.756518+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/create-audit.test.ts
 
 ## Purpose
-Integration test asserting that creating an order writes an `order_created` audit event reflecting the real caller's role name (`actorRoleName`), never a forced or fixed label. This guards against any path, including checkout's own purchases, hardcoding the role to something like "customer".
+Integration tests verifying that creating an order writes an `order_created` audit event reflecting the real caller's role name. No code path may force `actorRole`/`actorRoleName` to a fixed value, even to make checkout purchases look like customer actions.
 
 ## Key elements
-- `jest.mock('@infrastructure/observability/audit', ...)`: replaces the audit port wholesale with `auditPortMock()` from `@tests/ports` rather than spying on it. The in-file comment defers to `cancel.test.ts` for the reasoning: `jest.spyOn` cannot redefine the non-configurable getter a CommonJS namespace import exposes.
-- `jest.mock('@infrastructure/observability/analytics', ...)`: keeps the real module but stubs `emitAnalyticsEvent` as `jest.fn()`.
-- `setupTestDb()`: sets up the test database for the suite.
-- `afterEach(() => jest.restoreAllMocks())`: restores mocks after each test.
-- `contextAs(role, id = 'test-moderator')`: builds a `CallerContext` with `caller: callerAs(role, id)`, `actorRoleName: role`, and `analyticsConsent: false`.
-- Tests (in `describe('create — the audit row records the real caller, never a forced label')`):
-  - A moderator-placed order is audited with the orders `ORDER_CREATED` action, `outcome: 'success'` and `actorRoleName: 'moderator'`.
-  - An admin-placed order is audited with `actorRoleName: 'admin'`, not silently as a customer.
+- **`jest.mock('@infrastructure/observability/audit', ...)`**: replaces the audit port entirely with `auditPortMock()` from `@tests/ports`. It is not spied on, because `jest.spyOn` can't redefine the non-configurable getter of a CommonJS namespace import. The file points to `cancel.test.ts` for the full reasoning.
+- **`jest.mock('@infrastructure/observability/analytics', ...)`**: keeps the real module but stubs `emitAnalyticsEvent` with `jest.fn()`.
+- **`setupTestDb()` and `beforeEach(seedStartingRates)`**: set up the test database and seed tax rates before each test. `afterEach` calls `jest.restoreAllMocks()`.
+- **`contextAs(role, id = 'test-moderator')`**: builds a `CallerContext` with `caller: callerAs(role, id)`, `actorRoleName: role` and `analyticsConsent: false`.
+- **Moderator test**: a moderator places an order for a separate buyer. The test expects `emitAuditEvent` to be called with `ORDER_CREATED`, `outcome: 'success'` and `actorRoleName: 'moderator'`.
+- **Admin test**: the same flow with an admin caller. The test expects `actorRoleName: 'admin'`, so the event is not recorded as a customer.
 
 ## Relationships
-- `src/infrastructure/observability/audit.ts`: mocked in this file. `observePort` is applied to its `emitAuditEvent` export to get the spy the assertions run against.
-- `src/modules/orders/audit.ts`: supplies the `ordersAuditActions` constants, used here for the expected `ORDER_CREATED` action name.
-- `src/modules/orders/services/index.ts`: exports `orderService`, whose `create` method is the code under test.
-- `src/modules/users/tests/factories.ts`: `createUser()` creates the buyer.
-- `src/modules/products/tests/factories.ts`: `createProduct()` creates the product ordered.
-- `tests/support/ports.ts`: provides `auditPortMock` and `observePort`.
-- `tests/support/callers.ts`: provides `callerAs`.
-- `tests/support/setup-test-db.ts`: provides `setupTestDb`.
-- `src/types/index.ts` and `src/types/auth-context.ts`: provide the `CallerContext` type, imported from `@types`.
+- Calls the order service's `create` through the `orderService` export of `src/modules/orders/services/index.ts`, passing buyer id, buyer email, items and a `CallerContext`.
+- Uses the `ordersAuditActions` export of `src/modules/orders/audit.ts` for the expected `ORDER_CREATED` action.
+- Asserts on `emitAuditEvent` from `src/infrastructure/observability/audit.ts`. That module is mocked, and `observePort` wraps `emitAuditEvent` to give an assertable spy.
+- Uses `createUser` (`src/modules/users/tests/factories.ts`), `createProduct` (`src/modules/products/tests/factories.ts`) and `seedStartingRates` (`src/modules/tax-rules/tests/factories.ts`) to set up data.
+- Uses `setupTestDb` (`tests/support/setup-test-db.ts`), `observePort` and `auditPortMock` (`tests/support/ports.ts`) and `callerAs` (`tests/support/callers.ts`).
+- Imports the `CallerContext` type from `@types` (`src/types/index.ts`, alongside `src/types/auth-context.ts`).
 
 ## Notes
-- The buyer (the order's user) is distinct from the caller. The audited role comes from the `CallerContext` passed to the order creation call, not from the buyer.
-- The default caller id `'test-moderator'` is used even for the admin case.
+- The buyer (created via `createUser`) is distinct from the acting caller. The audited role comes from the context passed in, not from the buyer.
+- The default caller id in `contextAs` is `'test-moderator'`, even when the role passed is `'admin'`.

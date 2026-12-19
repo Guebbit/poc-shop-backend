@@ -1,30 +1,30 @@
 ---
 source: docker/observability/loki.app.rules.yaml
 source_sha256: 6bdbc46faa42d34e57fef561a7d277da33f505b614b402d0bc6b3404113889a7
-context_sha256: dfdbb3f30695aa870028388a83aef5babd1ed85adeaaa437420af166fc3a8417
-generated_at: 2026-12-14T09:53:07.556402+00:00
+context_sha256: e0bba4a2949ea4db9731e3ec4afb8f158900f4ab9868a495a80964f919cb577d
+generated_at: 2026-12-19T10:27:33.060618+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/loki.app.rules.yaml
 
 ## Purpose
-Loki ruler alert rules that fire when the backend logs too many error lines. It reads the container logs that Alloy ships (compose profile `logs`, or `observability` locally). Alerts go to the Alertmanager named in Loki's config, routed by severity, so they reach the same receivers as other warnings.
+Loki ruler rule file that raises a warning when any backend process logs too many error lines. It covers the API, the workers and the cron container with one alert. These processes ship their logs through Alloy, using the compose profile `logs`, or `observability` locally.
 
 ## Key elements
-- **Group `app-errors`**: the only rule group.
+- **Group `app-errors`** holds a single rule.
 - **Alert `BackendErrorLogs`**:
-  - Expression: `sum by (service) (count_over_time({level="error", service=~".+"} [15m])) > 5`.
+  - Expression: `sum by (service) (count_over_time({level="error", service=~".+"} [15m])) > 5`. It fires per `service` when there are more than 5 error lines in 15 minutes.
   - `for: 0m`, so it fires as soon as the threshold is crossed.
-  - Label: `severity: warning`.
-  - Annotations: `summary` gives the service name and error-line count; `description` gives a LogQL query (`{level="error", service="<service>"}`) and notes that error lines carry `code.filepath` and `code.lineno`.
-- **Selector**: `level` and `service` are labels set by Alloy's logs config from the app's JSON log line. `service` is the logger's `service.name`, and the API, workers and cron container each write their own. `service=~".+"` excludes other JSON lines that only have a `level`.
+  - Label `severity: warning`.
+  - Annotations: the `summary` gives the service name and the error-line count. The `description` gives a LogQL query for reading the lines and mentions the `code.filepath` and `code.lineno` fields on error lines.
+- **Selector `service=~".+"`** excludes other JSON lines that have a `level` but no service.
 
 ## Relationships
-- **`alertmanager.config.template.yaml`**: the receiving end. The rule's `severity: warning` label is what the Alertmanager routing uses to pick receivers.
-- **`grafana.datasources.yaml`**: nothing in this file references it. The description's query is meant to be run in Loki, which is presumably the Grafana-provisioned datasource.
-- **`github/workflows/ci.yml`**: no interaction is visible in this file.
+- `docker/observability/loki.config.yaml`: the Loki ruler evaluates this file. Firing alerts go to the Alertmanager named in that config.
+- `compose.production.yaml`: the comments tie the logs to the compose profiles (`logs`, or `observability` locally). This file does not reference the compose file directly.
 
 ## Notes
-- The threshold is more than 5 lines in 15 minutes, per service. A failing request writes two error lines (the failure and the request log's 5xx line), so 6 lines is about three failures. The file says to tune it to your traffic.
-- Because the rule is `sum by (service)`, each service alerts independently.
+- The `level` and `service` labels are set by the log shipper (Alloy) from the app's own JSON log line. `service` is the logger's service name.
+- The threshold is 6 or more lines in 15 minutes. A failing request writes two error lines, one for the failure and one for the request log's 5xx line. So the alert fires at roughly three failures in 15 minutes. The comments say to tune it to your traffic.
+- Routing is by severity, so these alerts reach the same receivers as the other warnings.

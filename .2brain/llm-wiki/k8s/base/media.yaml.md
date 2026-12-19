@@ -1,36 +1,46 @@
 ---
 source: k8s/base/media.yaml
 source_sha256: 923c0bd7941590f35ab36ee2369ac3ea1fab9660f4d61b33ac55d321b65e0eca
-context_sha256: 94584e1b1442fac250ca3e81f8525b3146a7d55038dcfe892cfe87b06211d622
-generated_at: 2026-12-14T09:59:01.939862+00:00
+context_sha256: 500bb381ba64de1ffe6e80853292e0b0dcabffcbb0a5f65c32028a46851f3b05
+generated_at: 2026-12-19T10:31:38.172082+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # k8s/base/media.yaml
 
 ## Purpose
-Defines the in-cluster media store: a single-node Garage (S3-compatible) instance that holds every promoted image. The app, workers and cron pods write to it over S3, and the Gateway serves `/images/*` from its web endpoint. This keeps images off the shared `data` claim so any number of app replicas can share them. It mirrors Compose's `media` service (`compose.production.yaml`).
+Defines the media store: a single-node Garage (S3-compatible) StatefulSet plus a ClusterIP Service. It holds every promoted image so they no longer live on the `data` claim and any number of app replicas can share them. Compose's `media` service is the equivalent (`compose.production.yaml`).
 
 ## Key elements
-- **StatefulSet `media`** (1 replica, `serviceName: media`): runs the `garage` container, pinned by tag and digest (`docker.io/dxflrs/garage:v2.5.0@sha256:...`).
-  - Args `/garage server --single-node --default-bucket` create the cluster layout, the `media` bucket and its single key on first start, so there is no init Job.
-  - Env: `GARAGE_DEFAULT_BUCKET=media`; `GARAGE_DEFAULT_ACCESS_KEY` is a plain value (the key id is not a secret); `GARAGE_DEFAULT_SECRET_KEY` comes from Secret `app-secrets` key `media_secret_key`; `GARAGE_RPC_SECRET` comes from Secret `media-secrets` key `rpc_secret`.
-  - Ports: `s3` 3900, `web` 3902.
-  - Resources: requests 50m CPU / 128Mi memory; memory limit 512Mi.
-  - Readiness probe: `exec /garage status` (the image has no shell or curl).
-  - Mounts: ConfigMap `garage-config` as `/etc/garage.toml` (subPath `garage.toml`, read-only) and the `data` volume at `/var/lib/garage`.
-  - `volumeClaimTemplates`: `data`, ReadWriteOnce, 2Gi.
-- **Service `media`** (ClusterIP): exposes `s3` (3900) for writes and `web` (3902) for the Gateway, targeting the named container ports.
+- **StatefulSet `media`** (1 replica, `serviceName: media`): runs the `garage` container (`docker.io/dxflrs/garage:v2.5.0`, pinned by digest) with args `/garage server --single-node --default-bucket`.
+  - **First start:** `--default-bucket` creates the `media` bucket and its one key, so no init Job is needed.
+  - **Env:**
+    - `GARAGE_DEFAULT_BUCKET=media`.
+    - `GARAGE_DEFAULT_ACCESS_KEY` is a literal key id, which is not a secret.
+    - `GARAGE_DEFAULT_SECRET_KEY` comes from `app-secrets` key `media_secret_key`.
+    - `GARAGE_RPC_SECRET` comes from `media-secrets` key `rpc_secret`.
+  - **Ports:** `s3` (3900) and `web` (3902).
+  - **Resources:** requests of 50m CPU and 128Mi memory, with a 512Mi memory limit.
+  - **Readiness probe:** execs `/garage status`, because the image has no shell or curl.
+  - **Volumes:**
+    - The ConfigMap `garage-config` is mounted read-only at `/etc/garage.toml` via `subPath: garage.toml`.
+    - The `data` volume claim template (2Gi, ReadWriteOnce) is mounted at `/var/lib/garage`.
+  - **Security:**
+    - The pod runs non-root as uid/gid 1000, with `fsGroup` 1000 and the RuntimeDefault seccomp profile.
+    - The container has a read-only root filesystem, no privilege escalation, and all capabilities dropped.
+    - The service account token is not mounted.
+- **Service `media`** (ClusterIP): exposes `s3` 3900 and `web` 3902, mapped to the container's named ports.
 
 ## Relationships
-- `k8s/base/kustomization.yaml` presumably lists this file as a base resource. Neither it nor the `garage-config`, `app-secrets` and `media-secrets` objects are defined here, so those must be supplied elsewhere.
-- `k8s/base/app.yaml`: the app (and its workers and cron pods) write to this Service on port 3900, using the same access key id set here.
-- `k8s/base/setup.yaml`: the `setup` step turns on the bucket's website mode and loads the fixture images into the bucket.
-- `k8s/components/gateway/httproute.yaml`: the Gateway reads `/images/*` from the Service's `web` port (3902).
-- `k8s/base/networkpolicy.yaml`: policies govern traffic to these ports. This file does not define them.
+- `k8s/base/app.yaml` and `k8s/base/cron.yaml`: the app, the workers and the cron pods write to the S3 port (3900). The access key id is the same one the app's configuration names. The secret key is read from `app-secrets`.
+- `k8s/base/setup.yaml`: the `setup` job switches the bucket's website on and carries the fixture images in using `scripts/db/sync-media.ts`.
+- `k8s/components/gateway/httproute.yaml`: the Gateway serves `/images/*` from the web port (3902).
+- `k8s/base/networkpolicy.yaml` and `k8s/components/gateway/networkpolicy.yaml`: the policies that govern access to these ports.
+- `k8s/base/kustomization.yaml`: lists this file as a resource.
+- `compose.production.yaml`: the Compose `media` service is the same thing.
 
 ## Notes
-- The pod runs as non-root uid/gid 1000 with `fsGroup` 1000, matching the app's `node` uid. The container has a read-only root filesystem, drops all capabilities, and disallows privilege escalation. The service account token is not mounted.
-- Garage reads these secrets only as values (no `_FILE` form), so they are injected via `secretKeyRef`. The manifest names the keys and never holds the values.
-- The RPC secret has its own Secret (`media-secrets`) because only this pod needs it. The S3 secret key is shared through `app-secrets`.
-- Storage is a single ReadWriteOnce 2Gi claim on one replica, so this store is not horizontally scalable.
+- Garage reads these two secrets as values only (there is no `_FILE` form), so the manifest references them with `secretKeyRef`. `GARAGE_RPC_SECRET` has its own Secret because only this pod needs it.
+- uid 1000 matches the app's `node` uid. The Garage image has no user of its own.
+- The bucket website mode is not set here. It is enabled later by `setup`.
+- The `garage-config` ConfigMap and the Secrets `app-secrets` and `media-secrets` are referenced but not defined in this file.

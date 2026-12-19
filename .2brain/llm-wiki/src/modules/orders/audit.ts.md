@@ -1,39 +1,33 @@
 ---
 source: src/modules/orders/audit.ts
-source_sha256: 8060aa8995313ce5ceffca83e2ae172f4a16408b100bfb57aebbf8fe55721653
-context_sha256: af551208d173695ee1e41628e0134d0697f3c7b4ece4eb6c2b2e5951b6908b0e
-generated_at: 2026-12-15T06:18:47.669447+00:00
+generated_at: 2026-12-19T11:39:51.713910+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/audit.ts
 
 ## Purpose
-Declares the audit actions the orders module emits. It uses module augmentation instead of a shared enum, so the module owns its own vocabulary. Action names carry no `admin.`/`user.` prefix by default, because `actorRole` on each audit record already says who acted. For example, `order.created` is used for both admin writes and customer checkouts. The file is separate from the `cartCheckoutTotal`/`orderCreatedTotal` metrics, which count route requests and not audit-trail orders.
+Declares the audit actions the orders module emits and registers them into the app-wide audit action union via TypeScript module augmentation, rather than a shared enum. Action names carry no `admin.`/`user.` prefix for actions that either role can perform, because `actorRole` on each audit record already says who acted (e.g. `order.created` fires from both an admin write and a customer checkout). The `admin.` and `system.` prefixes are used only where the action is staff-only or has no human actor.
 
 ## Key elements
-- `ordersAuditActions`: a `const` object mapping constant names to action strings.
-  - **Lifecycle:** `ORDER_CREATED`, `ORDER_UPDATED`, `ORDER_DELETED`, `ORDER_RESTORED`.
-  - **Cancel:** `ORDER_CANCELED` is the one order write a customer performs. Its metadata carries `cause`, `refund` and `paid`.
-  - **Override:** `ORDER_STATUS_OVERRIDDEN` marks an admin skipping or correcting the normal lifecycle. Its metadata carries mode/from/to/reason.
-  - **Staff reads and exports:** `ADMIN_ORDER_VIEWED` (the wide read of someone else's order) and `ADMIN_ORDERS_EXPORTED` (metadata holds the filter and row count, never a row).
-  - **Staff corrections:** `ADMIN_ORDER_ADDRESS_CORRECTED` and `ADMIN_ORDER_BILLING_CORRECTED`. Metadata never includes the address or the VAT number.
-  - **Notes:** `ADMIN_ORDER_NOTE_ADDED` and `ADMIN_ORDER_NOTE_DELETED`. Metadata holds the entry id and the text's length, never the text.
-  - **Purchase holds:**
-    - `ADMIN_ORDER_PURCHASE_HOLD_SET` and `ADMIN_ORDER_PURCHASE_HOLD_LIFTED`. The lift action also covers clearing a review flag when no hold is in force, and `metadata.inForce` distinguishes the two cases.
-    - `SYSTEM_ORDER_PURCHASE_HOLD_SET` (automatic pause after repeated cancellations) and `SYSTEM_ORDER_PURCHASE_HOLD_FLAGGED` (flags an account for staff review without pausing it, e.g. after paid cancellations).
-- `AuditActionMap` augmentation: adds an `orders` key to the interface in `@infrastructure/observability/audit`. Its type is the union of the values of `ordersAuditActions`, which registers them in the app-wide audit action union.
+- `ordersAuditActions`: a `const` object mapping action keys to string values:
+  - Reads/exports: `ADMIN_ORDER_VIEWED` (`admin.order.viewed`), `ADMIN_ORDERS_EXPORTED` (`admin.orders.exported`). The export `metadata` carries the filter and row count, never a row.
+  - Lifecycle: `ORDER_CREATED`, `ORDER_UPDATED`, `ORDER_DELETED`, `ORDER_RESTORED`.
+  - Cancellation: `ORDER_CANCELED` (`order.canceled`), the one order write a customer performs. `metadata` carries `cause`, `refund` and `paid`.
+  - Admin override: `ORDER_STATUS_OVERRIDDEN`. `metadata` carries mode/from/to/reason.
+  - Corrections: `ADMIN_ORDER_ADDRESS_CORRECTED` and `ADMIN_ORDER_BILLING_CORRECTED`. Neither stores the address or VAT number in `metadata`.
+  - Notes: `ADMIN_ORDER_NOTE_ADDED` and `ADMIN_ORDER_NOTE_DELETED`. `metadata` carries the entry id and the text's length, never the text.
+  - Purchase holds: `ADMIN_ORDER_PURCHASE_HOLD_SET`, `ADMIN_ORDER_PURCHASE_HOLD_LIFTED` (also used to clear a review flag when no hold is in force; `metadata.inForce` distinguishes the two), `SYSTEM_ORDER_PURCHASE_HOLD_SET` (automatic, after repeated cancellations) and `SYSTEM_ORDER_PURCHASE_HOLD_FLAGGED` (flags an account for staff review without pausing it, after paid cancellations).
+- `declare module '@infrastructure/observability/audit'`: augments `AuditActionMap` with an `orders` entry whose type is the union of all the values above.
 
 ## Relationships
-The neighbor files are the likely emitters and verifiers of these actions. The file itself imports nothing, so these links come from the action names and the file names.
-- Services: `src/modules/orders/services/address.ts`, `billing.ts`, `cancel.ts`, `crud.ts`, `override.ts`, `purchase-hold-records.ts`, `remove.ts`, `timeline.ts`.
-- Controller: `src/modules/orders/controllers/get-order.ts`.
-- Module: `src/modules/orders/module.ts`.
-- Integration tests: `billing-address`, `cancel`, `create-audit`, `delete-restore-audit` and `export`, under `src/modules/orders/tests/integration/`.
-
-The file augments `@infrastructure/observability/audit`. Its header comment says the declaration pattern follows the account module's audit file.
+- Extends `AuditActionMap` from `@infrastructure/observability/audit`. The file's header comment points to `modules/account/audit.ts` as the pattern it follows; that file is not one of this page's graph neighbors.
+- The neighbor services (`src/modules/orders/services/address.ts`, `billing.ts`, `cancel.ts`, `crud.ts`, `export.ts`, `override.ts`, `purchase-hold-records.ts`, `remove.ts`, `timeline.ts`) and `src/modules/orders/controllers/get-order.ts` correspond to the actions declared here, such as address/billing correction, cancel, CRUD, export, override, hold records, delete/restore, timeline notes, and the admin order view.
+- `src/modules/orders/module.ts` is also a neighbor in the graph.
+- The integration tests (`billing-address`, `cancel`, `create-audit`, `delete-restore-audit`) in `src/modules/orders/tests/integration/` cover the audit trail for these actions.
 
 ## Notes
-- Prefixes mark where an action is performed: `admin.` for staff-only operations and `system.` for automated shop rules with nobody at the keyboard. The lifecycle and cancel actions are unprefixed on purpose.
-- Metadata for the address, billing and note actions is documented as privacy-conscious. It records ids and lengths, not content.
-- Some entries use `/* */` comments and others use `/** */`. This is only a doc-comment style difference and has no runtime effect.
+- Audit `metadata` is deliberately free of sensitive content: no addresses, no VAT numbers, no note text, no exported rows.
+- These action counts are unrelated to the `cartCheckoutTotal`/`orderCreatedTotal` metrics, which count route requests rather than audit-trail orders.
+- Because `as const` is used, values are literal types, so the augmentation yields a precise string union.
+- Doc comments on some actions use `/* */` rather than `/** */`, so they won't appear as JSDoc in editor tooltips.

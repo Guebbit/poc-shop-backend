@@ -1,35 +1,37 @@
 ---
 source: scenarios/tools/generate-seed-images.ts
-generated_at: 2026-12-15T05:54:29.629528+00:00
+source_sha256: 609961846962966b2b735a304acb375541d42cf8fbb29b1bafa2a6621e71de75
+context_sha256: 9aa3c929ecb4352170f2779725379972bef1ea7a4da6e1e4d0b2ff02d491daef
+generated_at: 2026-12-19T10:36:09.447592+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/tools/generate-seed-images.ts
 
 ## Purpose
-A one-off CLI tool (`npm run tool -- scenario:images`) that generates the demo catalogue's images. For each product and user role it downloads a seeded photo from Lorem Picsum. It then runs the photo through the same digest and thumbnail pipeline that real uploads use. The results go into `public/images/seed/`, and two generated JSON manifests record the resulting URLs. It is not part of `regenerate`, because it needs the network and produces binary output that should be reviewed before commit.
+A one-off CLI tool (`npm run tool -- scenario:images`) that generates the demo catalogue's seed images. It downloads one seeded photo per product/user role from Lorem Picsum. It then runs each photo through the same digest/thumbnail pipeline a real upload uses, and writes the results into `public/images/seed/`. It also writes two generated JSON manifests that the scenario files read.
 
 ## Key elements
-- `SEED_ROOT` / `THUMBS_ROOT`: `public/images/seed` and `public/images/seed/thumbs/v1`. Both sit inside the directory `.gitignore` already commits.
-- `ImageEntry`: the `{ imageUrl, thumbnailUrl }` pair stored per role in a manifest.
-- `PRODUCT_ROLES`: five named product roles (`dogFoodStandard`, `heaterSoftDeleted`, `scratchPostOutOfStock`, `dogBedPremium`, `bundleInactive`) plus `FILLER_IMAGE_ROLE_KEYS`. `barebones` is deliberately left out because it has no image.
+- `SEED_ROOT` / `THUMBS_ROOT`: output directories, `public/images/seed` and `public/images/seed/thumbs/v1`.
+- `ImageEntry`: `{ imageUrl, thumbnailUrl }` public paths for one role.
+- `PRODUCT_ROLES`: five named product roles (`dogFoodStandard`, `heaterSoftDeleted`, `scratchPostOutOfStock`, `dogBedPremium`, `bundleInactive`) plus `FILLER_IMAGE_ROLE_KEYS`. `barebones` is deliberately excluded because it has no image.
 - `USER_ROLES`: `root` and `customer`.
-- `fetchSourcePhoto(picsumSeed)`: fetches an 800×600 photo from `picsum.photos/seed/<seed>/800/600` and throws on a non-OK response.
-- `randomName(extension)`: 16 random bytes as hex plus an extension, matching the upload naming convention.
-- `generateOne(manifestKey, picsumSeed)`: downloads the photo, then calls `digestImage(source, 'image/jpeg')` and `thumbnailImage(source)`. It writes a `.jpg` original and a `.webp` thumbnail and returns the `ImageEntry`.
-- `removeStale(directory, extension, keep)`: deletes non-recursively every file with the given extension that this run did not write.
-- `writeManifest(relativePath, manifest)`: writes JSON indented with four spaces and a trailing newline.
-- `main()`: creates the directories and generates product images with seed `product-<role>` and user images with seed `user-<role>`. It then sweeps stale `.jpg` and `.webp` files, writes the two generated manifests (`products-images.generated.json` and `users-images.generated.json` under `scenarios/`), and logs a summary. Failures print the stack and set `process.exitCode = 1`.
+- `fetchSourcePhoto(picsumSeed)`: fetches an 800×600 photo from `picsum.photos/seed/<seed>/800/600` with global `fetch`. It throws on a non-OK response.
+- `randomName(extension)`: a 16-random-byte hex filename, matching the real upload naming convention.
+- `generateOne(manifestKey, picsumSeed)`: downloads the photo, runs `digestImage` (as `image/jpeg`) and `thumbnailImage`, and writes a `.jpg` original and a `.webp` thumbnail. It returns the `ImageEntry`.
+- `removeStale(directory, extension, keep)`: deletes files in one directory (not recursive) that have the given extension and are not in the keep set.
+- `writeManifest(relativePath, manifest)`: writes JSON with 4-space indent and a trailing newline.
+- `main()`: creates the directories, generates all product and user images, sweeps stale `.jpg` and `.webp` files, and writes both manifests. Failures print the stack and set `process.exitCode = 1`.
 
 ## Relationships
-- `@infrastructure/adapters/image` (`src/infrastructure/adapters/image.ts`): supplies `digestImage` and `thumbnailImage`, so seed images are processed like production uploads.
-- `@scenarios/products-filler` (`scenarios/products-filler.ts`): supplies `FILLER_IMAGE_ROLE_KEYS`, the fixed pool of filler roles that get images. Per the file's header comment, it also reads the generated manifests.
-- `@infrastructure/config/dotenv` (`src/infrastructure/config/dotenv.ts`): imported for its side effect of loading environment config. The image pipeline reads settings such as `NODE_IMAGE_MAX_DIMENSION` from it.
+- `src/infrastructure/adapters/image.ts` (`@infrastructure/adapters/image`): supplies `digestImage` and `thumbnailImage`, so seed bytes are processed like production output.
+- `scenarios/products-filler.ts` (`@scenarios/products-filler`): supplies `FILLER_IMAGE_ROLE_KEYS`, the fixed pool of filler roles. Per the file's header comment, it is also one of the readers of the generated manifests.
+- `src/infrastructure/config/dotenv.ts` (`@infrastructure/config/dotenv`): imported for its side effect of loading env config. The image pipeline reads settings such as `NODE_IMAGE_MAX_DIMENSION` (per the file's comments).
+- `public/images/seed/` (including `0abc23b39789466a46b30b3d566216b3.jpg` and `README.md`): the output directory. The `.jpg` is an example generated original. `README.md` sits in this directory and is not touched, because the sweep only deletes files with the given extension.
 
 ## Notes
-- Each run overwrites both manifests and deletes any `*.jpg` in `seed/` and any `*.webp` in `thumbs/v1/` that the role lists no longer name. `README.md` and nested directories are left alone.
-- Output filenames are random on every run, so re-running changes the filenames and manifests even though the Picsum seeds pin the same source photos.
-- The Picsum seed is namespaced (`product-` or `user-`) so a product role and a user role with the same name never fetch the same photo.
-- The source photos are 800×600 because `digestImage` never upscales. A larger download would be wasted.
-- Thumbnails are written to `seed/thumbs/v1/`, not the runtime `images/thumbs/v1/`, so no `.gitignore` edit is needed.
-- Photos are downloaded one at a time, in sequence.
+- It is not part of `regenerate`. It uses the network, and its binary output should be reviewed before commit.
+- Each role's Picsum seed (`product-<role>` or `user-<role>`) pins its photo. Filenames are random on every run, though, so each run overwrites both manifests and replaces the files.
+- The stale sweep deletes any `.jpg` directly in `seed/` and any `.webp` directly in `seed/thumbs/v1/` that this run did not write.
+- Thumbnails go under `seed/thumbs/v1/`, not the runtime `images/thumbs/v1/`. This keeps everything inside the directory `.gitignore` already commits.
+- The 800×600 fetch size is deliberate: `digestImage` never upscales, so a larger download would be wasted.

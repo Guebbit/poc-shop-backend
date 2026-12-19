@@ -1,45 +1,46 @@
 ---
 source: tests/integration/journeys/a-receiver-that-stays-down.test.ts
-source_sha256: 70653631fd5ae0ed02fb5d5e2415ebca1b5f962a915bfbe9914a3cef196b1ab5
-context_sha256: 1a8e634190d9aadee9f1324b65d81094996d561a14311963d3280942118bb902
-generated_at: 2026-12-14T15:39:39.612171+00:00
+source_sha256: a9e471527017d0999f2b640e4a30e2f51b280bd9aa64a1334e3dc16def708145
+context_sha256: 24a52dd56ffe496793957b6908e6c68ee4f31044c9540723fc970ac98156ffbd
+generated_at: 2026-12-19T12:35:10.477593+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/journeys/a-receiver-that-stays-down.test.ts
 
 ## Purpose
-An end-to-end journey test for the webhooks auto-disable guard. A subscription points at an endpoint that always answers 500. The test checks that the subscription switches itself off only after five given-up retry chains and three days of failing. It also checks that staff are notified, that a system audit row is written, and that re-enabling the subscription starts a clean streak. It covers the chain across modules only; the retry ladder has its own tests.
+An integration "journey" test for webhook auto-disabling. A subscription points at an endpoint that always answers 500. The test checks that the subscription switches itself off only when two conditions both hold: five consecutive given-up retry chains (six attempts each) and at least three days of failing. It then checks the side effects (staff notification and system audit row) and that re-enabling through the API starts a clean streak. It covers the cross-module chain only. The retry ladder has its own tests.
 
 ## Key elements
-- `receiver` / `afterEach`: holds the `WebhookReceiver` for the current case. Cleanup restores real timers and stops the receiver.
-- `HOUR_MS`, `DAY_MS`: time constants.
-- `runLadder()`: walks every pending chain to its end. It runs six `drain('sweep:webhook-retries')` sweeps and advances the clock 11 hours after each, which is past the longest 10-hour wait.
-- The single test, `switches itself off after five dead chains and three failing days, then starts clean`. Its local helpers are:
-  - `subscription()`: fetches the subscription via `GET /webhooks/subscriptions`.
-  - `disabledNotices()`: lists `/notifications` filtered to code `notifications.staff.webhook-disabled`.
-  - `placeOne()`: places one order, which produces one `order.created` event, using a fresh shopper each time.
-
-## Test flow
-1. Freeze the clock. Start a receiver that answers 500. Create a product. Authenticate as admin. Create a subscription for `order.created`.
-2. Place five orders and run the ladder. The subscription is still `enabled: true` with `consecutiveFailures: 5`, and there are no disabled notices.
-3. Advance 3 days, place one more order and run the ladder. The subscription is now `enabled: false` with `autoDisabledAt` set. There is exactly one staff notice with the subscription id in its params. The audit log has exactly one `system.webhook_subscription.auto_disabled` entry.
-4. `POST /webhooks/subscriptions/:id/enable` returns 200. The subscription is enabled with `consecutiveFailures: 0` and no `autoDisabledAt`. The stored record has no `failingSince`.
+- `setupTestDb()` and `beforeEach(seedStartingRates)`: provide a test database and seeded tax rates.
+- `receiver` and `afterEach`: hold the webhook receiver for the case. The hook restores real timers and stops the receiver.
+- `HOUR_MS` / `DAY_MS`: time constants used to move the frozen clock.
+- `runLadder()`: runs `drain('sweep:webhook-retries')` six times, advancing the clock 11 hours after each. That is longer than the longest backoff wait (10 hours), so every pending chain reaches its end.
+- Local helpers inside the test:
+  - `subscription()`: lists subscriptions via the API and finds the one under test.
+  - `disabledNotices()`: lists the admin's notifications, filtered to code `notifications.staff.webhook-disabled`.
+  - `placeOne()`: creates a new shopper and places an order, which emits one `order.created`. A new shopper is used each time because an account may hold only two unpaid orders.
+- The single test, "switches itself off after five dead chains and three failing days, then starts clean":
+  1. Subscribes `/hook` on the receiver to `order.created` as admin.
+  2. Places five orders and runs the ladder. Expects `enabled: true`, `consecutiveFailures: 5` and no notices.
+  3. Advances 3 days, places one more order and runs the ladder. Expects `enabled: false` and `autoDisabledAt` defined. Expects exactly one staff notification carrying `subscriptionId`. Expects exactly one audit entry with action `system.webhook_subscription.auto_disabled`.
+  4. POSTs `/webhooks/subscriptions/:id/enable`. Expects `enabled: true`, `consecutiveFailures: 0`, `autoDisabledAt` undefined, and `failingSince` undefined in the stored record.
 
 ## Relationships
-- `setup-test-db` sets up the test database via `setupTestDb()`.
-- `body-of` supplies `bodyOf`, which parses responses against the response schemas.
-- `contract` is imported for its side effects.
-- `http` supplies `api`, `authenticateAs` and `loginBearer` for authenticated requests.
-- `clock` supplies `freezeDate` and `advanceDate`.
-- `drain` runs the queued retry-sweep job.
-- `webhook-receiver` provides the fake failing endpoint.
-- `journey-orders` supplies `newShopper` and `placeOrder`.
-- `src/modules/products/tests/factories.ts` supplies `createProduct`.
-- `src/modules/webhooks/repository.ts` supplies `webhookSubscriptionRepository`, which is used to read the stored `failingSince` directly. It is the only direct repository access in the test.
-- `tests/support/api.ts` is a graph neighbor, but the file imports `api` from `@tests/http` rather than from it.
+- `tests/support/webhook-receiver.ts`: `startWebhookReceiver()` provides the fake endpoint, which `answerWith(500)` makes fail.
+- `tests/support/http.ts`: `api`, `authenticateAs` and `loginBearer` supply HTTP calls and admin authentication.
+- `tests/support/clock.ts`: `freezeDate` and `advanceDate` control time, which the three-day rule depends on.
+- `tests/support/drain.ts`: `drain` runs the retry sweep job.
+- `tests/support/body-of.ts`: `bodyOf` parses responses against the generated Zod response schemas for listing subscriptions, notifications and audit entries.
+- `tests/support/contract.ts`: imported for its side effects (`@tests/contract`).
+- `tests/support/setup-test-db.ts`: `setupTestDb`.
+- `tests/support/journey-orders.ts`: `newShopper` and `placeOrder` generate the events.
+- `src/modules/products/tests/factories.ts`: `createProduct` makes a test product with stock.
+- `src/modules/tax-rules/tests/factories.ts`: `seedStartingRates`.
+- `src/modules/webhooks/repository.ts`: the webhook subscription repository is used to read the stored record and check `failingSince`, which the API does not expose.
+- `tests/support/api.ts`: listed as a neighbor, but this file takes its HTTP helpers from `@tests/http`.
 
 ## Notes
-- Each order uses a new shopper because an account may hold only two unpaid orders.
-- Five dead chains alone do not disable the subscription. The failing must also have lasted three days.
-- `autoDisabledAt` on the wire distinguishes an automatic disable from a manual pause.
+- The five-chain threshold alone does not disable the subscription. The test shows it still enabled after five failures within the same few hours.
+- The clock is frozen, so the test moves time only through `advanceDate`.
+- `autoDisabledAt` distinguishes an automatic disable from a manual pause.

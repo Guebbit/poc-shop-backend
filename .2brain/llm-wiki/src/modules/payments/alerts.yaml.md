@@ -1,29 +1,32 @@
 ---
 source: src/modules/payments/alerts.yaml
-source_sha256: 22123baf6de79ef5ded9360b67640586ca00a93f95564f642dd81515ddc31a76
-context_sha256: bfc10b647d8843eef3cf7dd242a43c37e0bc42572ea88c654d1a53b3f7f1aa07
-generated_at: 2026-12-14T13:36:16.603011+00:00
+source_sha256: 2e243b446ea8f2aff0753a7450e682d6210aa4f8a5c1950023c67bf8a634d040
+context_sha256: 90100ed5fcc972d3e4b6562d1d7cbcf2b8e8a7813957aceb466f5a7b38bc277f
+generated_at: 2026-12-19T11:50:35.393594+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/alerts.yaml
 
 ## Purpose
-Prometheus alert rules for payments money and webhook problems. The header comment says `npm run regenerate` joins this file into `docker/observability/prometheus.alert-rules.yaml`. The file holds rules only. The header and any other group belong to the root file.
+Prometheus alert rules for the payments module, in a single group, `payments.rules`. Per the header comment, `npm run regenerate` joins this file into `docker/observability/prometheus.alert-rules.yaml`. The file holds rules only. The header and any other group belong to the root file.
 
 ## Key elements
-A single group, `payments.rules`, with four alerts. All use `for: 0m` and `severity: critical`.
+All alerts use `for: 0m` unless noted. Each carries a `severity` label and `summary` and `description` annotations.
 
-- **PaymentAmountMismatch**: fires when `payment_amount_mismatch_total` rises in 15m (summed by `field`). The provider reported a success for an amount, currency or payment that isn't the one frozen for the order (`src/modules/payments/services/settlement.ts`). The order was cancelled and the money must be returned, so each increase means a manual reconciliation.
-- **PaymentWebhookUnreadable**: fires when `payment_webhook_dropped_total` rises in 15m (summed by `reason`). A signed provider message could not be read: the adapter or the schema check refused it, and the provider got a 400. It comes from `src/modules/payments/controllers/post-payment-webhook.ts`. No sweep re-reads a missed dispute, so the adapter must be fixed. The provider retries for 3 days. The runbook is `docs/modules/payments-disputes-and-adapters.md#a-signed-message-the-app-could-not-read`.
-- **PaymentWebhookFailing**: fires on any 5xx in 30m from `http_requests_total{route="/payments/webhook/:provider"}`. It means the adapter crashed or the database failed. It uses the same runbook anchor.
-- **PaymentWebhookSignatureFailures**: fires when `security_events_total{event="security.payment_webhook.invalid_signature"}` rises in 15m. The provider signs every delivery, so a bad signature means someone is posting without the secret, or the secret was rotated on one side only.
+- **PaymentAmountMismatch** (critical): fires when `payment_amount_mismatch_total` rises in 15m, grouped by `field`. The provider reported a success for an amount, currency or payment that differs from the one frozen for the order. The order was cancelled and the money must be reconciled by hand.
+- **PaymentWebhookUnreadable** (critical): fires when `payment_webhook_dropped_total` rises in 15m, grouped by `reason`. A signed provider message was refused by the adapter or the schema check, and the provider got a 400. The provider retries for 3 days.
+- **PaymentWebhookFailing** (critical): fires when `http_requests_total` for route `/payments/webhook/:provider` returns 5xx in 30m. It exists because `HighErrorRate` needs 5% of all traffic, so it would not catch a webhook-only fault.
+- **PaymentWebhookSignatureFailures** (critical): fires when `security_events_total` with event `security.payment_webhook.invalid_signature` rises in 15m. The provider signs every delivery. A bad signature means someone is posting without the secret, or the secret was rotated on one side only.
+- **PaymentSucceededForUnknownPayment** (critical): fires when `payment_unknown_succeeded_total` rises in 15m. A signed webhook reported a successful intent with no matching payment here. The money has no order and must be refunded by hand in the provider dashboard.
+- **PaymentsStuckInFlight** (warning, `for: 15m`): fires when the `payments_stuck_in_flight` gauge stays above zero. A payment has waited at the provider for over an hour and the sweep cannot settle it. No money is lost.
 
 ## Relationships
-- `alerts.test.yaml` is the sibling test file for these rules. The alert definitions here are presumably what it exercises. Its contents aren't shown.
-- `asyncapi.webhooks.yaml` is the webhook contract for the module. The alerts watch the payment webhook route `/payments/webhook/:provider`. The files don't reference each other directly.
+- `module.ts`: its content is not shown here, so no interaction beyond sharing the payments module directory can be confirmed.
+- `alerts.test.yaml`: its content is not shown here. It is presumably the test file for these rules, going by its name.
 
 ## Notes
-- `PaymentWebhookFailing` exists because the generic `HighErrorRate` alert needs 5% of all traffic. A fault limited to the webhook route would never trip it.
-- Every rule fires on any increase (`> 0`, `for: 0m`), so there is no tolerance for noise.
-- Edit this file, not the generated root rules file. `npm run regenerate` would overwrite changes made in the root file.
+- Five of the six alerts are critical and fire on any increase, with no `for` delay. Only the stuck-payment alert is a warning with a 15-minute wait.
+- Most descriptions say what to do next, either a manual refund or reconciliation, or a fix to the adapter. Some descriptions link to runbook docs under `docs/modules/`.
+- The comments name the payments code that emits the metrics and events: the settlement service (amount mismatch, unknown payment), the post-payment-webhook controller (unreadable webhook) and the payments metrics file (stuck in flight).
+- The file is merged into a generated rules file. Edit this file and rerun `npm run regenerate` rather than editing the generated output.

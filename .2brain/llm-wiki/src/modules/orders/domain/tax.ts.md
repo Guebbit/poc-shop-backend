@@ -1,53 +1,50 @@
 ---
 source: src/modules/orders/domain/tax.ts
-source_sha256: 1167ad197e0be637505a9279f0b2690387bcb2690add207ecd8dcbbc3a0430cd
+source_sha256: 942d5e8aeb9c78115727af11823ed7d440e24ac93333750e59a4014fde456be6
 context_sha256: d0b047af6bb12edd98d6fdbda847573da1229a27335f72386e28942700dbe7e5
-generated_at: 2026-11-22T06:13:23.726554+00:00
+generated_at: 2026-12-19T11:41:19.559027+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/domain/tax.ts
 
 ## Purpose
-Derives an order's VAT figures (tax and net amounts, per-line, per-rate, and for shipping) from its FROZEN prices and rates at serialization time, the same way `totals.ts` derives `totalPrice`. Nothing is stored and nothing is re-resolved against a product's current tax class, so a config rate change cannot restate what a past order was charged. All prices are treated as gross (VAT-inclusive).
+VAT arithmetic for an order. It derives the tax and net amounts from FROZEN prices and rates at serialization time, the same way `totals.ts` derives `totalPrice`. Nothing is stored, and nothing is re-resolved against a product's current tax class, so a later config rate change cannot restate a past order.
 
 ## Key elements
-- `TaxableLineItem`: minimal line shape (`quantity`, `product.price/taxRate/requiresShipping`), all `unknown` because they come from raw aggregate output.
-- `LineTaxBreakdown`: per-line `taxAmount`, `netAmount` and `grossAmount` (decimal strings). `grossAmount` is computed from the `Money` values before rounding. It is not copied onto serialized order items.
-- `TaxRateSummary`: one rate's `rate`, `netAmount`, `taxAmount` and `grossAmount`.
-- `OrderTaxBreakdown`: result of `orderTaxBreakdown`:
-  - `lines`: same order and length as the input items.
-  - `netTotal`: goods only.
-  - `taxTotal`: goods tax plus shipping tax.
+- `TaxableLineItem`: the minimal line shape needed. It has `quantity` and a `product` with `price`, `taxRate` and `requiresShipping`. All fields are `unknown` because they come from raw aggregate output.
+- `LineTaxBreakdown`: per-line `taxAmount`, `netAmount` and `grossAmount` as decimal strings. Gross is computed from the `Money` values before rounding, not from the rounded decimals.
+- `TaxRateSummary`: one rate's `rate`, `netAmount`, `taxAmount` and `grossAmount`. Goods and shipping are combined.
+- `OrderTaxBreakdown`: the result of `orderTaxBreakdown`. It contains:
+  - `lines`, in the same order and length as the input items.
+  - `netTotal` (goods only) and `taxTotal` (goods plus shipping tax).
   - `shippingNetAmount` and `shippingTaxAmount`.
-  - `taxSummary`: one row per distinct rate, sorted ascending.
-  - `shippingByRate`: shipping's own slice per rate, with zero-shipping rates omitted.
-- `OrderTaxInput`: `items`, optional frozen `shippingCost`, and `currency`.
-- `orderTaxBreakdown(input)` (exported): the main entry point.
-  - It computes each line's gross with `lineGross` (imported from `./totals`).
-  - It apportions shipping across shipped lines only (`isShippedItem`, imported from `./rules`), weighted by gross value.
-  - It groups by rate with `groupByRate` and allocates goods tax back to lines with `allocateLineTax`.
-  - It then builds the per-line breakdowns and the rate summaries.
-  - The part of the function that builds the final totals is cut off in the source I was given.
-- `lineTaxFromRateTotals(items, currency, goodsTaxByRate)` (exported): re-derives per-line VAT for an already-issued document from frozen per-rate goods VAT (decimal strings), without the per-line shipping it no longer carries. Net plus tax equals gross exactly.
+  - `taxSummary`, one row per distinct rate, sorted ascending. It reconciles with the totals and with the order's `totalPrice`.
+  - `shippingByRate`, shipping's own slice per rate, which lets an invoice print shipping as a separate row. Rates with no shipping apportioned are omitted.
+- `OrderTaxInput`: the input to `orderTaxBreakdown`. It has `items`, an optional frozen `shippingCost`, an optional frozen `standardRate`, and `currency`.
+- `orderTaxBreakdown(input)`: the main export. It computes every VAT figure for an order's response and invoice.
+  - Shipping weights are each shipped line's gross value, and non-shipped lines get zero (`isShippedItem`).
+  - Shipping cost is apportioned across those weights with `apportion`.
+  - Shipping that lands on no shipped line is treated as a service of its own, taxed at `standardRate`.
+- `lineTaxFromRateTotals(items, currency, goodsTaxByRate)`: re-derives per-line VAT for an issued document whose per-rate goods VAT is already frozen. For each line, net plus tax equals gross.
 - Internal helpers:
-  - `extractTax`: `gross × rate / (1 + rate)`, rounded by `scaleMoneyByRate`. It returns `NO_MONEY` when the rate is 0 or negative.
-  - `frozenRate`: coerces `product.taxRate` to a number and defaults to 0 if it is not finite.
-  - `groupByRate`: sums goods and shipping gross per rate and extracts VAT once per rate. It then splits that tax between goods and shipping with `apportion`.
-  - `allocateLineTax`: spreads each rate's goods tax over its lines pro-rata by gross.
+  - `extractTax` computes `gross × rate / (1 + rate)`. It returns `NO_MONEY` when the rate is 0 or negative, and rounding happens in `scaleMoneyByRate` (half-up to the minor unit).
+  - `frozenRate` coerces `product.taxRate` to a number and defaults to 0 if it isn't finite.
+  - `groupByRate` groups goods and shipping gross by rate and extracts each rate's VAT once. It then splits that VAT between goods and shipping with `apportion`.
+  - `allocateLineTax` spreads a rate's goods VAT over its lines pro-rata by gross, so line taxes sum exactly to the rate's figure.
 
 ## Relationships
-- `src/domain-primitives/money.ts`: supplies all the arithmetic and types: `Money`, `NO_MONEY`, `addMoney`, `subtractMoney`, `apportion`, `scaleMoneyByRate`, `toMinorUnits` and `toDecimalString`.
-- `src/modules/orders/model.ts`: the doc comments say `model.ts#applyOrderTax` copies the public figures onto a serialized order and does not copy per-line `grossAmount` or `shippingByRate`.
-- `src/modules/invoicing/emails.ts`: the doc comments say the invoice email reads `grossAmount` straight off the breakdown. I take this to mean it consumes this file's output.
-- `src/modules/invoicing/services/credit-breakdown.ts`: it likely uses `lineTaxFromRateTotals` or the breakdown for issued documents. That is an inference from the helper's purpose, not something the visible code shows.
-- `src/modules/orders/domain/index.ts`: a neighbor in the graph, most likely re-exporting this file's API.
-- `src/modules/orders/domain/totals.ts` and `src/modules/orders/domain/rules.ts`: these are graph neighbors, and this file imports `lineGross` from `./totals` and `isShippedItem` from `./rules`.
-- `src/modules/orders/tests/unit/tax.test.ts`: the unit tests for this module.
+- `src/domain-primitives/money.ts`: provides all the money arithmetic used here (`addMoney`, `subtractMoney`, `apportion`, `scaleMoneyByRate`, `toMinorUnits`, `toDecimalString`, `Money`, `NO_MONEY`).
+- `src/modules/orders/domain/rules.ts`: `isShippedItem` decides which lines carry shipping weight.
+- `src/modules/orders/domain/totals.ts`: `lineGross` supplies each line's gross amount. This file's derivation mirrors the `totalPrice` derivation there.
+- `src/modules/orders/model.ts`: its `applyOrderTax` copies tax figures onto serialized order items. It does not copy `grossAmount` or `shippingByRate`.
+- `src/modules/invoicing/emails.ts`: per the doc comments, the invoice email reads `grossAmount` and the shipping detail straight off the breakdown.
+- `src/modules/invoicing/services/credit-breakdown.ts`: a graph neighbor, presumably a consumer of this file. The visible content doesn't show how it uses it.
+- `src/modules/orders/domain/index.ts`: a graph neighbor that likely re-exports this module.
+- `src/modules/orders/tests/unit/tax.test.ts`: unit tests for this file.
 
 ## Notes
-- **Rounding:** VAT is rounded once per rate over goods plus shipping together, following EN 16931 BR-CO-17, never as a sum of per-line rounded amounts. `apportion` then splits the rounded figure, so line taxes sum exactly to their rate's row.
-- **Reconciliation:** across `taxSummary`, net is `netTotal + shippingNetAmount`, tax is `taxTotal`, and gross is the order's `totalPrice`.
-- **Shipping:** it has no rate of its own and is taxed at each shipped line's rate. Digital lines get zero weight.
-- **Zero-weight edge case:** if every line at a rate is priced at zero, `apportion` has no positive weight to split onto, so that rate is omitted from `shippingByRate`.
-- **Defaults:** a missing or non-numeric rate is treated as 0%, so such a line gets no VAT.
+- VAT is rounded once per rate over goods and shipping together (the file cites EN 16931 BR-CO-17). It is never a sum of per-line rounded amounts. The result is then split by `apportion`, so the parts always sum exactly.
+- Prices are gross (VAT-inclusive), so tax is extracted from the price and never added on top.
+- Shipping has no rate of its own. It is taxed at each line's own rate, except for the `standardRate` fallback above.
+- `taxTotal` includes shipping tax, but `netTotal` excludes shipping net. Add `shippingNetAmount` to reconcile with `taxSummary`.

@@ -6,71 +6,84 @@ tags:
 type: module
 module: src/modules/delivery/
 files: 102
-updated: 2026-12-15T06:51:05.158729+00:00
+updated: 2026-12-19T12:55:09.984262+00:00
 ---
 
 # src/modules/delivery/
 
 ## Purpose
 
-The `delivery` module handles what happens after an order is paid: it splits the order's lines into **fulfillment orders** (groups of items that should leave together) and tracks the **shipments** that actually leave. It also owns shipping-rate rules, staff actions on shipments (start fulfilling, cut, record arrival, report lost, hold or release), and what a late preorder owes its buyer. It exposes this through HTTP endpoints, domain events, outbound webhooks and scheduled jobs.
+The `delivery` module covers how a paid order's goods get to the buyer. It owns shipping rates (a static, pure-rule table), fulfillment orders (groups of an order's lines that should leave together), and shipments (what actually left, with one tracking code). It also covers the staff actions on them: cut a shipment, record arrival, report a parcel lost, hold or release a fulfillment order, and fulfill a digital order. It also decides what a late preorder owes its buyer.
 
 ## Key parts
 
-- **Module wiring**: `module.ts` is the manifest. It declares routes, jobs, config, public webhook events, export sections, the re-encryption hook, event subscriptions and locale/template directories. `module.yaml` holds the summary, dependencies and job list. `index.ts` is the public barrel, and the only surface sibling modules may import from.
-- **Domain rules (`domain/`)**: pure code with no database access, so each case can be unit-tested directly.
-  - `fulfillment.ts`: splits paid lines into fulfillment orders, computes remaining quantities and status, and validates shipment lines.
-  - `lifecycle.ts`: the shipment status state machine, as a single table.
-  - `lost.ts` and `reship.ts`: lost parcels, restoring a parcel that turns up later, and reshipping returned goods.
-  - `preorder.ts`: rules for a slipping release date.
-  - `hold-notice.ts`: maps a staff-entered hold reason to the notice the buyer sees. Sensitive reasons are shown as the plainest notice.
-  - `rates.ts`: shipping-rate rules over a static table of methods.
-  - `tracking.ts`: whether a shipment is still awaiting a tracking code.
-  - `index.ts` is the barrel for these.
-- **HTTP surface**: `controllers/` has thin Express handlers that validate input and delegate to the delivery service. They cover reads (fulfillment orders, shipments, shipping methods, release/restock date impact, preorder board and summary) and staff actions (fulfill, ship, hold/release, deliver, mark lost, patch tracking code). `order-routes.ts` is a router mounted at `/orders` for `POST /orders/:id/process` and the order's fulfillment and shipment lists. `openapi.yaml` is the contract.
-- **Persistence**: `model.ts` defines the Mongoose models for fulfillment orders and shipments, each unique per `{ orderId, number }` so creation is idempotent. `repository.ts` provides the conditional writes and the board and summary reads. `pii.ts` encrypts the shipment's destination address field by field.
-- **Presentation**: `presenter.ts` is the single place where stored documents become the wire shapes in `openapi.yaml`. It decides `actions` and staff-only fields per request.
-- **Events and contracts**: `events.ts` declares event names and payload types, generated from `asyncapi.domain-events.yaml`. `asyncapi.webhooks.yaml` declares the `shipment.shipped`, `shipment.delivered` and `shipment.lost` webhooks. Both are fragments merged into shared contracts.
-- **Authorization**: `authorization.yaml` declares a custom `start` action and rules on the `Shipment` subject. `authorization-roles.yaml` declares the role grants. Together they let the warehouse begin fulfilling a paid order without the broader `update:Order` grant.
-- **Supporting files**: `jobs.ts` declares a job that scrubs hold and lost notes and a daily preorder sweep. `config.ts` sets how long hold notes are kept. `emails.ts` holds pre-translated email content. `audit.ts` registers audit action strings.
-- There are about 60 more files, including the services under `services/` (for example `services/cut.ts`). They were not listed here, so they are not described.
+- **Module wiring**
+  - `module.ts` is the `AppModule` manifest. It declares routes, jobs, config, webhook events, data-export sections, a re-encryption hook, event subscriptions, locales and templates.
+  - `module.yaml` holds the summary, subdomain, tags, dependencies and owned jobs.
+  - `index.ts` is the public barrel and the only surface sibling modules may import. The repositories and the model runtime stay private.
+- **HTTP layer**
+  - `controllers/` holds thin Express controllers: validate input, delegate to the delivery service, format the response.
+  - They cover shipping methods (public), fulfillment order and shipment reads, the preorder board and summary, and release-date impact previews.
+  - They also cover the staff actions: ship, fulfill, hold/release, deliver, mark lost and patch tracking.
+  - `order-routes.ts` mounts the routes that live under an order's URL (`POST /orders/:id/process`, the order's fulfillment-order and shipment lists) at `/orders`.
+- **Domain rules** (`domain/`)
+  - These are pure, database-free modules, re-exported via `domain/index.ts`.
+  - `fulfillment.ts` splits lines into fulfillment orders and derives status.
+  - `lifecycle.ts` is the shipment status state table.
+  - `lost.ts` and `reship.ts` handle lost parcels and replacements of returned goods.
+  - `preorder.ts` handles date slips and board flags.
+  - `rates.ts` computes shipping quotes.
+  - `tracking.ts` decides whether a shipment awaits a tracking code.
+  - `hold-notice.ts` maps internal hold reasons to a buyer-safe notice.
+- **Persistence**
+  - `model.ts` defines the Mongoose models for fulfillment orders and shipments. A unique `{ orderId, number }` index makes creation idempotent.
+  - `repository.ts` provides the conditional writes behind every delivery act, plus the board and summary reads.
+  - `pii.ts` does field-level encryption of the shipment's destination address.
+  - `presenter.ts` is the single place where stored documents become the wire shapes in `openapi.yaml`.
+- **Events, emails and jobs**
+  - `events.ts` declares the domain events. They go through the transactional outbox, and `shipment.*` events are exposed as public webhook events.
+  - `emails.ts` builds the module's emails with already-translated copy.
+  - `jobs.ts` declares a hold/lost note scrub and a daily preorder sweep.
+  - `config.ts` sets how long hold notes are kept.
+- **Contracts and permissions**
+  - `openapi.yaml` is the module's API contract, including error codes and its contribution to the account data export.
+  - `asyncapi.domain-events.yaml` and `asyncapi.webhooks.yaml` are fragments merged into shared or webhooks contracts.
+  - `authorization.yaml` and `authorization-roles.yaml` define the narrow `start` action and `Shipment` permissions, and the role grants.
+  - `audit.ts` registers the module's audit actions.
+- **Services** (`services/`, e.g. `cut.ts`) hold the business operations the controllers call. This page only had a partial file list, so check the directory for the rest.
 
 ## How it connects
 
-The dependency graph links `delivery` to `orders`, `payments`, `inventory`, `products`, `returns`, `cart`, `invoicing`, `users`, `account`, `tasks` and `zammad`, as well as `shared/` and `src/infrastructure/`. The sources here support only some of these relationships.
-
-- **orders**: `POST /orders/:id/process` is the only entry point that moves an order from `paid` to `processing`. Delivering the last shipment moves the order from `shipped` to `delivered`, and the service does this. `pii.ts` mirrors `src/modules/orders/pii.ts` and shares its `NODE_PII_ENCRYPTION_KEY` ring. The shipment's address copy is removed on `order.redacted`.
-- **account**: `audit.ts` and `emails.ts` follow `account`'s conventions. `audit.ts` cites `src/modules/account/audit.ts` for the rationale, and `emails.ts` follows the `@modules/account/emails` rule. Shipment data is also contributed as personal-data export sections.
-- **shared**: the AsyncAPI fragments merge into `shared/contracts/`, and the role grants merge into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs.
-- **webhooks**: `shipment.*` events are projected into the `webhooks` public catalogue through `publicEvents` in `module.ts`. The webhook fragment refs the webhooks module's root document, and its events are listed only while delivery is registered. `fulfillment_order.*` events stay internal.
-- **Other listed modules** (`inventory`, `returns`, `payments` and so on): the supplied material doesn't describe the exact links. `domain/lost.ts` mentions "the shelf" and `domain/reship.ts` mentions the legal guarantee, which suggest ties to stock and returns, but check the code before relying on that.
+- **Shared contracts and rules.** The AsyncAPI fragments are merged into `shared/contracts/asyncapi.domain-events.yaml`. The authorization roles are merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`. The webhook events reference `src/modules/webhooks/asyncapi.yaml` (server and `WebhookHeaders` schema), and they appear in the webhook catalogue only while delivery is registered.
+- **Orders.** Delivery drives the order lifecycle. `POST /orders/:id/process` is the only path from `paid` to `processing`, and delivering the last shipment moves the order to `delivered`. `pii.ts` mirrors `src/modules/orders/pii.ts`, uses the same key ring, and removes data when the order's address is redacted.
+- **Account.** `emails.ts` follows the same rule as `@modules/account/emails`, and `audit.ts` follows the audit-action pattern documented in `src/modules/account/audit.ts`. The data-export contribution feeds the account export.
+- **Other graph neighbours.** The dependency graph also links delivery to `cart`, `inventory`, `invoicing`, `payments`, `products`, `returns`, `tasks`, `users` and `zammad`, plus `src/infrastructure/` and the kernel registry. The inputs above don't show the specifics of those links, so see `module.yaml` for the declared dependencies.
 
 ## Where to start
 
-- `module.ts`: the manifest shows the whole surface (routes, jobs, events, subscriptions) in one place.
-- `model.ts`: defines the two core records, fulfillment order and shipment. Then read `domain/fulfillment.ts` and `domain/lifecycle.ts` for the rules that act on them.
+- `module.yaml` and `module.ts`: the quickest overview of what the module declares (scope, dependencies, routes, jobs, events).
+- `model.ts`, then `domain/fulfillment.ts`: the core vocabulary (fulfillment order vs. shipment) and the pure rules built on it.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_delivery["src/modules/delivery/"]
-    m_scenarios["scenarios/<br/>57 files"]
-    m_shared["shared/<br/>52 files"]
+    m_scenarios["scenarios/<br/>58 files"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules["src/modules/<br/>267 files"]
-    m_src_modules_account["src/modules/account/<br/>221 files"]
-    m_src_modules_cart["src/modules/cart/<br/>82 files"]
-    m_src_modules_inventory["src/modules/inventory/<br/>70 files"]
-    m_src_modules_invoicing["src/modules/invoicing/<br/>59 files"]
-    m_src_modules_orders["src/modules/orders/<br/>159 files"]
-    m_src_modules_payments["src/modules/payments/<br/>125 files"]
-    m_src_modules_products["src/modules/products/<br/>80 files"]
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules["src/modules/<br/>301 files"]
+    m_src_modules_account["src/modules/account/<br/>220 files"]
+    m_src_modules_cart["src/modules/cart/<br/>83 files"]
+    m_src_modules_inventory["src/modules/inventory/<br/>71 files"]
+    m_src_modules_invoicing["src/modules/invoicing/<br/>60 files"]
+    m_src_modules_orders["src/modules/orders/<br/>160 files"]
+    m_src_modules_payments["src/modules/payments/<br/>129 files"]
+    m_src_modules_products["src/modules/products/<br/>79 files"]
     m_src_modules_returns["src/modules/returns/<br/>94 files"]
     m_src_modules_tasks["src/modules/tasks/<br/>69 files"]
-    m_src_modules_users["src/modules/users/<br/>96 files"]
+    m_src_modules_users["src/modules/users/<br/>97 files"]
+    m_src_modules_zammad["src/modules/zammad/<br/>40 files"]
     m_src_modules_delivery --- m_scenarios
-    m_src_modules_delivery --- m_shared
     m_src_modules_delivery --- m_src
     m_src_modules_delivery --- m_src_infrastructure
     m_src_modules_delivery --- m_src_modules
@@ -84,17 +97,18 @@ flowchart LR
     m_src_modules_delivery --- m_src_modules_returns
     m_src_modules_delivery --- m_src_modules_tasks
     m_src_modules_delivery --- m_src_modules_users
+    m_src_modules_delivery --- m_src_modules_zammad
     style m_src_modules_delivery stroke-width:3px
 ```
 
-[[target-repo_ROOT|/ (repository root)]] · [[target-repo_scenarios|scenarios/]] · [[target-repo_shared|shared/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_cart|src/modules/cart/]] · [[target-repo_src_modules_inventory|src/modules/inventory/]] · [[target-repo_src_modules_invoicing|src/modules/invoicing/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_payments|src/modules/payments/]] · [[target-repo_src_modules_products|src/modules/products/]] · [[target-repo_src_modules_returns|src/modules/returns/]] · [[target-repo_src_modules_tasks|src/modules/tasks/]] · … and 2 more
+[[target-repo_ROOT|/ (repository root)]] · [[target-repo_scenarios|scenarios/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_cart|src/modules/cart/]] · [[target-repo_src_modules_inventory|src/modules/inventory/]] · [[target-repo_src_modules_invoicing|src/modules/invoicing/]] · [[target-repo_src_modules_orders|src/modules/orders/]] · [[target-repo_src_modules_payments|src/modules/payments/]] · [[target-repo_src_modules_products|src/modules/products/]] · [[target-repo_src_modules_returns|src/modules/returns/]] · [[target-repo_src_modules_tasks|src/modules/tasks/]] · [[target-repo_src_modules_users|src/modules/users/]] · … and 1 more
 
 ## Files
-- `src/modules/delivery/asyncapi.domain-events.yaml` — AsyncAPI fragment (not a standalone document) declaring the domain events the delivery module emits. Per its header, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only.
-- `src/modules/delivery/asyncapi.webhooks.yaml` — AsyncAPI fragment declaring the delivery module's outbound webhook events: `shipment.shipped`, `shipment.delivered` and `shipment.lost`. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders`, which the webhooks module's root document declares. The bundler (`scripts/contracts/asyncapi-section-fragments.ts`) merges it into the `webhooks` section only while the delivery module exists. `GET /webhooks/events` lists these events only while the module is registered. Deleting the module removes its events from the contract.
+- `src/modules/delivery/asyncapi.domain-events.yaml` — An AsyncAPI fragment (not a full document) declaring the domain events the delivery module emits. Per its header comment, it is merged into the `domain-events` section of `shared/contracts/asyncapi.domain-events.yaml` and is backend-only.
+- `src/modules/delivery/asyncapi.webhooks.yaml` — Declares the delivery module's outbound webhook events (`shipment.shipped`, `shipment.delivered`, `shipment.lost`) as an AsyncAPI fragment. It is not a standalone document. It refs `#/servers/subscriberEndpoint` and `#/components/schemas/WebhookHeaders`, which `src/modules/webhooks/asyncapi.yaml` declares. The bundler (`scripts/contracts/asyncapi-section-fragments.ts`) merges it into the `webhooks` section only while the delivery module exists. `GET /webhooks/events` likewise lists these events only while the module is registered.
 - `src/modules/delivery/audit.ts` — Declares the audit action strings emitted by the delivery module and registers their type into the shared audit action map. Actions are declared via module augmentation rather than a shared enum (rationale is documented in `src/modules/account/audit.ts`).
-- `src/modules/delivery/authorization-roles.yaml` — Declares which permissions each role holds from the delivery module. Its `grants` are merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. Background is in `docs/understand/authorization-model.md`.
-- `src/modules/delivery/authorization.yaml` — Declares the delivery module's authorization surface: one custom action (`start`), two permission rules on the `Shipment` subject, and two named rule sets that bundle those rules. It exists so the warehouse can be granted narrow rights (begin fulfilling a paid order) without the broader `update:Order` grant.
+- `src/modules/delivery/authorization-roles.yaml` — Declares which permissions each role holds from the delivery module. Its `grants` map is merged into `shared/rules/authorization-roles.generated.yaml` when `npm run regenerate` runs. The file header points to `docs/understand/authorization-model.md` for background.
+- `src/modules/delivery/authorization.yaml` — Declares the delivery module's authorization surface: one new action (`start`), two permission rules on the `Shipment` subject, and two named permission sets that bundle those rules. It exists so the warehouse can be granted narrow rights (shipment handling, and starting fulfillment of a paid order) without being given the broader `update:Order` grant.
 - `src/modules/delivery/config.ts` — Defines the `delivery` module's configuration: how long a hold note (staff's free-text note on a hold) is kept after its fulfillment order last changed. The value is read on each call rather than cached, following an existing config pattern that the file's header comment cites. This lets tests vary it per case.
 - `src/modules/delivery/controllers/get-date-impact.ts` — Express controllers for the staff-facing preview of moving a product's release or restock date: `GET /delivery/fulfillment-orders/release-date-impact` and `.../restock-date-impact`. Input comes only from the query string, and an absent or blank date means the date is being cleared. Both handlers share one factory and return a `ReleaseDateImpact`.
 - `src/modules/delivery/controllers/get-fulfillment-order.ts` — Express controller for `GET /delivery/fulfillment-orders/:id`. It returns a single fulfillment order, for the buyer who owns it and for staff who can see every order. The controller only handles HTTP concerns: ID validation, delegation to the delivery service, and response formatting.
@@ -123,9 +137,9 @@ flowchart LR
 - `src/modules/delivery/index.ts` — Public barrel of the delivery module. It is the only surface sibling modules may import from delivery. It re-exports the module's services, domain rules, events, emails and model types, and keeps the two repositories and the models' runtime private.
 - `src/modules/delivery/jobs.ts` — Declares the scheduled jobs owned by the `delivery` module: a job that scrubs hold and lost notes, and a daily preorder sweep. It builds the `JobDeclaration` list that the kernel registry consumes.
 - `src/modules/delivery/model.ts` — Defines the Mongoose models for delivery's two records: the **fulfillment order** (a group of an order's lines that should leave together, made by rule when the order is paid) and the **shipment** (what actually left, at one time, with one tracking code). Each is made unique per order by a `{ orderId, number }` index, so creation is idempotent at the database level. Shipment statuses mirror the tail of the order lifecycle, because tracking code and delivery timestamp are carrier facts the order has no field for.
-- `src/modules/delivery/module.ts` — Manifest entry for the `delivery` module (shipping rates, fulfillment orders, shipments). It declares the module's routes, jobs, config slice, public webhook events, personal-data export sections, re-encryption hook, domain-event subscriptions, and locale/template directories. It is the default export, typed `satisfies AppModule`.
-- `src/modules/delivery/module.yaml` — Module manifest for the `delivery` module. It declares the module's summary, subdomain, tags, the modules it depends on, and the two scheduled jobs it owns. The summary describes the module's scope: shipping rates as pure rules, fulfillment orders, staff actions on shipments (cut, record arrival, report lost, hold/release a fulfillment order), and what a late preorder owes its buyer.
-- `src/modules/delivery/openapi.yaml` — OpenAPI 3.1.0 contract (v0.1.0) for the `delivery` module. It describes the module's HTTP operations, error codes and account-export sections for fulfilling an order: the fulfillment orders an order splits into, and the shipments that leave. Everything is filed under a single tag, `Delivery` (family "After the sale").
+- `src/modules/delivery/module.ts` — Manifest entry for the `delivery` module (shipping rates, fulfillment orders, shipments). It default-exports an `AppModule` that declares the module's routes, jobs, config, webhook events, personal-data export sections, re-encryption hook, event subscriptions, locales and templates, so the kernel registry can wire it up without importing it by name.
+- `src/modules/delivery/module.yaml` — Module manifest for the `delivery` module. It declares the module's summary, subdomain, tags, the modules it depends on, and the scheduled background jobs it owns. The summary describes the scope: shipping rates as pure rules, fulfillment orders, staff actions on shipments (cut, record arrival, report lost, hold or release a fulfillment order), and what a late preorder owes its buyer.
+- `src/modules/delivery/openapi.yaml` — OpenAPI 3.1.0 contract (`delivery — module contract`, version `0.1.0`) for the delivery module. It describes how an order's goods are fulfilled: fulfillment orders (groups of lines that leave together) and the shipments that leave. It also declares the module's error codes and its contribution to the account data export.
 - `src/modules/delivery/order-routes.ts` — Defines the Express router for delivery operations that live under an order's URL: `POST /orders/:id/process` and two GET lists of the order's fulfillment data. The URL belongs to the order (the verb names the status reached, e.g. `process` → `processing`), while the module and its narrow `start:Shipment` permission key stay delivery's. It is mounted at `/orders` by `./module.ts`.
 - `src/modules/delivery/pii.ts` — Field-level encryption for the destination address stored on a shipment. It is the delivery-module twin of `src/modules/orders/pii.ts` and uses the same `NODE_PII_ENCRYPTION_KEY` ring. The shipment's copy of the address is personal data in its own right: it is removed along with the order's address (`order.redacted`). Each field's AAD includes the shipment's `_id`, so a ciphertext moved to another shipment fails its authentication tag.
 - `src/modules/delivery/presenter.ts` — The single place where stored delivery documents (fulfillment orders and shipments) are converted into the wire shapes declared in `openapi.yaml`. Output is built rather than serialized: stored lines carry no `remaining`, and `actions` and staff-only fields are decided per request.
@@ -156,7 +170,7 @@ flowchart LR
 - `src/modules/delivery/services/reencrypt.ts` — Moves the encrypted address copy on every shipment onto the newest `NODE_PII_ENCRYPTION_KEY`. It is the delivery module's piece of the ops script `reencrypt`, supplying the shipment-specific details to the generic re-encryption machinery in `@infrastructure/security/reencrypt`.
 - `src/modules/delivery/services/release-allocated.ts` — Listener logic that lets a paid preorder's fulfillment orders go when stock arrives. `inventory` allocates a receipt to paid preorders (oldest payment first) and announces what each order still waits for; `releaseAllocated` moves the matching units out of `awaiting_stock` by calling `splitForAllocation`. The event carries a state (`waiting`), not a delta, so the handler is idempotent: it releases only what is held beyond `waiting`, and a redelivery finds nothing to release.
 - `src/modules/delivery/services/release-date-impact.ts` — Powers the staff preview of a release-date (preorder) or restock-date (backorder) change. Before the date is saved, it counts how many already-paid orders would be emailed. It reuses the event listener's own rule (`judgeMove`, `expectedDateOf*`) and writes nothing, so the preview matches what saving would do.
-- `src/modules/delivery/services/reship.ts` — Implements sending delivered goods again as a replacement under the legal guarantee, after a return. Returned units are reopened on the same fulfillment orders they originally shipped from (no new order, invoice or revenue). The stock hold is topped up, any part the shelf can't cover goes onto an owed fulfillment order on hold, and the order goes back to `processing` so the replacement ships through the normal shipping flow. It runs inside the caller's transaction (a return's receipt).
+- `src/modules/delivery/services/reship.ts` — Implements sending delivered goods again as a replacement under the legal guarantee. Returned units are reopened on the same fulfillment orders they originally shipped from. No new order, invoice or revenue is created. The stock hold is topped up, any part the shelf cannot cover goes on an "owed" fulfillment order on hold, and the order returns to `processing` so the replacement ships through the normal shipping flow. It runs inside the caller's transaction, which is a return's receipt.
 - `src/modules/delivery/services/retention.ts` — Implements the delivery module's data-retention sweeps. Delivery rows (the record of what was promised and shipped) are kept. Only personal free text is removed: hold notes on fulfillment orders, loss notes on shipments, and the address copy on shipments once the order's own address has been scrubbed.
 - `src/modules/delivery/services/ship-gate.ts` — Holds the single order-state question shared by the ship door, the fulfill door and their `actions` flags: may a shipment leave an order in this status? It also holds the shared "may this caller make the `paid → processing` move" step, since both acts make that move themselves. It is kept separate from `ship.ts`, `fulfill.ts` and `actions.ts` so none of them imports another.
 - `src/modules/delivery/services/ship.ts` — Implements the "shipping door": staff cutting a shipment from a fulfillment order. All state changes commit in one transaction. These are the order's lines, the shipment, the units leaving the shelf, the order's summary and status (when nothing is left behind), and the shipped event. The audit row and shelf refresh follow the commit. A `paid` order can also ship, because the act makes the `paid → processing` move itself. Nothing ships from `on_hold`.
@@ -175,7 +189,7 @@ flowchart LR
 - `src/modules/delivery/tests/integration/preorder.test.ts` — Integration test for the paid-preorder flow through the delivery module. It checks that grouping reads the release date the order froze, not the live catalogue. It also checks that the fulfillment order waits `on_hold` for stock, and that a receipt which allocates stock releases it through the outbox, whole if the receipt covers everything and split if it is short. It uses real inventory and a real outbox to exercise the seam between the two modules. It references `docs/modules/delivery.md#a-short-stock-delivery`.
 - `src/modules/delivery/tests/integration/release-date-impact.test.ts` — Integration test checking that the delivery module's release-date preview (`previewDateImpact`) agrees with what actually happens when a product's release date is moved. For each case in a table, the previewed `notify` count must equal the number of distinct orders that get a `fulfillment_order.delayed` outbox event after the real save. It runs against real Mongo and a real outbox, with the mailer mocked at its queue. It references `docs/modules/delivery.md#preorders-and-a-moved-date`.
 - `src/modules/delivery/tests/integration/retention.test.ts` — Integration test, run against a real test database, for `scrubHoldNotes` in the delivery retention service. It checks that a hold note older than the retention window is removed, that a younger one is kept, that nothing else on the fulfillment order changes, and that a second run changes nothing. The module doc calls this the `reap:delivery` job.
-- `src/modules/delivery/tests/integration/service.test.ts` — Integration tests for the delivery module: shipping-rate rules and the fulfillment acts (creating fulfillment orders for paid orders, shipping them, and keeping shipments and the parent order in step). It runs against a real Mongo database via `setupTestDb`; the shipped email is asserted through a mocked mail queue.
+- `src/modules/delivery/tests/integration/service.test.ts` — Integration test suite for the delivery module. It runs against a real Mongo database (`setupTestDb`) and pins the shipping-rate rules and the fulfillment acts. The acts covered are creating fulfillment orders for paid orders, shipping them, and keeping the order and its delivery records in step. The shipped email is asserted through a mocked mail queue.
 - `src/modules/delivery/tests/integration/ship-actions-parity.test.ts` — An integration test that checks the `ship` flag in `FulfillmentOrderActions` against what the real ship endpoint does. For every combination of staff role and order status, a ship request must be accepted exactly when the advertised `actions.ship` is true. This keeps the UI-facing permission hint and the server's actual enforcement from drifting apart.
 - `src/modules/delivery/tests/integration/timeline.test.ts` — Integration test suite verifying what the delivery module writes to an order's timeline: one row per shipment, arrival, hold and release, written in the act's own transaction. Rows carry ids and codes, never the hold's note. Tests run against a real Mongo instance and go through the public `deliveryService` API.
 - `src/modules/delivery/tests/spec-world.ts` — Declares what the `delivery` module contributes to the shared "spec world" used by the sweeps. It seeds a fulfillment order that belongs to a paid preorder of the account the sweep runs as. That order supplies the `{id}` value for routes under `/delivery`.

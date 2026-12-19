@@ -1,28 +1,30 @@
 ---
 source: src/modules/orders/services/cancel-mail.ts
-generated_at: 2026-12-15T06:21:24.798075+00:00
+generated_at: 2026-12-19T11:44:31.916881+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/cancel-mail.ts
 
 ## Purpose
-Sends the buyer the email that explains why their order was canceled. It runs from the `order.canceled` event listener. The cancel cause on the event selects the mail through `CANCEL_CAUSES[cause].mail`, so every path that cancels an order gets the same explanation. The mail is sent from the event listener rather than inline. A crash between the commit and the send therefore still results in the mail going out.
+Sends the buyer an explanatory email after an order is canceled. It is meant to be called from the `order.canceled` event listener. The event's `cause` decides which mail is sent (via `CANCEL_CAUSES[cause].mail`), so every path that cancels an order gets the same explanation. Because it runs from the event listener, the mail is still sent if a crash happens between the commit and the send.
 
 ## Key elements
-- `mailOrderCanceled(payload)`: the only export. It takes the `order.canceled` payload (`orderId`, `refund`, `cause`) and returns `Promise<void>`. It looks up the mail kind for the cause and branches on it:
-  - `'none'`: sends nothing and resolves immediately. This covers causes that have their own acknowledgement or nobody to tell.
-  - `'reservation-expiry'`: sends the "hold expired" mail (`holdExpiredEmail`). It skips orders whose `paymentMethod` is `bank_transfer`.
-  - Any other kind: sends the standard canceled mail (`orderCanceledEmail`). It includes the order number and the `refund` information.
+- `mailOrderCanceled({ orderId, refund, cause })` is the only export. It takes the `order.canceled` payload and returns `Promise<void>`. It looks up the mail kind for the cause and branches on it:
+  - `'none'`: resolves immediately and sends nothing.
+  - `'reservation-expiry'`: sends the hold-expired email (`holdExpiredEmail`), unless the order's `paymentMethod` is `'bank_transfer'`. In that case nothing is sent.
+  - Any other kind: sends the order-canceled email (`orderCanceledEmail`), which includes the order number and the `refund` outcome.
+- Both emails are queued with `enqueueEmail`, addressed to `order.email`, using the subject, template and data from the email builder. The call is fire-and-forget (`void`), and the code comments say `enqueueEmail` never rejects because it logs its own failures.
 
 ## Relationships
-- `./cancel`: provides `CANCEL_CAUSES`, which maps each cause to its mail kind.
-- `./notify`: provides `mailBuyerOfOrder(orderId, callback)`. It supplies the callback with `order`, `locale` and `name`.
-- `../emails`: provides the builders `holdExpiredEmail` and `orderCanceledEmail`. Each returns `subject`, `template` and `data`.
-- `@infrastructure/adapters/mailer`: provides `enqueueEmail`, which queues the built mail for sending.
-- `@kernel/events`: provides the `DomainEventMap['order.canceled']` type for the payload.
+- `src/modules/orders/services/cancel.ts`: provides `CANCEL_CAUSES`, which maps each cause to its mail kind.
+- `src/modules/orders/services/notify.ts`: provides `mailBuyerOfOrder(orderId, callback)`. It supplies the callback with `order`, `locale` and `name`.
+- `src/modules/orders/emails.ts`: provides the `holdExpiredEmail` and `orderCanceledEmail` builders.
+- `src/infrastructure/adapters/mailer.ts`: provides `enqueueEmail`.
+- `src/kernel/events.ts`: provides the `DomainEventMap['order.canceled']` payload type.
+- `src/infrastructure/config/fields.ts` and `src/modules/orders/services/index.ts` are graph neighbors, but this file does not show how they are used.
 
 ## Notes
-- Expiry of a bank transfer is deliberately not mailed here. `payments` owns the transfer's deadline and mails its expiry.
-- `enqueueEmail` is called with `void` and an ESLint disable for floating promises. The comments say it never rejects because it logs its own failure.
-- The standard canceled mail exists to tell the buyer what became of their money, which they cannot see for themselves.
+- Bank-transfer expiry is deliberately not mailed here. The `payments` module owns the transfer deadline and sends that expiry mail itself.
+- The cancel email says what happened to the buyer's money (`refund`), since the buyer cannot see that themselves.
+- The `no-floating-promises` ESLint rule is disabled on the two `enqueueEmail` calls because the promise is intentionally not awaited.

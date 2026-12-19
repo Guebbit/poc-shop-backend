@@ -1,42 +1,24 @@
 ---
 source: src/modules/users/tests/unit/password-hash-conformance.test.ts
-<<<<<<< HEAD
-generated_at: 2026-12-15T06:33:34.390018+00:00
-=======
-generated_at: 2026-12-19T06:25:22.357687+00:00
->>>>>>> core
+source_sha256: fd3520a3b6af2c8ed8f6493b8fc18900cf9dc41d10c215f2d574701868eb06c0
+context_sha256: bde06aa6542cb20a52678efc1c99cf2d49d999380172d0c6ddb46fca1f4c2876
+generated_at: 2026-12-19T12:24:28.745057+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/users/tests/unit/password-hash-conformance.test.ts
 
 ## Purpose
-<<<<<<< HEAD
-A conformance test that runs a shared set of cases against this module's argon2id verifier (`verifyPassword` from `src/modules/users/password-hash.ts`). The header comment names the cases file as `src/modules/users/cases/password-hash.cases.yaml`. The PHP twin's password hashes must answer those same cases identically, so both implementations stay in agreement.
+Conformance test that runs a shared list of cases against this module's argon2id verifier (`verifyPassword` from `src/modules/users/password-hash.ts`). According to the file's header comment, the same cases must be answered identically by the PHP twin's password hashes, so this test keeps the two implementations in agreement.
 
 ## Key elements
-- `hashCase`: a zod schema extending `caseBase` with three fields: `password` (string), `stored` (the stored PHC string), and `expect` (boolean, whether they should verify).
-- `describeCases('users/password-hash', hashCase, ...)`: registers the test suite. For each case it calls `verifyPassword(one.password, one.stored)` and asserts it resolves to `one.expect`.
+- `hashCase`: a zod schema that extends `caseBase` with three fields: `password` (string), `stored` (string, the stored PHC hash string) and `expect` (boolean, whether the password should verify).
+- `describeCases('users/password-hash', hashCase, ...)`: registers the test suite. For each case, the callback calls `verifyPassword(one.password, one.stored)` and asserts that the promise resolves to `one.expect`.
 
 ## Relationships
 - `src/modules/users/password-hash.ts`: provides `verifyPassword`, the function under test.
-- `tests/support/cases.ts`: imported through the `@tests/cases` alias. It supplies `caseBase` (the base schema) and `describeCases` (the harness that runs the callback for each case).
+- `tests/support/cases.ts`: imported as `@tests/cases`. It provides `caseBase` and `describeCases`, which load and validate the cases and register them as tests.
 
 ## Notes
-- The case callback is async. The harness awaits the returned promise, so the `resolves` assertion is returned, not left floating.
-- The test only checks verification outcomes (true or false). It does not cover hash generation.
-- The YAML case file is not imported here directly. It is presumably located by `describeCases` from the `'users/password-hash'` name, but this file doesn't show how.
-=======
-Conformance test that runs a shared set of password-hash cases against this module's argon2id verifier. The header comment says the PHP twin's password hashes must answer the same cases identically, so both implementations are checked against the same data. The header comment names `src/modules/users/cases/password-hash.cases.yaml` as the cases file. This test file itself defines no cases.
-
-## Key elements
-- `hashCase`: a zod schema that extends `caseBase` with three fields: `password` (string), `stored` (string, the stored PHC hash) and `expect` (boolean, whether they should verify).
-- `describeCases('users/password-hash', hashCase, ...)`: registers the cases under the name `users/password-hash`. For each case it calls `verifyPassword(one.password, one.stored)` and asserts that the promise resolves to `one.expect`. The harness awaits the returned promise.
-
-## Relationships
-- `src/modules/users/password-hash.ts`: provides `verifyPassword`, the function under test.
-- `tests/support/cases.ts`: provides `caseBase` and `describeCases`, imported through the `@tests/cases` alias. `describeCases` is the harness that drives the case loop.
-
-## Notes
-- A case passes whether `expect` is `true` or `false`, as long as `verifyPassword` resolves to that value.
->>>>>>> core
+- The cases are async. The comment in the file says the harness awaits the promise the callback returns, so the callback returns the `expect(...).resolves` assertion instead of awaiting it.
+- The file doesn't define the case data itself. The header comment says the cases are shared with the PHP twin, so changes to them affect both implementations.

@@ -5,72 +5,71 @@ tags:
   - project/target-repo
 type: module
 module: src/modules/locales/
-files: 58
-updated: 2026-12-14T16:57:45.662634+00:00
+files: 57
+updated: 2026-12-19T12:55:44.923799+00:00
 ---
 
 # src/modules/locales/
 
 ## Purpose
 
-The `locales` module handles language discovery and the translated copy behind it. It serves the list of supported languages, the per-language message dictionaries that clients download, and the admin endpoints for managing languages, entries and per-entity translations. It covers two tiers that never merge. Static languages are dictionary files deployed with the API. Dynamic languages and overrides are stored in MongoDB and reach `t()` only through an overlay that `@infrastructure/i18n` rebuilds off the request path. The request path never awaits the database.
+The `locales` module manages translations for the deployment. It has two tiers that never merge. The first is deployed dictionary files loaded into i18next at boot. The second is runtime overrides stored in the database, one row per (language, app, key). The module serves a public manifest of languages and downloadable dictionaries. It also gives admins endpoints to register languages, edit entries, bulk-import, and translate per-entity fields. Neither tier is awaited on the request path. Overrides reach `t()` only through an overlay that is rebuilt at boot, on a timer, and after writes.
 
 ## Key parts
 
-- **Wiring and contract**
-  - `module.ts` and `module.yaml` are the manifest. `module.ts` declares routes, config, message files and personal-data handling, and its `onRegistered` hook installs the kernel ports and builds the translatables lookup.
-  - `routes.ts` mounts the router at `/locales`. Reads are public. Writes are permission-gated and invalidate the shared Redis cache by tag.
-  - `openapi.yaml` is the HTTP contract.
-  - `index.ts` is the barrel and the only surface sibling modules may import.
-- **Controllers (`controllers/`)**
-  - Thin HTTP adapters over `localeService`.
-  - Reads: the manifest, single languages, dictionaries, client messages, entries, apps and entity translations.
-  - Writes: create, update and delete for languages, entries and activation.
-  - Bulk and entity-translation writes use separate PUT (replace) and PATCH (merge) controllers, so a flag can't silently empty a dictionary.
-- **Services (`services/`)**
-  - `index.ts` assembles everything into `localeService`.
-  - `languages.ts` manages language rows and the shared "language not found" and unknown-app rules.
-  - `entries.ts` handles paged reads, CRUD and bulk import, always scoped to one app.
+- **Wiring and public surface**
+  - `module.ts` is the manifest entry. It declares routes, config and personal-data handling. Its `onRegistered` hook installs the translation port and the locale override provider.
+  - `index.ts` is the only surface sibling modules may import. It re-exports the service API and model types.
+- **Routes and controllers** (`routes.ts`, `controllers/`)
+  - `routes.ts` mounts the router at `/locales`. Reads of languages and dictionaries are public. Every write is permission-gated and invalidates the shared Redis cache by tag.
+  - The controllers are thin HTTP adapters over `localeService`. They cover languages (get, post, update, delete, activate/deactivate), entries (get, post, put, delete), bulk imports, and entity translations.
+  - Bulk imports and entity translations use separate PUT (replace) and PATCH (merge) methods instead of one route with a flag.
+- **Service layer** (`services/`)
+  - `index.ts` exposes everything as `localeService`.
+  - `languages.ts` handles language rows and their lifecycle.
+  - `entries.ts` handles paged reads, single-entry CRUD and bulk import, each scoped to one app.
   - `messages.ts` builds nested message trees for clients and for the API's own overlay.
-  - `keys.ts` holds the pure key-validation rules.
-  - `capabilities.ts` builds the manifest by merging the static and dynamic tiers.
+  - `capabilities.ts` builds the manifest, merging static and dynamic languages without treating them as the same capability.
   - `actions.ts` decides what a caller may do to a language.
   - `translations.ts` and `translatables.ts` handle per-entity translations through the `translatables` registry.
+  - `keys.ts` holds the pure, database-free key rules.
   - `overlay.ts` triggers the overlay refresh after writes.
-- **Data (`model.ts`, `repository.ts`, `presenters.ts`, `factories.ts`)**
-  - Mongoose schemas for languages, locale entries and per-entity translations.
-  - Every write to `localeentries` goes through `repository.ts`, which bumps the language's `revision` in the same transaction. Clients use `revision` to decide when to re-download, and imports use it as the `If-Match` fence.
-  - `presenters.ts` converts stored entries to the wire shape. `factories.ts` provides test and seed fixtures.
-- **Configuration**
-  - `apps.ts` and `config.ts` define which apps (keyspaces) this deployment serves, taken from environment variables. One app is the `backend` and the rest are `frontend`.
-  - Entries are keyed by (language, app, key).
-- **Security and audit**
-  - `authorization.yaml` and `authorization-roles.yaml` declare the `Locale` rules and per-role grants. The roles file is merged into the generated shared rules by `npm run regenerate`.
-  - `audit.ts` registers the audit actions through module augmentation. Reads are not audited.
-- **Tests (`tests/`)**
-  - Contract tests for `/locales` pin the boundary between the two tiers. A database-registered language must never imply that the API can answer in it.
+- **Data** (`model.ts`, `repository.ts`, `presenters.ts`, `factories.ts`)
+  - `model.ts` holds the Mongoose schemas for languages, locale entries and per-entity translations.
+  - `repository.ts` holds the queries. It enforces that every write to `localeentries` bumps the language's `revision` in the same transaction. Clients use `revision` to decide when to re-download, and it is the `If-Match` fence for imports.
+  - `presenters.ts` converts entries to their wire shape.
+  - `factories.ts` provides test and seed fixtures.
+- **Configuration and policy**
+  - `apps.ts` and `config.ts` define the set of apps (keyspaces) from environment variables. Exactly one app is `backend` and the rest are `frontend`.
+  - `audit.ts` declares the audit actions, one for each write. Reads are not audited.
+  - `authorization.yaml` and `authorization-roles.yaml` define the `Locale` permission rules, the permission sets and the role grants. The roles file is merged into the generated shared rules by `npm run regenerate`.
+- **Contract and tests**
+  - `openapi.yaml` is the OpenAPI 3.1.0 contract, with error codes and the design rules for the two-tier model.
+  - `tests/contract/` checks the API against it. It also guards the boundary between the static and database tiers.
 
 ## How it connects
 
-- **`src/infrastructure/`**: `@infrastructure/i18n` rebuilds the overlay from these rows and runs the locale middleware. This module's `onRegistered` hook wires into both.
-- **`src/modules/*` (cart, notes, products)**: `locales` cannot import other modules. Instead, `onRegistered` receives the enabled modules, resolves their translatable declarations with `resolveTranslatables(modules)`, and passes the result into `services/translatables.ts`. Sibling modules may import `locales` only through `index.ts`.
-- **Repository root and shared rules**: the authorization roles YAML feeds `shared/rules/authorization-roles.generated.yaml`. The authorization model is documented in `docs/understand/authorization-model.md`.
+- **`src/infrastructure/`**: `@infrastructure/i18n` rebuilds the overlay from the rows this module stores. The module's `onRegistered` hook installs the translation port and override provider there.
+- **`src/modules/notes/` and `src/modules/products/`**: These supply translatable entity types, `note` and `product`. `locales` cannot import `src/modules/*`. So `onRegistered` builds the `translatables` lookup with `resolveTranslatables(modules)` once all enabled modules are known and passes it in. The contract tests exercise the `note` type (core) and the `product` type (shop).
+- **`src/modules/cart/`, `scenarios/`, `src/` and the repo root**: The graph lists these as connected. The provided evidence doesn't describe any specific relationship with them.
+- Other modules reach `locales` only through `index.ts`.
 
 ## Where to start
 
-- `module.ts`: the header explains the two-tier design, and `onRegistered` shows how the module plugs into the kernel and i18n.
-- `services/index.ts`: lists the full service surface, from which the controllers and routes are easy to follow.
+- `openapi.yaml` explains how languages, apps, dictionaries and entries relate, and it defines the endpoint contract.
+- `services/index.ts` is the next step. It lists the whole service surface and points to the files that implement it.
+- `repository.ts` is worth reading after those, for the `revision` and transaction invariant.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_locales["src/modules/locales/"]
-    m_scenarios["scenarios/<br/>57 files"]
+    m_scenarios["scenarios/<br/>58 files"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules_cart["src/modules/cart/<br/>82 files"]
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules_cart["src/modules/cart/<br/>83 files"]
     m_src_modules_notes["src/modules/notes/<br/>54 files"]
-    m_src_modules_products["src/modules/products/<br/>80 files"]
+    m_src_modules_products["src/modules/products/<br/>79 files"]
     m_src_modules_locales --- m_scenarios
     m_src_modules_locales --- m_src
     m_src_modules_locales --- m_src_infrastructure
@@ -86,7 +85,7 @@ flowchart LR
 - `src/modules/locales/apps.ts` — Defines which apps (keyspaces) this deployment holds translations for. An app is one consumer of the translation service; entries are identified by (language, app, key), so two apps can share a key with unrelated meanings. The app set is configuration (environment variables), not database data, so an admin or import typo can't create a keyspace nobody serves. Exactly one app is the `backend`; all others are `frontend`. `GET /locales/apps` publishes the full list.
 - `src/modules/locales/audit.ts` — Declares the audit action strings that the locales module emits. Every action corresponds to a write that changes what users read. Reads are deliberately not audited, so these rows are the only history. The actions are registered through TypeScript module augmentation rather than a shared enum (the rationale is documented in `src/modules/account/audit.ts`).
 - `src/modules/locales/authorization-roles.yaml` — Declares which authorization grants each role and audience receives from the `locales` module. Per its header comment, it is merged into `shared/rules/authorization-roles.generated.yaml` by `npm run regenerate`. The authorization model is documented in `docs/understand/authorization-model.md`.
-- `src/modules/locales/authorization.yaml` — Declares the authorization rules and rule sets for the `locales` module. Each rule is an action on the `Locale` subject, and the sets bundle those rules under names that can be granted together.
+- `src/modules/locales/authorization.yaml` — Declares the permission model for the `locales` module. It defines the individual authorization rules (action on the `Locale` subject) and groups them into named permission sets. These sets can then be assigned to roles elsewhere.
 - `src/modules/locales/config.ts` — Defines the locales module's configuration slice: which translation apps this deployment holds words for. The values are not read directly from this file; they are read through `./apps.ts`.
 - `src/modules/locales/controllers/delete-locale-entry.ts` — Express controller for `DELETE /locales/:locale/apps/:app/entries/:entryId` (admin). It is a thin HTTP adapter over `localeService.removeEntry`: it removes one key from one language only, leaving other languages' rows for that key intact. It responds with no body; the removed key is recorded in the audit trail instead.
 - `src/modules/locales/controllers/delete-locale.ts` — Controller for `DELETE /locales/:locale` (admin). It is a thin HTTP adapter over `localeService.removeLanguage`, which removes a language and every string translated into it. On success it returns an empty 204 response.
@@ -105,9 +104,8 @@ flowchart LR
 - `src/modules/locales/factories.ts` — Test/seed fixture builders for the locales module. It provides two factories, one for a language row and one for a translated-entry row. Both pin an `_id`, because `insertIfAbsent`/`upsertById` key their idempotency on it. Fields a factory doesn't set fall through to the schema `default:` values in `./model`, so seeded data reflects the schema rather than the factory's own guesses.
 - `src/modules/locales/index.ts` — Public barrel for the `locales` module. It is the only surface that sibling modules may import. It re-exports the module's service API and its model types, so other modules never reach into internal files.
 - `src/modules/locales/model.ts` — Defines the Mongoose schemas, document/model types, and small normalization helpers for the three collections behind the OVERRIDE tier of translations: languages, locale entries (individual translated strings), and per-entity translations. The module doc states that nothing here is awaited on the request path. `t()` reads these rows only through an overlay that `@infrastructure/i18n` rebuilds at boot, on a timer, and after a write. If Mongo is down, the overlay goes stale, but requests still resolve their own copy.
-- `src/modules/locales/module.ts` — Manifest entry for the `locales` module. It declares the module's routes, config, own message files and personal-data handling. Its `onRegistered` hook installs the module's kernel ports and wires the i18n and locale-middleware pieces that need the full list of enabled modules. The header comment describes two tiers that never merge: deployed dictionary files loaded into i18next at boot, and runtime overrides stored by this module. Neither is awaited on the request path.
-- `src/modules/locales/module.yaml` — Module manifest for the `locales` module. It describes the module as "Language discovery and the API's own message dictionary." and gives its classification metadata.
-- `src/modules/locales/openapi.yaml` — OpenAPI 3.1.0 contract (v0.1.0) for the `locales` module. It defines the module's error codes, its `Locales` tag, and its HTTP paths for supported languages, apps, dictionaries, messages and entries. Its header comments also explain how the module's two translation tiers work.
+- `src/modules/locales/module.ts` — Manifest entry for the `locales` module. It declares the module's routes, config, and personal-data handling. It also wires the module into the kernel once every enabled module is known, by installing the translation port and the locale override provider. Per the header, the module has two tiers that never merge: deployed files loaded into i18next at boot, and runtime overrides stored one row per (language, app, key). Neither tier is awaited on the request path.
+- `src/modules/locales/openapi.yaml` — OpenAPI 3.1.0 contract (v0.1.0) for the `locales` module. It defines the module's HTTP operations, its error codes (`x-error-codes`), and the design rules behind the two-tier translation model. Its prose descriptions are the main explanation of how languages, apps, dictionaries and entries relate.
 - `src/modules/locales/presenters.ts` — Converts a locale entry document into its wire shape (`LocaleEntry`) for single-document write responses. Stored documents are typed as stored, not as the API contract promises, so this presenter centralizes the conversion instead of scattering casts.
 - `src/modules/locales/repository.ts` — Holds the queries for the two locale collections: languages (`localeModel`) and entries (`localeEntryModel`). It also enforces one invariant. Every write to `localeentries` goes through a function here that also bumps the language's `revision`, and the rows and the bump share one transaction. The `revision` is what clients use to decide when to re-download. It is also the `If-Match` fence for imports, so a row written before its bump could let a stale import through.
 - `src/modules/locales/routes.ts` — Express router for locale discovery and translation administration, mounted at `/locales`. Reads of languages and dictionaries are public, because an unauthenticated client needs a dictionary. Every write is permission-gated and invalidates the shared Redis cache by tag.

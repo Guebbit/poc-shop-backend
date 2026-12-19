@@ -1,37 +1,41 @@
 ---
 source: src/modules/shop-tasks/domain/openings.ts
-source_sha256: 473d0c7691593dce28f9305d9075e497221dec6ea224947e46896fe04dc2e58d
+source_sha256: b9bc36b293e296a029b8eb6fb10866f3ca79b97d9bd949076322c33d6dcf491a
 context_sha256: b157da8a41efdce1d14a3c655c34878324373274cdcb7f62d52c47d5b9b5198d
-generated_at: 2026-12-14T14:08:50.355811+00:00
+generated_at: 2026-12-19T12:08:57.680383+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/domain/openings.ts
 
 ## Purpose
-Pure data builders that turn a shop situation (payment, stock, refund or return event) into a task's first facts, a `ShopOpening`: the task kind, the record it concerns, the permission set that works it, the inbox subject and message, and the due date. Deduplication and persistence are left to the `tasks` service. Texts are English and carry ids only, never names or addresses, because they land in the inbox of every holder of the set.
+Pure data module that maps shop situations (payment, stock, refund, return and tax events) to the first facts of a staff task. Each builder takes event facts and returns a `ShopOpening`: the task kind, the record it links to, the permission set that works it, the inbox subject and message, and the due date. The dedup key and the write belong to `tasks`, not this file. Texts are English and carry ids only, never names or addresses, because they sit in the inbox of every holder of the set.
 
 ## Key elements
-- **`ShopOpening`**: interface for the first facts of a task (`kind`, `routeSet`, `link`, optional `subjectId`, `subject`, `message`, `dueAt`, optional `noDueSoon`). It is declared structurally and mirrors `tasks`' `SystemOpening` without `work`.
-- **`FTC_JURISDICTIONS`**: exported const tuple of country codes where FTC 16 CFR 435 binds a seller (`US`, `PR`, `GU`, `VI`, `AS`, `MP`).
-- **`refundOwedOpening(refund, dueAt)`**: a refund of a hand-recorded payment. Kind is `manual_refund_owed`, routed to `PaymentRefunding`, linked to the refund.
-- **`AmountMismatchFacts`**: structural restatement of the `payment.amount_mismatch` event payload.
-- **`amountMismatchOpening(payment, dueAt)`**: kind `amount_mismatch`, routed to `AuditDisplay` (administrators only) and linked to the payment. The message lists the fields that disagreed, the expected and received figures (a missing figure reads "not reported"), and next-step endpoints. The wording changes when the provider reported no amount.
-- **`refundUnrecordedOpening(refund, dueAt)`**: a refund made in the provider's dashboard that the import could not record. Kind is `refund_unrecorded`, routed to `PaymentRefunding`. The advice depends on `reason` (`lost_race` or `other_currency`).
-- **`returnRefundShortOpening(short, dueAt)`**: kind `return_refund_short`, routed to `ReturnReceiving`, linked to the return. It is used when the payment could not cover the amount a return owes. The wording depends on `cause` (`no_payment` or `used_up`).
-- **`paidWithoutHoldOpening(orderId, now)`**: kind `paid_without_hold`, routed to `InventoryManagement`, linked to the order. It computes `dueAt` as `now` plus the 4-hour `ORPHAN_WINDOW_MS`.
-- **`LegalDeadline`**: `{ rule: RefundDueRule; day: string }`, the legal refund deadline (`YYYY-MM-DD` in the shop's zone).
-- Private helpers: `legalDeadlineNote` (withdrawal date, or "refund now" for a faulty item) and `disputeAdvice` (extra text when a refund failed with `RefundFailureReason.disputed`). The visible part of the file only declares these.
-- Private constants: `REVIEW_WINDOW_MS` (72h), `ORPHAN_WINDOW_MS` (4h), `AWAITING_BANK_MS` (75 days), `FTC_GRACE_MS` (30 days). Only `ORPHAN_WINDOW_MS` is used in the visible part.
+- `ShopOpening` (interface): the task's first facts. Fields are `kind`, `routeSet`, `link`, optional `subjectId`, `subject`, `message`, `dueAt` and optional `noDueSoon`. It is `tasks`' `SystemOpening` without `work`, redeclared structurally because a domain file may not import a sibling module.
+- `FTC_JURISDICTIONS` (const): `['US', 'PR', 'GU', 'VI', 'AS', 'MP']`, the places where 16 CFR 435 binds a seller.
+- `AmountMismatchFacts` (interface): a structural copy of the `payment.amount_mismatch` event payload.
+- `LegalDeadline` (interface): `{ rule: RefundDueRule; day: string }`, with the day as `YYYY-MM-DD` in the shop's zone.
+- Opening builders, each returning a `ShopOpening`:
+  - `refundOwedOpening(refund, dueAt)`: a hand-recorded payment refund (`manual_refund_owed`, routed to `PaymentRefunding`).
+  - `amountMismatchOpening(payment, dueAt)`: a provider success that differs from the frozen payment (`amount_mismatch`, routed to `AuditDisplay`, so administrators only). The message lists the fields that differed and the endpoints to follow up. It changes wording when the provider reported no amount.
+  - `refundUnrecordedOpening(refund, dueAt)`: a refund made in the provider's dashboard that the import could not record (`refund_unrecorded`, routed to `PaymentRefunding`). The text depends on whether the reason is `lost_race` or `other_currency`.
+  - `returnRefundShortOpening(short, dueAt)`: a return refund smaller than owed (`return_refund_short`, routed to `ReturnReceiving`). The text depends on whether the cause is `no_payment` or `used_up`.
+  - `paidWithoutHoldOpening(orderId, now)`: a paid order with no stock set aside (`paid_without_hold`, routed to `InventoryManagement`).
+  - `taxRateMissingOpening(taxClass, now)`: a tax class with no VAT rate in force (`tax_rate_missing`, routed to `TaxRuleManagement`).
+- Private window constants: `REVIEW_WINDOW_MS` (72h), `ORPHAN_WINDOW_MS` (4h), `TAX_RATE_WINDOW_MS` (4h), `AWAITING_BANK_MS` (75 days) and `FTC_GRACE_MS` (30 days).
+- `reported()` (private): renders a missing provider figure as `'not reported'`.
+- `legalDeadlineNote()` (private): builds the sentence that puts the refund rule beside its date. Its body is cut off in the source I was given.
 
 ## Relationships
-- Imports `DAY_MS` and `HOUR_MS` from `src/domain-primitives/time.ts` for the window constants.
-- Imports `RefundDueRule`, `RefundFailureReason`, `TaskKind` and `TaskLinkType` from `@types` (`src/types/index.ts`), and the `PermissionSetName` type from `@api/permission-vocabulary`.
-- Consumed by `src/modules/shop-tasks/services/tasks.ts`. The service adds the staff screen (`work`) and passes the result to `tasks`, where the compiler checks it against `SystemOpening`. It also passes the real event payload to `amountMismatchOpening`.
-- Likely re-exported through `src/modules/shop-tasks/domain/index.ts` and covered by `src/modules/shop-tasks/tests/unit/openings.test.ts`.
+- `@domain-primitives/time` (`src/domain-primitives/time.ts`): supplies `DAY_MS` and `HOUR_MS` for the window constants.
+- `@types` (`src/types/index.ts`): supplies the `TaskKind`, `TaskLinkType`, `RefundDueRule` and `RefundFailureReason` enums.
+- `@api/permission-vocabulary`: supplies the `PermissionSetName` type used for `routeSet`.
+- `src/modules/shop-tasks/services/tasks.ts`: the service hands in the real event payloads, adds the staff screen (`work`) and passes the result to `tasks`. The compiler checks that `ShopOpening` matches `SystemOpening` there.
+- `src/modules/shop-tasks/domain/index.ts`: the domain barrel for the module.
+- `src/modules/shop-tasks/tests/unit/openings.test.ts`: the unit tests for these builders.
 
 ## Notes
-- Types are restated structurally instead of imported, because a domain file may not import a sibling module or the kernel's event map. The compiler checks the match at the service boundary.
-- Dates are passed in (`dueAt`, `now`), which keeps the builders pure.
-- Messages deliberately contain only ids, so they can sit in a shared inbox.
-- `noDueSoon` is for tasks that wait on someone else, such as a bank, and suppresses the "due soon" reminder.
+- Builders that take `dueAt` leave the deadline to the caller. `paidWithoutHoldOpening` and `taxRateMissingOpening` compute it from `now` plus a fixed window.
+- `ShopOpening` and `AmountMismatchFacts` are structural copies, because domain files may not import sibling modules or the kernel's event map. Keep them in step with their sources.
+- Messages avoid names and addresses on purpose.

@@ -1,27 +1,35 @@
 ---
 source: k8s/components/gateway/networkpolicy.yaml
 source_sha256: b24bd5267efeef7659279273eaf49e558c6992a1c445e8508167fe242d17319f
-context_sha256: 576ffc7c05f329b80ad402085b2b457019722f74e362dea55f2052170f946ee8
-generated_at: 2026-12-14T10:00:27.198638+00:00
+context_sha256: 9aa99620021f9ed68db70726d76881d0128a29863d4aebce10b7d3b1e0844bb8
+generated_at: 2026-12-19T10:33:01.703041+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # k8s/components/gateway/networkpolicy.yaml
 
 ## Purpose
-Defines two Kubernetes `NetworkPolicy` resources that let the Gateway's proxy pods reach the `app` and `media` workloads. The base policy (`k8s/base/networkpolicy.yaml`) denies everything else, so these are the only ingress paths opened for Gateway traffic. The proxy runs in the gateway controller's namespace with labels the controller chooses, so this file deliberately leaves its selectors as placeholders for each overlay to patch.
+Defines two NetworkPolicies that let the Gateway's proxy pods reach the `app` and `media` workloads. The base policy denies all other ingress to them. The proxy runs in the Gateway controller's namespace with controller-chosen labels, so this file hardcodes no real values. Each overlay patches in the selectors for the controller it installs.
 
 ## Key elements
-- **`allow-gateway`**: selects pods labeled `app.kubernetes.io/name: app` and allows Ingress on TCP 3000 from the proxy pods.
-- **`allow-gateway-media`**: selects pods labeled `app.kubernetes.io/name: media` and allows Ingress on TCP 3902 (the media bucket's web port, which serves `/images/*`) from the proxy pods.
-- **Placeholder selectors**: in both policies, the `from` entry's `namespaceSelector` (`kubernetes.io/metadata.name: set-by-the-overlay`) and `podSelector` (`set-by-the-overlay: set-by-the-overlay`) are dummy values that must be patched.
-- **Single `from` entry**: the `namespaceSelector` and `podSelector` sit in the same list item, so they combine as AND (proxy pods in that namespace). Splitting them into two entries would make them OR and allow far more traffic.
+- **`allow-gateway`**
+  - Selects pods labelled `app.kubernetes.io/name: app`.
+  - Allows ingress (`policyTypes: [Ingress]`) on TCP 3000 from the proxy pods.
+- **`allow-gateway-media`**
+  - Selects pods labelled `app.kubernetes.io/name: media`.
+  - Allows ingress on TCP 3902 from the proxy pods.
+  - Per the file's comment, this is the media bucket's web port, which serves `/images/*`.
+- **Placeholder selectors**
+  - Both policies use a `namespaceSelector` on `kubernetes.io/metadata.name: set-by-the-overlay`.
+  - Both also use a `podSelector` on `set-by-the-overlay: set-by-the-overlay`.
+  - These are the values overlays must replace.
 
 ## Relationships
-- **`k8s/base/networkpolicy.yaml`**: supplies the default deny that makes these allow rules necessary.
-- **`k8s/components/gateway/kustomization.yaml`**: the Kustomize component that includes this file.
-- **`k8s/overlays/kind/kustomization.yaml`**: patches the placeholder selectors for Envoy Gateway, the controller installed in the kind overlay.
+- `k8s/base/networkpolicy.yaml`: the file's header says this base policy denies everything else. These policies are the exceptions to that deny.
+- `k8s/base/app.yaml` and `k8s/base/media.yaml`: the workloads targeted by the `app` and `media` pod selectors. The ports 3000 and 3902 are the ones being opened.
+- `k8s/components/gateway/kustomization.yaml`: the component's kustomization, which presumably includes this file.
+- `k8s/overlays/kind/kustomization.yaml`: the header names this overlay as patching both policies' selectors for Envoy Gateway.
 
 ## Notes
-- Unpatched, the placeholders match nothing, so the Gateway stays blocked. Every overlay that uses this component must patch both policies' selectors.
-- Only Ingress is controlled (`policyTypes: [Ingress]`), and only over TCP on the listed ports.
+- Unpatched, the placeholders match nothing real, so no Gateway traffic is allowed until an overlay patches both policies.
+- Each `from` entry holds `namespaceSelector` and `podSelector` together, which means AND: only the proxy pods in that namespace. Splitting them into two list entries would mean OR, allowing every pod in the namespace plus any pod with those labels. Keep them in one entry.

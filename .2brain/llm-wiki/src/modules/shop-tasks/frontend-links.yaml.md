@@ -1,44 +1,48 @@
 ---
 source: src/modules/shop-tasks/frontend-links.yaml
-source_sha256: bcb542e3c0bdcaeba2f0cfdfffbc17dc7bf97db6c6be7fdb57aa5dc998fed90f
-context_sha256: a07acdc9f4ccc27436ef0a31e2e0470a11b6ed3224bb7327c3090fbb8197cff9
-generated_at: 2026-12-14T14:09:06.642859+00:00
+source_sha256: d3eced1b3c193a72cf540812382998c4e7a45c5dac31cb81b5986e49e90e3613
+context_sha256: 1b573cd0427c51543905e9765c71619db3094ddc5af2912ebe0e30240b8e2a03
+generated_at: 2026-12-19T12:09:03.980071+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/frontend-links.yaml
 
 ## Purpose
-Maps named staff-facing destinations to frontend URL path templates for the shop-tasks module. Per the file's comments, the eleven summary rows ("{n} things need you") each open a list filtered to what the row counts. The bell and the digest mail share these paths, so the two cannot drift.
+Central YAML map of frontend route paths used by the shop-tasks module to link staff to admin pages. Under `staffPages`, each key names a destination and maps to a relative path, optionally with query parameters that pre-filter a list. A comment in the file says the bell and the digest mail share these links, so the two cannot drift.
 
 ## Key elements
-All entries sit under the top-level `staffPages` key.
+All entries live under the top-level `staffPages` key.
 
-- **Detail pages (with `{id}` placeholder):**
-  - `return`: `returns/{id}`
-  - `order`: `orders/{id}`
-- **Plain list pages:**
-  - `inventory`: `inventory`
-  - `salesPayments`: `sales/payments`
-  - `heldAccounts`: `sales/held-accounts`
-- **Summary-row links (filtered lists):**
-  - `transfersDue`: `sales/payments?tab=awaiting`
-  - `preordersLate`: `sales/preorders?tab=orders&fulfillment-late=true`
-  - `deliveryHoldsOpen`: `sales/orders?fulfillmentStatus=on_hold`
-  - `returnsAwaitingGoods`: `sales/returns?status=approved&proofOfSending=false`
-  - `returnsProofGoodsLate`: `sales/returns?status=approved&proofOfSending=true`
-  - `returnsUndecided`: `sales/returns?status=requested`
-  - `lowStock`: `inventory?levels-lowOnly=true`
-  - `unshipped`: `sales/orders?fulfillmentStatus=awaiting_shipment`
-  - `awaitingTracking`: `sales/orders?status=shipped`
-  - `undelivered`: `sales/orders?status=shipped`
-  - `staleRefunds`: `sales/payments?tab=attention`
+**Plain pages**
+- `return`: `returns/{id}`
+- `order`: `orders/{id}`
+- `inventory`: `inventory`
+- `salesPayments`: `sales/payments`
+- `heldAccounts`: `sales/held-accounts`
+- `taxRules`: `tax-rules`
+
+`{id}` is a placeholder for a record id.
+
+**Summary-row links** (the eleven "{n} things need you" rows, each opening a filtered list)
+- `transfersDue`: `sales/payments?tab=awaiting`
+- `preordersLate`: `sales/preorders?tab=orders&fulfillment-late=true`
+- `deliveryHoldsOpen`: `sales/orders?fulfillmentStatus=on_hold`
+- `returnsAwaitingGoods`: `sales/returns?status=approved&proofOfSending=false`
+- `returnsProofGoodsLate`: `sales/returns?status=approved&proofOfSending=true`
+- `returnsUndecided`: `sales/returns?status=requested`
+- `lowStock`: `inventory?levels-lowOnly=true`
+- `unshipped`: `sales/orders?fulfillmentStatus=awaiting_shipment`
+- `awaitingTracking`: `sales/orders?status=shipped`
+- `undelivered`: `sales/orders?status=shipped`
+- `staleRefunds`: `sales/payments?tab=attention`
 
 ## Relationships
-- Sits beside `src/modules/shop-tasks/module.yaml` in the same module. The file content shows no explicit reference to it, so I can't state how the two are wired together.
+- Its only graph neighbor is `src/modules/shop-tasks/module.ts`. The file content doesn't show how that module loads or uses this YAML.
 
 ## Notes
-- The query keys (e.g. `tab`, `status`, `fulfillmentStatus`, `levels-lowOnly`) are the ones the target list's own URL state reads. Changing them requires matching the list pages.
-- Some rows open a list wider than the count. For example, `unshipped` covers every age.
-- `awaitingTracking` and `undelivered` currently resolve to the identical URL (`sales/orders?status=shipped`).
-- Paths are relative, with no leading slash or base URL.
+- Query keys must match the ones each list page reads from its own URL state, as the file's comment states.
+- Some rows open a list wider than the count they represent. For example, `unshipped` covers every age.
+- `awaitingTracking` and `undelivered` currently resolve to the same URL (`sales/orders?status=shipped`).
+- Paths are relative (no leading slash or host).
+- Query-key styles vary between entries, for example `fulfillment-late`, `fulfillmentStatus` and `levels-lowOnly`. Copy them exactly.

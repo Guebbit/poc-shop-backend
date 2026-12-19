@@ -1,64 +1,53 @@
 ---
 source: src/modules/account/session/jwt.ts
-source_sha256: 9e76f3bd242436b30fd1d92fd119e21eb412af01b2a0c537c0b38bcddce13058
-context_sha256: 392e8c0e9b62b0b0e2d10ff162d71bc97cb47ed794f0731eec277d6c3590ef68
-generated_at: 2026-12-14T11:43:40.378271+00:00
+generated_at: 2026-12-19T11:17:06.075889+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/session/jwt.ts
 
 ## Purpose
-JWT creation and verification for the account module's JWT session mode, built on `jose`. It issues and verifies this app's access and refresh tokens. Secrets, key rings, audiences, issuer and TTLs come from `./config`, which owns the policy.
+Creates and verifies this application's JWTs (access and refresh) using `jose`. Secrets, key rings, audiences, issuer and TTLs come from `./config`, which owns the policy. This file is where the account module issues and verifies its own tokens, and it reaches the `users` module for stored refresh tokens.
 
 ## Key elements
-- `TokenData`: the claims this app adds to every token.
-  - `sub`
-  - `auth_time`: when the user last proved themselves. It is copied forward and never re-stamped.
-  - `amr`: how the proof was made, using RFC 8176 values.
-  - `remember?`: the "remember me" tier.
-  - `sid?`: the session family. It appears on access tokens only.
-  - `client_id?`: set on access tokens only.
-- `AccessTokenData`: `TokenData` with `sid` required.
-- `FIRST_PARTY_CLIENT_ID`: the constant `'first-party'`. It is the only client this app issues access tokens to.
-- `RotatedSession`: what a rotation returns to the controller: `userId`, `accessToken`, `refreshToken` and `refreshMaxAgeMs`. `refreshMaxAgeMs` is `undefined` for browser-session logins, so the cookie stays a session cookie.
-- `TokenRejection`: an `Error` subclass carrying a `reason` of type `ResolveMissReason`. It marks refusals the caller can act on, which the resolver turns into a `{ miss }` answer. Any other error stays a rejection.
-- `carriedClaims` (internal): copies `sub`, `auth_time`, `amr` and `remember` to the next token. `remember` is included only when it is set.
-- `verifyAgainstRing` (internal): verifies a token with `jwtVerify` under these settings:
-  - Algorithm pinned to HS256.
-  - `typ` header must match the token kind (`at+jwt` for access, `rt+jwt` for refresh).
-  - `iss` and `aud` pinned per kind.
-  - Per-kind required registered claims.
-  - Payload shape checked by `carriesTokenClaims`.
-- `ringKeyLookup` (internal): resolves the key from the `kid` header through `keyForId`. A `kid` that names no current ring member is rejected as `invalid_signature`.
-- `rejectionOf` (internal): maps jose errors to `TokenRejection` reasons.
-  - Expired token: `expired`.
-  - Signature failure: `invalid_signature`.
-  - Wrong `typ`, or any other jose error: `malformed`.
-  - Non-jose errors are rethrown unchanged.
-- `verifyAccessToken(token)`: a stateless access-token check against the access ring. It returns `AccessTokenData`.
-- `verifyRefreshWithRow(token)`: verifies a refresh token against the refresh ring, then looks up the session row with `sessionRepository.findByHash(hashToken(token))`. It returns `{ data, row }`. The doc says it rejects with `revoked` unless the row is live and the account may still sign in. The implementation is cut off in the visible content.
+- **`TokenData`**: the claims in every token: `sub`, `auth_time`, `amr`, optional `remember`, and (access tokens only) `sid` and `client_id`.
+- **`AccessTokenData`**: `TokenData & { sid: string }`.
+- **`FIRST_PARTY_CLIENT_ID`**: the constant `'first-party'`, the only client access tokens are issued to (RFC 9068 requires the claim).
+- **`RotatedSession`**: what a rotation returns to the controller: `userId`, `accessToken`, `refreshToken` and `refreshMaxAgeMs`. `refreshMaxAgeMs` is `undefined` for a browser-session login so the cookie stays a session cookie.
+- **`TokenRejection`**: an error class carrying a kernel `ResolveMissReason`. It is the one rejection the resolver turns into a `{ miss }` answer. Any other error stays a plain rejection.
+- **`carriedClaims`** (internal): copies `sub`, `auth_time`, `amr` and `remember` (only if set) from one token to the next.
+- **`TOKEN_TYPE_HEADER`, `AUDIENCE_OF`, `REQUIRED_CLAIMS`** (internal): per-kind `typ` header (`at+jwt` / `rt+jwt`), audience and required registered claims.
+- **`rejectionOf`** (internal): maps jose errors to `TokenRejection`:
+  - `JWTExpired` becomes `expired`.
+  - `JWSSignatureVerificationFailed` becomes `invalid_signature`.
+  - A `typ` claim failure or any other `JOSEError` becomes `malformed`.
+  - Non-jose errors are rethrown.
+- **`carriesTokenClaims`** (internal): a type guard that checks the payload shape after the signature check. An access token must also have a string `sid`.
+- **`ringKeyLookup`** (internal): resolves the HMAC key from the `kid` header through `keyForId`. An unknown `kid` is rejected as `invalid_signature`.
+- **`verifyAgainstRing`** (internal): runs `jwtVerify` with HS256 pinned, plus `typ`, `iss`, `aud` and `requiredClaims` checks, then the shape guard.
+- **`verifyAccessToken(token)`**: a stateless access-token check. It returns `AccessTokenData`.
+- **`verifyRefreshWithRow(token)`**: verifies the refresh JWT, then looks up the session row with `sessionRepository.findByHash(hashToken(token))`. It rejects with `revoked` unless the row is live. A rotated-away (superseded) token is refused here, though the rotation itself still reads it.
 
-The imports show the file also deals with rotation, reuse detection, revocation and activity recording. Those parts are not visible in the content provided.
+The rest of the file is not shown in this excerpt. The imports suggest it also handles token minting, rotation and reuse detection.
 
 ## Relationships
-- `./config`: supplies the key rings, audiences, issuer, expiry and TTLs, and the rotation-grace and reuse-detection windows.
-- `./key-ring`: supplies `keyId` and `keyForId`. The latter is used for `kid` lookup.
-- `../repository`: `sessionRepository` and the `SessionRow` type. Refresh tokens are found by hash.
-- `@infrastructure/security/hash-token`: `hashToken`, used to look up a refresh token's row.
-- `@kernel/authentication`: the `ResolveMissReason` type, used by `TokenRejection`.
-- `@modules/users/friends/account`: `accountUserService`, the module's declared dependency on `users`.
-- `../domain/epoch`: `predatesSessionEpoch`.
-- `./activity`: `recordActivity`.
-- `./mint-guard`: `assertProofCurrent` and `assertSecondFactor`.
-- `../services/revocation`: `revokeFor`.
-- `./auth-context`: `resolveProof`.
-- `./family-liveness`: `resolveInLiveFamily`.
-- `./strategy`: the `SessionSnapshot` type.
-- Not visible in the provided content: the roles of `refresh.ts`, `get-refresh-token.ts`, `jwt-strategy.ts` and the authentication doc. Their roles are not described here.
+- **`./config`**: supplies key rings, expiry times, audiences, issuer, rotation grace and reuse-detection window.
+- **`./key-ring`**: `keyId` and `keyForId` pick and look up signing keys by `kid`.
+- **`@kernel/authentication`**: provides the `ResolveMissReason` type that `TokenRejection` carries.
+- **`../repository`**: `sessionRepository` and the `SessionRow` type for stored refresh sessions.
+- **`@infrastructure/security/hash-token`**: `hashToken` hashes the refresh token for the DB lookup.
+- **`@modules/users/friends/account`**: `accountUserService`, the declared `users` dependency.
+- **`./strategy`**: the `SessionSnapshot` type.
+- **`../domain/epoch`**: `predatesSessionEpoch`.
+- **`./activity`**: `recordActivity`.
+- **`./mint-guard`**: `assertProofCurrent` and `assertSecondFactor`.
+- **`../services/revocation`**: `revokeFor`.
+- **`./auth-context`**: `resolveProof`.
+- **`./family-liveness`**: `resolveInLiveFamily`.
+- The neighbor files `controllers/get-refresh-token.ts`, `services/refresh.ts` and `session/jwt-strategy.ts` are in the dependency graph. Their exact use of this file is not visible in the shown portion.
 
 ## Notes
-- Access and refresh tokens use different `typ` headers and different `aud` values. A refresh token presented as a bearer is therefore refused even if the two rings share a secret.
-- `auth_time`, `amr` and `remember` are copied forward on every access mint and rotation. `sid` and `client_id` are never carried forward.
-- A rotated-away refresh token still has its row, which reuse detection needs. `verifyRefreshWithRow` refuses it, though the rotation itself still reads it.
-- Related docs are at `docs/modules/account-sessions.md#jwt-mode-two-tokens-two-lifetimes-two-homes`.
+- `auth_time`, `amr` and `remember` are copied forward on every access mint and rotation, never re-stamped from the clock. Dropping `remember` on rotation would turn a session cookie into a persistent one.
+- `sid` and `client_id` are never carried forward. Each access token is stamped from the row it was minted against.
+- A refresh token is refused as a bearer even if the two rings share a secret, because `typ` and `aud` are pinned per kind.
+- A `kid` that names no current ring member is rejected as `invalid_signature`, which means "log in again".

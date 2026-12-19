@@ -1,37 +1,37 @@
 ---
 source: src/modules/shop-tasks/asyncapi.notifications.yaml
-source_sha256: 8d64005491efcf270f7987b4263b574d2d12be00abc4e65d92f5db70f35a2693
-context_sha256: 127167bfe627f158d2bb3f2f905e90162ad3e77c7777e1e7bdb759d9c3039d56
-generated_at: 2026-12-14T14:08:39.937922+00:00
+generated_at: 2026-12-19T12:08:47.583688+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/asyncapi.notifications.yaml
 
 ## Purpose
-An AsyncAPI **fragment** that defines the payloads of the buyer messages and staff work notices that only a shop sends on the `notifications` stream. It mirrors `./openapi.notifications.yaml` variant for variant. It is merged into the bundled `notifications` section only while the shop-tasks module exists. If the module is deleted, the stream's union falls back to the five notices every project has.
+An AsyncAPI **fragment** (not a standalone document) that adds the shop-only notification payloads to the `notifications` stream. It covers buyer messages and staff work notices that only a shop sends. It mirrors the variants of the module's `openapi.notifications.yaml`. The bundler merges it in only while the `shop-tasks` module exists. If the module is deleted, the stream's union falls back to the five notices every project has.
 
 ## Key elements
-- **`x-extends.NotificationPayload`**: appends 21 shop-specific payload schemas to the `NotificationPayload` union. The bundler handles this (`scripts/contracts/asyncapi-section-fragments.ts`). Examples:
-  - Buyer-facing: `NotificationFulfillmentHeldPayload`, `NotificationShipmentLostPayload`, `NotificationStockAlertPayload`, `NotificationFulfillmentDelayedPayload`, `NotificationCartLineRemovedPayload`, `NotificationWishlistItemRemovedPayload`, `NotificationCartMergeRefusedPayload`.
-  - Staff-facing: `NotificationStaffPurchaseHoldPlacedPayload`, `NotificationStaffReturnRequestedPayload`, `NotificationStaffOutcomeUnknownPayload`, `NotificationStaffTransfersDuePayload`, `NotificationStaffLowStockPayload`, `NotificationStaffUnshippedPayload`, `NotificationStaffStaleRefundsPayload`, and others.
-- **Params payload schemas** (`components.schemas`), one per notice type:
-  - `CartLineRemovedParamsPayload`: `productId` and a `titles` map of locale to name.
-  - `CartMergeRefusedLinePayload` and `CartMergeRefusedParamsPayload`: the refused lines, each with `productId`, `requested` (integer, at least 1) and `titles`.
-  - `FulfillmentDelayedParamsPayload`: order and fulfillment ids, `titles`, `agreedAt` and an optional `expectedAt`.
-  - `FulfillmentHeldParamsPayload`: a `notice` enum (`check_address` or `delayed`) and an optional `message` (max 500 characters).
-  - `ShipmentLostParamsPayload`: a `reason` enum (`lost` or `damaged`), plus optional `message`, `owed` and `expectedAt`.
-  - `PurchaseHoldPlacedParamsPayload`: `userId` and `until` (a date-time).
-- **`Notification*Payload` envelopes**: each is an object with a `code` enum holding a single value, such as `shop-tasks.fulfillment-held`, and a `params` `$ref` to its params schema. The visible envelopes all share the same fields:
-  - Required: `id`, `audience` (`own` or `staff`), `code`, `params`, `severity` (`info`, `success`, `warning` or `error`) and `createdAt`.
+- **`x-extends.NotificationPayload`** appends 21 payload schemas to the base `NotificationPayload` union. They fall into three groups:
+  - Staff-only notices: purchase hold placed, return requested, outcome unknown, transfers due, preorders late, delivery holds open, returns awaiting goods, returns proof-goods late, returns undecided, low stock, unshipped, awaiting tracking, undelivered, stale refunds.
+  - Fulfillment and shipment notices: fulfillment held, fulfillment delayed, shipment lost, stock alert.
+  - Cart and wishlist notices: cart line removed, wishlist item removed, cart merge refused.
+- **`Notification*Payload` schemas** are the union members. Each is a closed object (`additionalProperties: false`) with these fields:
+  - Required: `id`, `audience` (`own` or `staff`), `code`, `params`, `severity` (`info`, `success`, `warning` or `error`), `createdAt`.
   - Optional: `readAt`.
-  - All set `additionalProperties: false`.
+  - `code` is a single-value enum. Examples are `shop-tasks.staff.purchase-hold-placed`, `shop-tasks.fulfillment-held`, `shop-tasks.shipment-lost` and `shop-tasks.stock-alert`.
+  - `params` is a `$ref` to a params schema.
+- **`*ParamsPayload` schemas** define each notice's `params`. The visible ones are:
+  - `CartLineRemovedParamsPayload`: `productId` and a locale-to-title map `titles`.
+  - `CartMergeRefusedLinePayload` and `CartMergeRefusedParamsPayload`: a `lines` array, where each line has `productId`, `requested` (an integer, minimum 1) and `titles`.
+  - `FulfillmentDelayedParamsPayload`: order and fulfillment-order ids, `titles`, `agreedAt` and an optional `expectedAt`.
+  - `FulfillmentHeldParamsPayload`: a `notice` enum (`check_address` or `delayed`) and an optional `message` of at most 500 characters.
+  - `ShipmentLostParamsPayload`: a `reason` enum (`lost` or `damaged`), an optional `message`, `owed` and `expectedAt`.
+  - `PurchaseHoldPlacedParamsPayload`: `userId` and `until` (date-time).
 
 ## Relationships
-- **`src/modules/shop-tasks/openapi.notifications.yaml`**: the REST-side counterpart. This file repeats its variants rather than referencing it, because an AsyncAPI document is validated and generated on its own. The two are kept consistent by the producer being typed against both.
+- `src/modules/notifications/openapi.yaml` is the listed graph neighbor. This file's header says it mirrors the variants of the module's `openapi.notifications.yaml`, and the two are kept in step by the producer being typed against both. They are not linked by `$ref`.
+- The file's header says the bundler merges it into the base `notifications` AsyncAPI section by way of `x-extends`.
 
 ## Notes
-- This is not a standalone document. It needs the bundler to merge it, and it relies on `x-extends`.
-- Schema order matters. Members and params are listed before the union that names them, because the generated Zod schemas are `const`s.
-- `NotificationStockAlertPayload` references `CartLineRemovedParamsPayload` as its `params`.
-- When you add or change a variant, change it in both this file and `openapi.notifications.yaml`.
+- Schemas are deliberately **repeated, not referenced** across files. An AsyncAPI document is validated and generated on its own.
+- Order matters. Members are listed before the union that names them, because the generated Zod schemas are `const`s.
+- `StockAlert` reuses `CartLineRemovedParamsPayload` for its `params`.

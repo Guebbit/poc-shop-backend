@@ -1,27 +1,26 @@
 ---
 source: src/modules/invoicing/templates/documents/logo.svg
 source_sha256: f0369036ee141a16df2a4c7452b363b71a1befb8252e6c1c5f6d4421c7f68e95
-context_sha256: 06584f99140f9a54b8c20aebb6aa6b28b9f994e5e73fcc14ade25a20c517b6e8
-generated_at: 2026-12-14T12:49:19.298122+00:00
+context_sha256: 358123b9abd2a2f3d4a47b6e9dad49bf1b1faf5bfd38c6d371ea20ddd0003a39
+generated_at: 2026-12-19T11:33:55.868371+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/invoicing/templates/documents/logo.svg
 
 ## Purpose
-A static SVG logo asset for the invoicing module's document templates. It is a wordmark with a round icon on the left, rendered in two teal/cyan tones. Document templates can use it as the brand image on generated invoices.
+A static SVG logo (577×176, `viewBox="0 0 577.347 175.894"`) for use in invoicing document templates. It is a wordmark made of a rounded "swirl"/"d"-style emblem followed by lowercase lettering, drawn in a two-tone teal palette.
 
 ## Key elements
-- **Root `<svg>`**: `width="577"`, `height="176"`, `viewBox="0 0 577.347 175.894"`, with the SVG and xlink namespaces declared.
-- **Dark layer (`#00838f`)**: a group of letter paths and a large rounded icon path. This layer sits slightly offset (about 5px down and right) from the light layer, so it reads as a drop shadow or depth effect.
-- **Light layer (`#00bcd4`)**: a second group of the same glyph shapes in a brighter cyan, drawn on top of the dark layer.
-- **Paths**: each letter of the wordmark is its own `<path>` with an inline `style="fill:..."`. The wordmark's shapes include a "u", an "e", two "b"-like glyphs, an "i" (stem plus dot) and a "t". The wording is not stated in the file, so this is a reading of the outlines.
-- There is no text, script, gradient or external reference. All colors are inline fills.
+- **Root `<svg>`**: fixed `width="577"` and `height="176"`, with the SVG and xlink namespaces declared.
+- **Shadow layer** (`#00838f`, dark teal): a `<g>` of letter paths, plus a separate emblem path. Each is offset a few pixels down and to the right of the foreground copy, which gives a drop-shadow or depth effect.
+- **Foreground layer** (`#00bcd4`, light teal): a second `<g>` of letter paths that repeat the same shapes. Letters seen include "u", "e", two "d"-like glyphs, "i" and "t".
+- **Styling**: each path sets its colour inline with `style="fill:..."`. There are no CSS classes, gradients, `<defs>`, text elements or embedded images in the visible content.
 
 ## Relationships
-- `src/modules/invoicing/module.ts` is the only graph neighbor. The file's content does not show how it is loaded, so the module presumably references or registers it as an invoicing asset.
+- `src/modules/invoicing/openapi.yaml` is the only graph neighbor. The visible SVG content has no reference to it, so the link is probably only that the API spec or the document templates reference the logo asset. The SVG content doesn't confirm how.
 
 ## Notes
-- The file is large, mostly because of long path data. Edit it in a vector editor, not by hand.
-- Colors are hard-coded inline, so recoloring means changing both fill values, `#00838f` and `#00bcd4`.
-- The fixed `width` and `height` attributes give a default size of 577×176. Scaling is controlled through `viewBox`.
+- Colours are hardcoded (`#00838f`, `#00bcd4`). Rebranding means editing every path's `style` attribute.
+- The shapes are raw path data, not live text, so the wordmark can't be edited as text and doesn't depend on fonts.
+- The file is minified onto very few lines, so diffs will be noisy.

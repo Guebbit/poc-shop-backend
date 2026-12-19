@@ -1,68 +1,36 @@
 ---
 source: src/modules/account/services/deletion-sign-in.ts
-<<<<<<< HEAD
 source_sha256: 74f076968f42841a89d5afd04313b48721d6c78c8735dee8fae98af4b1c671d2
 context_sha256: 9bce87d8071b4bfd01e90d3b1876bda4369a057d99a2df594a87739d568f002e
-generated_at: 2026-12-14T11:36:20.013677+00:00
-=======
-generated_at: 2026-12-19T06:18:16.520617+00:00
->>>>>>> core
+generated_at: 2026-12-19T11:15:21.210744+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/services/deletion-sign-in.ts
 
 ## Purpose
-<<<<<<< HEAD
-Handles the sign-in side of the account-deletion grace period. When an account whose owner scheduled its erasure logs in, no session is issued. Instead, the login returns a "claim check" (a restore challenge token). Redeeming it at `POST /account/login/restore` cancels the deletion and lets the caller start the session.
+Handles the sign-in side of the account-deletion grace period. When a user who has scheduled their account's erasure logs in, no session is created. They get a short-lived "claim check" token. Redeeming it at `POST /account/login/restore` cancels the deletion and returns what the caller needs to start the session.
 
 ## Key elements
-- **`buildDeletionPending(user, amr)`**: Issues a `DELETION_RESTORE_TOKEN_TYPE` token through `issueToken`. The token lives for `MFA_CHALLENGE_TTL_MS` and stores the `amr`. It returns a `DeletionPending` body with `deletionPending: true`, `challenge`, `expiresAt` and `purgeAt` (ISO strings). It is marked `@internal` and is meant to be called only by the login doors. It is called after every factor has passed, so the second factor is asked only once.
-- **`RestoredSignIn`**: The interface a successful redemption returns: `{ user, amr }`.
-- **`restoreAtSignIn(challenge, context)`**: The exported handler logic for `POST /account/login/restore`. It looks up a live token entry with `findLiveTokenEntry`, then redeems it. Database errors are mapped through `rejectDatabaseEnvelope('auth', error)`.
-- **`redeem` (private)**: Refuses with a 401 (`account.login.restore-challenge-invalid`) if there is no live entry, no stored `amr`, or the user is no longer `isRestorable`. Otherwise it calls `spendThen` with `restoreWrites(user, new Date())`. If the spend succeeded, it runs `finishRestore(user, 'sign-in', context)` and returns `generateSuccess({ user, amr })`. If not, it returns the same 401.
+- **`buildDeletionPending(user, amr)`**: Issues a `DELETION_RESTORE_TOKEN_TYPE` token through `issueToken`. The token lives for `MFA_CHALLENGE_TTL_MS` and stores the `amr` (how the sign-in was proven). It returns a `DeletionPending` body with `deletionPending: true`, `challenge`, `expiresAt` and `purgeAt`. It is marked `@internal` and is meant to be called only by the login flows, not exposed on `accountService`. It is minted only after all of the account's factors have passed, so the second factor is asked for once.
+- **`RestoredSignIn`**: Interface with `{ user, amr }`. It is what a successful redemption hands back.
+- **`redeem` (private)**: Refuses with a 401 if the token entry is missing, has no `amr`, or the user is no longer `isRestorable`. Otherwise it calls `spendThen` with `restoreWrites(user, new Date())`, which spends the token and restores the account in one transaction. If the spend wins, it runs `finishRestore(user, 'sign-in', context)` and returns `generateSuccess({ user, amr })`. If the spend loses, it returns the refusal.
+- **`restoreAtSignIn(challenge, context)`**: Exported entry point for `POST /account/login/restore`. It looks up the live token with `findLiveTokenEntry`, then calls `redeem`. Database errors are mapped through `rejectDatabaseEnvelope('auth', error)`.
 
 ## Relationships
-- **`src/modules/account/services/account-deletion.ts`**: Supplies `restoreWrites` and `finishRestore`, which do the actual restore.
-- **`src/modules/account/services/tokens.ts`**: Supplies `issueToken`, `findLiveTokenEntry` and `spendThen`.
-- **`src/modules/account/services/two-factor-challenge.ts`**: Supplies `MFA_CHALLENGE_TTL_MS`, which sets the claim check's lifetime.
-- **`src/modules/account/token-types.ts`**: Supplies `DELETION_RESTORE_TOKEN_TYPE`.
-- **`src/modules/users/index.ts`** (and `src/modules/users/authenticatable.ts`): Supplies `isRestorable` and the `UserDocument` type.
-- **`src/infrastructure/http/response.ts`**: Supplies `generateReject` and `generateSuccess`.
-- **`src/infrastructure/http/errors.ts`**: Supplies `rejectDatabaseEnvelope`.
-- **`src/infrastructure/i18n/index.ts`**: Supplies `t` for the refusal message.
-- **Controllers** (`src/modules/account/controllers/post-login.ts`, `post-login-2fa.ts`, `get-oauth-callback.ts`): These are graph neighbors and the likely login doors that use this module. Only the file's own docs say that the login doors call `buildDeletionPending`.
-- **`src/modules/account/services/index.ts`**: A graph neighbor. `buildDeletionPending` is documented as kept off `accountService`.
+- **`tokens.ts`**: Provides `issueToken`, `findLiveTokenEntry` and `spendThen`. These handle token minting, lookup and spending.
+- **`token-types.ts`**: Provides `DELETION_RESTORE_TOKEN_TYPE`.
+- **`two-factor-challenge.ts`**: Provides `MFA_CHALLENGE_TTL_MS`, which this file reuses as the claim check's TTL.
+- **`account-deletion.ts`**: Provides `restoreWrites` and `finishRestore`, which carry out the actual cancellation of the deletion.
+- **`@modules/users`** (`index.ts`, `authenticatable.ts`): Provides `isRestorable` and the `UserDocument` type.
+- **`@infrastructure/http/response`** and **`errors.ts`**: Provide `generateSuccess`, `generateReject` and `rejectDatabaseEnvelope`.
+- **`@infrastructure/i18n`** (`index.ts`, `context.ts`): `t()` supplies the localized 401 message for an invalid restore claim check.
+- **Controllers** (`post-login.ts`, `post-login-2fa.ts`, `get-oauth-callback.ts`): These are the login doors that call this module. The file's own docs say only the login doors may mint the claim check.
+- **`src/modules/account/services/index.ts`**: Neighbor in the dependency graph. The file's docs say `buildDeletionPending` stays off `accountService`.
 
 ## Notes
-- Every refusal returns the same 401. This covers unknown, expired and already-spent tokens, and accounts whose grace period has ended.
-- The token spend and the restore writes happen in one transaction. If the write fails, the spend rolls back and the claim check stays usable for a retry. Only the request whose own write removed the token may restore.
-- `restoreAtSignIn` returns the user and `amr` and does not create the session. The caller mints it.
-- `purgeAt` falls back to `new Date()` only to satisfy the optional schema type. `isRestorable` guarantees it is set.
-=======
-Handles the sign-in side of the account-deletion grace period. When an account whose owner scheduled erasure signs in, it gets no session. It gets a "claim check" (a restore challenge token). Redeeming that token at `POST /account/login/restore` cancels the deletion and yields the data needed to start the session.
-
-## Key elements
-- **`buildDeletionPending(user, amr)`** issues a `DELETION_RESTORE_TOKEN_TYPE` token through `issueToken`. The token lives for `MFA_CHALLENGE_TTL_MS` and carries the `amr` (how the sign-in was proven). It returns a `DeletionPending` body with `deletionPending: true`, `challenge`, `expiresAt` and `purgeAt`. It is marked `@internal`: it mints a claim check without a password, so only the login doors may call it, and it is kept off `accountService`.
-- **`RestoredSignIn`** is the interface `{ user, amr }` returned on a successful redemption.
-- **`restoreAtSignIn(challenge, context)`** is the exported entry point for `POST /account/login/restore`. It looks up the live token with `findLiveTokenEntry` and passes the result to the private `redeem`. Database errors are mapped through `rejectDatabaseEnvelope('auth', error)`.
-- **`redeem`** (private) checks that the token entry exists, has an `amr`, and that the user is still `isRestorable`. It then calls `spendThen` with `restoreWrites(user, new Date())`, so the token spend and the restore writes run together. If the spend succeeds, it runs `finishRestore(user, 'sign-in', context)` and returns `generateSuccess({ user, amr })`.
-
-## Relationships
-- **`./account-deletion`** supplies `restoreWrites` and `finishRestore`, which do the actual restore work.
-- **`./tokens`** supplies `issueToken`, `findLiveTokenEntry` and `spendThen`.
-- **`./two-factor-challenge`** supplies `MFA_CHALLENGE_TTL_MS`, so the claim check has the same lifetime as an MFA challenge.
-- **`../token-types`** supplies `DELETION_RESTORE_TOKEN_TYPE`.
-- **`src/modules/users/index.ts`** supplies `isRestorable` and the `UserDocument` type.
-- **`src/infrastructure/http/response.ts`** supplies `generateSuccess` and `generateReject`.
-- **`src/infrastructure/http/errors.ts`** supplies `rejectDatabaseEnvelope`.
-- **`src/infrastructure/i18n/index.ts`** supplies `t`, used for the 401 message `account.login.restore-challenge-invalid`.
-- **Controllers** `post-login.ts`, `post-login-2fa.ts` and `get-oauth-callback.ts` are the login doors that sit in the same dependency graph. `restoreAtSignIn` returns `{ user, amr }` so the caller can mint the session.
-
-## Notes
-- Every refusal returns the same 401 with one message. It covers an unknown, expired or spent token, a missing `amr`, and an account whose grace has ended.
-- The token is minted only after every factor the account has passed, so the second factor is asked once.
-- Only the request whose own write removed the token may restore. If the write fails, the spend rolls back and the token stays live for a retry.
-- `buildDeletionPending` falls back to `new Date()` for `purgeAt`. `isRestorable` guarantees `purgeAt` is set, and the optional type comes from the schema.
+- Every refusal returns the same 401: unknown, expired, spent, or an account whose grace period ran out. The response does not reveal which case it was.
+- Only the request whose own write removed the token may restore. A concurrent second redeem gets the refusal.
+- A failing write rolls the spend back, so the claim check stays valid for a retry.
+- `buildDeletionPending` falls back to `new Date()` for a missing `purgeAt`. `isRestorable` already guarantees it is set, so this only satisfies the schema's optional type.
 - `expiresAt` is computed from `Date.now()` after the token is issued, so it may differ slightly from the token's stored expiry.
->>>>>>> core

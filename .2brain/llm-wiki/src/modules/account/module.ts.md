@@ -1,63 +1,59 @@
 ---
 source: src/modules/account/module.ts
 source_sha256: b1c069b65e67115d59d6040614d3a010eeca5c369eb140991a7ee80e1180fc3b
-context_sha256: 518d28af8aed8a71a56e42c4316db2091b4772f303c530228ad4aedc7fa7fd72
-generated_at: 2026-12-14T11:32:13.274302+00:00
+context_sha256: 5252d9fae18d853ffa905f784bd4a72351308e4bc4b80b1b5c6e17c72db80291
+generated_at: 2026-12-19T11:13:52.261099+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/account/module.ts
 
 ## Purpose
-Manifest entry for the `account` module. It covers authentication and the account lifecycle: signup, login, refresh, password reset, logout everywhere, and two-step account deletion. It is mounted at `/account`, separate from `/users`, and is a second service over the same User record that `users` owns. The file wires routes, jobs, config, rate limits, personal-data handlers, a queue consumer and domain-event subscriptions into the module registry.
+Manifest entry for the `account` module, which handles authentication and the account lifecycle: signup, login, refresh, password reset, logout everywhere, and two-step account deletion. It wires the module's routes, config, jobs, rate limits, personal-data handling, queue consumer and domain-event subscriptions into the app. It is a separate service over the `users` record, mounted at `/account` while `/users` is a different mount.
 
 ## Key elements
+- **Default export** (`satisfies AppModule`): the module manifest.
+  - `name: 'account'`, mounted at `/account` with `router` from `./routes`.
+  - `jobs: accountJobs`, `rateLimits: accountRateLimits`.
+  - `publicConfig`: resolves the session config, OAuth providers and Terms version for `GET /config`, using `accountService` and `termsVersion()`.
+  - `config`: config slices from `accountConfig`, `exportStoreConfig`, `breachedPasswordsConfig`, `sessionConfig` and `oauthConfig`.
+  - `reencrypt: reencryptTotpSecrets`: re-encrypts TOTP secrets, which sit on the `users` document but are encrypted under this module's key.
+  - `locales` and `templates`: directories next to the file.
 - **`onRegistered(modules)`**: runs once every enabled module is known. It does three things:
   - Registers `accountAuthResolver` through `registerAuthResolver`.
-  - Resolves the `personalData` sections from all modules with `resolvePersonalDataSections` and stores them with `setPersonalDataSections`.
+  - Resolves the personal-data sections with `resolvePersonalDataSections(modules)` and stores them with `setPersonalDataSections`.
   - Collects each module's `accountView` and passes them to `setAccountViews`.
-- **Default export** (`satisfies AppModule`), with these fields:
-  - `name: 'account'`.
-  - `mounts`: `/account` → `router`.
-  - `jobs`: `accountJobs`.
-  - `publicConfig`: returns the session config, OAuth providers and `termsVersion()` for `GET /config`.
-  - `rateLimits`: `accountRateLimits`.
-  - `personalData`: three sections (see below).
-  - `consumers`: `runExportJob` on `WORKER_CHANNELS.ACCOUNT_EXPORT`, with kind `heavy`, payload schema `AccountExportJobPayloadSchema` and `prefetch: 1`.
-  - `config`: slices from `accountConfig`, `exportStoreConfig`, `breachedPasswordsConfig`, `sessionConfig` and `oauthConfig`.
-  - `reencrypt`: `reencryptTotpSecrets`.
-  - `onRegistered`.
-  - `subscribe`.
-  - `locales` and `templates`: directories next to the file.
-- **`personalData` sections**:
-  - `accountExports`: `collect` resolves `undefined`, because an export copies what the other sections already say. `erase` calls `eraseExports`.
-  - `sessions`: `collect` calls `exportSessions` (metadata only). `erase` calls `eraseSessionsAndTokens`, which also removes one-time tokens.
-  - `erasureLedger`: `collect` resolves `undefined`. `erase` calls `recordErasure`, which writes the ledger row inside the erasure transaction.
-- **`subscribe()`** registers four domain-event handlers:
-  - `USER_SETUP_REQUESTED`: loads the user through `accountUserService.getById` and calls `requestAccountSetup`. A user deleted before the event fires is dropped.
-  - `USER_DEACTIVATED`: calls `revokeFor('deactivation', userId)`, so one-time links stop being spendable after a ban.
+- **`personalData`**: this module's three sections.
+  - `accountExports`: `collect` resolves `undefined`, and `erase` calls `eraseExports`.
+  - `sessions`: `collect` calls `exportSessions`, and `erase` calls `eraseSessionsAndTokens`. Erasing also removes the one-time tokens.
+  - `erasureLedger`: `collect` resolves `undefined`, and `erase` calls `recordErasure`, which writes the ledger row inside the erasure transaction.
+- **`consumers`**: consumes the `WORKER_CHANNELS.ACCOUNT_EXPORT` queue as kind `heavy`. It runs `runExportJob`, validates payloads with `AccountExportJobPayloadSchema`, and sets `prefetch: 1`.
+- **`subscribe()`**: registers domain-event handlers.
+  - `USER_SETUP_REQUESTED`: loads the user through `accountUserService` and calls `requestAccountSetup`. If the user is gone, the request is dropped.
+  - `USER_DEACTIVATED`: calls `revokeFor('deactivation', userId)`.
   - `USER_DELETION_CANCELED`: calls `handleRestoredByStaff`.
-  - `ACCOUNT_ANALYTICS_CONSENT_WITHDRAWN`: calls `resolveAnalyticsProvider().forget(userId)`. A rejection fails the dispatch, so the outbox retries it and parks it `dead` with an alert.
+  - `ACCOUNT_ANALYTICS_CONSENT_WITHDRAWN`: calls `resolveAnalyticsProvider().forget(userId)`.
 
 ## Relationships
-- **`src/kernel/registry.ts`**: supplies the `AppModule` type and `resolvePersonalDataSections`.
-- **`src/kernel/authentication.ts`**: `registerAuthResolver` installs this module's resolver for the app's guards.
-- **`src/kernel/events.ts`**: `onDomainEvent` backs the subscriptions.
-- **`@modules/users`**: provides the `USER_*` event constants and `accountUserService` (via `friends/account`). The two modules share the User document.
-- **`src/infrastructure/observability/analytics/index.ts`**: `resolveAnalyticsProvider` is used on consent withdrawal.
-- **`src/modules/account/events.ts`**: defines `ACCOUNT_ANALYTICS_CONSENT_WITHDRAWN`.
-- **`src/modules/account/config.ts`, `./session/config`, `src/modules/account/oauth/config.ts`**: supply the config slices.
-- **`src/modules/account/consent-record.ts`**: supplies `termsVersion`.
-- **`src/modules/account/rate-limits.ts`**: supplies `accountRateLimits`.
-- **`src/modules/account/jobs.ts`**: supplies `accountJobs`.
-- **`src/modules/account/asyncapi.internal.yaml`**: declares the export queue consumed here.
-- **`./services/*`, `./session/*` and `./routes`**: provide the handlers, erasure functions, export job, resolver and router that this file wires together.
-- **`shared/rules/jobs.yaml`, `shared/rules/rate-limits.yaml`, `src/modules/account/module.yaml`**: related declarations in the graph. This file does not import them.
-- **`src/modules/access/module.ts`**: appears as a graph neighbor. This file has no visible direct interaction with it.
+- `src/kernel/registry.ts`: supplies the `AppModule` type and `resolvePersonalDataSections`. Every module declares its own `personalData`, and this module resolves the combined list.
+- `src/kernel/authentication.ts`: `registerAuthResolver` installs the session resolver from `./session/resolver`.
+- `src/kernel/events.ts`: `onDomainEvent` is used for all subscriptions.
+- `@modules/users`: provides the `USER_SETUP_REQUESTED`, `USER_DEACTIVATED` and `USER_DELETION_CANCELED` events and the `accountUserService` friend. This module shares the User document with `users`.
+- `src/modules/account/events.ts`: defines `ACCOUNT_ANALYTICS_CONSENT_WITHDRAWN`.
+- `src/infrastructure/observability/analytics/index.ts`: `resolveAnalyticsProvider` supplies the provider that forgets a user.
+- `src/modules/account/config.ts` and `src/modules/account/oauth/config.ts`: supply the config slices.
+- `src/modules/account/consent-record.ts`: supplies `termsVersion`.
+- `src/modules/account/jobs.ts`: supplies `accountJobs`.
+- `./rate-limits`, `./routes`, `./services/*`, `./session/*`: the implementations this manifest wires together.
+- `src/modules/account/asyncapi.internal.yaml`: declares the export worker queue this module consumes.
+- `src/modules/account/asyncapi.domain-events.yaml`: the module's domain-event contract.
+- `shared/rules/jobs.yaml` and `shared/rules/rate-limits.yaml`: rule files that sit alongside the jobs and rate-limit definitions this module exposes.
+- `src/modules/access/module.ts` and `src/modules/account-tasks/module.ts`: sibling modules the dependency graph links to this one. This file has no direct interaction with them. Any link runs through the registry or the shared User document.
 
 ## Notes
-- The auth resolver is installed in `onRegistered`, not at import time. Importing the file (for a type or in a test) does not install it.
-- `POST /account/export` reaches other modules without any import. Each module declares its own `personalData`, and this module resolves the list in `onRegistered` and hands it to the export worker through `src/modules/account/services/personal-data-registry.ts`.
-- The User document is shared with `users`, and credentials stay on it on purpose. A schema change there has to be agreed in both modules.
-- TOTP secrets live on the `users` document but are encrypted under this module's key, which is why `reencrypt` is declared here.
-- This module owns the `accountexports`, `sessions`, `verificationtokens` and `erasureledgers` collections.
+- The auth resolver is installed in `onRegistered`, not at import time. Importing the file, for example in a test or for a type, does not install it.
+- The export build assembles every other module's section. This module's own `accountExports` and `erasureLedger` sections contribute no data to an export, because `collect` returns `undefined`, which omits the section. They only declare erasure behavior.
+- The export path has no import-graph edge to the modules it reads from. Sections are collected through the registry, handed in via `./services/personal-data-registry`, and the worker only assembles what it is given.
+- `users` and `account` both read and write the User document, so a schema change to it has to be agreed in both modules. Credentials stay on that document on purpose.
+- If the analytics `forget` call rejects, the dispatch fails. The outbox then retries it and parks it as `dead`, which alerts.
+- A ban ends sessions in `users`' own save. The `USER_DEACTIVATED` handler also revokes one-time links, such as password reset and email change, so they can't be spent afterwards.

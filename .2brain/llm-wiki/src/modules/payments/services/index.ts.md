@@ -1,39 +1,42 @@
 ---
 source: src/modules/payments/services/index.ts
-source_sha256: ebedceb8711dd4ded7982cbea3851d0488c46c912972b495a39b362a7920a18c
-context_sha256: 74ab844cb9a943a5a8e96174c5e6ca78e1e418cd5e1acb234f4871a83d014784
-generated_at: 2026-11-22T06:50:43.957296+00:00
+source_sha256: d2d8c4709bf6338f408b8d4a0e77840438dee51d1f36353aa7c5576df0275690
+context_sha256: f9b18b4e06435ff280457f5ddde9559fcb4dac479eba899db42ffeeb7762a577
+generated_at: 2026-12-19T11:57:34.973983+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/services/index.ts
 
 ## Purpose
-Barrel and public entry point for the payments module's services. It collects the per-flow service files (intent, settlement, refunds, etc.) into a single `paymentService` object and re-exports a few errors, types and a config value. The module doc describes the design: one file per flow, an order's move to `paid` as the gate, at-most-once refunds, and the provider's webhook as the authority.
+Barrel and public entry point of the payments service layer. It gathers the per-flow service files (intent, settlement, refunds, offline, transfer and others) into one `paymentService` object. It also re-exports a few errors, types and config values. The module doc says the design is "one file per flow, not one big file", with the provider behind a port.
 
 ## Key elements
-- **`paymentService`**: the module's one service handle. It bundles these groups:
-  - Starting and settling payments: `createIntent`, `confirmPayment`, `syncPayment`, `receiveWebhook`, `applyWebhookSettlement`.
-  - Reads and views: `getById`, `orderIdOf`, `getForOrder`, `listForOrder`, `getRefund`, `refundOf`, `withActions`, `presentWithActions`, `listPayments`, `listRefunds`, `listAttention`, `methodMix`.
-  - Refunds: `refundPayment`, `openReturnRefund`, `returnRefundState`, `sendOpenedRefund`, `settleRefundByHand`, `cancelRefund`, `syncRefunds`, `settledRefundPayloads`, `refundLegalDue`.
-  - Disputes: `disputeStanding`, `keptInOtherCurrencyOn`.
-  - Background jobs: `retryOpenRefunds`, `reconcileStalePayments`.
-  - Offline and transfer payments: `recordOfflinePayment`, `openTransferPayment`.
-  - Retention and privacy: `detachUserId`, `findOwnPayments`, `findOwnPaymentsForExport`, `reapAbandonedPayments`.
-  - Notifications: `mailPaymentReceived`, `mailRefundIssued`, `mailRefundUndeliverable`.
-  - Access scoping: `callerScope`, `payerScope`, `buyerOrderScope`, `readsAllPayments`.
-  - Config: `listPaymentMethods`.
-- **Re-exports**: `RefundLeftOpenError`, `WebhookProviderUnknownError`, the types `OfflinePaymentInput`, `OpenedReturnRefund`, `MixRow` and `PaymentMethodInfo`, and `paymentAttentionMinutes` from `../config`.
+- **`paymentService`**: the single service handle, named like `paymentRepository`. It groups these areas:
+  - **Intent and settlement:** `createIntent`, `confirmPayment`, `syncPayment`, `receiveWebhook`, `applyWebhookSettlement`.
+  - **Reads:** `getById`, `orderIdOf`, `getForOrder`, `listForOrder`, `getRefund`, `refundOf`, `withActions`, `presentWithActions`.
+  - **Refunds:** `refundPayment`, `openReturnRefund`, `returnRefundState`, `sendOpenedRefund`, `settleRefundByHand`, `cancelRefund`, `refundableOnOrder`, `syncRefunds`, `settledRefundPayloads`, `refundLegalDue`.
+  - **Disputes:** `disputeStanding`, `keptInOtherCurrencyOn`.
+  - **Background jobs:** `retryOpenRefunds`, `reconcileStalePayments`.
+  - **Offline and transfer payments:** `recordOfflinePayment`, `openTransferPayment`.
+  - **Listing and stats:** `listPayments`, `listRefunds`, `listAttention`, `attentionCounts`, `methodMix`, `listPaymentMethods`.
+  - **Retention and user data:** `detachUserId`, `findOwnPayments`, `findOwnPaymentsForExport`, `reapAbandonedPayments`.
+  - **Mail:** `mailPaymentReceived`, `mailRefundIssued`, `mailRefundUndeliverable`.
+  - **Scope helpers:** `callerScope`, `payerScope`, `buyerOrderScope`, `readsAllPayments`.
+- **Re-exports:** `RefundLeftOpenError` and `WebhookProviderUnknownError` (from `./errors`), the types `OfflinePaymentInput`, `OpenedReturnRefund`, `MixRow` and `PaymentMethodInfo`, and `paymentAttentionMinutes` from `../config`.
 
 ## Relationships
-- Imports from the sibling files `./intent`, `./settlement`, `./refunds`, `./return-refunds`, `./external-refunds`, `./effects`, `./offline`, `./transfer`, `./notify`, `./scope`, `./view`, `./retention`, `./list`, `./stats`, `./deadline`, `./disputes` and `./errors`. It contains no logic of its own.
-- `../config` (`src/modules/payments/config.ts`) supplies `listPaymentMethods`, `PaymentMethodInfo` and `paymentAttentionMinutes`.
-- The listed payments controllers (`get-payment`, `get-payments`, `get-order-payments`, `get-refund`, `get-refunds`, `get-payment-attention`) sit next to this barrel in the graph. They are plausibly consumers of `paymentService`, but the file itself doesn't show this.
-- Other modules and tests in the neighbor list (cart `checkout.ts`, invoicing `issue-credit-note.ts`, and the cart, invoicing and account tests) are related through the graph. The file doesn't say which members of `paymentService` they use.
+- **Config:** `../config` (`src/modules/payments/config.ts`) supplies `listPaymentMethods`, `PaymentMethodInfo` and `paymentAttentionMinutes`, which are re-exported through this file.
+- **Controllers:** the `get-payment`, `get-payments`, `get-order-payments`, `get-refund`, `get-payment-attention` and `get-payment-attention-counts` controllers sit next to this module. They presumably call `paymentService` for reads and listings.
+- **Other modules:** `src/modules/cart/services/checkout.ts` and `src/modules/invoicing/services/issue-credit-note.ts` are neighbors that likely call `paymentService` for payment and refund data. Their integration tests (checkout interleavings, product-removal-protects-orders, credit-note tests) and the account shop contract test sit in the same dependency neighborhood.
+- **Test doubles:** `scenarios/support/doubles/payments/levers.ts` is the payments test double, which stands in for the provider port.
 
 ## Notes
-- Some functions are deliberately **not** published: `settlePayment`, `applyWebhookDelivery` and `performRefund`. They are the choreography beneath the guarded entry points, and a caller using them directly would skip the scope, own-money and order-gate guards.
-- `refundForOrder` and `cancelOpenIntentForOrder` are also kept off the object, because only the `order.canceled` listener uses them.
-- The module doc says the `order.canceled` listener, `refundPayment` and `openReturnRefund` are each made at-most-once by `addRefund`'s conditional write on `amountRefunded`.
-- The module doc says money moves only if the order is `paid`. A slipped-away order is refunded immediately.
-- The service object is named `paymentService` after the record it serves, like `paymentRepository`.
+- Some functions are deliberately **not** published: `settlePayment`, `applyWebhookDelivery` and `performRefund`. They are the choreography beneath the guarded entry points, so calling them directly would skip the scope, own-money and order-gate checks.
+- `refundForOrder` and `cancelOpenIntentForOrder` are also left off the object. They serve the `order.canceled` listener only.
+- Guarantees stated in the module doc:
+  - Only a `pending` order's owner can start paying.
+  - The gate is the order's move to `paid`, not the charge. A slipped-away order is refunded immediately, so money moves only if the order says `paid`.
+  - Refunds are at-most-once through `addRefund`'s conditional write on `amountRefunded`. This covers the `order.canceled` listener, `refundPayment` and `openReturnRefund`.
+  - The provider's webhook is the authority. The browser's confirmation is only a hint.
+- The module doc points to a `@see` anchor, `#the-story`, in a payments doc file under `docs/modules/`.

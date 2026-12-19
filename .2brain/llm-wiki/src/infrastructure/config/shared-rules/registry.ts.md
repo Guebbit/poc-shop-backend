@@ -1,39 +1,39 @@
 ---
 source: src/infrastructure/config/shared-rules/registry.ts
-generated_at: 2026-12-15T06:04:19.223021+00:00
+generated_at: 2026-12-19T10:59:22.057808+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/config/shared-rules/registry.ts
 
 ## Purpose
-Central list of every shared rules file and its Zod schema. The `regenerate` step reads it to write `shared/rules/schemas/<name>.generated.schema.json`, plus a generated TypeScript file for entries that declare one. The boot-time loaders read the same schemas. It must use relative imports only (see `load.ts`).
+Single list of every shared rules file and its Zod schema. The `regenerate` step reads it to write `shared/rules/schemas/<name>.generated.schema.json`, plus a generated TypeScript file for entries that declare one. The boot-time loaders read the same schemas. It uses relative imports only.
 
 ## Key elements
-- `SharedRuleEntry` (interface):
-  - `schema`: the Zod type the document must satisfy.
-  - `generate?`: a `GenerateSpec`. It is present when code needs the data as types (for example, a union), so code imports a generated TS file instead of the YAML.
+- `SharedRuleEntry` (interface) describes one rules file:
+  - `schema`: the `z.ZodType` the document must satisfy.
+  - `generate?`: a `GenerateSpec`. It is present when the data types a union, so code imports a generated TS file instead of the YAML.
   - `file?`: the data file under `shared/rules/`, used when it isn't `<key>.yaml`. An assembled file is `<key>.generated.yaml`.
-- `SHARED_RULES`: a read-only record from rule name to `SharedRuleEntry`. The key also names the schema file. The entries are:
-  - `audit-actions`: generates `audit-actions.generated.ts` under `src/infrastructure/observability/`, exporting `coreAuditActions` (shape `keyed-list`, field `actions`).
-  - `cookies`: data file `cookies.generated.yaml`. Generates `cookies.generated.ts` under `src/infrastructure/http/`, exporting `cookieData`.
-  - `defaults`: generates `defaults.generated.ts` under `src/infrastructure/config/`, exporting `sharedDefaults`.
-  - `frontend-links`: schema only.
-  - `images`: generates `images.generated.ts` under `src/infrastructure/adapters/`, exporting `imageRuleData`.
-  - `jobs`: generates `jobs.generated.ts` under `src/app/`, exporting `appJobData`.
-  - `log-redaction`: schema only.
-  - `metrics`: generates `metrics.generated.ts` under `src/infrastructure/observability/`, exporting `infrastructureMetricData`.
-  - `outbox`: generates `outbox.generated.ts` under `src/kernel/`, exporting `outboxRuleData`.
-  - `rate-limits`: generates `rate-limits.generated.ts` under `src/infrastructure/http/middlewares/`, exporting `infrastructureRateLimitData`.
-  - `semantic-log-names`: generates `semantic-log-names.generated.ts` under `src/infrastructure/adapters/`, exporting `semanticLogNameData`.
+- `SHARED_RULES`: a `Readonly<Record<string, SharedRuleEntry>>` keyed by rule name. The key also names the schema file. It has 12 entries. Each `generate.out` is a target path that the generator writes:
+  - `audit-actions` targets `src/infrastructure/observability/audit-actions.generated.ts`, exporting `coreAuditActions` as a `keyed-list` of `actions`.
+  - `cookies` reads `cookies.generated.yaml` and targets `src/infrastructure/http/cookies.generated.ts`, exporting `cookieData`.
+  - `defaults` targets `src/infrastructure/config/defaults.generated.ts`, exporting `sharedDefaults`.
+  - `images` targets `src/infrastructure/adapters/images.generated.ts`, exporting `imageRuleData`.
+  - `jobs` targets `src/app/jobs.generated.ts`, exporting `appJobData`.
+  - `metrics` targets `src/infrastructure/observability/metrics.generated.ts`, exporting `infrastructureMetricData`.
+  - `outbox` targets `src/kernel/outbox.generated.ts`, exporting `outboxRuleData`.
+  - `rate-limits` targets `src/infrastructure/http/middlewares/rate-limits.generated.ts`, exporting `infrastructureRateLimitData`.
+  - `semantic-log-names` targets `src/infrastructure/adapters/semantic-log-names.generated.ts`, exporting `semanticLogNameData`.
+  - `vat` targets `src/modules/tax-rules/vat.generated.ts`, exporting `vatRules`.
+  - `frontend-links` and `log-redaction` have a schema only and generate no TS.
 
 ## Relationships
-- Each sibling file (`audit-actions.ts`, `cookies.ts`, `defaults.ts`, `frontend-links.ts`, `images.ts`, `jobs.ts`, `log-redaction.ts`, `metrics.ts`, `outbox.ts`, `rate-limits.ts`, `semantic-log-names.ts`) exports a `*Schema` that this file imports and attaches to its entry.
-- `generate-spec.ts` supplies the `GenerateSpec` type used by `generate`.
-- `scripts/contracts/generate-shared-rule-schemas.ts` is a neighbor in the dependency graph. By the module doc, schema generation (`regenerate`) consumes this registry.
+- Imports one `*Schema` from each sibling file: `audit-actions`, `cookies`, `defaults`, `frontend-links`, `images`, `jobs`, `log-redaction`, `metrics`, `outbox`, `rate-limits`, `semantic-log-names` and `vat`. Each schema is registered under its own key.
+- Imports the `GenerateSpec` type from `generate-spec.ts`. It is used for each entry's `generate` config.
+- `scripts/contracts/generate-shared-rule-schemas.ts` is a graph neighbor. The header says `regenerate` consumes this registry to produce the JSON schemas and generated TS.
+- The header also says the boot-time loaders read these schemas.
 
 ## Notes
-- Every `generate` export in this file uses the `verbatim` shape except `audit-actions`, which uses `keyed-list`.
-- The descriptions in the export specs show how the generated data pairs with hand-written code. For example, `jobs.ts` adds what each job runs, and `rate-limit.ts` adds key and skip logic.
-- The `defaults` and `outbox` descriptions say environment variables override some values.
-- Adding a rules file means adding an entry here. The key determines the schema file name.
+- Every generated export in this file uses `shape: 'verbatim'`, except `coreAuditActions`, which uses `keyed-list`.
+- Several descriptions say the generated data is only part of the picture. For example, `jobs.ts` adds what each job runs, and `rate-limit.ts` adds key and skip logic.
+- To add a rules file, add a schema module and register it here. Add `generate` only if code needs typed access to the data.

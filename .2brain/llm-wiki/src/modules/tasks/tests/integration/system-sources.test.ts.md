@@ -1,54 +1,43 @@
 ---
 source: src/modules/tasks/tests/integration/system-sources.test.ts
-source_sha256: 76ec1e2deb585d5c8ac82fbf8ac62bc6e691cf8bbe724e42eff0ae04cc2bad12
-context_sha256: e4209404f2e82ec4133ec7115848060c5980b84b4a6fbd86cee224a48d916b23
-generated_at: 2026-12-14T14:30:24.584441+00:00
+source_sha256: d6e3e6af6cd00d2100be9f3043b086748aece6dd1a70e7073e971c41c74f1040
+context_sha256: d87533304cabe43f0d8d04de1d01b22cbe908f98f956280a217f0a23e24978ac
+generated_at: 2026-12-19T12:16:27.573656+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/tasks/tests/integration/system-sources.test.ts
 
 ## Purpose
-Integration test for the engine that opens and closes system tasks, using the tasks module's own situation, a failed account export. It runs the way production does: real modules are registered, a producer's domain event is emitted with an outbox-style `eventId`, and the resulting task is read back from MongoDB. It pins what opens a task, what clears it, the dedup behavior, and that staff closing a task first wins.
+Integration tests for the engine that opens and closes system tasks in the `tasks` module. They drive it only through its public entry points, `openSystemTask` and `clearSystemTasks`. Each call gets an `eventId` like the one the outbox stamps, and the task is read back from storage. They pin the dedup rules (a repeat touches the task, a redelivery is a no-op, two racing events open one task), the replacement of an out-of-date task, and the rule that staff closing a task first wins. The situations that other modules open are tested beside those modules.
 
 ## Key elements
-- **Mocks**: `@infrastructure/observability/audit` is replaced with `auditPortMock()` from `@tests/ports`. `@infrastructure/adapters/mailer` is mocked so only `enqueueEmail` (`mockEnqueueEmail`) is a `jest.fn`. The cases assert which mail was enqueued.
-- **`setupTestDb()`**: provides the database.
-- **`beforeEach` / `afterEach`**: reset the mail mock, set `NODE_SUPPORT_EMAIL`, call `resetDomainEvents()`, and run `registerModules(enabledModules)`.
-- **Helpers**:
-  - `USER`: a random ObjectId string.
-  - `nextEventId()`: yields `event-N` ids.
-  - `allTasks()`: every task, oldest first.
-  - `onlyTask()`: asserts exactly one task exists and returns it.
-  - `eventIdsOnly()`: the task's remembered `eventIds`.
-  - `watchOpened()`: a `jest.fn` subscribed to `TASK_OPENED`.
-- **`describe('what opens a task')`**:
-  - `account.export_failed` opens one task with `kind` `export_failed`, `routeSet` `UserErasure`, status `new`, source `system`, an `openKey` and a `dueAt`.
-  - The task's `work` field is `users/<userId>`.
-  - `account.export_ready` opens nothing.
-- **`describe('what closes a task')`**:
-  - A later `account.export_ready` resolves the task as `cleared`, sets `closedAt` and removes `openKey`.
-  - It is a no-op on a task staff already resolved, and the staff notes are kept.
-- **`describe('dedup')`**:
-  - A repeat touches the task (`seenCount` 2) and the opened announcement fires once.
-  - A `TASK_OPENED` handler that fails once is retried on the next `relayOutbox()` pass, after the outbox row's `nextAttemptAt` is reset.
-  - A redelivery of the same `eventId` is ignored, even after the task closed.
-  - The same situation returning after a close opens a new task.
-  - Two racing events open one task.
-  - Only the last 20 event ids are remembered (25 emitted).
-- **`describe('replacing the open task of a situation')`**: calls `openSystemTask(exportFailedOpening(...), { eventId }, { replaceOpen: { note } })`. The old task is closed as `cleared` with the note, and the new task opens in its place. The audit actions `SYSTEM_TASK_CLEARED` and `SYSTEM_TASK_OPENED` are both emitted. Without the option, the open task is only touched. This block is cut off in the visible content.
+- **Mocks**: the audit port is replaced via `auditPortMock()` from `@tests/ports`. `enqueueEmail` from the mailer adapter is a `jest.fn` (`mockEnqueueEmail`), so the tests assert the mail queued and send no mail.
+- **`setupTestDb()`** provides the test database. `beforeEach` resets the mail mock, sets `NODE_SUPPORT_EMAIL`, resets domain events, and calls `registerModules(enabledModules)`. `afterEach` resets domain events again.
+- **`opening()`**: builds a sample `SystemOpening`. It uses kind `export_failed`, route set `UserErasure`, a `user` link to the fixed `USER` ObjectId string, and a due date one day (`DAY_MS`) ahead.
+- **`close()`**: calls `clearSystemTasks([TaskKind.export_failed], link)`.
+- **`nextEventId()`**: returns a unique `event-N` id per call.
+- **Read helpers**: `allTasks()` (oldest first), `onlyTask()` (asserts exactly one task), `eventIdsOnly()`, and `watchOpened()` (subscribes a `jest.fn` to `TASK_OPENED`).
+- **Test groups**:
+  - *what opens a task*: checks kind, route set, status `new`, source `system`, `openKey` of `export_failed:user:<USER>`, and the due date.
+  - *what closes a task*: clearing sets status `resolved`, resolution `cleared`, `closedAt`, and removes `openKey`. Clearing a task that staff already closed changes nothing and keeps its notes.
+  - *dedup*:
+    - A repeat increments `seenCount`, and `task.opened` fires once.
+    - A notice whose handler failed is retried on the next `relayOutbox()` after `nextAttemptAt` is reset.
+    - A redelivered `eventId` is ignored, even after the task closed.
+    - A situation that returns after closing opens a new task.
+    - Two racing opens give one task with `seenCount` 2.
+    - `eventIds` is capped at 20 after 25 opens.
+  - *replacing the open task*: with `{ replaceOpen: { note } }`, the old task is closed as `cleared` with the note, and a fresh task opens. Audit actions `SYSTEM_TASK_CLEARED` and `SYSTEM_TASK_OPENED` are emitted. Without the option, or when the message is unchanged, the open task is only touched. When nothing is open, a task is simply opened. Redelivering the replacement's own event, or the original's, leaves the replacement open.
 
 ## Relationships
-- Registers the real modules via `registerModules` (`@kernel/registry`) with `enabledModules` from `src/modules.ts`.
-- Drives the engine through `emitDomainEvent`, `onDomainEvent` and `resetDomainEvents` from `@kernel/events`.
-- Uses `outboxEventModel`, `relayOutbox` and `settleOutboxNudges` from `@kernel/outbox` to check delivery of the opened-task notices.
-- Calls `openSystemTask` (`services/system`) and `exportFailedOpening` (`domain`) directly in the replace cases.
-- Reads and writes state through `taskModel` and `taskRepository` (the latter is used to append a note to a task).
-- Uses `tasksAuditActions` from the tasks `audit.ts`, with `observePort` on the mocked audit port.
-- Imports `TASK_OPENED` from the tasks `events.ts`, and `TaskKind`, `TaskResolution` and `TaskStatus` from `@types`.
-- Uses `setEnvironment` from `tests/support/environment.ts`.
+- Exercises `src/modules/tasks/services/system.ts` (`openSystemTask`, `clearSystemTasks`) and the `SystemOpening` type from `src/modules/tasks/domain`.
+- Reads and writes through `taskModel` (`src/modules/tasks/model.ts`). It also uses `taskRepository` from `src/modules/tasks/repository.ts` to append a note to a task before staff close it.
+- Uses `TASK_OPENED` from `src/modules/tasks/events.ts` with `onDomainEvent` and `resetDomainEvents` from `@kernel/events`. Uses `outboxEventModel`, `relayOutbox` and `settleOutboxNudges` from `@kernel/outbox` to check delivery and retry.
+- `registerModules` (`@kernel/registry`) is called with `enabledModules` from `src/modules.ts`, so module event handlers are wired during the tests.
+- Checks audit actions from `src/modules/tasks/audit.ts`, observed through the mocked `@infrastructure/observability/audit` port.
+- Takes `DAY_MS` from `@domain-primitives/time` and the `TaskKind`, `TaskLinkType`, `TaskResolution` and `TaskStatus` enums from `@types`.
 
 ## Notes
-- The audit port is replaced rather than spied on, which is why the `jest.mock` factory uses `jest.requireActual` on `@tests/ports`.
-- Only the opener cases that pass an `eventId` go through the outbox stamping. The `account.export_ready` closers are emitted without one.
-- `it.each` tables currently hold a single row each, which suggests the file is structured to take more system sources.
+- The audit port is swapped out with `jest.mock`, not spied on. The cases attach `observePort` to `emitAuditEvent` only where they assert on audit calls.
+- Event ids are plain strings from a module-level counter, not real outbox rows. The outbox is still used for the `task.opened` notice delivery tests.

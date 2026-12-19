@@ -1,42 +1,47 @@
 ---
 source: src/modules/orders/factories.ts
-source_sha256: 96981659921b892663ae36f0a509c11f28630f59fd5ab814af01ec30fb2973aa
+source_sha256: b9a4fe1a3a903d129e5baa728c096cd36485e296891f871fbbc3081e20dda5df
 context_sha256: ca286dccafd1d6267c54085e72fe8c7765fb6c3d49d3ecd322a451490de1e044
-generated_at: 2026-11-22T06:14:45.212696+00:00
+generated_at: 2026-12-19T11:42:15.498206+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/factories.ts
 
 ## Purpose
-Test-fixture builder for orders. `makeOrder` turns a caller's partial overrides into an `OrderFixture` ready for `orderRepository.create`. Order items embed a product snapshot (no `ref`), so the builder takes the snapshot as data rather than an id to look up. Stock counts (`onHand`/`reserved`), `deletedAt` on the snapshot and order totals are deliberately not carried, because they are not stored on an order.
+Test-fixture builder for order rows. `makeOrder` turns a caller's partial overrides (shaped like the generated contract `Order`) into a document ready for `orderRepository.create`. Order items embed a product snapshot as a value (no `ref`), so the builder takes the snapshot as data rather than an id.
 
 ## Key elements
-- `makeOrder(overrides?)` – builds the fixture:
-  - Identity comes from `identityOf({ id, createdAt, updatedAt })`.
-  - `userId` becomes an `ObjectId`.
-  - `email` defaults to `test@example.com`.
-  - `currency` defaults to `shopCurrency()`.
-  - `orderNumber` defaults to a generated one.
-  - `items` default to `[]`.
-- `OrderOverrides` – what a caller may pin, derived from the generated `Order`. It drops `totalItems`, `totalQuantity` and `totalPrice` (derived at serialization). `items` is replaced by `OrderLineInput[]`, and `userId` is added. `status` stays because it is stored.
-- `OrderLineInput` – an `OrderItem` minus the derived `current`, `taxAmount` and `netAmount`. `product` is an `OrderSnapshotInput`, and `locale` is optional.
-- `OrderSnapshotInput` – a `Product` override with `id`, `title` and `price` required. It replaces `taxClass` with a frozen `taxRate` and adds `preorder`.
-- `OrderFixture` – `Partial<OrderDocument>` with a required `_id`.
-- `toSnapshot` (private) – converts the contract product into `FrozenOrderLineProduct`. It maps `id` to an `ObjectId` `_id` and ISO date strings to `Date`s, and it strips undefined fields.
-- `nextOrderNumber` (private) – returns a sequential `1999-000001`-style number. The year 1999 cannot collide with a real order's number on the unique `orderNumber` index.
+- **`makeOrder(overrides?)`**: builds an `OrderFixture`.
+  - It gets identity and timestamps from `identityOf`.
+  - It converts `userId` to an `ObjectId`.
+  - It defaults `email` to `test@example.com`, `currency` to `shopCurrency()`, and `orderNumber` to a generated one.
+  - It maps `items` to snapshot lines, with `locale` defaulting to `getDefaultLocale()`.
+  - It passes every other column through `stripUndefined`, so unstated fields stay absent.
+- **`OrderOverrides`**: the type of what callers may pin, derived from `OverridesFor<Order>`.
+  - It drops `totalItems`, `totalQuantity` and `totalPrice`, because they are derived at serialization and never stored.
+  - It replaces `items` with `OrderLineInput[]`.
+  - It adds `userId` and `standardTaxRate`.
+  - It keeps `status`, which is stored.
+- **`OrderLineInput`**: an `OrderItem` without `current`, `taxAmount` and `netAmount` (all derived at serialization). Its `locale` is optional and its `product` is an `OrderSnapshotInput`.
+- **`OrderSnapshotInput`**: a `Product` override with `id`, `title` and `price` required. It adds `preorder` and a resolved decimal `taxRate`, and it replaces `taxClass`.
+- **`OrderFixture`**: `Partial<OrderDocument>` with a required `_id`.
+- **`toSnapshot`** (internal): maps the product id to `_id` and ISO dates to `Date`s, and builds a `FrozenOrderLineProduct`.
+- **`nextOrderNumber`** (internal): returns `1999-NNNNNN` from a module-level counter.
 
 ## Relationships
-- `@infrastructure/persistence/factories`: supplies `identityOf`, `toDate` and `OverridesFor`, which are the shared fixture helpers.
-- `@infrastructure/object-guards`: `stripUndefined` keeps unstated fields absent.
-- `@infrastructure/i18n`: `getDefaultLocale()` is the default line `locale`.
-- `@modules/shop`: `shopCurrency()` is the default order currency.
-- `./model`: supplies the `OrderDocument` and `FrozenOrderLineProduct` types the fixture conforms to.
-- `@types`: supplies the contract types `Order`, `OrderItem`, `Product` and `Id`.
+- `@infrastructure/persistence/factories` supplies `identityOf`, `toDate` and `OverridesFor`.
+- `@infrastructure/object-guards` supplies `stripUndefined`.
+- `@infrastructure/i18n` supplies `getDefaultLocale` for the default line locale.
+- `@modules/shop` supplies `shopCurrency` for the default currency.
+- `./model` supplies the `OrderDocument` and `FrozenOrderLineProduct` types.
+- `@types` supplies `Order`, `OrderItem`, `Product` and `Id`.
+- Sibling test files (`src/modules/orders/tests/factories.ts`, `src/modules/orders/tests/unit/factories.test.ts`) are in the same area. The delivery fulfillment tests are also graph neighbors. This file's content doesn't show how they use it.
 
 ## Notes
-- `status` is passed through, not defaulted. The model's own `default: OrderStatus.pending` covers "not stated".
-- The shipping columns, addresses, `paymentMethod`, `payBy`, `paidAt`, `termsVersion`, `notes` and `deletedAt` pass through via `stripUndefined`. An unstated column stays absent. This keeps "not chosen" distinct from "free" (`pickup`, priced 0).
-- `makeOrder` destructures its overrides explicitly, so a new `Order` field that is accepted by the type but not added to that list is silently dropped.
-- The snapshot's `createdAt`/`updatedAt` come from the catalogue row. Otherwise subdocument timestamps would stamp the order's placement time.
-- `orderNumberSequence` is module state, so numbers are unique within a test process only.
+- **Snapshots:** the snapshot carries no `onHand`, `reserved` or `deletedAt`. A catalogue soft-delete or stock count doesn't affect an order already placed. `createdAt` and `updatedAt` are copied from the catalogue row. Otherwise subdocument timestamps would be dated to when the order was placed.
+- **Tax rate:** the snapshot freezes the resolved `taxRate`, not the tax class.
+- **Status:** `status` is passed through without a default. The model's own default (`pending`) applies.
+- **Shipping columns:** `shippingMethod`, `shippingCost` and the other shipping columns are never defaulted. This keeps "not chosen" distinct from "free" (`pickup`, priced 0).
+- **`orderNumber`:** defaults use year 1999 so they can't collide with real orders on the unique index. The counter is module-level, so numbers are unique per process and never reset.
+- **`stripUndefined`:** accepting a column without writing it would type-check and silently drop data, so every accepted column is written.

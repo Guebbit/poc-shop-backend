@@ -1,56 +1,41 @@
 ---
 source: tests/support/setup-environment.ts
-source_sha256: e2e250433d17d3e5f6aa079dadb1b35dab61378b99460c754e281299a7f9e202
+source_sha256: 98f38cd3d489c1349d562742ddccf7cb023d86866927f6731d3b086a35bccdfb
 context_sha256: da653c52a14f4bda877793230a4a9bcc2bbfcc7eb410d4b1108dd7a750642176
-generated_at: 2026-12-14T16:05:34.096298+00:00
+generated_at: 2026-12-19T12:40:52.678819+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/setup-environment.ts
 
 ## Purpose
-Jest `setupFiles` module that seeds the test worker's default environment variables. `setup.ts` imports it first because the config store reads `process.env` once, at its first read. Writes that happened after i18n or validation-message imports could therefore be missed. Every assignment uses `??=`, so a real environment variable always wins.
+Sets the Jest worker's default environment variables. It is registered as jest's `setupFiles` and is imported first by `setup.ts`. It is a separate file because the config store reads `process.env` once, at the first read. `setup.ts` imports i18n and the validation messages, and those may read config as they load. Imports evaluate in order, so writes made here land before any such read.
 
 ## Key elements
-This file has no exports. It is a series of `process.env.X ??= '...'` side effects, grouped as follows:
+The file has no exports. It is a series of `process.env.X ??= '...'` statements, so a real environment variable always wins.
 
-- **Rate-limit budgets (raised, not disabled):**
-  - Global per-IP: `NODE_RATE_LIMIT_MAX` (100000), a literal that mirrors the live default.
-  - Credential limiters: `NODE_AUTH_RATE_LIMIT_*` (10000).
-  - Account- or address-keyed limiters, mostly 1000:
-    - submission
-    - signup
-    - reset
-    - upload
-    - payment webhook, confirm, decline and intent
-    - invoicing
-    - orders export and note
-    - mail recipient
-    - checkout
-    - returns
-    - note
-    - cart merge
-    - MFA send
-    - API key
-    - password check
-- **Window:** `NODE_RATE_LIMIT_WINDOW_MS` is set to 600000, ten times the default.
-- **Required config:**
-  - `NODE_SUPPORT_EMAIL`.
-  - Bank transfer beneficiary and IBAN, so the `shop` scenario's `order.awaitingTransfer` guarantee can be built.
-  - Legal and operator identity: country, shop timezone, name, street, city, zip, phone.
-  - Two VAT rates (0.22 and 0.10).
-- **Query time limit:** `NODE_MONGO_MAX_TIME_MS` is set to 60000 so a busy host doesn't trip it.
-- The visible content ends partway through a comment about the HIBP (breached-password) outbound check. I can't describe what it sets.
+- **Rate-limit budgets**
+  - Raised, not disabled, so a runaway loop still terminates.
+  - `NODE_RATE_LIMIT_MAX` is `'100000'`. It is a literal because importing the constant from `rate-limit.ts` would build the limiter before this line runs.
+  - `NODE_RATE_LIMIT_WINDOW_MS` is `'600000'`, ten times the default one minute.
+  - The credential limiters (`NODE_AUTH_RATE_LIMIT_*`) are `'10000'`. All of them are raised together, so the suite does not just trip a different one.
+  - The submission, signup, reset, upload, webhook, payment-confirm, invoicing, order-export, order-note, mail-recipient, checkout, returns, note, cart-merge, MFA-send, API-key and password-check limiters are all `'1000'`. Several of these spend their budget on successful requests, and many are keyed on the account rather than the address.
+- **Support email:** `NODE_SUPPORT_EMAIL`, because mail config refuses to load without it.
+- **Bank transfer:** `NODE_BANK_TRANSFER_BENEFICIARY` and `NODE_BANK_TRANSFER_IBAN`. The `shop` scenario declares an `order.awaitingTransfer` guarantee, which needs this payment method to be offered.
+- **Legal and tax:** `NODE_LEGAL_COUNTRY`, `NODE_SHOP_TIMEZONE`, `NODE_LEGAL_NAME`, `NODE_LEGAL_STREET`, `NODE_LEGAL_CITY`, `NODE_LEGAL_ZIP` and `NODE_LEGAL_PHONE`. Real values are needed so tax assertions don't pass by coincidence with the code's `0.22`/`0.1` fallback.
+- **Mongo:** `NODE_MONGO_MAX_TIME_MS` is `'60000'`. The per-query limit stays wired in, but at a ceiling a busy host can't trip.
+- **Breached-password check:** a comment block about rung 2 (`checkHibpRange`) opens near the end of the visible content. The block is cut off there.
 
 ## Relationships
-- `tests/support/setup.ts` imports this file first, before i18n and validation messages that may read config as they load.
+- `tests/support/setup.ts` imports this file first, before i18n and the validation messages. That ordering is the reason the file exists.
 
 ## Notes
-- **Budgets vs. rules:** Only budgets are raised. Business rules (a cap, a per-line ceiling) are never raised here, because the scenario suites build the demo shop in this environment and a loosened rule would pass seeds that production refuses. A test that needs a looser rule should use `withEnvironmentOverrides`.
-- **Literals only:** Values are literals, not imported from `rate-limit.ts`. Importing it would build the limiter before the variable is set.
-- **Raise all variants:** The four credential budgets are raised together. Raising only one just moves which limiter the suite trips.
-- **Fuzz sizing:** The fuzz suite sets the rate-limit floor. A stray 429 shows up as a contract failure, since no endpoint declares it. If a new module tips the limit, raise it again.
-- **Success-spending limiters:** Submission, signup, reset and upload limiters spend budget on successful requests, so green runs can trip them too.
-- **MFA challenge cap:** `NODE_MFA_CHALLENGE_MAX` is deliberately left at its production default (5). `two-factor.test.ts` relies on it to prove the challenge is killed after too many wrong attempts.
-- **Dedicated tests:** Limiter tests can still reach their limits by setting lower values. `query-time-limit.test.ts` sets its own small query limit.
-- **No `.env`:** A test run loads no `.env`, which is why required config is set here.
+- Only budgets are raised. Business rules (a cap, a per-line ceiling) never are, because the scenario suites seed the demo shop in this environment, and a raised rule would let through a seed that production refuses. A test that needs a looser rule sets it itself with `withEnvironmentOverrides`.
+- A 429 caused by an exhausted limiter shows up as a contract or fuzz failure, because no endpoint declares that status. If a new module trips a limit, raise it here.
+- `NODE_MFA_CHALLENGE_MAX` is deliberately not raised. `two-factor.test.ts` relies on its production default of 5 to check that a challenge is killed after too many wrong attempts.
+- The limiter tests can still reach their limiters by setting lower values themselves.
+- The fuzz suite sets the floor for `NODE_RATE_LIMIT_MAX`. It fires `TEST_FUZZ_RUNS` requests at every non-multipart operation as admin, customer and anonymous, all from one address.
+- The shared address bucket sees about 29 failures per run, so `10000` covers `TEST_FUZZ_RUNS` up to roughly 300.
+- `NODE_MFA_SEND_MAX` and `NODE_MFA_ACCOUNT_SEND_MAX` are raised because that limiter uses its own fixed ten-minute window and ignores `NODE_RATE_LIMIT_WINDOW_MS`.
+- A test run loads no `.env`, which is why values such as the bank-transfer ones are set here.
+- Tests must not depend on live third-party calls. The HIBP breached-password lookup is a real outbound call, so it is switched off by default in this environment.

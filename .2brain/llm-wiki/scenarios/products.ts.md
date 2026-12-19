@@ -1,51 +1,44 @@
 ---
 source: scenarios/products.ts
-generated_at: 2026-12-15T05:53:05.822850+00:00
+source_sha256: d0e97cbe67eb6c6b4c9dfcc966645e91751225cb97d136bd76039e43895daf31
+context_sha256: b83e1ef77d0b863a073315c86d5b18bbb6613d4ebe1011e5e4e1cd5d39edc725
+generated_at: 2026-12-19T10:35:11.905273+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # scenarios/products.ts
 
 ## Purpose
-Defines the catalogue's slice of the demo dataset: a set of named product records plus per-locale copy. `scenarios/apply.ts` seeds these rows into a live database. `tests/integration/scenarios/shop.test.ts` seeds them into a throwaway database and checks the API's answers against the generated response schema. Fields a record omits fall back to the product model's `default:` through `makeProduct`.
+Defines the catalogue's slice of the demo dataset: a set of named product records plus per-locale copy for each. `scenarios/apply.ts` seeds these rows into a live database. `tests/integration/scenarios/shop.test.ts` seeds them into a throwaway one and checks the API's answers against the generated response schema. Fields a record leaves out fall back to the product model's `default:` values via `makeProduct`.
 
 ## Key elements
-- `fillerProductId` is re-exported from `./products-filler`. Other scenario files, such as `./wishlist` and `scenarios/flows/shop-history.ts`, use it to address specific filler rows without importing the filler module directly.
-- `ProductCopy` (internal interface) holds one product's copy. `en` is required and `it` is optional.
-- `NAMED_PRODUCT_COPY` maps each `SEED_PRODUCT_IDS` key to its English and Italian `title`/`description`. It is the single source for both the product documents and the translation batch. The 11 entries are:
-  - `dogFoodStandard`
-  - `heaterSoftDeleted`
-  - `scratchPostOutOfStock`
-  - `dogBedPremium`
-  - `bundleInactive`
-  - `barebones`
-  - `puppyCourseDigital`
-  - `bedOffSale`
-  - `bowlLowStock`
-  - `bowlNoWithdrawal`
-  - `catTreeHeavy`
-- `namedProducts` is an array of `makeProduct({...})` calls. Each call sets `id`, English `title`/`description`, `price`, `categories`, `tags`, and the images spread from `productImages.<key>`. Each record exists to cover a branch the storefront and repositories exercise:
-  - `heaterSoftDeleted` sets `deletedAt`.
-  - `scratchPostOutOfStock` is the row that never receives opening stock.
-  - `bundleInactive` is the inactive twin of the soft-deleted row.
-- The file also imports the translation helpers (`planTranslations`, `writeTranslations`, `isTranslationAvailable`, `isTranslationPlan`), `productRepository`, and `insertIfAbsent`/`SeedOutcome`. The doc header refers to a `seedProductsCollection` that writes the `translations` rows. Its body is not in the visible portion of the file.
+- `ProductCopy` (internal interface): per-locale copy for one product. `en` is required because it is the product document's own text. `it` is optional, since an English-only product is a legitimate state.
+- `NAMED_PRODUCT_COPY`: a `Record` keyed by every `SEED_PRODUCT_IDS` key. It holds English and Italian `title`/`description` for 11 products: `dogFoodStandard`, `heaterSoftDeleted`, `scratchPostOutOfStock`, `dogBedPremium`, `bundleInactive`, `barebones`, `puppyCourseDigital`, `bedOffSale`, `bowlLowStock`, `bowlNoWithdrawal` and `catTreeHeavy`. It is the single source for both the product documents' English text and the translation batch. `barebones` has a title only, with no description.
+- `namedProducts`: an array of `makeProduct({...})` records, each built from `SEED_PRODUCT_IDS`, the English copy and an entry spread from `productImages`. Each one covers a branch the storefront or repositories exercise:
+  - `dogFoodStandard`: the standard product.
+  - `heaterSoftDeleted`: carries `deletedAt`, the only soft-deleted record.
+  - `scratchPostOutOfStock`: never receives opening stock, so it stays at zero after the flows run.
+  - `bundleInactive`: the inactive twin of the soft-deleted record. `publicScope()` requires active and not deleted.
+  - `barebones`: deliberately minimal, and the exception to the rule that rich records have non-empty `categories`.
+- `fillerProductId`: re-exported from `./products-filler`, so other scenario files can address a specific filler row through this file.
+- `FILLER_IMAGE_ROLE_KEYS`, `FILLER_PRODUCTS`: imported from `./products-filler`. Filler rows are added combinatorially, so the catalogue looks like a pet-supply retailer. They cycle a fixed image pool, so a larger grid needs no new downloads.
+- The imports from `@kernel/translation` (`planTranslations`, `writeTranslations`, `isTranslationAvailable`, `isTranslationPlan`, `TranslationBatch`), `insertIfAbsent` / `SeedOutcome` and `productRepository` suggest the file also seeds the products collection and its translation rows (`seedProductsCollection` is mentioned in the header). That code is beyond the visible portion of the file.
 
 ## Relationships
-- `./product-ids` supplies `SEED_PRODUCT_IDS`, which keys both the copy map and the named records.
-- `./products-filler` supplies `FILLER_PRODUCTS`, `FILLER_IMAGE_ROLE_KEYS` and `fillerProductId`. Filler rows are added combinatorially so the catalogue looks like a real shop. They cycle a fixed image pool, so a larger grid needs no new downloads.
-- `@modules/products/factories` supplies `makeProduct`.
-- `@modules/products/repository` supplies `productRepository`.
-- `@scenarios/seed` supplies `insertIfAbsent` and `SeedOutcome`.
-- `@kernel/translation` supplies the helpers for planning and writing translation rows.
-- `@types` supplies `ProductTranslationFields`.
-- `scenarios/flows/shop-history.ts` supplies opening stock by receipt. It refers to `OPENING_STOCK`, which is how every unit on the shelf gets a stock movement behind it.
-- `src/modules/cart/tests/unit/merge-rule.test.ts` is a graph neighbour. Its link to this file is not visible in the shown content.
+- `./product-ids` supplies `SEED_PRODUCT_IDS`, the IDs used for every named product and for the copy table's keys.
+- `./products-filler` supplies the filler products, their image role keys and `fillerProductId`.
+- `public/images/seed/` holds the seed images, and its README documents them. Product images come from a generated JSON file (`npm run tool -- scenario:images`), and none are hand-placed.
+- `src/modules/products/factories.ts` provides `makeProduct`, which applies model defaults.
+- `src/modules/products/repository.ts` provides `productRepository`.
+- `scenarios/seed.ts` provides `insertIfAbsent` and `SeedOutcome`.
+- `src/kernel/translation.ts` provides the translation planning and writing helpers.
+- `src/types/index.ts` provides `ProductTranslationFields`.
+- `scenarios/flows/shop-history.ts` and `./wishlist` consume `fillerProductId` from this file. The shop-history flow also supplies opening stock, which is why no record here carries stock.
+- `src/modules/cart/tests/unit/merge-rule.test.ts` is a graph neighbour. The visible portion shows no direct interaction with it.
 
 ## Notes
-- English `title`/`description` live on the product document itself. This is the default language, and it is what `text`/`title=` search and the stock board's sort read. Other languages are `translations` rows, never document fields.
-- All images come from `./products-images.generated.json`, produced by `npm run tool -- scenario:images`. None are hand-placed.
-- No named row carries stock. Stock only appears when `scenarios/flows/shop-history.ts` opens receipts, so the out-of-stock row is simply the one that never gets a receipt.
-- `categories` is non-empty on every rich record, because an empty facet endpoint on a fresh install looks broken. `barebones` is the deliberate exception. It is minimal and has no `description` in either locale.
-- Soft-deleted and inactive are kept as independent states. `publicScope()` requires active and not deleted, so the two look the same from outside but remain distinct in the dataset.
-- Italian copy is optional by design. A product shipped in English alone is treated as a legitimate catalogue state, and the seeder writes exactly what it finds.
-- The `namedProducts` doc comment says "six named products", but `NAMED_PRODUCT_COPY` lists eleven keys. The comment may be stale, or only some entries may be in `namedProducts`. The visible portion doesn't show which.
+- English copy is stored on the product document itself and is what `text` / `title=` search and the stock board's sort read. Other languages are `translations` rows, not document fields.
+- No named row carries stock. Stock arrives through opening receipts in `shop-history.ts`, so every unit has a movement behind it.
+- Soft-deleted (`deletedAt`) and inactive are deliberately separate records, so the dataset can tell the two states apart.
+- Named rows are chosen for branch coverage and not to look like a shop. The filler rows make the catalogue look like a real shop.
+- Rich records have non-empty `categories`, because an empty facet endpoint on a fresh install looks broken.

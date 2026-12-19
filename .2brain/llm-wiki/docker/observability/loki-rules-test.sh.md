@@ -1,65 +1,37 @@
 ---
 source: docker/observability/loki-rules-test.sh
-<<<<<<< HEAD
-generated_at: 2026-12-15T05:51:19.345999+00:00
-=======
-source_sha256: 5bed63ec1cfbf2a4ad50340485e6a47234619cc0fcb76b0f7dcc60577d78cf5c
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-12-19T05:58:34.765230+00:00
->>>>>>> core
+generated_at: 2026-12-19T10:27:24.073538+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/loki-rules-test.sh
 
 ## Purpose
-<<<<<<< HEAD
-A smoke test that proves the Loki alerting rules load, parse and evaluate. `promtool` cannot read LogQL, and `loki -verify-config` does not read rule files, so the script runs Loki itself. It starts a throwaway container from the image pinned in `compose.yaml`, with the production config and the rules file mounted where compose mounts them. Run it with `bash docker/observability/loki-rules-test.sh`. It needs a container engine (`docker` or the podman shim) and `curl`.
+A smoke test that proves the Loki alert rules file loads, parses and evaluates. `promtool` can't read LogQL and `loki -verify-config` doesn't read rule files, so the script starts a throwaway Loki container and asks its ruler API about the rules. It does not make a rule fire. Rule thresholds are meant to be checked by reading the rule file.
+
+Run it with `bash docker/observability/loki-rules-test.sh`. It needs a container engine (`docker` or the podman shim) and `curl`.
 
 ## Key elements
-- **Image discovery**: it `cd`s to the repo root. It extracts the `grafana/loki:<tag>` image from `compose.yaml` with `sed`, and exits with an error if none is found.
+- **Image discovery**: it extracts the `grafana/loki:<tag>` image from `compose.yaml` with `sed`, so the test uses the version that compose pins. It exits with an error if none is found.
 - **Container setup**: it runs a detached container named `boilerplate-loki-rules-$$` with the label `crew=boilerplate`.
-  - Port 3100 is published on a free loopback port (`-p 127.0.0.1::3100`), which is read back with `docker port`.
-  - `/var/loki` is a world-writable `--tmpfs`, standing in for the data volume compose uses.
-  - It mounts the host's Loki config read-only as the container's Loki config, and mounts the host's app rules file read-only under the rules directory for the `fake` tenant.
-  - It passes `-ruler.evaluation-interval=2s` so the ruler evaluates right away.
-- **Cleanup trap**: an `EXIT` trap force-removes the container, including after a failure. There is no `--rm`, so a container that dies at start can still be inspected.
-- **Readiness wait**: it polls `/ready` for up to 60 s. On timeout it prints the last 20 log lines and exits 1.
-- **Rule check**: it polls `/prometheus/api/v1/rules` for up to 30 s. It passes when the response contains the group `BackendErrorLogs` followed by `"health":"ok"`. Otherwise it prints the response and the filtered logs, then exits 1.
+  - It publishes port 3100 on a free loopback port and reads the port back with `docker port`.
+  - It mounts the production `docker/observability/loki.config.yaml` into the container, read-only.
+  - It mounts `docker/observability/loki.app.rules.yaml` into the container's Loki rules folder, under the `fake` tenant directory, read-only.
+  - It mounts a `--tmpfs` at `/var/loki` with mode 0777.
+  - It passes `-ruler.evaluation-interval=2s`.
+- **Readiness wait**: it polls `/ready` for up to 60 s. On timeout it prints the last 20 container log lines and exits 1.
+- **Rule check**: it polls `/prometheus/api/v1/rules` for up to 30 s, until the response contains the group `BackendErrorLogs` and `"health":"ok"`. On failure it prints the response and filtered container logs, then exits 1.
+- **Cleanup**: an `EXIT` trap runs `docker rm -f` on the container.
 
 ## Relationships
-It has no graph neighbors and no tracked dependencies. It reads or mounts a few files by path (`compose.yaml` plus the Loki config and app rules files in `docker/observability/`), but these are not graph dependencies.
+The script has no graph neighbors and no code dependencies on other scripts. It reads three files by path, which are not graph neighbors: `compose.yaml` for the image tag, and the Loki config and rules files under `docker/observability/`.
+
+It changes into the repo root with `cd "$(dirname "$0")/../.."` before doing anything else.
 
 ## Notes
-- It only checks that rules load, parse and evaluate. It does not make a rule fire or assert thresholds; the threshold is read in the rules file.
-- The check is hard-coded to the group name `BackendErrorLogs`. Renaming that group in the rules file breaks the test.
-- The match is a plain substring match on the JSON response, with no JSON parsing. `health` stays `unknown` until the first evaluation, and `err` appears if a query fails.
-- Loki takes about 15 s to become ready, as its ring needs time to settle.
-=======
-A smoke test that proves the Loki alert rules load, parse and evaluate. `promtool` can't read LogQL and `loki -verify-config` doesn't read rule files, so the script runs Loki itself. It starts a throwaway container from the image pinned in the compose file, using the production config and the rules file mounted where compose mounts them. It then asks the ruler for its rule groups. It does not make a rule fire, and it does not assert the threshold.
-
-## Key elements
-- **Image lookup:** `sed` pulls the first `grafana/loki:<tag>` image from `compose.yaml`. The script exits 1 if none is found.
-- **Container setup:**
-  - Runs `docker run -d` with the name `boilerplate-loki-rules-$$` and the label `crew=boilerplate`.
-  - Publishes port 3100 on a free loopback port (`127.0.0.1::3100`), which is read back with `docker port`.
-  - Mounts the local Loki config file read-only as the container's Loki config.
-  - Mounts the local app rules file read-only under the container's `rules` directory, in the tenant folder `fake`.
-  - Mounts `/var/loki` as a world-writable `--tmpfs`.
-  - Passes `-ruler.evaluation-interval=2s` so evaluation happens right away.
-- **Cleanup trap:** `docker rm -f` runs on every exit. The container is started without `--rm`, so its logs can still be read if it dies at start.
-- **Readiness wait:** polls `/ready` for up to 60 s. On timeout it prints the last 20 log lines and exits 1.
-- **Rule check:** polls `/prometheus/api/v1/rules` for up to 30 s. It passes when the response contains the group `BackendErrorLogs` followed by `"health":"ok"`. Otherwise it prints the response and the filtered logs (`rule` or `error`), then exits 1.
-- **Success output:** `loki-rules-test: the rules load, parse and evaluate`.
-
-## Relationships
-No graph neighbors are listed, and the script has no code-level dependencies on other files. It reads the compose file, the Loki config and the app rules file only by path, as described above.
-
-## Notes
-- Run it with `bash docker/observability/loki-rules-test.sh`. It `cd`s to the repo root itself.
-- It needs a container engine (`docker` or the podman shim) and `curl`.
-- The check matches on the hard-coded group name `BackendErrorLogs`. Renaming the group in the rules file breaks the test.
-- The matching is a plain string match on the raw JSON, so `"health":"ok"` just has to appear after the group name in the response.
-- Loki takes about 15 s to become ready.
-- `health` stays `unknown` until the first evaluation. A failing query reports `err`.
->>>>>>> core
+- The container is started without `--rm`, so one that dies at start can still be inspected with `docker logs`. The trap removes it on every exit.
+- The tmpfs replaces the data volume that compose uses. Loki writes there as its own user, so a plain bind mount would be owned by root.
+- The 2 s evaluation interval replaces the default of one minute, so the rule is evaluated at once.
+- Loki takes about 15 s to become ready, because its ring has to settle first.
+- The `health` value is `unknown` until the first evaluation. A failing query gives `err` plus a message.
+- The success check is a glob match on the raw JSON: `"name":"BackendErrorLogs"` followed later by `"health":"ok"`. It does not parse the JSON, and it does not tie the health value to that group. The group name is hardcoded.

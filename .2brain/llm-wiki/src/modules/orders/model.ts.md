@@ -1,49 +1,46 @@
 ---
 source: src/modules/orders/model.ts
-source_sha256: a29bdfe2577ae3d9b3015a22d6d2641b8c2c8105d87556a5a84e0aa4e1b5f38d
-context_sha256: 41078751edc1766407562644f058503c7d715e24fd2439027e1ec55756d18555
-generated_at: 2026-12-14T13:21:43.926743+00:00
+generated_at: 2026-12-19T11:42:39.414300+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/model.ts
 
 ## Purpose
-Defines the Mongoose schema and TypeScript document types for orders. An order embeds a frozen snapshot of each product it was bought against, rather than referencing the live catalogue, so later product edits cannot rewrite purchase history. The file also holds the serialization transform that derives the wire-only totals (`totalItems`, `totalQuantity`, `totalPrice`), which are never stored.
+Defines the order Mongoose schema and its TypeScript document types, along with the serialization transform that derives wire-only totals. An order embeds a frozen snapshot of each product bought, so later catalogue edits cannot rewrite purchase history. The embedded `title` and `description` are resolved into the buyer's language at order creation, and each item records that `locale`.
 
 ## Key elements
-- `FrozenOrderLineProduct`: `ProductSnapshot` without `taxClass`, plus the resolved numeric `taxRate` and an optional `preorder` flag. The flag is decided once at checkout. `rateType` stays on the snapshot.
-- `OrderDocumentItem`: one embedded line. It holds the product snapshot, `quantity`, optional backorder fields (`backorderedQuantity`, `promisedAt`, `promiseDated`) and a `locale`. `title` and `description` were resolved into that `locale` at order creation and then frozen.
-- `OrderReference`: `{ id, orderNumber, email }`, the shape other modules use when they list orders.
-- `OrderDocument`: extends `Omit<Order, …>` and Mongoose `Document`. It overrides `userId`, `status`, `items` and the date fields (`deletedAt`, `payBy`, `paidAt`, `withdrawUntil`) as `Date`. Its own fields are:
-  - `orderNumber`, `currency` and `termsVersion`
-  - `piiClockStartedAt`
-  - `moneyReceivedAt`
-  - `conformityUntil` and `conformityExtendedAt`
-  - the stamped `paymentStatus` and `returnStatus`
-  - `fulfillment` (a `FulfillmentSummary`)
-- `OrderModel`: the model type. Its definition is cut off in the visible content.
-- The schema and `applyOrderTransform` are referenced by the header and imports, for example `orderLineProductSchema`, `orderItemSchema` and `applyOrderTransform`. Their implementations are not visible here.
+- `FrozenOrderLineProduct`: `ProductSnapshot` without `taxClass`, plus the resolved numeric `taxRate` and an optional stored `preorder` flag. It keeps `rateType`, which has no resolved numeric form.
+- `OrderDocumentItem`: one line in an order. It holds the embedded `product` snapshot (no `ref`, never populated), `quantity`, optional backorder fields (`backorderedQuantity`, `promisedAt`, `promiseDated`), and the frozen `locale`.
+- `OrderReference`: a small `{ id, orderNumber, email }` shape for lists composed by other modules.
+- `OrderDocument`: the Mongoose document interface. It extends the generated `Order` type minus several fields and adds the stored fields below.
+  - `userId` is optional, because walk-in or erased-account orders have no account.
+  - Identity and frozen-at-creation fields: `orderNumber`, `currency`, `standardTaxRate`, `termsVersion`.
+  - Lifecycle timestamps: `payBy`, `paidAt`, `withdrawUntil`, `conformityUntil`, `conformityExtendedAt`, `moneyReceivedAt`, `piiClockStartedAt`, `deletedAt`.
+  - Stamped statuses: `paymentStatus` and `returnStatus`.
+  - `fulfillment`, a `FulfillmentSummary`.
+- `totalItems`, `totalQuantity` and `totalPrice` are omitted from `OrderDocument`. They are not stored, and `applyOrderTransform` derives them at serialization time.
+- The imports show the schema also relies on `postalAddressPaths`, `revisionPlugin`, `moneyPath`/`moneyPlugin`, `canonicalLocaleSetter`, `applySerialization`, the totals and tax helpers, `shopDayOf`, `decryptSerializedOrder`, and the payment, return and fulfillment status projections. The rest of the file was not visible, so the exact schema wiring is not documented here.
 
 ## Relationships
-- **Imports from persistence:**
-  - `postal-address-paths` supplies address paths.
-  - `revision-plugin` adds revision handling.
-  - `serialize` provides `applySerialization`.
-  - `money-field` provides `moneyPath` and `moneyPlugin`.
-- **Imports from i18n:** `canonicalLocaleSetter` comes from `@infrastructure/i18n`, presumably for the item `locale` field. `locale-tag.ts` is also a graph neighbor.
-- **Imports from other modules and domain code:**
-  - `ProductSnapshot` comes from `@modules/products`.
-  - `shopDayOf` comes from `@modules/shop`.
-  - `./domain/totals`, `./domain/tax`, `./domain/timeline`, `./domain/fulfillment` and `./domain/projections` supply totals, tax breakdown, timeline, fulfillment and status-projection logic.
-  - `./pii` supplies `decryptSerializedOrder`.
-- **Comment references:** comments in this file mention `./services/snapshot` (`resolveSnapshotProducts`) and other order services that write or read these fields. Those services are not graph neighbors of this file.
-- **Graph neighbors:** `checkout.ts` in cart, the delivery services (`act`, `actions`, `announce`, `deliver`, `ensure`, `found`, `fulfill`) and `scenarios/flows/backdate.ts` are related files in the dependency graph. The visible content does not show how they use this model.
+- **Persistence helpers** (`@infrastructure/persistence/*`):
+  - `postal-address-paths.ts` and `money-field.ts` supply the address and money schema paths and the money plugin.
+  - `revision-plugin.ts` supplies the revision plugin.
+  - `serialize.ts` supplies `applySerialization`.
+- **I18n** (`@infrastructure/i18n`): `canonicalLocaleSetter` is imported, and the `locale-tag.ts` neighbor is related. The `locale` field is frozen per item.
+- **Domain helpers** (`./domain/*`, `./pii`): line-item totals, tax breakdown, fulfillment summary and status projections, and order PII decryption.
+- **Products and shop** (`@modules/products`, `@modules/shop`): `ProductSnapshot` is the base for the frozen line product, and `shopDayOf` is imported.
+- **Cart** (`src/modules/cart/services/checkout.ts`): a graph neighbor. The doc comments describe orders being created at checkout.
+- **Delivery services** (`act`, `actions`, `announce`, `deliver`, `ensure`, `found`, `fulfill` under `src/modules/delivery/services/`): neighbors that depend on this model. The `fulfillment` field is described as written by `delivery` through `services/fulfillment.ts` within the orders module, which is not itself a listed neighbor.
+- **`scenarios/flows/backdate.ts`**: a graph neighbor. The visible content shows no direct interaction with it.
 
 ## Notes
-- Totals are derived at the single serialization point, so the contract can mark them required without storing them. `OrderDocument` omits them on purpose.
-- The order snapshot uses its own `orderLineProductSchema`, not the catalogue `productSchema`. It has no `ref`, so `populate()` has nothing to resolve.
-- Several fields are frozen at write time and never recomputed: `orderNumber`, `currency`, `termsVersion`, `withdrawUntil`, `conformityUntil` and each item's `locale`.
-- `paidAt` is the proxy other modules read to infer whether an order has been invoiced. This avoids a dependency on `invoicing`. A listener failure is a documented gap.
-- `userId` is optional by design. Walk-in orders and orders whose account was erased have none, because the invoice outlives the account.
-- `moneyReceivedAt`, `conformityUntil` and `conformityExtendedAt` are internal. The wire does not carry them. `paymentStatus`, `returnStatus` and `fulfillment` are stored internally and the wire's versions are derived from them.
+- Totals are never persisted. Use the serialized output for `totalItems`, `totalQuantity` and `totalPrice`.
+- Order lines freeze the resolved `taxRate`, not the `taxClass`. Reading an old order must not re-resolve text or rates against current state.
+- `orderNumber` is assigned once by `allocateOrderNumber`. It is a receipt number, not a tax invoice number.
+- `currency`, `termsVersion`, `withdrawUntil` and `conformityUntil` are frozen and never recomputed.
+- `paidAt` is set in the same conditional write as the move to `paid`. Other modules use it as a proxy for "was invoiced" instead of importing `invoicing`.
+- `paymentStatus` and `returnStatus` are stamped by `payments` and `returns`. `paid` and `unpaid` are derived from `paidAt` on read.
+- `moneyReceivedAt`, `conformityUntil`, `conformityExtendedAt` and `standardTaxRate` are internal and never on the wire.
+- A missing `userId` is intentional for erased accounts and walk-in orders, not a dangling reference bug.
+- Further background is in `docs/modules/orders.md#the-story`.

@@ -1,53 +1,48 @@
 ---
 source: src/infrastructure/runtime/database.ts
 source_sha256: 2ae321b8671984d6c41d2596a3b7ef30b0f832011a6875093bed42585998a52f
-context_sha256: 4870246cad70693985896663bac42219b3abf5f7b1dabb3e470b3757a740eaf1
-generated_at: 2026-12-14T11:15:03.621083+00:00
+context_sha256: 16d416a57e859295a030ad21352aa319198fcc55434bcda81039a3bef33f9d56
+generated_at: 2026-12-19T11:05:22.275258+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/runtime/database.ts
 
 ## Purpose
-Owns the MongoDB connection lifecycle through the Mongoose singleton. It applies process-wide Mongoose settings, connects with retry and backoff, watches for connection loss and recovery, and disconnects on shutdown. The demo profile's snapshot machinery lives in `scenarios/support/database-snapshot.ts`, not here.
+Owns the MongoDB connection lifecycle for the app through Mongoose. It applies process-wide Mongoose settings, builds the connection URI, connects with exponential-backoff retry, logs connection drops and recoveries, and shuts the connection down. The demo profile's snapshot machinery (empty, capture, restore) lives in `scenarios/support/database-snapshot.ts`, not here.
 
 ## Key elements
-- `COMMAND_MONITORING`: the connect option `{ monitorCommands: true }`. It makes the driver emit command events, which `command-metrics.ts` times.
-- `isPermanentConnectError(error)`: returns true for `MongoParseError`, `MongoInvalidArgumentError`, or Mongo error code 18 (authentication failed). These are configuration faults, so retrying is pointless.
-- `JOB_MAX_TIME_MS`: the per-query server-side limit for scheduled jobs, `10 * MINUTE_MS`.
-- `WEB_SERVER_SELECTION_TIMEOUT_MS`: 5000 ms. The web process uses it so an outage becomes a 503 instead of a 30 s hang. Workers and jobs keep the driver's 30 s.
-- `getDatabaseUri()`: returns `NODE_DB_URI` if it is truthy. Otherwise it builds a URI from `NODE_MONGODB_HOST`, `NODE_MONGODB_PORT` and `NODE_MONGODB_NAME`.
-- `configureMongoose(maxTimeMs?)`:
-  - It calls `applyMongooseDefaults()`.
-  - It turns `autoIndex` off unless `isRelaxedEnvironment()` is true.
-  - It sets the global `maxTimeMS`, defaulting to `NODE_MONGO_MAX_TIME_MS`.
-- `start(maxTimeMs?, serverSelectionTimeoutMs?)`:
-  - It configures Mongoose and builds the connect options.
-  - It starts `watchConnection()` and connects with exponential backoff.
-  - Backoff is 1 s doubling, capped at 30 s, for at most 10 attempts.
-  - It resolves after calling `observeDatabaseCommands(mongoose.connection)`.
-  - Permanent errors fail immediately. Once attempts run out it throws `DB connection failed after 10 attempts`.
-- `startJob()`: `start(JOB_MAX_TIME_MS)`, for reapers, sweeps and one-shot scripts.
-- `stopDatabase()`: sets a `stopping` flag, calls `mongoose.disconnect()`, and logs and absorbs any rejection so the rest of shutdown can continue.
-- `watchConnection()` (internal): attaches `disconnected` and `reconnected` listeners once, guarded by the `watching` flag. It does not log `disconnected` while `stopping` is set.
-
-The file continues past `stopDatabase`'s `.finally(...)`, and I can't see that part.
+- `start(maxTimeMs?, serverSelectionTimeoutMs?)`: calls `configureMongoose`, builds connect options, attaches connection watchers, and connects with retry. After a successful connect it calls `observeDatabaseCommands(mongoose.connection)` and resolves with no value.
+  - It makes up to `MAX_RETRIES` (10) attempts. The delay starts at 1s, doubles each attempt, and is capped at 30s. Waiting uses `node:timers/promises` `setTimeout`.
+  - It throws once attempts run out.
+  - It throws immediately, with no retry, when `isPermanentConnectError` matches.
+  - It is written as a recursive promise chain, not `async`/`await`.
+- `startJob()`: `start(JOB_MAX_TIME_MS)`, for scheduled jobs and one-shot scripts.
+- `stopDatabase()`: sets a `stopping` flag, then calls `mongoose.disconnect()`. Rejections are logged and swallowed so the rest of the shutdown chain keeps running. A `.finally` follows, but the file content is cut off there.
+- `configureMongoose(maxTimeMs?)`: calls `applyMongooseDefaults()`. It sets the global `autoIndex` option to `false` unless `isRelaxedEnvironment()` is true. It also sets the global `maxTimeMS`, which defaults to `NODE_MONGO_MAX_TIME_MS`.
+- `getDatabaseUri()`: returns `NODE_DB_URI` if it is non-empty. Otherwise it builds `mongodb://host:port/name` from `NODE_MONGODB_HOST`, `NODE_MONGODB_PORT` and `NODE_MONGODB_NAME`.
+- `isPermanentConnectError(error)`: true for `MongoParseError`, `MongoInvalidArgumentError`, or error code 18 (authentication failed).
+- `COMMAND_MONITORING`: `{ monitorCommands: true }`, passed to `connect()` so the driver emits command events.
+- `JOB_MAX_TIME_MS`: 10 minutes, the per-query limit for scheduled jobs.
+- `WEB_SERVER_SELECTION_TIMEOUT_MS`: 5000 ms, the server-selection timeout intended for the web process. The driver's default is 30s.
+- Private helpers:
+  - `uriSetsServerSelectionTimeout` checks the URI's query string by hand for `serverSelectionTimeoutMS`, case-insensitively.
+  - `watchConnection` attaches the `disconnected` and `reconnected` log listeners once.
 
 ## Relationships
-- `@infrastructure/adapters/logger`: logs retry warnings, connection loss and restore, and disconnect failures.
-- `@infrastructure/runtime/config`: supplies `databaseConfig()` and `isRelaxedEnvironment()`.
-- `@infrastructure/runtime/mongoose-defaults`: `applyMongooseDefaults()` runs inside `configureMongoose`.
-- `src/infrastructure/persistence/command-metrics.ts`: `observeDatabaseCommands` is called after a successful connect, and it consumes the events enabled by `COMMAND_MONITORING`.
-- `src/domain-primitives/time.ts`: provides `MINUTE_MS`.
-- `src/app.ts` and `src/app/process-boot.ts`: neighbors in the dependency graph, likely boot-time consumers of `start` and `stopDatabase`. The visible code doesn't show how they call it.
-- `scripts/db/*` and `scripts/ops/*` (`index-sync.ts`, `sync-indexes.ts`, `reapply-erasures.ts`, `reencrypt.ts`, `run-job.ts`, `zammad-*.ts`): script neighbors that depend on this module. The doc comments say every cron script shares the `autoIndex` guard, and `sync-indexes.ts` is named there. The exact call sites aren't visible.
-- `scenarios/support/database-snapshot.ts` and `scenarios/support/doubles/payments/levers.ts`: scenario-support neighbors. The snapshot file is named in the header as a separate concern.
-- `docs/understand/defences/denial-of-service.md`: documentation neighbor.
+- `@infrastructure/runtime/config`: supplies `databaseConfig()` (URI parts and `NODE_MONGO_MAX_TIME_MS`) and `isRelaxedEnvironment()`.
+- `@infrastructure/adapters/logger`: used for retry warnings, connection lost/restored messages and disconnect failures.
+- `@infrastructure/persistence/command-metrics`: `observeDatabaseCommands` times the commands that `COMMAND_MONITORING` makes the driver emit.
+- `@domain-primitives/time`: provides `MINUTE_MS`, used for `JOB_MAX_TIME_MS`.
+- `@infrastructure/runtime/mongoose-defaults`: `applyMongooseDefaults()` is called from `configureMongoose`.
+- `src/app.ts` and `src/app/process-boot.ts`: the application boot path that starts and stops the connection. This follows from the dependency graph and the "boot sequence" comments; the callers' code is not shown.
+- `scripts/db/*` and `scripts/ops/*` (`sync-indexes`, `index-sync`, `run-job`, `reencrypt`, `reapply-erasures`, `zammad-*`): script entry points that depend on this module for their database connection. The doc comments name `scripts/db/sync-indexes.ts` and the cron scripts.
+- `scenarios/support/database-snapshot.ts` and `scenarios/support/doubles/payments/levers.ts`: scenario support code that depends on this module. The snapshot module is the separate concern named in the header.
 
 ## Notes
-- An empty `NODE_DB_URI` falls through to the host, port and name fragments on purpose. `npm run host` relies on this, and `tests/unit/scripts/db/host-scripts.test.ts` pins the behavior.
-- If the URI's query string already sets `serverSelectionTimeoutMS` (case-insensitive), the programmatic value is not passed. Client options would otherwise override the operator's setting. The query is parsed by hand because `new URL()` throws on multi-host URIs.
-- `maxTimeMS` is applied to reads and `findOneAndX`, and a query that sets its own value (even `0`) keeps it. It does not cover `save`, `insertMany`, `bulkWrite`, `updateOne`, `updateMany`, `deleteMany` or raw `collection.*` calls. Multi-document writes are deliberately left out, because killing one mid-way would leave it half-applied. A killed query surfaces as a 503 `QUERY_TIMEOUT`.
-- `autoIndex` is only ever turned off, in non-relaxed environments. It is never forced on.
-- The retry logic uses an explicit promise chain, not `async`/`await`, following the codebase convention. The wait uses `node:timers/promises` `setTimeout`, so the event loop and health checks keep running.
+- An empty `NODE_DB_URI` deliberately falls through to the host/port/name fragments. `npm run host` relies on this, and `tests/unit/scripts/db/host-scripts.test.ts` pins the behavior.
+- `maxTimeMS` is applied only to reads and `findOneAndX`. It is not applied to `save`, `insertMany`, `bulkWrite`, `updateOne`/`updateMany`/`deleteMany` or raw `collection.*` calls. Multi-document writes are left out on purpose, so a kill cannot leave one half-applied.
+- A query killed by `maxTimeMS` is reported as a 503 `QUERY_TIMEOUT` by `src/infrastructure/http/errors.ts#databaseErrorInterpreter`.
+- `start` never turns `autoIndex` on. Outside production, Mongoose's own default (on) applies.
+- A `serverSelectionTimeoutMs` argument is ignored when the URI already sets `serverSelectionTimeoutMS`, because client options would otherwise override the operator's setting.
 - `// Stryker disable/restore` comments exclude the logging calls from mutation testing.

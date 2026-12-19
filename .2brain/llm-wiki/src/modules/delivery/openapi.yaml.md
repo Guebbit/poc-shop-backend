@@ -1,39 +1,34 @@
 ---
 source: src/modules/delivery/openapi.yaml
 source_sha256: cd1d80f5ef00d30c45f8dca14b7505a3c9ff7e534b962fd3c2e1ab14cfe17d83
-context_sha256: 1db6f1e92515af6467e76d17917651897685b578d8c480dda6db78731674b2a0
-generated_at: 2026-12-14T12:31:12.590297+00:00
+context_sha256: c91b79fa974ef1777dfd66de4a2dd0c67ff406e9c0fb8c043deeb6d5c85c761e
+generated_at: 2026-12-19T11:29:01.232138+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/delivery/openapi.yaml
 
 ## Purpose
-OpenAPI 3.1.0 contract (v0.1.0) for the `delivery` module. It describes the module's HTTP operations, error codes and account-export sections for fulfilling an order: the fulfillment orders an order splits into, and the shipments that leave. Everything is filed under a single tag, `Delivery` (family "After the sale").
+OpenAPI 3.1.0 contract (`delivery — module contract`, version `0.1.0`) for the delivery module. It describes how an order's goods are fulfilled: fulfillment orders (groups of lines that leave together) and the shipments that leave. It also declares the module's error codes and its contribution to the account data export.
 
 ## Key elements
-- **`tags`**: declares `Delivery`.
-- **`x-error-codes`**: the module's named error codes with HTTP status and description. All are 409 except `DELIVERY_LINES_INVALID` (422).
-  - Shipping and fulfilling: `DELIVERY_NOT_SHIPPABLE`, `DELIVERY_NOT_PHYSICAL`, `DELIVERY_NOT_DIGITAL`.
-  - Hold and release: `DELIVERY_NOT_HOLDABLE`, `DELIVERY_NOT_RELEASABLE`.
-  - Delivery, loss and reopening: `DELIVERY_NOT_DELIVERABLE`, `DELIVERY_NOT_LOSABLE`, `DELIVERY_NOT_REOPENABLE`, `DELIVERY_LOST_SUPERSEDED`.
-  - Order state: `ORDER_NOT_PAID`, `ORDER_NOT_PROCESSING`.
-- **`x-personal-data`**: adds `shipments` (array of `ExportShipment`) and `fulfillmentOrders` (array of `ExportFulfillmentOrder`) to the `POST /account/export` response. The bundler merges them into `AccountExportResponse`.
-- **Paths visible in this part of the file**:
-  - `GET /delivery/methods` (`listShippingMethods`): public catalogue of shipping methods, unfiltered and unpaged. It is not a quote. Pricing and weight-fit are checked server-side at `PUT /cart/shipping-method` and at checkout. Marked `x-cache: "max-age: 60"`.
-  - `GET /orders/{id}/fulfillment-orders` (`listOrderFulfillmentOrders`): the fulfillment orders of an order, each with per-caller `actions`. An unpaid order returns `items: []`, not a 404. Scope `read:Order`.
-  - `GET /orders/{id}/shipments` (`listOrderShipments`): shipments of an order, oldest first, with tracking code and delivered date. Scope `read:Order`.
-  - `POST /orders/{id}/process` (`processOrder`): moves an order `paid → processing`. Scope `start:Shipment`. It can return `ORDER_NOT_PAID` (409) and responds with the `Order` schema.
-  - `GET /delivery/fulfillment-orders` (`listPreorderFulfillmentOrders`): the admin preorder board. It is paged. Filters are `cause`, `state`, `productId`, `late` and `dueWithin`. Scope `read:Order`.
-- **Schemas** referenced under `#/components/schemas`: `ShippingMethodsResponse`, `OrderFulfillmentOrdersResponse`, `OrderShipmentsResponse`, `PreorderFulfillmentState`, `ExportShipment`, `ExportFulfillmentOrder`.
+- **`tags`**: one tag, `Delivery` (family "After the sale"), which all of the module's operations use.
+- **`x-error-codes`**: a map of named errors, each with an HTTP status and a description. The 409 codes cover the delivery state rules, such as `DELIVERY_NOT_SHIPPABLE`, `DELIVERY_NOT_PHYSICAL`, `DELIVERY_NOT_DIGITAL`, `DELIVERY_NOT_HOLDABLE`, `DELIVERY_NOT_RELEASABLE`, `DELIVERY_NOT_DELIVERABLE`, `DELIVERY_NOT_LOSABLE`, `DELIVERY_NOT_REOPENABLE` and `DELIVERY_LOST_SUPERSEDED`. `DELIVERY_LINES_INVALID` is a 422. `ORDER_NOT_PAID` and `ORDER_NOT_PROCESSING` are 409s tied to the order's state.
+- **`x-personal-data`**: adds `shipments` (`ExportShipment[]`) and `fulfillmentOrders` (`ExportFulfillmentOrder[]`) to the `POST /account/export` response. The bundler merges them into `AccountExportResponse`.
+- **`GET /delivery/methods`** (`listShippingMethods`): a public catalogue of shipping methods (no `security`), with `x-cache: "max-age: 60"`. It is not a quote. Pricing and the weight-fit check happen server-side at `PUT /cart/shipping-method` and at checkout.
+- **`GET /orders/{id}/fulfillment-orders`** (`listOrderFulfillmentOrders`): the fulfillment orders of an order, unpaged, requiring `read:Order`. An unpaid order returns `items: []` rather than a 404. Hold details are role-filtered: buyers see `holdNotice`, while `holdReason` and `holdNote` are staff-only.
+- **`GET /orders/{id}/shipments`** (`listOrderShipments`): the shipments of an order, oldest first, unpaged, requiring `read:Order`. A buyer reads their own, and staff with `display:Order` read any. Someone else's order is a 404.
+- **`POST /orders/{id}/process`** (`processOrder`): moves an order from `paid` to `processing`. It requires `start:Shipment`, which is narrower than `update:Order`. It returns the `Order` schema and uses `x-error-codes` `409: [ORDER_NOT_PAID]`. It is marked `x-versioned: [post]`.
+- **`GET /delivery/fulfillment-orders`** (`listPreorderFulfillmentOrders`): the admin preorder board. It is paged and requires `read:Order`. Filters are `cause` (`preorder`, `backorder` or `any`), `state`, `productId`, `late` and `dueWithin`. Staff with `display:Order` see every row, and everyone else sees only their own orders' rows.
+- **Schemas referenced**: `ShippingMethodsResponse`, `OrderFulfillmentOrdersResponse`, `OrderShipmentsResponse`, `PreorderFulfillmentState`, `ExportShipment` and `ExportFulfillmentOrder`. Their definitions are in `components/schemas`.
 
 ## Relationships
-- The dependency graph lists no neighbors for this file, so there are no tracked interactions with other files.
-- A bundler consumes the custom `x-` extensions. It merges `x-personal-data` into the account export, and for `x-versioned: [post]` it adds `ETag` and `Content-Location` to the 2xx answers.
+- **`src/modules/orders/authorization.yaml`**: the read scopes (`read:Order`, `display:Order`) and the `start:Shipment` permission used here are order-related permissions. The visible content doesn't show where they are defined.
+- **`src/modules/delivery/module.yaml`** and **`src/modules/orders/asyncapi.domain-events.yaml`**: neither is referenced in the visible content, so no interaction is shown.
 
 ## Notes
-- The file contains `$ref`s to a shared root contract (parameters `IdPathParam`, `PageParam`, `PageSizeParam`, the `Id` schema, and the `Unauthorized`, `Forbidden`, `NotFound` and `Conflict` responses) and to an `Order` schema in the orders module's contract. These are references in the YAML, not graph neighbors.
-- Visibility follows the order's scope. A buyer reads their own orders, and staff with `display:Order` read any. Someone else's order is a 404.
-- Hold details are split by audience. Buyers see `holdNotice`, and staff see `holdMessage`. `holdReason` and `holdNote` are staff-only.
-- Operation-level `x-error-codes` map an HTTP status to the named codes it can carry, for example `'409': [ORDER_NOT_PAID]`.
-- The `dueWithin` query parameter is declared as `type: int`. That isn't a valid OpenAPI/JSON Schema type (`integer` is).
+- The file is a module fragment. The bundler adds `ETag` and `Content-Location` headers to the 2xx responses of operations listed in `x-versioned`. It also merges `x-personal-data` into the account export schema.
+- The file also `$ref`s a shared root contract (path, paging and `Id` definitions, and the 401/403/404/409 responses) and the `Order` schema from the orders module's OpenAPI file.
+- Removing the module removes its export sections.
+- The shipment-cut endpoint is described as `POST /delivery/fulfillment-orders/{id}/shipments`. It is mentioned in the text, but its definition is not in the visible portion.
+- The `dueWithin` query parameter is declared as `type: int`. That is not a valid OpenAPI/JSON Schema type (`integer` is).

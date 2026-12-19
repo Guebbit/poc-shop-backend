@@ -1,26 +1,25 @@
 ---
 source: src/infrastructure/persistence/changes.ts
 source_sha256: 14e66f31b84e317cdb2e5a5c2a752924feebb757fc1ca997f78f5a3b3692ef6a
-context_sha256: cc3d28793c136df119c687663df8c2a0f39cabf20132efda802878f4a1b73d42
-generated_at: 2026-12-15T06:05:28.816687+00:00
+context_sha256: e6a60d41c8c3fd36f962f81ca67c6ec2e394c0c9c7f2f1831355e93c588d5b31
+generated_at: 2026-12-19T11:03:58.199217+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/persistence/changes.ts
 
 ## Purpose
-Small helpers for applying an update's change-set to Mongo. In a change-set, `null` means "clear this field." These helpers turn that into the right on-disk result: a cleared optional field is removed with `$unset`, not stored as a literal `null`. The file backs the PUT/PATCH update flow (see `docs/understand/request-flow.md#put-replaces-patch-merges`).
+Helpers for applying an update's change-set to Mongo/Mongoose. A `null` in a change-set means "clear this field", and a cleared optional field is stored as an unset path, not a literal `null`. This file converts between those representations for both hydrated documents (`.save()`) and raw update documents.
 
 ## Key elements
-- **`clearedOrValue(value)`**: returns `value` unchanged, or `undefined` if it was `null`. Assigning `undefined` to a path on a hydrated Mongoose document makes `.save()` emit `$unset` for that path.
-- **`SetAndUnset`**: interface with optional `$set` (`Record<string, unknown>`) and optional `$unset` (`Record<string, 1>`).
-- **`setAndUnset(changes)`**: takes a map of field path to new value, where `undefined` means clear. It puts defined values in `$set` and `undefined` ones in `$unset` (with placeholder value `1`). It returns an object to spread into an update document.
+- **`clearedOrValue(value)`** returns `value ?? undefined`, so `null` becomes `undefined`. Assigning `undefined` to a hydrated document path makes `.save()` emit `$unset` for it.
+- **`SetAndUnset`** is an interface with optional `$set` (`Record<string, unknown>`) and optional `$unset` (`Record<string, 1>`). A half with nothing in it is absent.
+- **`setAndUnset(changes)`** splits a map of field path to value into `$set` (defined values) and `$unset` (`undefined` values, each mapped to `1`). It omits an empty half, so the result can be spread into an update document.
 
 ## Relationships
-- Used for update and persistence logic by the repositories `src/modules/addresses/repository.ts`, `src/modules/locales/repository.ts`, `src/modules/payments/repository.ts` and `src/modules/webhooks/repository.ts`, and by the services `src/modules/products/services/crud.ts`, `src/modules/users/services/update.ts` and `src/modules/webhooks/services/subscriptions.ts`. These are the modules that apply change-sets to documents.
-- Covered by `tests/unit/infrastructure/persistence/changes.test.ts`.
+The neighbor list shows the repositories (addresses, locales, orders, payments, webhooks), the products CRUD service, the users update service and the webhook subscriptions service as dependents of this file. This page doesn't show their code, so it doesn't describe how each one uses these helpers. `tests/unit/infrastructure/persistence/changes.test.ts` is the unit test for this module.
 
 ## Notes
-- `setAndUnset` leaves out an empty `$set` or `$unset` entirely, because Mongo rejects empty operators. The result can therefore be `{}`.
-- `setAndUnset` treats only `undefined` as "clear". A `null` is a normal value there and ends up in `$set`. Pass `null` values through `clearedOrValue` first if they should clear.
-- The two helpers serve two different paths: `clearedOrValue` is for assigning to hydrated documents, and `setAndUnset` is for building explicit update operators.
+- The two helpers use different conventions. `clearedOrValue` takes `null` as "clear" and returns `undefined`. `setAndUnset` takes `undefined` as "clear", so `null` values would go to `$set`.
+- Empty halves are omitted on purpose, because Mongo rejects an empty `$set` or `$unset`.
+- The module doc links to `docs/understand/request-flow.md#put-replaces-patch-merges` for the PUT and PATCH semantics.

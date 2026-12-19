@@ -1,6 +1,6 @@
 ---
 source: src/modules/delivery/services/cancel-remainder.ts
-generated_at: 2026-12-15T06:13:03.715130+00:00
+generated_at: 2026-12-19T11:29:19.141090+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
@@ -10,32 +10,38 @@ model: claude-code:claude-sonnet-5-5
 Takes fulfillment orders out of play without shipping them. It covers two cases: canceling the unshipped remainder of one fulfillment order (a partial withdrawal by the buyer or staff, driven by `returns`), and canceling every fulfillment order of an order that was itself canceled. `delivery` only marks the lines. Money, stock and the Return record belong to `returns`, which drives `inventory` and `payments` in its own transaction.
 
 ## Key elements
-- **`RemainderCancel`**: the result type of `cancelRemainder`.
-  - Success: `{ ok: true, lines, waitingForStock, reportCanceled? }`. `waitingForStock` is true when the fulfillment order was `on_hold` with `awaiting_stock`, so the canceled quantity is a claim on the preorder allowance rather than shelf units. `reportCanceled` is present only when settlement canceled the whole order.
-  - Refusal: `{ ok: false, reason }`, where `reason` is `'not-found'`, `'nothing-shipped'` or `'nothing-to-cancel'`.
-- **`cancelRemainder(fulfillmentOrderId, orderId, session, reason = buyer, actor?)`**: cancels what has not shipped on one fulfillment order, inside the caller's transaction.
-  - It decides every refusal before the claim:
-    - The fulfillment order is missing or belongs to another order.
-    - The order is missing.
-    - No remainder is left.
-    - Nothing has shipped and no other fulfillment order still has units. The whole order is then canceled instead.
-  - It then claims the fulfillment order. The lines become `canceledQuantity` via `withRemainderCanceled`, the status is recomputed with `statusOfLines`, `cancelReason` is set, and `holdReason` and `holdNote` are unset.
-  - After the claim it calls `reportProgress`, then `settleOrder`, then `recordRemainderCanceled` and `announceCanceled`.
-- **`cancelAllForOrder(orderId)`**: the listener for `ORDER_CANCELED`. In its own `runAct` transaction it cancels every fulfillment order that is not already `closed` or `canceled`, with reason `FulfillmentCancelReason.order`. It announces each one it claims.
+- `cancelRemainder(fulfillmentOrderId, orderId, session, reason = buyer, actor?)` cancels the unshipped remainder inside the **caller's** transaction. It returns a `RemainderCancel`.
+  - Refusals are decided before the claim and returned as `ok: false`:
+    - `not-found`: the fulfillment order is missing or belongs to another order, or the order is missing.
+    - `nothing-to-cancel`: no remainder lines are left.
+    - `nothing-shipped`: nothing has shipped and no other fulfillment order has remaining units. The whole order must be canceled instead.
+  - Otherwise it does the following:
+    - Sets the lines to canceled with `withRemainderCanceled`.
+    - Recomputes the status with `statusOfLines`.
+    - Stores `cancelReason`.
+    - Unsets `holdReason` and `holdNote`.
+    - Claims the fulfillment order with an optimistic `revision` check.
+    - Reports progress.
+    - Settles the order.
+    - Records the cancel.
+    - Announces it.
+  - On success it returns `{ ok: true, lines, waitingForStock, reportCanceled? }`.
+- `RemainderCancel` is the result union. `waitingForStock` is true when the order was `on_hold` with `awaiting_stock`. In that case the canceled amount is a claim on the preorder allowance, not shelf units. `reportCanceled` is present only if settlement canceled the order.
+- `cancelAllForOrder(orderId)` is the `ORDER_CANCELED` listener. Inside `runAct` it claims each fulfillment order one after another with `cancelReason: order`. Orders already `closed` or `canceled` are skipped, so redelivered events write nothing. It announces each one it claims.
 
 ## Relationships
-- **`../domain`** (`fulfillment.ts` via `index.ts`): supplies `remainderLines`, `withRemainderCanceled`, `statusOfLines` and the `ProductQuantity` type.
-- **`../repository`**: `fulfillmentOrderRepository` provides `findInSession`, `findByOrderId` and `claim`. `claim` is an optimistic update on `revision`.
-- **`./act`**: `refuse` throws the 409 `DELIVERY_NOT_SHIPPABLE` when a claim is lost. `runAct` opens the transaction for `cancelAllForOrder`.
-- **`./announce`**: `recordRemainderCanceled` and `announceCanceled` write the audit/timeline record and announce the cancellation.
-- **`./progress`**: `reportProgress` and `settleOrder` recompute the order summary and move the order when the cancel completes it. `settleOrder` returns the optional `reportCanceled` callback.
-- **`@modules/orders`** (`orders/index.ts`, `orders/services/index.ts`): the order service is used to read the order, including whether anything has shipped.
-- **`@types`**: the `FulfillmentCancelReason`, `FulfillmentHoldReason` and `FulfillmentOrderStatus` enums.
-- **`returns`** (per the module doc): the caller of `cancelRemainder`, which supplies the session.
+- **`../domain`** (`domain/index.ts`, `domain/fulfillment.ts`): supplies `remainderLines`, `withRemainderCanceled`, `statusOfLines` and the `ProductQuantity` type.
+- **`../repository`**: `fulfillmentOrderRepository` provides `findInSession`, `findByOrderId` and `claim`.
+- **`./act`**: `refuse` throws the 409 `DELIVERY_NOT_SHIPPABLE` when the claim is lost. `runAct` supplies the transaction for `cancelAllForOrder`.
+- **`./announce`**: `recordRemainderCanceled` and `announceCanceled` write the record and announce the cancel.
+- **`./progress`**: `reportProgress` and `settleOrder` update the order summary and may complete or cancel the order.
+- **`@modules/orders`** (`orders/index.ts`): the `orderService` it imports is used to read the order, including whether it has shipped.
+- **`@types`**: provides the `FulfillmentCancelReason`, `FulfillmentHoldReason` and `FulfillmentOrderStatus` enums.
 
 ## Notes
-- `cancelRemainder` never opens its own transaction. Refusals come back as `ok: false`, but a lost claim or any later failure throws. The throw aborts the caller's whole transaction, because returning would commit a claim with nothing around it.
-- `reportCanceled` must be called by the caller after its transaction commits. It writes the audit row and the analytics event.
-- If the remainder is canceled after every shipment had already arrived, the order becomes `shipped` and `delivered` in the same transaction. Its withdrawal clock counts from the later of the last delivery and this cancel.
-- Resulting status is `closed` if something shipped from the fulfillment order and `canceled` if nothing ever did.
-- `cancelAllForOrder` is idempotent, so a redelivered event writes nothing. It loops sequentially because a transaction session does not allow parallel operations. It relies on an order being cancelable only while nothing has shipped, so each fulfillment order still holds its whole quantity. A lost claim there is skipped silently, with no refusal.
+- A lost claim, or a failure after the claim, throws (`ActRefusal`) and aborts the caller's whole transaction. Returning `ok: false` there would commit a claim with nothing around it.
+- If the cancel completes the order, for example when every shipment had already arrived, the order becomes `shipped` and `delivered` in the same transaction. Its withdrawal clock counts from now.
+- `reportCanceled` must be called by the caller **after** its transaction commits. It writes the audit row and the analytics event.
+- `cancelAllForOrder` relies on an order being cancelable only while nothing has shipped. Every fulfillment order therefore still holds its whole quantity and ends `canceled`.
+- `cancelAllForOrder` loops sequentially because a transaction session does not support parallel operations.
+- In `cancelAllForOrder`, a claim that returns nothing is skipped silently. It does not throw.

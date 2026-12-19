@@ -6,139 +6,71 @@ tags:
 type: module
 module: src/modules/account/controllers/
 files: 44
-<<<<<<< HEAD
-updated: 2026-12-15T06:50:38.705035+00:00
-=======
-updated: 2026-12-19T06:44:10.639246+00:00
->>>>>>> core
+updated: 2026-12-19T12:54:47.324004+00:00
 ---
 
 # src/modules/account/controllers/
 
 ## Purpose
 
-<<<<<<< HEAD
-This module holds the Express controllers for the account HTTP API under `/account`. It covers profile, login and logout, sessions, password change and reset, email change, 2FA, OAuth linking and login, re-authentication, data export, and account deletion and restore. Most controllers are thin adapters. They validate the request, call `accountService` or `twoFactorService`, and shape the response. Some also set or clear cookies, re-issue sessions, or emit metrics.
+This directory holds the Express HTTP controllers for the `/account` API. They cover profile, sessions, login and logout, password flows, email change, OAuth linking, two-factor authentication, re-authentication, data export, and account deletion and restore. Most controllers are thin adapters. They validate the request, call `accountService` or `twoFactorService`, and shape the response. A few also emit metrics or audit events, or re-issue the caller's session. Files are named by HTTP verb and action (`get-…`, `post-…`, `delete-…`).
 
 ## Key parts
 
-Files follow a `<verb>-<resource>.ts` naming pattern, where the verb is the HTTP method or action.
-
-- **Profile and deletion**
-  - `get-account.ts` returns the full profile read fresh from the users collection, plus abilities and the idle clock.
-  - `delete-account.ts` locks the account, schedules erasure, responds `202`, and clears the session cookie.
-  - `post-account-restore.ts` cancels a scheduled deletion using a mailed one-time token.
-- **Login flow**
-  - `post-login.ts` checks credentials through the service. It then issues a session or returns a 2FA or deletion-pending challenge. It also emits metrics, audit and analytics for success and failure.
-  - `post-login-2fa.ts`, `post-login-2fa-send.ts` and `post-login-restore.ts` finish the challenge steps. These routes are public, and the challenge token acts as the credential.
-  - `post-logout.ts` ends the current session. `post-logout-everywhere.ts` ends all of them.
-- **Sessions and tokens**
-  - `get-sessions.ts`, `get-session.ts`, `delete-session.ts` and `post-session-touch.ts` list, read, revoke and keep alive the caller's own sessions.
-  - `get-refresh-token.ts` exchanges the refresh cookie for a new access token (`jwt` session mode only).
-- **Re-authentication (step-up)**
-  - `get-reauth-methods.ts`, `post-reauth.ts` and `post-reauth-method-send.ts` answer a `401 REAUTH_REQUIRED` challenge. The challenge comes from the `requireFreshAuth` middleware, which is mounted elsewhere.
-- **Password**
-  - `post-password-change.ts` changes the password by proving the current one, and re-issues the caller's session.
-  - `post-reset-request.ts` and `post-reset-confirm.ts` handle the emailed reset flow.
-  - `post-password-check.ts` is an advisory breach check that needs no authentication.
-- **Email change**
-  - `post-email-change.ts`, `post-email-change-confirm.ts`, `post-email-change-resend.ts`, `post-email-change-undo.ts` and `delete-email-change.ts` cover requesting, confirming, resending, undoing and cancelling a change.
-  - The confirm and undo endpoints are public, with the token as the credential.
-- **Two-factor**
-  - `get-2fa.ts` and the `post-2fa-*.ts` files cover status, setup, confirm, send-code, method removal, disable, and backup-code regeneration.
-  - Confirm, disable and the password change re-issue the caller's session after the service revokes all sessions.
-- **OAuth**
-  - `get-oauth-start.ts` redirects to the provider. `get-oauth-callback.ts` validates state and PKCE, then links the identity or logs in or creates an account. It always ends in a redirect to the frontend, with `?error=<code>` on failure.
-  - `get-oauth-links.ts`, `post-oauth-link-start.ts` and `delete-oauth-link.ts` manage the links on a signed-in account.
-- **Data export**
-  - `post-account-export.ts` requests an export and replies `202`. `get-account-export.ts` reports its status and streams the finished JSON file to its owner.
-
-## How it connects
-
-- **`src/modules/account/`**: this directory is the HTTP layer of that module. Business logic lives in `accountService` and `twoFactorService`, along with `requestExport`. The controllers call into them and keep request handling, cookies, and response shapes local.
-- **`src/modules/users/`**: profile reads, deletion, and email changes act on the users collection. Most of that access goes through the account services.
-- **`src/infrastructure/`**: controllers use shared infrastructure for things like metrics and audit emission. This page doesn't name the specific pieces.
-- **`src/` and `scripts/`**: these are listed as dependency-graph neighbours. The supplied evidence doesn't describe a specific relationship with either.
-
-## Where to start
-
-- `post-login.ts`: the richest controller. It shows the validate, delegate, then session-or-challenge pattern, with metrics and audit handled in the controller.
-- `get-account.ts` or `post-email-change.ts`: the simplest examples of the thin-adapter convention that most other files follow.
-=======
-This module holds the Express controllers for the account HTTP API (`/account/...`). Each controller is a thin adapter. It validates the request, delegates to an account or two-factor service, and shapes the response. The controllers cover profile, sessions, login and logout, password change and reset, email change, OAuth linking and login, two-factor management, step-up re-authentication, data export, and account deletion and restore. The business rules live in the services. The controllers mainly handle HTTP concerns: cookies, status codes, redirects, and some metrics and audit emission.
-
-## Key parts
-
-- **Profile and sessions**
-  - `get-account.ts` returns the full profile, read fresh rather than echoed from the JWT.
-  - `get-sessions.ts`, `get-session.ts`, `delete-session.ts`, `post-logout.ts`, `post-logout-everywhere.ts` and `post-session-touch.ts` list, inspect, revoke and keep alive sessions.
-  - `get-refresh-token.ts` rotates the refresh cookie in `jwt` session mode.
-- **Login flow**
-  - `post-login.ts` checks credentials and either issues a session or returns a 2FA or pending-deletion challenge. It also emits the login metrics, audit and analytics.
-  - `post-login-2fa.ts`, `post-login-2fa-send.ts` and `post-login-restore.ts` complete the later steps.
-- **Passwords**
-  - `post-password-change.ts` changes the password using the current one and re-mints the caller's session.
-  - `post-reset-request.ts` and `post-reset-confirm.ts` handle the emailed reset flow.
-  - `post-password-check.ts` is an advisory, unauthenticated breach check.
-- **Email change**
-  - `post-email-change.ts`, `post-email-change-confirm.ts`, `post-email-change-resend.ts`, `post-email-change-undo.ts` and `delete-email-change.ts` cover the request, confirm, resend, undo and cancel steps. Confirm and undo are public and use the token as the credential.
-- **OAuth**
-  - `get-oauth-start.ts` and `get-oauth-callback.ts` handle the login and link redirect flow. The callback redirects to the frontend with `?error=<code>` on most failures.
-  - `post-oauth-link-start.ts`, `get-oauth-links.ts` and `delete-oauth-link.ts` manage links for a signed-in account.
-- **Two-factor**
-  - `get-2fa.ts`, `post-2fa-setup.ts`, `post-2fa-confirm.ts`, `post-2fa-method-send.ts`, `post-2fa-method-remove.ts`, `post-2fa-disable.ts` and `post-2fa-backup-codes.ts` manage factors through `twoFactorService`.
-  - Confirming or disabling a factor revokes all sessions, so those controllers re-issue the caller's session.
-- **Step-up auth**
-  - `get-reauth-methods.ts`, `post-reauth-method-send.ts` and `post-reauth.ts` answer a `401 REAUTH_REQUIRED` challenge from `requireFreshAuth`.
-- **Data export and deletion**
-  - `post-account-export.ts` and `get-account-export.ts` request an export, report its status and download the file.
-  - `delete-account.ts` schedules erasure and clears the session cookie.
+- **Session and login**
+  - `post-login.ts` is the entry point. It validates `remember`/`transport`, delegates the credential check, and either issues a session or returns a 2FA or pending-deletion challenge. It also emits metrics, audit and analytics.
+  - `post-login-2fa.ts`, `post-login-2fa-send.ts` and `post-login-restore.ts` are the follow-up steps for those challenges.
+  - `post-logout.ts` and `post-logout-everywhere.ts` end the current session or all sessions.
+  - `get-refresh-token.ts` exchanges the refresh cookie for a new access token (`jwt` mode only).
+  - `get-session.ts`, `get-sessions.ts`, `delete-session.ts` and `post-session-touch.ts` list, read, revoke and touch the caller's own sessions.
+- **Profile and account lifecycle**
+  - `get-account.ts` returns the full profile, read fresh, with abilities and the idle clock.
+  - `delete-account.ts` locks the account and schedules erasure.
   - `post-account-restore.ts` cancels a scheduled deletion using a mailed token.
+  - `post-account-export.ts` and `get-account-export.ts` request an export, report its status and stream the finished file.
+- **Password and email**
+  - `post-password-change.ts`, `post-password-check.ts`, `post-reset-request.ts` and `post-reset-confirm.ts` handle password change, breach check and reset.
+  - The `*-email-change*` files cover requesting, confirming, resending, undoing and cancelling an email change.
+- **Re-authentication**
+  - `get-reauth-methods.ts`, `post-reauth.ts` and `post-reauth-method-send.ts` answer the `401 REAUTH_REQUIRED` challenge raised by `requireFreshAuth`.
+- **Two-factor management**
+  - `get-2fa.ts` and the `post-2fa-*` files cover status, setup, confirm, send, method removal, disable and backup-code regeneration.
+  - Operations that revoke sessions (confirm, disable) re-issue the caller's session so they stay signed in.
+- **OAuth**
+  - `get-oauth-start.ts` and `get-oauth-callback.ts` run the login flow. Start redirects to the provider. The callback validates state and PKCE, then links, logs in or creates an account. It redirects to the frontend with `?error=<code>` on most failures.
+  - `post-oauth-link-start.ts`, `get-oauth-links.ts` and `delete-oauth-link.ts` manage links on a signed-in account. Link start returns JSON with an `authorizeUrl`.
 
 ## How it connects
 
-- **`src/modules/account/services/`**: nearly every controller delegates to `accountService` or `twoFactorService`, such as `getOwnProfile`, `sessionsList`, `requestEmailChange`, `reauth` and `setupTwoFactorMethod`.
-- **`src/modules/account/`**: the controllers are the HTTP layer of this parent module.
-- **`src/infrastructure/http/`**: controllers rely on shared HTTP infrastructure. This includes middleware such as `requireFreshAuth`, which is mounted on the routes elsewhere and not in the controllers.
-- **`src/infrastructure/` and `src/infrastructure/adapters/`**: these are listed as dependencies, but the available evidence doesn't say which parts the controllers use.
-- **`src/modules/users/`**: listed as a dependency. `get-account.ts` reads the profile from the users collection, but the evidence doesn't show whether that goes through this module or through the service.
-- **`scripts/` and `src/`**: listed as connected in the dependency graph, but the available evidence doesn't describe the relationship.
+- **`src/modules/account/`** is the parent module. Controllers call its `accountService` and `twoFactorService`, and business logic, mail and state changes live there, not in this directory. `requestExport` is also called from here.
+- **`src/modules/users/`** is a related module. The profile is read fresh from the users collection, through `accountService.getOwnProfile`, because the JWT carries only id, email, username and admin.
+- **`src/infrastructure/`** and the wider **`src/`** are shared support code. The evidence mentions metrics, audit, analytics, session cookies and the `requireFreshAuth` middleware. Routes and middleware are mounted elsewhere, not in these files.
 
 ## Where to start
 
-- `post-login.ts` shows the typical controller shape and the full login flow. It covers validation, delegation to the service, session issuance, challenges, and metrics and audit.
-- `get-account.ts` is a small, representative thin adapter. It also explains why the profile is read fresh rather than taken from the token.
->>>>>>> core
+- `post-login.ts` shows the typical controller pattern (validate, delegate, issue session) plus the challenge branches and the observability emitted at this layer.
+- `get-account.ts` is a small, representative read endpoint and a good model for the thin-adapter style.
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_account_controllers["src/modules/account/controllers/"]
-<<<<<<< HEAD
-    m_scripts["scripts/<br/>124 files"]
+    m_scripts["scripts/<br/>129 files"]
     m_src["src/<br/>46 files"]
-    m_src_infrastructure["src/infrastructure/<br/>167 files"]
-    m_src_modules_account["src/modules/account/<br/>221 files"]
-    m_src_modules_users["src/modules/users/<br/>96 files"]
-=======
-    m_scripts["scripts/<br/>93 files"]
-    m_src["src/<br/>64 files"]
-    m_src_infrastructure["src/infrastructure/<br/>94 files"]
-    m_src_infrastructure_adapters["src/infrastructure/adapters/<br/>36 files"]
-    m_src_infrastructure_http["src/infrastructure/http/<br/>33 files"]
-    m_src_modules_account["src/modules/account/<br/>182 files"]
-    m_src_modules_account_services["src/modules/account/services/<br/>36 files"]
-    m_src_modules_users["src/modules/users/<br/>72 files"]
->>>>>>> core
+    m_src_infrastructure["src/infrastructure/<br/>168 files"]
+    m_src_modules["src/modules/<br/>301 files"]
+    m_src_modules_account["src/modules/account/<br/>220 files"]
+    m_src_modules_users["src/modules/users/<br/>97 files"]
     m_src_modules_account_controllers --- m_scripts
     m_src_modules_account_controllers --- m_src
     m_src_modules_account_controllers --- m_src_infrastructure
+    m_src_modules_account_controllers --- m_src_modules
     m_src_modules_account_controllers --- m_src_modules_account
     m_src_modules_account_controllers --- m_src_modules_users
     style m_src_modules_account_controllers stroke-width:3px
 ```
 
-[[target-repo_scripts|scripts/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_users|src/modules/users/]]
+[[target-repo_scripts|scripts/]] · [[target-repo_src|src/]] · [[target-repo_src_infrastructure|src/infrastructure/]] · [[target-repo_src_modules|src/modules/]] · [[target-repo_src_modules_account|src/modules/account/]] · [[target-repo_src_modules_users|src/modules/users/]]
 
 ## Files
 - `src/modules/account/controllers/delete-account.ts` — Express controller for `DELETE /account`. The authenticated user locks their own account and schedules its erasure. It responds `202` with the request and purge dates and clears the session cookie, because the account's sessions are invalidated by the same write.
@@ -156,15 +88,9 @@ flowchart LR
 - `src/modules/account/controllers/get-session.ts` — Express controller for `GET /account/sessions/:sessionId`. It is a thin HTTP adapter that returns one of the caller's own live sessions by delegating to `accountService.sessionGet`. Someone else's session id, an ended session, an invented id and a malformed id all produce the same 404.
 - `src/modules/account/controllers/get-sessions.ts` — Controller for `GET /account/sessions`. It is a thin HTTP adapter that returns the caller's live sessions by delegating to `accountService.sessionsList`.
 - `src/modules/account/controllers/post-2fa-backup-codes.ts` — Express controller for `POST /account/2fa/backup-codes`. It is a thin HTTP adapter over `twoFactorService.regenerateBackupCodes`. The endpoint mints a fresh set of ten backup codes and discards the old ones. Per the doc comment, it requires fresh critical auth and a valid 2FA code, for the same reasons `post2faDisable` gives.
-<<<<<<< HEAD
-- `src/modules/account/controllers/post-2fa-confirm.ts` — Express controller for `POST /account/2fa/methods/{method}/confirm`. It is a thin HTTP adapter over `twoFactorService.confirmTwoFactorMethod`. It arms a pending two-factor method after the caller proves they received a code. It then re-issues the caller's session, because arming the factor revokes all sessions.
+- `src/modules/account/controllers/post-2fa-confirm.ts` — HTTP controller for `POST /account/2fa/methods/{method}/confirm`. It is a thin adapter over `twoFactorService.confirmTwoFactorMethod`. It arms a pending two-factor method using a code the caller received, and returns backup codes when the account had none at the time the method was armed. It also re-issues the caller's session, because arming a factor revokes all existing sessions.
 - `src/modules/account/controllers/post-2fa-disable.ts` — Express controller for `POST /account/2fa/disable`. It is a thin HTTP adapter over `twoFactorService.disableTwoFactor`: it validates the body, calls the service, records a metric, and re-issues a session so the caller stays logged in after the service revokes all sessions.
-- `src/modules/account/controllers/post-2fa-method-remove.ts` — Express controller for `POST /account/2fa/methods/{method}/remove`. It is a thin HTTP adapter over `twoFactorService.removeTwoFactorMethod`. It removes one two-factor method and leaves the other factors armed. A fresh critical auth and a valid code are both required, so a stolen-but-fresh session can't strip factors one at a time.
-=======
-- `src/modules/account/controllers/post-2fa-confirm.ts` — Express controller for `POST /account/2fa/methods/{method}/confirm`. It is a thin HTTP adapter over `twoFactorService.confirmTwoFactorMethod`. It confirms a pending two-factor method against a code the caller supplies. It then re-issues the caller's session, because arming a factor revokes all existing sessions.
-- `src/modules/account/controllers/post-2fa-disable.ts` — Express controller for `POST /account/2fa/disable`. It is a thin HTTP adapter over `twoFactorService.disableTwoFactor`: it validates the body, calls the service, records a metric, and re-issues a session so the caller stays logged in after the service revokes all sessions.
-- `src/modules/account/controllers/post-2fa-method-remove.ts` — Express controller for `POST /account/2fa/methods/{method}/remove`. It is a thin HTTP adapter over `twoFactorService.removeTwoFactorMethod`. It drops one two-factor method and leaves the others armed. The route requires fresh critical auth and a valid code. This stops a stolen-but-fresh session from removing factors one at a time.
->>>>>>> core
+- `src/modules/account/controllers/post-2fa-method-remove.ts` — Express controller for `POST /account/2fa/methods/{method}/remove`. It is a thin HTTP adapter over the two-factor service's method-removal operation. It removes one two-factor method and leaves the others active. It requires fresh critical auth and a valid code, so a stolen but fresh session can't strip factors off one at a time.
 - `src/modules/account/controllers/post-2fa-method-send.ts` — Thin HTTP controller for `POST /account/2fa/methods/{method}/send`. It mails the signed-in caller a code for one armed, delivered 2FA method, so someone holding only that factor can prove possession before changing their factors. It validates the path parameter and delegates to `twoFactorService.sendMethodCode`.
 - `src/modules/account/controllers/post-2fa-setup.ts` — HTTP controller for `POST /account/2fa/methods/{method}/setup`. It is a thin adapter that validates the request and delegates to `twoFactorService.setupTwoFactorMethod`. That call starts, or restarts, enrollment of one two-factor method for the authenticated account.
 - `src/modules/account/controllers/post-account-export.ts` — Express controller for `POST /account/export`. It is a thin HTTP adapter that lets an authenticated caller request an export of their own data. It delegates to `requestExport` and replies `202 Accepted` while the file is built in the background. A link to the finished file is mailed when it is ready.
@@ -180,19 +106,14 @@ flowchart LR
 - `src/modules/account/controllers/post-logout-everywhere.ts` — HTTP controller for `DELETE /account/sessions`. It is a thin adapter that signs the caller out of every device by delegating to `accountService.logoutEverywhere`, then clears the caller's own refresh cookie and replies with no content.
 - `src/modules/account/controllers/post-logout.ts` — Express controller for `POST /account/logout`. It is a thin HTTP adapter over `accountService.logoutCurrentSession`. It logs out only the current session and leaves other devices signed in.
 - `src/modules/account/controllers/post-oauth-link-start.ts` — Controller for `POST /account/oauth/links/{provider}`. It starts connecting a sign-in provider to the caller's own, already signed-in account. Unlike the login-style `GET /account/oauth/:provider`, it answers JSON. The client receives an `authorizeUrl` and navigates the browser to it. The cookies set here are what the OAuth callback relies on when the browser returns from the provider.
-<<<<<<< HEAD
-- `src/modules/account/controllers/post-password-change.ts` — Express controller for `POST /account/password`. It is a thin HTTP adapter over `accountService.passwordChangeWithCurrent`. It lets an authenticated user change their password by proving the current one, with no email round-trip (unlike the reset flow). The service revokes all other sessions, and this controller re-issues the caller's own session so they stay signed in.
+- `src/modules/account/controllers/post-password-change.ts` — Express controller for `POST /account/password`. It is a thin HTTP adapter over the account service's `passwordChangeWithCurrent`. It lets an authenticated user change their password by proving the current one, with no email round-trip (unlike the reset flow). The service revokes every other session, and the controller re-issues the caller's own session so they aren't signed out of the tab they're using.
 - `src/modules/account/controllers/post-password-check.ts` — Express controller for `POST /account/password/check`. It tells a client whether a candidate password appears in known breaches. The endpoint is advisory only and unauthenticated, because signup needs it before an account exists. It never blocks anything. The four password-SET paths remain the real gate and re-check server-side whatever this endpoint returns.
-=======
-- `src/modules/account/controllers/post-password-change.ts` — Express controller for `POST /account/password`. It is a thin HTTP adapter over `accountService.passwordChangeWithCurrent`. The caller proves their current password, with no email round-trip as in the reset flow. The service revokes all other sessions, and this controller re-mints the caller's own session so the active tab stays signed in.
-- `src/modules/account/controllers/post-password-check.ts` — Express controller for `POST /account/password/check`. It tells a client whether a candidate password appears in known breaches. The endpoint is advisory only and unauthenticated, because signup needs it before an account exists. It never blocks anything. The four password-SET paths stay the real gate and re-check server-side whatever this endpoint returns.
->>>>>>> core
 - `src/modules/account/controllers/post-reauth-method-send.ts` — HTTP controller for `POST /account/reauth/methods/{method}/send`. It is a thin adapter over `accountService.sendReauthCode`. It mails an account that has no password the code it needs to pass step-up (re-authentication).
 - `src/modules/account/controllers/post-reauth.ts` — Express controller for `POST /account/reauth`, a thin HTTP adapter over `accountService.reauth`. It answers a `401 REAUTH_REQUIRED` challenge from `requireFreshAuth`: the caller re-proves their identity (password, or a mailed code for accounts without a password), and their session is re-minted with a fresh `auth_time` without ending it.
 - `src/modules/account/controllers/post-reset-confirm.ts` — Express controller for `POST /account/password/reset/confirm`. It validates the request body, asks the account service to spend the one-time reset token and set the new password, then responds with 204 No Content. The reset token comes from the link in the email sent to the user.
 - `src/modules/account/controllers/post-reset-request.ts` — Express controller for `POST /account/password/reset`. It is a thin HTTP adapter over `accountService.requestPasswordReset`. It validates the body shape and then answers with the same empty response at once, whether or not the email belongs to an account. This prevents user enumeration through response content or response time.
 - `src/modules/account/controllers/post-session-touch.ts` — Express controller for `POST /account/sessions/current/touch`. It counts the caller's session as active and returns its idle clock, so a client can show a "still there?" prompt based on server-side numbers.
-- `src/modules/account/controllers/post-signup.ts` — Express controller for `POST /account/signup`. It is a thin HTTP adapter over the account service's `signup`. It accepts JSON only, with no image upload, because an unregistered caller writes nothing to the store. On success it also signs the new user in by setting session cookies.
+- `src/modules/account/controllers/post-signup.ts` — Express controller for `POST /account/signup`. It is a thin HTTP adapter over `accountService.signup`. It accepts JSON only, with no image upload, because an unregistered caller writes nothing to the store. On success it queues a verification email, starts a session through cookies, and answers 201 with the new `Account`.
 - `src/modules/account/controllers/post-verify-confirm.ts` — Express controller for `POST /account/email-verification/confirm`. It spends a one-time email verification token (supplied in the request body) and marks the account's email as verified. The endpoint is deliberately public, like `password/reset/confirm` and `restore`: the token is the credential, not a login.
 - `src/modules/account/controllers/post-verify-request.ts` — HTTP controller for `POST /account/email-verification/resend`. It is a thin adapter that re-sends the email verification link for the authenticated user (covering the case where the link sent at signup never arrived) by delegating to `accountService.requestEmailVerificationFor`.
 - `src/modules/account/controllers/update-account.ts` — Defines the HTTP controllers for `PUT /account` (replace) and `PATCH /account` (merge). Both act on the caller's own account. The request carries no id, so the id comes from `request.authContext.id`. The file configures the shared `createUpdateController` factory and doesn't implement update logic itself. Email is not editable here. It changes only through `POST /account/email-change`.

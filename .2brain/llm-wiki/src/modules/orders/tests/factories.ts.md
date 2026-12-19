@@ -1,46 +1,39 @@
 ---
 source: src/modules/orders/tests/factories.ts
-source_sha256: 9df4714baaedb7daf6afb3affae1ca2373b38949ab5e7e842ed2b3bd729869fb
-context_sha256: a2fb272fbf51a977a4d490bfa9e7bfc34675f6f21340db5d402eccb4275b04b2
-generated_at: 2026-12-14T13:28:54.804511+00:00
+generated_at: 2026-12-19T11:47:24.278342+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/factories.ts
 
 ## Purpose
-Test helpers for the orders module that touch the test database. They turn real persisted product documents into order lines, build and insert orders, seed orders in a given state, and read or force order state directly. The pure order builder, imported from the `../factories` module, takes a product snapshot as plain data. This file wraps it so tests can pass real documents. Order items embed a full product snapshot, not a reference, so repricing a product later can't change what a customer was charged.
+Test-database order factories and fixtures for the orders module. It wraps the pure builder in `src/modules/orders/factories.ts`, which takes product snapshots as plain data. Here, persisted product and user documents are converted into order lines and inserted through the order repository. It also holds helpers that seed, mutate and read order state and timelines directly, so tests can reach states the real API can't produce.
 
 ## Key elements
-- `toOrderItem(product, quantity?, locale?)`: converts a `ProductDocument` into an `OrderLineInput`.
-  - It copies the whole `toObject()` result minus `_id`, `__v` and `taxClass`.
-  - It sets `id`, replaces `taxClass` with the resolved `taxRate`, and adds `preorder: true` when `isPreorder` is true for the release date.
-- `makeOrder(user, items, extras?)`: wraps the base builder `buildOrder` with `userId` and `email` taken from the user. `extras` (type `OrderExtras`, which is `OrderOverrides` without `userId`, `email` and `items`) passes straight through, with no defaults for shipping.
-- `createOrder(user, items, extras?)`: inserts a `makeOrder` result through `orderRepository.create`.
-- `seedOrder(status)`: creates a fresh user and product, then a single-line order forced to `status`.
-- `seedDigitalOrder(status, paidAt?)`: same as `seedOrder`, but the product has `requiresShipping: false`. If `paidAt` is given, it is written onto the order afterwards.
-- `readOrder`, `findOrder`, `countOrders`: raw lookups through the repository, for a test's own assertions on stored state.
-- `forceOrderStatus(orderId, status)`: sets a status through `orderRepository.updateStatusIfIn` across every `OrderStatus`, bypassing lifecycle rules. It exists only so tests can reach states the real API can't produce.
-- `detachOrderUserId(userId, piiClockStartedAt)`: unsets `userId` on the user's orders and sets `piiClockStartedAt`. Returns the modified count.
-- `markOrderPaidAt`, `markOrderMoneyReceivedAt`, `setConformityUntil`, `setWithdrawUntil`: write internal-only date fields directly on the order. The last two clear the field when passed `undefined`.
-- `timelineAs(orderId, authContext)`: reads the order timeline through `readTimeline` (page 1, size 100), validates it with `GetOrderTimeline200Response`, and returns it oldest first.
-- `timelineOf(orderId, typePrefix?)`: the same timeline read as an admin (`asAdmin()`), optionally filtered by type prefix.
-- `lastOverrideOf(orderId)`: the last `status_overridden` timeline entry.
-- `PurchaseHoldOverrides`: a type for the fields a test may pin on a hold record, which is every stored field except the account.
-- `createPurchaseHold(userId, fields)`: stores an account's hold record directly. It is cut off in the visible source, so only its purpose is clear.
-- `orderRepository`: re-exported so sibling tests can `jest.spyOn` the live repository object.
+- `toOrderItem(product, quantity?, locale?)` converts a `ProductDocument` into an `OrderLineInput`. It copies the whole `toObject()` snapshot minus `_id`/`__v`/`taxClass`. It sets `id` from `_id` and replaces `taxClass` with the resolved `taxRate` (via `startingRate`). It adds `preorder: true` when `isPreorder` is true for the current date.
+- `makeOrder(user, items, extras?)` builds an `OrderFixture` through the base builder. It sets `userId`, `email` and a standard tax rate. `extras` (shipping columns, status, etc.) passes through without defaults.
+- `createOrder(user, items, extras?)` inserts `makeOrder(...)` via `orderRepository.create`.
+- `seedOrder(status)` creates a single-line order for a fresh user and product, set to the given status.
+- `seedDigitalOrder(status, paidAt?)` does the same for a product with `requiresShipping: false`, and optionally stamps `paidAt`.
+- `orderRepository` is re-exported so sibling tests can `jest.spyOn` the live object.
+- `readOrder`, `findOrder` and `countOrders` are raw persisted-state read helpers.
+- `forceOrderStatus(orderId, status)` bypasses lifecycle rules by calling `updateStatusIfIn` with every `OrderStatus` value.
+- `detachOrderUserId(userId, piiClockStartedAt)` unsets `userId` on the account's orders and sets `piiClockStartedAt`. It returns the modified count.
+- `markOrderPaidAt`, `markOrderMoneyReceivedAt`, `setConformityUntil` and `setWithdrawUntil` write those internal fields directly, with timestamps left untouched where noted. The two `set*` helpers clear the field when passed `undefined`.
+- `timelineAs(orderId, authContext)` reads page 1 (size 100) of the order timeline. It validates it against `GetOrderTimeline200Response` and returns it oldest-first.
+- `timelineOf(orderId, typePrefix?)` reads the timeline as admin, optionally filtered by type prefix.
+- `lastOverrideOf(orderId)` returns the last `status_overridden` timeline entry.
+- `PurchaseHoldOverrides` is a type for the fields a test may pin on an account's purchase-hold record. The helper that stores hold records follows it in the file, but its content is cut off in the source I was given.
 
 ## Relationships
-- It builds on the `../factories` module (`makeOrder` as `buildOrder`, plus the `OrderFixture`, `OrderLineInput` and `OrderOverrides` types).
-- It uses the user and product test factories (`createUser`, `createProduct`) for `seedOrder` and `seedDigitalOrder`.
-- It uses `orderRepository` and the `orderModel` and `purchaseHoldModel` Mongoose models for persistence.
-- It uses `toObjectId` from `src/infrastructure/persistence/create-repository.ts` to build ids in raw updates.
-- It depends on `readTimeline` from the orders timeline service and on `asAdmin` from `@tests/callers`.
-- The cart, account, addresses and delivery contract and integration tests listed as neighbors consume these helpers. `src/modules/delivery/tests/factories.ts` is a sibling factory file in the dependency graph.
+- Builds on `src/modules/orders/factories.ts` (imported as `../factories`: `makeOrder` as `buildOrder`, `OrderFixture`, `OrderLineInput`, `OrderOverrides`).
+- Uses `../repository` (`orderRepository`), `../model` (`orderModel`, `purchaseHoldModel`) and `../services/timeline` (`readTimeline`).
+- Reuses sibling test factories: `createUser` (users), `createProduct` (products) and `startingRate` (tax-rules). It also uses `asAdmin` from `@tests/callers`.
+- Uses `toObjectId` from `src/infrastructure/persistence/create-repository.ts` to build ObjectId filters.
+- The cart, account, addresses and delivery integration and contract tests listed as neighbors consume these helpers to seed orders and check persisted state. Examples are `checkout.test.ts`, `service.test.ts` and `api.contract.test.ts`.
 
 ## Notes
-- Snapshots are copied wholesale so that new product columns aren't silently missed.
-- The tax rate is frozen as the resolved `taxRate`, and `preorder` is decided from the release date at call time. Both mirror `freezeOrderLines`.
-- Prefer the named narrow helpers over the re-exported `orderRepository`. Use the re-export only to assert that a repository method was called or failed.
-- `forceOrderStatus` and the `mark*`/`set*` helpers are test-only escape hatches. `orderService` has no unconditional status writer.
-- `timelineAs` also checks that stored timeline rows match the API contract schema.
+- Order items embed a full product snapshot rather than a reference, so later repricing can't change what a customer was charged.
+- `forceOrderStatus` and the `mark*`/`set*` helpers are test-only. `orderService` exposes no unconditional status writer.
+- `paidAt` and `moneyReceivedAt` are internal-only and are not `OrderOverrides` keys, so they can only be set through these direct writers.
+- Use the re-exported `orderRepository` only to assert "was this repository method called/failed". Prefer the named read helpers to check what the database holds.

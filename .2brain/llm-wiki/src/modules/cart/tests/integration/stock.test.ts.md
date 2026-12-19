@@ -1,42 +1,40 @@
 ---
 source: src/modules/cart/tests/integration/stock.test.ts
-source_sha256: 402a10d0c42350c1daf5ec9b349a4df7be04781c6e3ca065de5edcde85d4d246
+source_sha256: 98e3a3d480a721c7d55bbca3615af0e3163b6afa853d43a0421a2898fffad557
 context_sha256: 6372f7e1779f514e71be7b62ed791e286581eef36eb86e6dbc98d29a8e0269aa
-generated_at: 2026-12-14T12:26:30.919816+00:00
+generated_at: 2026-12-19T11:27:22.108617+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/cart/tests/integration/stock.test.ts
 
 ## Purpose
-Integration suite for the stock reservation model across the order lifecycle. Its invariant is that units leave the shop only once paid for. Between checkout and payment they are held (reserved), not sold, and can be recovered by cancel or an expiry sweep. Every case asserts `onHand` and `reserved` together. It runs against a real Mongo database, because the guarantees rely on conditional writes that a mock can't show.
+Integration suite for the stock reservation model across the order lifecycle. Its core invariant is that units leave the shop only once paid for. Between checkout and payment they are held (`reserved`), not sold, and a cancel or expiry sweep can recover them. Each case asserts `onHand` and `reserved` together. The suite runs against real Mongo because the guarantees rely on conditional writes that a mock can't show.
 
 ## Key elements
-- `setupTestDb()`: sets up the test database for the suite.
-- `beforeEach`: calls `resetDomainEvents()` and `registerCheckoutModules([paymentsModule])`, so event subscriptions exist.
-- `withoutWindow(body)`: runs `body` with `NODE_RESERVATION_TTL_MINUTES='0'` via `withEnvironmentOverrides`, so holds are already stale when the sweep reads them. It is scoped per test rather than set globally.
-- `describe('checkout holds units without selling them')`: covers these cases:
-  - A completed checkout leaves `onHand` unchanged and raises `reserved`.
-  - An over-available cart is refused with 409 `CART_INSUFFICIENT_STOCK`. The error details list `productId`, `title`, `requested` and `quantityAvailable`. The cart survives, with `canIncrease: false` and `checkoutable: false`.
+- **`setupTestDb()` and `beforeEach(seedStartingRates)`**: set up the test DB and seed tax rates.
+- **`beforeEach` module registration**: calls `resetDomainEvents()` and `registerCheckoutModules([paymentsModule])`. This makes sure the `orders` module's subscription to `RESERVATION_EXPIRED` exists. Without it, an expiry sweep would release units but leave the orders `pending`.
+- **`withoutWindow(body)`**: runs `body` with `NODE_RESERVATION_TTL_MINUTES=0` through `withEnvironmentOverrides`, so holds are already stale when the sweep reads them. The override is scoped because the TTL is read lazily on each reserve.
+- **`describe('checkout holds units without selling them')`**: the cases visible here are:
+  - A completed checkout reserves the units and leaves `onHand` unchanged (`onHand: 10, reserved: 3, available: 7`).
+  - An over-available cart is refused with status 409 and `CART_INSUFFICIENT_STOCK`. The error details give `productId`, `title`, `requested` and `quantityAvailable`. No counters move, and the cart survives with `canIncrease: false` and `checkoutable: false`.
   - A product whose units are all held by another user is refused.
-  - Every short line is named at once, and healthy lines are omitted.
-  - A failed line releases holds that earlier lines already took.
-  - Two concurrent checkouts for the last unit: exactly one succeeds. The loser is refused by the reserve's conditional write, not by the pre-flight check.
-- `describe('a checkout that cannot keep its order')`: has an `afterEach` calling `jest.restoreAllMocks()`. Its first case checks that a refused hold writes no order and burns no order number, since the hold is taken before the order is written. The rest of this block is not shown.
+  - All short lines are reported at once, and healthy lines are left out.
+  - A failed line releases the holds that earlier lines already took.
+  - Two concurrent checkouts can't share the last unit. Exactly one succeeds, and the loser gets the shortfall from the reserve step rather than the pre-flight.
+- **`describe('a checkout that cannot keep its order')`**: has an `afterEach` that calls `jest.restoreAllMocks()`. The visible comment says a refused reserve happens before the order is written, so there is no order to roll back.
 
 ## Relationships
-- `src/modules/cart/services/index.ts` (`cartService`): the checkout entry points under test are `addItemById`, `orderConfirm` and `getForBadge`.
-- `src/modules/cart/repository.ts` (`cartRepository`): `setShippingMethod(..., 'pickup')` prepares carts.
-- `src/modules/orders/index.ts` (`orderService`), `src/modules/orders/repository.ts` and `src/modules/orders/tests/factories.ts`: the test imports `orderService`, plus `orderRepository`, `readOrder` and `countOrders` for checking order state. The `orders` module also reacts to `RESERVATION_EXPIRED`.
-- `src/modules/inventory/index.ts` (`inventoryService`) and `src/modules/inventory/tests/factories.ts`: `forceStockLevel` and `removeLevel` set up stock states directly.
-- `src/modules/addresses/tests/factories.ts`: `giveAddress` gives users an address so checkout can proceed.
-- `src/kernel/events.ts`: `resetDomainEvents` resets subscriptions between tests.
-- `src/kernel/outbox.ts`: provides `outboxEventModel` and `settleOutboxNudges`.
-- `src/modules/payments/module.ts`: registered alongside the checkout modules in `beforeEach`.
-- `src/infrastructure/adapters/logger.ts`: imported by the test.
+- **Cart**: drives checkout through `cartService` (`addItemById`, `orderConfirm`, `getForBadge`) from `../../services`. It also imports `cartRepository` from `@modules/cart/repository` and uses it to set up carts (`setShippingMethod`).
+- **Inventory**: `forceStockLevel` and `removeLevel` from `@modules/inventory/tests/factories` set stock levels directly. `inventoryService` is imported from `@modules/inventory`.
+- **Orders**: `orderService`, plus `orderRepository`, `readOrder` and `countOrders` from `@modules/orders/tests/factories`. These cover order-side effects and the cancel/expiry paths.
+- **Payments**: `paymentsModule` is registered so its subscriptions exist during checkout.
+- **Kernel**: `resetDomainEvents` from `@kernel/events` clears subscriptions between tests. `outboxEventModel` and `settleOutboxNudges` from `@kernel/outbox` are used for outbox assertions.
+- **Addresses**: `giveAddress` from `@modules/addresses/tests/factories` gives users an address.
+- **Logger**: `logger` from `@infrastructure/adapters/logger` is imported, presumably to be spied on.
 
 ## Notes
-- The `orders` subscription to `RESERVATION_EXPIRED` is the only cross-module edge that travels as an event rather than a call. Without `registerCheckoutModules`, the sweep would release units but leave orders `pending`, and the expiry cases would silently assert only half the behaviour.
-- The reservation TTL is read lazily on each reserve so tests can vary it. Leaving it at 0 globally would make every case expire mid-run.
-- `jest.restoreAllMocks()` is needed because `clearMocks` clears call logs but keeps implementations in place.
-- The concurrency test sorts the two outcomes and expects `[false, true]`. It uses `toEqual` on the error details to pin the line to exactly four fields.
+- Several imports (`logger`, `inventoryService`, `orderService`, `removeLevel`, `outboxEventModel`, `settleOutboxNudges`, `asCustomer`, `callerContextAs`, `readOrder`, `countOrders`) aren't used in the visible part of the file. They are probably used in later sections.
+- A cart reserves nothing. Stock is only held at `orderConfirm`, so tests lower stock with `forceStockLevel` after adding to the cart to create shortfalls.
+- Concurrency tests assert on the sorted outcomes (`[false, true]`) instead of on which user wins.
+- The error `details.lines` objects are compared with `toEqual`, so the shape is exactly four fields.

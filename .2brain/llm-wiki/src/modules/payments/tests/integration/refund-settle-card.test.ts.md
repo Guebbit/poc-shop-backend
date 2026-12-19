@@ -1,43 +1,44 @@
 ---
 source: src/modules/payments/tests/integration/refund-settle-card.test.ts
-source_sha256: 1a4d7d1e75b0bb41852fa9f66e5a6e318d9ac86ec85b61dca41610ac6a906796
+source_sha256: b1830a09bce45040189943a1111df60b276b0a40e79735b6116b2fe58f4b1a97
 context_sha256: 4622079d317328e503318ac5afe3ca58af0a5c4a2e50c25b94025914ebc74eeb
-generated_at: 2026-12-14T13:45:43.824262+00:00
+generated_at: 2026-12-19T12:02:01.560349+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/refund-settle-card.test.ts
 
 ## Purpose
-Integration test (real Mongo, via the payment service's public API) for manually marking a refused card refund as returned ("settle by hand"). It checks that only a refusal proving the money did not move can be settled, that unclear outcomes and in-flight attempts get a 409, and that a settled refund is never sent to the provider again. It also covers how such refunds show up in the "attention" list.
+Integration tests, run against a real Mongo database through the payment service's public interface. They cover the operator action of marking a *refused* card refund as "returned by hand". Only a refusal that proves the money did not move can be settled. An unclear refusal, or an attempt still in flight, is rejected with 409, and a settled refund is never sent to the provider again.
 
 ## Key elements
-- `refusedRefund(reason)`: helper. It creates a user, a product (50.00) and an order of 2 items, then pays by card. It settles the outbox nudges and configures the fake provider to refuse the next refund with `reason`. It then has an admin request a 30.00 refund and returns `{ orderId, payment, refundId }`.
-- `settle(paymentId, refundId)`: calls `paymentService.settleRefundByHand` as admin.
-- `describe.each` over final refusals (`declined`, `insufficient_funds`, `expired_or_canceled_card`, `lost_or_stolen_card`):
-  - The refund is offered in `actions.settleRefundByHand`.
-  - Settling succeeds and the refund becomes `succeeded` with `settledByHand: true`.
+- `refusedRefund(reason)`: test helper that builds a user, a product (50.00) and an order of 2 items. It pays the order by card, then makes the fake provider refuse a 30.00 refund with the given `RefundFailureReason`. It returns `{ orderId, payment, refundId }`.
+- `settle(paymentId, refundId)`: calls `paymentService.settleRefundByHand` as an admin.
+- `describe.each` for final refusals (`declined`, `insufficient_funds`, `expired_or_canceled_card`, `lost_or_stolen_card`). A settle succeeds in these cases:
+  - `getForOrder` offers the refund in `actions.settleRefundByHand`.
+  - The refund ends as `succeeded` with `settledByHand: true`.
   - Exactly one `PAYMENT_REFUNDED` outbox event is written.
-  - `retryOpenRefunds()` does not call `fakePaymentProvider.refund` afterwards.
-- `describe.each` over unclear reasons (`provider_unavailable`, `unknown`): nothing is offered. Settling returns 409 `PAYMENT_REFUND_IN_FLIGHT` and the refund stays `failed`.
-- In-flight tests:
-  - A refund claimed via `paymentRepository.claimRefund` (status `pending`) returns 409.
-  - A race test: a mocked `settleRefund` claims the refund just before the real write. The settle then also returns 409 and the refund stays `pending`.
-- "what needs attention" tests on `paymentService.listAttention()`:
+  - `retryOpenRefunds()` does not call the provider's `refund` again.
+- `describe.each` for unclear refusals (`provider_unavailable`, `unknown`):
+  - Nothing is offered in `settleRefundByHand`.
+  - Settling answers 409 `PAYMENT_REFUND_IN_FLIGHT`.
+  - The refund stays `failed`.
+- In-flight tests: the refund is `pending` after `paymentRepository.claimRefund`, and settling answers 409 `PAYMENT_REFUND_IN_FLIGHT`. A race case wraps `settleRefund` so a claim lands between the settle's read and write. It also answers 409, and the refund stays `pending`.
+- "What needs attention" tests, which use `allAttention()`:
   - A final refusal is listed at once as `refused_refund`.
-  - A retryable refusal is listed as `stale_refund` only after about 3 hours.
+  - A retryable refusal is listed only after about 3 hours, as `stale_refund`.
   - An old final refusal is listed once, as `refused_refund` only.
-  - A refused refund tied to a return carries `refundDueBy` and `refundDueRule`.
-  - One with no return has no deadline, only `since`.
+  - A refused refund that pays a return carries `refundDueBy` and `refundDueRule` (`withdrawal`).
+  - A refused refund with no return has no deadline, only `since`.
 
 ## Relationships
-- **Service and data:** it calls `paymentService` (`src/modules/payments/services/index.ts`) and `paymentRepository` (`src/modules/payments/repository.ts`). It writes directly to `paymentModel` (`src/modules/payments/model.ts`) to back-date `createdAt` and stamp `returnId`/`dueBy`/`dueRule`.
-- **Events and outbox:** it uses `PAYMENT_REFUNDED` from `src/modules/payments/events.ts`. It also uses `outboxEventModel` and `settleOutboxNudges` from `src/kernel/outbox.ts`, and `resetDomainEvents` from `src/kernel/events.ts`.
-- **Setup:** it registers `paymentsModule` (`src/modules/payments/module.ts`) through `registerCheckoutModules` (`tests/support/checkout-modules.ts`). Admin callers come from `tests/support/callers.ts`.
-- **Fixtures:** it uses the user, product, order and payment factories (`payByCard`, `refundOrderPayment`). The fake provider and `setFakeRefundFailure` come from `scenarios/support/doubles/payments/fake.ts`.
-- **Types:** `RefundFailureReason` comes from `src/types/index.ts`.
+- `@scenarios/support/doubles/payments/fake`: `fakePaymentProvider` is spied on, and `setFakeRefundFailure` makes the provider refuse a refund.
+- `src/modules/payments/services` (`paymentService`) and `repository` (`paymentRepository`) are the code under test and the way the tests inspect and claim state. `model` (`paymentModel`) is used for direct edits that backdate `createdAt` and stamp return and deadline fields.
+- `events.ts` provides `PAYMENT_REFUNDED`. `@kernel/outbox` provides `outboxEventModel` and `settleOutboxNudges`. `@kernel/events` provides `resetDomainEvents`.
+- `module.ts` (`paymentsModule`) is registered through `registerCheckoutModules` from `tests/support/checkout-modules`. `tests/support/callers` provides `asAdmin` and `callerContextAs`.
+- The users, products, orders and payments `tests/factories` build fixtures (`createUser`, `createProduct`, `createOrder`, `toOrderItem`, `payByCard`, `refundOrderPayment`, `allAttention`). `src/types` provides `RefundFailureReason`.
 
 ## Notes
-- Tests that call `retryOpenRefunds` or claim a refund set `NODE_PAYMENT_REFUND_RETRY_MINUTES=0` through `withEnvironmentOverrides`.
-- `afterEach` resets domain events and restores mocks. `setupTestDb()` handles the DB.
-- The "stale" threshold in the attention tests is only implied: back-dating to 3 hours triggers `stale_refund`. The exact configured value isn't visible here.
+- Tests that call `retryOpenRefunds` or `claimRefund` set `NODE_PAYMENT_REFUND_RETRY_MINUTES` to `'0'` through `withEnvironmentOverrides`.
+- `afterEach` resets domain events and restores all mocks. `beforeEach` re-registers the checkout modules.
+- The race test uses `jest.spyOn(...).mockImplementationOnce` to inject a claim just before the real `settleRefund` runs.

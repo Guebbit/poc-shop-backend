@@ -1,38 +1,40 @@
 ---
 source: tests/support/spawned-app.ts
-source_sha256: 539a26c83f66a64af20375a51fdfa069cfe91db074cd76ab9556861675c6dc53
-context_sha256: bfae27c9e38485fc37097b2a3dd3ad3a83764f133442d8165d052a9430d35802
-generated_at: 2026-12-14T16:06:36.936694+00:00
+generated_at: 2026-12-19T12:41:24.447824+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/support/spawned-app.ts
 
 ## Purpose
-Shared helpers for test suites that boot the real app as a child process (used by `tests/replicas/` and `tests/broker/`). It provides a free port, a wait for the listener, an environment that boots like a fresh checkout, a marker counter over the child's output, and a single way to stop the child.
+Shared helpers for test suites that boot the real app as a child process (used by `tests/replicas/` and `tests/broker/`). It provides a free port, a wait for the listener, an environment that boots like a fresh checkout, a marker watch over the child's output, and a single way to stop the child.
 
 ## Key elements
-- `freePort()`: binds a server to port `0`, reads the OS-assigned port, closes it and resolves with that number. This avoids fixed ports and `EADDRINUSE` clashes between concurrent runs.
-- `waitForListening(port, timeoutMs)`: uses `retryUntil` (250 ms interval) to connect to `127.0.0.1:port`. It rejects with a descriptive error if nothing accepts connections within the timeout.
-- `bootableEnvironment({ port, dbUri })`: returns `process.env` overlaid with everything the child needs to boot:
+- `freePort()`: binds a `net` server to port `0`, reads back the OS-assigned port, closes the server and resolves with the port. This avoids fixed ports and the `EADDRINUSE` clashes between concurrent runs.
+- `waitForListening(port, timeoutMs)`: uses `retryUntil` (250 ms interval) to open a TCP connection to `127.0.0.1:port`. It resolves once a connection succeeds. On timeout it rejects with an error naming the port and timeout.
+- `bootableEnvironment({ port, dbUri })`: returns `process.env` overlaid with the variables a child needs to boot:
   - `NODE_ENV=development`
-  - the port (`NODE_PORT` and `PORT`) and `NODE_DB_URI`
-  - fixed token, encryption and secret keys
+  - `NODE_PORT` and `PORT`
+  - `NODE_DB_URI`
+  - fixed token and encryption secrets
   - `NODE_URL`
-  - legal/operator, shop timezone, support and VAT values matching `.env-example`
+  - legal and operator details
+  - shop timezone
+  - support email
   - `NODE_LOG_LEVEL=info`
-- `createMarkerCounter(marker)`: returns `{ count(), feed(chunk) }`. It counts marker occurrences across streamed chunks, including markers split between two `data` events.
-- `stopChild(child)`: sends SIGTERM, waits for `exit` and SIGKILLs after 30 s (`STOP_GRACE_MS`). It resolves with the exit code, or `null` if a signal ended the child, which includes the SIGKILL case. A child that has already exited resolves immediately.
+- `createMarkerCounter(marker)`: returns `{ count(), feed(chunk) }`, which counts occurrences of a marker across streamed output chunks. It keeps a carried-over `tail` so a marker split across two `data` events is still seen.
+- `stopChild(child)`: sends SIGTERM and resolves with the exit code. If the child doesn't exit within 30 s (`STOP_GRACE_MS`), it sends SIGKILL and resolves `null`. A child that has already exited resolves immediately with its `exitCode`.
 
 ## Relationships
-- `tests/support/eventually.ts`: supplies `retryUntil` (imported as `@tests/eventually`), which `waitForListening` uses.
-- `tests/replicas/support/copies.ts`: referenced in comments. It waits for the ready line `Server listening on port`, which depends on the `info` log level set here. The single-process copies of `tests/replicas` use `bootableEnvironment`.
-- `tests/broker/worker-shutdown.test.ts`: part of the broker suites that share these helpers.
-- `src/infrastructure/adapters/logger.ts`, `k8s/drill.ts`, `tests/support/container-engine.ts`: graph neighbors. The file's own content shows no direct interaction with them.
+- `tests/support/eventually.ts`: supplies `retryUntil`, which `waitForListening` is built on.
+- `tests/replicas/support/copies.ts`: consumes these helpers. The comments say `bootableEnvironment` serves the single-process copies of `tests/replicas`, and that `copies.ts` waits for the ready line `Server listening on port`. That is why the log level is forced to `info`.
+- `tests/broker/worker-shutdown.test.ts`: a `tests/broker/` suite, which the module header names as a consumer.
+- `tests/support/container-engine.ts`, `k8s/drill.ts` and `src/infrastructure/adapters/logger.ts`: graph neighbors, but this file doesn't visibly use them.
 
 ## Notes
-- `NODE_ENV` is deliberately `development`, not `test`. `assertModuleConfig` (`src/kernel/module-config.ts`) skips its presence checks under `test`, and this suite wants them to run against the secrets set here.
-- Tests load no `.env`, so the child would refuse to boot without the variables set here.
-- `NODE_LOG_LEVEL` is forced to `info` so a developer's higher level in `.env` cannot hide the ready line.
-- `createMarkerCounter` keeps a tail one character shorter than the marker. This prevents double-counting a marker that ends exactly on a chunk boundary.
-- The 30 s kill grace period covers the copy's graceful shutdown (`NODE_SHUTDOWN_DELAY_MS` + `NODE_GRACEFUL_SHUTDOWN_TIMEOUT_MS`, 15 s by default). The kill timer is `unref`'d.
+- `NODE_ENV` is deliberately `development`, not `test`. Under `test`, `assertModuleConfig` skips its presence checks, and these suites want those checks to run against the secrets set here. The comments place this check in `kernel/module-config.ts`, and the shop settings in `shop/config.ts`.
+- Tests load no `.env`, so every required variable is set explicitly. The legal and shop values match what `.env-example` ships. The secrets are fixed hex test values.
+- A developer's higher `NODE_LOG_LEVEL` would hide the access line, so it is forced to `info`.
+- The marker counter's `tail` is one character shorter than the marker. This stops a marker that ends exactly on a chunk boundary from being counted twice.
+- `stopChild` resolves `null` both for signal-terminated children and after the SIGKILL fallback. Its timer is `unref`'d but is never cleared.
+- The 30 s grace is set above the default graceful shutdown (`NODE_SHUTDOWN_DELAY_MS` + `NODE_GRACEFUL_SHUTDOWN_TIMEOUT_MS`, 15 s combined).

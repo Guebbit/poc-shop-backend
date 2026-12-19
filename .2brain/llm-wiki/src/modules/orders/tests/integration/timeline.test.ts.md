@@ -1,62 +1,50 @@
 ---
 source: src/modules/orders/tests/integration/timeline.test.ts
-source_sha256: e0480dececf1acff6fc0763238fc6a216317d3b3d4f272bb9720494affbcf491
-context_sha256: 61fd260c9e4991cfe735d177bd4517aa1b430e665f725ac96807f2b18ad896c8
-generated_at: 2026-11-22T06:34:39.627335+00:00
+generated_at: 2026-12-19T11:49:32.112754+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/tests/integration/timeline.test.ts
 
 ## Purpose
-Integration tests for the order timeline, run against a real Mongo test DB through the order service's public API. They check that each order move writes exactly one timeline row in the move's own transaction, that readers see only rows their audience allows, and that data-protection rules (erasure, retention, export) are applied to timeline rows.
+Integration tests, run against a real Mongo database through the order service's public API, for the order timeline. They check that each state change writes one timeline row in the same transaction as the change, that each reader sees only the rows and fields their audience allows, and that erasure, retention and export rules are applied. The module doc points to `docs/modules/orders.md#the-timeline`.
 
 ## Key elements
-- **Local helpers**
-  - `orderOfBuyer(n, status, extras)` creates an additional buyer, product and order with unique email, username and SKU. `extras.digital` makes the product non-shipping.
+- **Setup**: `setupTestDb()` runs for the whole file, and `beforeEach(seedStartingRates)` seeds tax rates. `afterEach` calls `jest.restoreAllMocks()` and `resetDomainEvents()`.
+- **Helpers**:
+  - `orderOfBuyer(n, status, {digital?})` creates an order for a distinct buyer, with a unique email, username and SKU. A digital order uses a product with `requiresShipping: false`.
   - `daysAgo(days)` returns a past `Date`.
-  - `typesOf(rows)` maps timeline rows to their `type` values.
-- **`describe('what each move writes')`**
-  - Covers `created` on `orderService.create`.
-  - Covers per-move rows (`paid`, `processing`, `shipped`, `delivered`) with actor and data. The `delivered` row's `data.withdrawUntil` comes from `withdrawUntilFrom(date, 30)`.
-  - `markFulfillmentComplete` writes `shipped` then `delivered` for a physical order, and only `delivered` for a digital one.
-  - A move that lost its race (`markPaid` on a canceled order, which returns a null result) writes nothing.
-  - If the outbox event write fails, the timeline row rolls back with the move.
-  - Cancellation records the actor: a customer cancel stores the buyer's id with `by: 'customer'`, and the erasure sweep stores `by: 'system'` with no `actor`.
-  - `overrideStatus` writes `status_overridden` with the reason as `text`.
-- **`describe('who reads what')`**
-  - Staff see every row with its `actor`. Buyers see only buyer-audience rows, without `actor`.
-  - Each row carries an `audience` of `buyer` or `staff`.
-  - Buyers never see staff text.
-- **`describe('what the law lets go')`**
-  - Erasing a staff account clears `actor` on every row but keeps the rows.
-  - `scrubTimelineText()` unsets staff text older than `NODE_ORDER_EVENT_TEXT_RETENTION_DAYS`. It returns the count scrubbed and is idempotent (second call returns 0).
+  - `typesOf(rows)` maps timeline rows to their `type` strings.
+- **`describe('what each move writes')`**:
+  - `created` is written when an order is placed.
+  - Paying, processing, shipping and delivering each write one row. The row carries the `actor`, and `data` such as the payment `method` or `withdrawUntil`.
+  - `markFulfillmentComplete` writes `shipped` then `delivered` for a physical order, and `delivered` alone for a digital one.
+  - A move that loses its race (marking a canceled order paid) writes no row.
+  - If `outboxEventModel.create` is mocked to fail, the move's row rolls back too.
+  - Cancellation records `by: 'customer'` with the buyer's id as actor. The system erasure sweep records `by: 'system'` with no actor.
+  - `overrideStatus` writes a `status_overridden` row with the reason as staff `text` and `data: {mode, from, to}`.
+- **`describe('who reads what')`**:
+  - `timelineAs` shows staff every row with its actor. The buyer gets only buyer-audience rows, with no `actor`.
+  - Each row has an `audience` field (`buyer` or `staff`).
+  - Staff text never appears in the buyer's view.
+- **`describe('what the law lets go')`**:
+  - Erasing a staff account (`eraseAsScheduled`) removes the actor from its rows but keeps the rows.
+  - `scrubTimelineText()` unsets staff text older than `NODE_ORDER_EVENT_TEXT_RETENTION_DAYS` and returns the count scrubbed. A second run returns 0, and the rows are kept.
   - `removeById(id, true)` deletes the order's timeline rows.
-- **`describe('the buyer's data export')`**
-  - `collectTimelineOf(userId)` returns only the account's own orders' rows, including staff text but without `actor`.
-  - The file content is cut off partway through this section.
+- **`describe('the buyer`s data export')`**:
+  - `collectTimelineOf(userId)` returns rows for the account's own orders only, including staff text. The test comment says it excludes the staff member's identity.
+  - The visible part of this block ends mid-assertion, and any further tests in the file are not shown.
 
 ## Relationships
-- **Order services**
-  - `orderService` from `src/modules/orders/services/index.ts` is the main entry point: `create`, `markProcessing`, `overrideStatus`, `cancelOnRequestById`, `appendTimeline`, `scrubTimelineText`, `collectTimelineOf` and `removeById`.
-  - `src/modules/orders/services/status.ts` provides `markShipped`, `markDelivered` and `markFulfillmentComplete`.
-  - `src/modules/orders/services/cancel.ts` provides `cancelForErasureById`.
-- **Payments and domain**
-  - `src/modules/orders/friends/payments.ts` provides `markPaid`.
-  - `src/modules/orders/domain/index.ts` and `src/modules/orders/domain/withdrawal.ts` provide `withdrawUntilFrom`.
-- **Persistence**
-  - `src/modules/orders/model.ts` provides `orderEventModel`, used to count rows after a hard delete.
-  - `src/infrastructure/runtime/database.ts` provides `withTransaction`.
-- **Kernel**
-  - `src/kernel/outbox.ts` provides `outboxEventModel`, whose `create` is spied on to force a failure, and `settleOutboxNudges`.
-  - `src/kernel/events.ts` provides `resetDomainEvents`, called after each test.
-- **Test support**
-  - The order, product and user `factories` (`src/modules/orders/tests/factories.ts`, `src/modules/products/tests/factories.ts`, `src/modules/users/tests/factories.ts`) provide `createOrder`, `seedOrder`, `toOrderItem`, `timelineOf`, `timelineAs`, `createProduct`, `createUser` and `eraseAsScheduled`.
-  - `tests/support/callers.ts` provides `asAdmin`, `asCustomer` and `callerContextAs`.
-  - `src/types/index.ts` provides `OrderStatus`.
+- Calls the order service through `src/modules/orders/services/index.ts` (`orderService.markProcessing`, `cancelOnRequestById`, `overrideStatus`, `appendTimeline`, `scrubTimelineText`, `collectTimelineOf`, `removeById`). It also calls `orderService.create` to place an order.
+- Calls `src/modules/orders/services/status.ts` (`markShipped`, `markDelivered`, `markFulfillmentComplete`), `src/modules/orders/services/cancel.ts` (`cancelForErasureById`) and `src/modules/orders/friends/payments.ts` (`markPaid`) directly.
+- Reads `orderEventModel` from `src/modules/orders/model.ts` to count rows. It uses `withdrawUntilFrom` from `src/modules/orders/domain/index.ts` to compute the expected `withdrawUntil`.
+- Uses `withTransaction` from `src/infrastructure/runtime/database.ts` to run moves and `appendTimeline` calls in one transaction.
+- Uses `outboxEventModel` and `settleOutboxNudges` from `src/kernel/outbox.ts`, and `resetDomainEvents` from `src/kernel/events.ts`.
+- Uses the factories in `src/modules/orders/tests/factories.ts` (`createOrder`, `seedOrder`, `toOrderItem`, `timelineAs`, `timelineOf`), `src/modules/products/tests/factories.ts`, `src/modules/users/tests/factories.ts` (`createUser`, `eraseAsScheduled`) and `src/modules/tax-rules/tests/factories.ts` (`seedStartingRates`).
+- Imports `OrderStatus` from `src/types/index.ts`. Shared test utilities come from `@tests/*` (`setup-test-db`, `environment`, `checkout-modules`, `callers`).
 
 ## Notes
-- `setupTestDb()` sets up the DB. `afterEach` restores mocks and resets domain events.
-- The erasure test calls `registerCheckoutModules()` first, and the retention test sets the retention env var through `setEnvironment`.
-- The fixture's default user email is reused once per test, so extra buyers need explicit unique email, username and SKU values.
-- The module docblock points to the orders module documentation, section "the timeline".
+- The default fixture email is taken once per test, so extra buyers must come from `orderOfBuyer`.
+- The erasure test calls `registerCheckoutModules()` first.
+- The retention test sets its window with `setEnvironment`.

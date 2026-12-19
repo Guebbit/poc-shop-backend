@@ -1,52 +1,47 @@
 ---
 source: src/modules/orders/services/status.ts
 source_sha256: e54e9570f19869dfba17e790b2013635a152cf737da31202404d87a8bf1a736c
-context_sha256: 5a3cf78f544e88e8b7469dae61e55c48d0d002f18884bb56c6839f1366a3a846
-generated_at: 2026-12-15T06:23:02.486966+00:00
+context_sha256: f2c8244e384cd1735357903b73c3204b7b4110bdae06a6f924cd21cc358bface
+generated_at: 2026-12-19T11:46:46.900667+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/services/status.ts
 
 ## Purpose
-Handles status moves that other modules *report* to `orders` (`payments` settling money, `delivery` recording shipment and handover). `orders` is the only status writer. A reporting module asks for the move, and this file decides whether it still applies. Once it lands, the file announces it through the outbox.
+Holds the system-driven order status moves that other modules report to `orders`. `payments` reports settled money. `delivery` reports fulfillment starting, shipping and loss. `orders` is the only status writer. A reporting module asks for the move. This file checks that the move still applies (the writes are conditional) and announces it through the outbox once it lands.
 
 ## Key elements
-- `markPaid(orderId, paymentMethod?, by?, session?)` reports that a payment settled.
-  - It uses its own conditional write, `orderRepository.markPaid`, because `paid` stamps `paidAt` in the same write.
-  - It first checks that the order exists and `isPayable`. If not, it returns `null`.
-  - It then calls `inventoryService.retakeReleasedForOrder`. If that returns `short`, it returns `null`, which sends the payment down the refund path.
-  - Otherwise it writes `paid` and commits the stock in the same transaction.
-  - If a racing move wins the order, it releases the retaken units.
-  - It records a `paid` timeline row with the method. The method is `by.method`, else `paymentMethod`, else `order.paymentMethod`.
-- `markProcessing`, `markShipped`, `markReopened` and `markReshipped` each report one lifecycle move: `process`, `ship`, `reopen` or `reship`. Each takes an optional `session` and `actor` and returns the updated order or `null`.
-  - `markReopened` moves a lost-shipment order from `shipped` back to `processing`.
-  - `markReshipped` moves a `delivered` order back to `processing` for a replacement under the legal guarantee.
-  - Their doc comments say `markReopened` and `markReshipped` are reached through `reopenForFulfillment`. That function is not visible in the part of the file shown here.
-- `markSystemMove` (internal) is the shared path for those four moves.
-  - It reads `from` and `to` from `ORDER_EVENTS[event]`.
-  - It does a conditional `orderRepository.updateStatusIfIn`.
-  - It wraps the write with `withTimeline`, then announces `statusChangedEvent(orderId, from[0], to)`.
-- `MOVE_ROW` maps moves to timeline rows. `process` writes `processing` and `ship` writes `shipped`. `reopen` and `reship` write no row, because the loss or return that caused them has its own.
-- `announceMove` (internal) runs the write and announcement with `announceWithin` when the caller passes a session. Otherwise it uses `announceInTransaction`.
-- `settleRetaken` (internal) finishes a late payment. It writes `paid` and calls `commitForOrder`. If the order was lost, it releases the retaken units, unless the retake was `none`.
+- **`markPaid(orderId, paymentMethod?, by?, session?)`**
+  - Moves an order to `paid` and stamps `paidAt`.
+  - It uses its own conditional write (`orderRepository.markPaid`) rather than `markSystemMove`.
+  - It returns `null` if the order is missing or no longer payable.
+  - If the stock hold was already released, it first calls `inventoryService.retakeReleasedForOrder`. A `'short'` result returns `null`, which sends the payment down the refund path.
+  - On success it commits stock in the same transaction (`inventoryService.commitForOrder`). If a racing move won the order, it releases the retaken units instead.
+  - The timeline row is `paid`, with the payment method as data when one is known.
+- **`markProcessing`**: reports that fulfillment started (`process` event). It leaves a `processing` timeline row.
+- **`markShipped`**: reports that the last unit left (`ship` event). It leaves a `shipped` timeline row. A partial shipment never reaches it, so the order stays `processing`.
+- **`markReopened`**: moves a `shipped` order back to `processing` after a lost shipment (`reopen` event). It leaves no timeline row of its own, because the loss has one.
+- **`markReshipped`**: moves a `delivered` order back to `processing` for a replacement under the legal guarantee (`reship` event). It leaves no timeline row of its own either. Its body is not shown in the visible part of the file.
+- **`markSystemMove`** (internal): the shared path for the `process`, `ship`, `reopen` and `reship` events. It reads `from` and `to` from `ORDER_EVENTS[event]`, writes with `orderRepository.updateStatusIfIn`, adds a timeline row via `withTimeline`, and announces `statusChangedEvent(orderId, from[0], to)`.
+- **`announceMove`** (internal): uses `announceWithin` when the caller passes a session, and `announceInTransaction` otherwise.
+- **`MOVE_ROW`**: maps each system event to its timeline row type (`reopen` and `reship` map to `undefined`).
+- **`settleRetaken`**: the tail of a late payment (see `markPaid`).
 
-The imports also include `CANCEL_CAUSES`, `afterCancel`, `ORDER_CANCELED`, `UNDELIVERABLE_EVENT`, `settlementFor`, and the conformity, delivery-clock and withdrawal helpers. Their use is not visible in the shown portion.
+The imports also include `CANCEL_CAUSES` and `afterCancel` from `./cancel`, `withdrawalPeriodDays` from `../config`, and several domain helpers. The visible portion of the file does not use them.
 
 ## Relationships
-- `src/modules/orders/friends/payments.ts` is the friend-only entry point for `markPaid`. The docs mark it `@internal` because it moves an order to paid unchecked.
-- `src/modules/orders/repository.ts` supplies the conditional writes (`updateStatusIfIn`, `markPaid`, `findInSession`).
-- `src/modules/orders/services/index.ts` is the neighbor that presumably re-exports this module.
-- `inventoryService` (`@modules/inventory`) retakes, commits and releases stock inside the payment transaction.
-- `./announce` provides `statusChangedEvent`, and `@kernel/outbox` provides the announcement helpers. Both emit `ORDER_STATUS_CHANGED`.
-- `./timeline` provides `withTimeline`, which writes the timeline rows.
-- `../domain` provides the `ORDER_EVENTS` table, which is the only place each event's `from` set is declared.
-- `invoicing` issues the invoice from the `ORDER_STATUS_CHANGED` event. This is why the invoicing integration tests appear as neighbors.
-- `delivery` calls the process, ship, reopen and reship moves inside its own transactions. The delivery service tests are neighbors for this reason.
-- The orders integration tests cover this file: `service-status`, `outbox`, `ship-stock` and `timeline`. The contract tests are also neighbors.
+- **`@kernel/outbox` (`src/kernel/outbox.ts`)**: supplies `announceWithin`, `announceInTransaction` and the `OutboxAnnouncements` type. Every status move is announced through them.
+- **`@modules/inventory` (`src/modules/inventory/index.ts`, `src/modules/inventory/services/index.ts`)**: `inventoryService` provides `retakeReleasedForOrder`, `commitForOrder` and `releaseForOrder`. `markPaid` uses them to keep stock consistent with payment.
+- **`../domain` (`src/modules/orders/domain/index.ts`, `lifecycle.ts`, `fulfillment.ts`, `projections.ts`)**: supplies the lifecycle table `ORDER_EVENTS`, which is the only place each event's `from`/`to` sets are declared. It also supplies `isPayable` and related types and helpers.
+- **`../config` (`src/modules/orders/config.ts`)**: provides `withdrawalPeriodDays`. The visible portion does not use it.
+- **`./announce`, `./timeline`, `./cancel`**: `statusChangedEvent` builds the event, `withTimeline` writes history rows, and `./cancel` exports `CANCEL_CAUSES` and `afterCancel`.
+- **`payments`**: its `settlePayment` calls `markPaid`. The doc comment describes `markPaid` as friend-only to `payments`.
+- **`delivery`**: calls `markProcessing`, `markShipped`, `markReopened` and `markReshipped`. The last two go through `reopenForFulfillment`. The delivery integration test (`src/modules/delivery/tests/integration/service.test.ts`) exercises these paths.
+- **`invoicing`**: issues the order's invoice in response to the `ORDER_STATUS_CHANGED` event from `markPaid`. The invoicing integration and contract tests depend on this chain.
 
 ## Notes
-- Every move is a conditional write. Racing callers, such as a redelivered webhook or a retried delivery scan, land and announce exactly once. A call that moves nothing returns `null`.
-- Inside a caller's session, this file does not wake the outbox relay. The caller does that after commit.
-- `markSystemMove` supports only single-`from` events, because the announcement names the status the order left (`from[0]`).
-- A canceled order never keeps stock. This is why `markPaid` checks `isPayable` before retaking units.
+- Every write is conditional on the order's current status. Racing callers, such as a redelivered webhook or a retried scan, land and announce the move exactly once. A call that does not move the order returns `null`.
+- If a `session` is passed, the move joins the caller's transaction and the caller wakes the outbox relay after commit. Without one, the move opens its own transaction.
+- `markPaid` is marked `@internal` and is friend-only to `payments`. It moves an order to paid unchecked.
+- The admin override reaches `processing` too, but it writes that move itself and does not go through this file.

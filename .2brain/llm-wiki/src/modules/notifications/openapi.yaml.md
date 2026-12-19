@@ -1,46 +1,53 @@
 ---
 source: src/modules/notifications/openapi.yaml
 source_sha256: 11350c1e8a2bf08b73fb9f9460f96f9d90028e1be5763f59b56293c2d1b797ed
-context_sha256: e0f8d4768fc28b1df25182cb190614b965c1898810925be1b57cc7c9635f0b7b
-generated_at: 2026-12-14T13:08:28.517552+00:00
+context_sha256: f4f436d117c64965437e297cc781ab36cb146d49af9928c9cc2157121baad5ce
+generated_at: 2026-12-19T11:38:02.497104+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/notifications/openapi.yaml
 
 ## Purpose
-This is the OpenAPI 3.1 contract for the notifications module. It defines the REST endpoints for the signed-in user's in-app notifications, including the staff "work notices". It also declares the module's tag, its section of the account data export, and the schemas used only by these paths. The live SSE stream is documented separately in `asyncapi.yaml`.
+OpenAPI 3.1 contract for the notifications module. It defines the signed-in user's in-app notification inbox (their own notices, plus work notices for staff), the live SSE stream endpoint, and the module's schemas. It also contributes this module's section to the account data export.
 
 ## Key elements
-- **Tag `Notifications`** (`x-family: Core`): every operation files under it.
-- **`x-personal-data`**: this module's section of the `POST /account/export` response. The bundler adds it to `AccountExportResponse`.
-  - `notifications` is the full inbox, read and unread. It is empty, never absent.
-  - `staffNotifications` uses `StaffNoticeExport`. It gives when and which kind of notice was sent, and never `params`, because `params` name other people's orders and accounts.
-- **Paths**
-  - `GET /notifications` (`listNotifications`): the caller's inbox, newest first. It also returns `audience: staff` notices for the caller's site, but only while the caller holds the required permission sets. It is not paginated, because the per-user cap bounds the inbox. It never returns 404. It returns a `NotificationsResponse`.
-  - `DELETE /notifications` (`dismissAllNotifications`): a hard delete of all the caller's notifications. The optional `audience` query narrows it to one group. It returns 204, including when there was nothing to delete.
-  - `GET /notifications/stream` (`getNotificationsStream`): a Server-Sent Events stream (`text/event-stream`). It authenticates with `cookieAuth`.
-  - `POST /notifications/read-all` (`readAllNotifications`): sets `readAt` on every unread notification. It returns 204 and is idempotent.
-  - `GET /notifications/{id}` (`getNotificationById`): returns one `Notification`.
-  - `DELETE /notifications/{id}` (`deleteNotificationById`): a hard delete that returns 204.
-- **Schemas** (the visible part of `components.schemas`)
-  - `NotificationSeverity` is `info | success | warning | error`. It describes meaning, not colour.
-  - `NotificationAudience` is `own | staff`.
-  - `Notification` is one variant per `code`, each with its own typed `params`.
-  - `WebhookDisabledParams` carries `subscriptionId`.
-  - `TaskOpenedParams` carries `taskId`, `kind`, and optionally `category` and `work`.
-  - `TaskAssignedParams` begins after that; the rest of the file is not covered here.
+- **Tag `Notifications`** (`x-family: Core`): the tag all of this module's operations use.
+- **`x-personal-data`**: adds two sections to `AccountExportResponse` (`POST /account/export`):
+  - `notifications`: the full inbox, read and unread, as an array of `Notification`.
+  - `staffNotifications`: an array of `StaffNoticeExport`. It gives when and which kind of notice was sent, never `params`, because those name other people's orders and accounts.
+- **`GET /notifications`** (`listNotifications`, bearer auth):
+  - Returns the caller's inbox, newest first, plus `audience: staff` work notices for permission sets the caller holds right now.
+  - Not paginated, because a per-user cap bounds the inbox.
+  - Never returns 404 for an empty inbox.
+- **`DELETE /notifications`** (`dismissAllNotifications`):
+  - Hard-deletes all of the caller's notifications.
+  - The optional `audience` query narrows it to one group.
+  - Returns 204 even when nothing was there.
+- **`GET /notifications/stream`** (`getNotificationsStream`):
+  - Server-Sent Events (`text/event-stream`).
+  - Uses `cookieAuth`, because an `EventSource` cannot set an Authorization header.
+- **`POST /notifications/read-all`** (`readAllNotifications`): sets `readAt` on every unread notification. It is idempotent and returns 204.
+- **`GET /notifications/{id}`** (`getNotificationById`): returns one `Notification`.
+- **`DELETE /notifications/{id}`** (`deleteNotificationById`): hard-deletes one notification.
+  - For both `{id}` operations, someone else's, an unknown and a malformed id all return the same 404.
+- **Schemas**:
+  - `NotificationSeverity`: `info`, `success`, `warning` or `error`.
+  - `NotificationAudience`: `own` or `staff`.
+  - Per-`code` params schemas, such as `WebhookDisabledParams`, `TaskOpenedParams` and `TaskAssignedParams`. All are `additionalProperties: false`.
+  - `Notification`, one variant per `code`, each with typed `params`.
+  - `NotificationsResponse` and `StaffNoticeExport`. These are referenced from the paths and the export section, but their definitions are not in the visible part of the file.
 
 ## Relationships
-- `asyncapi.yaml` (same directory) documents the event channels behind `GET /notifications/stream`. This file only declares the stream endpoint and refers the reader there for the channels and their payloads.
+- **`src/modules/notifications/asyncapi.yaml`**: documents the SSE channels that the stream endpoint carries (created, deleted and read events).
+- **`src/modules/notifications/module.ts`**: the module's code. The router mounts `/notifications/stream` above `/{id}`, so the literal segments aren't read as an id.
+- **`src/modules/shop-tasks/openapi.notifications.yaml`, `src/modules/shop-tasks/asyncapi.notifications.yaml` and `src/modules/orders/asyncapi.domain-events.yaml`**: sibling contracts in other modules. The task params schemas (`TaskOpenedParams`, `TaskAssignedParams`) describe task notices, so shop-tasks is plausibly where those notices originate. The visible part of the file does not state how these files connect to it.
+- **`src/modules/notifications/frontend-links.yaml`**: no interaction is visible in this part of the file. The `work` param on `TaskOpenedParams` is an opaque staff-frontend path.
 
 ## Notes
-- The backend stores a `code` and `params`, never text. The frontend translates the code from its own locale files. Clients switch on `code` to get the matching `params` shape.
-- `/notifications/stream` is mounted above `/{id}` in the router, so Express does not read the literal segments as an id.
-- The stream uses `cookieAuth` (the HttpOnly refresh cookie) because an `EventSource` cannot set an `Authorization` header. The other operations use `bearerAuth`.
-- Shared responses, the `IdPathParam` parameter and the `Id` schema are `$ref`'d from the shared root contract rather than defined here.
-- Someone else's notification, an unknown id and a malformed id all return the same 404, so a probe cannot tell them apart.
-- A notification persists until the owner deletes it, the per-user cap trims it, or the account is removed. The staff cap is 200 rows.
-- Losing a role hides the staff notices that role earned. A member promoted later sees only notices written after the promotion.
-- `read-all` moves `readAt` and not membership, so it stays a `POST` action and is not a `DELETE`.
-- The stream carries only what is written while it is open. A client should call `GET /notifications` on login, reload or reconnect.
+- The file references shared definitions (the `Unauthorized`, `Forbidden`, `NotFound`, `NoContent` and `ValidationError` responses, the `IdPathParam` parameter and the `Id` schema) from `shared/contracts/openapi.root.yaml`, which is not one of its graph neighbors.
+- The backend stores a `code` and `params`, never text. The frontend translates `code` from its own locale files, so clients switch on `code` to get the right `params` shape.
+- Staff work notices depend on the caller's current permission sets. Losing a role hides the notices it earned. A later promotion shows only notices written after it.
+- `DELETE` on the collection is a hard delete. `read-all` is kept as an action because it changes `readAt`, not membership.
+- Clients should load `GET /notifications` first (login, reload, reconnect). The stream carries only what is written while it is open.
+- The stream is fanned out across app copies over Redis pub/sub.

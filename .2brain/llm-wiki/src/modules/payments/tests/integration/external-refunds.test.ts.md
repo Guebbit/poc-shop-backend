@@ -1,50 +1,49 @@
 ---
 source: src/modules/payments/tests/integration/external-refunds.test.ts
-source_sha256: ebbbd1a03da18c6e483c12ff93bb685e0f17a34632e37389419c2319ce3b3e44
+source_sha256: e5d63afd1400f1dea54298dabf8eed5d6731221eb7fc27f296a6a27686c4c6dd
 context_sha256: 808c77a82272b1ee7aeacaec7ba0bfd01e2ccfb34367665cf5c8d3c8e97e773b
-generated_at: 2026-11-22T06:56:56.588668+00:00
+generated_at: 2026-12-19T12:00:43.121523+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/external-refunds.test.ts
 
 ## Purpose
-Integration test suite (real Mongo, fake payment provider) for refunds made directly in the provider's own dashboard. It verifies that such refunds are discovered via a refund event, recorded once as settled `external` refunds with the usual follow-ups (order stamp, `payment.refunded` event, buyer mail), matched rather than imported when they are our own, and still recorded when they leave an open refund of ours with no room (that one is held unsent).
+Integration test suite (real Mongo, fake payment provider) for refunds made in the provider's own dashboard. It checks that such refunds are found via a refund event, imported once as settled `external` refunds with the usual follow-ups (order stamp, event, buyer mail), and matched rather than imported when they are ours. It also checks that when a dashboard refund leaves one of our open refunds no room, the dashboard refund is still recorded while ours is held unsent.
 
 ## Key elements
-- **Mocked mailer**: `@infrastructure/adapters/mailer` is replaced with a `jest.fn()` `enqueueEmail`; cases assert which mail (e.g. `payments.refund-issued`) was enqueued.
-- **Setup hooks**: `setupTestDb()`; `beforeEach` clears the mail mock and calls `registerCheckoutModules([paymentsModule])`; `afterEach` calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
-- **`paidOrder()`**: creates a user, a product (50.00 × 2), an order, reserves inventory, pays by card, settles outbox nudges. Returns `{ orderId, providerRef }` for a 100.00 payment.
-- **Lookup helpers**: `paymentOf`, `refundsOf`, `refundedOf` (decimal `amountRefunded`), `stampOf` (order's `paymentStatus`).
-- **`deliverRefund(providerRef, refundRef)`**: delivers a provider refund event via `deliver`.
-- **Outbox helpers**: `refundedEvents()` counts `payment.refunded` rows; `unrecordedEvents()` returns payloads of `payment.refund_unrecorded` rows.
-- **`overtaken()`**: scenario where our 50.00 refund fails transiently (`provider_unavailable`), then an 80.00 dashboard refund is added and delivered.
-- **Test cases** (in the `a refund made in the dashboard` describe, visible portion):
-  - Imported once (idempotent on redelivery) as a succeeded `external` record with `idempotencyKey` `import:<refundRef>`, `settledAt` from provider `createdAt`, stamp `partially_refunded`, one event, one buyer mail.
-  - Two partial refunds are both imported from one delivery; the payment view shows `partially_refunded`.
-  - Pending refunds are skipped until they succeed; failed ones are skipped silently.
-  - Non-EUR refunds are not converted: nothing recorded, `payment.refund_unrecorded` emitted with reason `other_currency`.
-  - If `paymentRepository.importRefund` keeps returning `null`, it is attempted 4 times (first plus three re-reads), nothing is recorded, and staff are told once with reason `lost_race`; no staff notice if a later attempt wins.
-  - `syncRefunds` imports a recordable refund once but re-announces an unrecordable (USD) one on each run.
-  - A refund larger than the amount paid (130.00) is still recorded and the stamp becomes `refunded`.
+- `mockEnqueueEmail`: a jest mock of `enqueueEmail` from the mailer adapter, used to assert which mail was enqueued (e.g. `payments.refund-issued`).
+- `setupTestDb()` plus `beforeEach`/`afterEach`: reset the mail mock, register checkout modules with `paymentsModule`, then call `resetDomainEvents` and `jest.restoreAllMocks`.
+- `paidOrder()`: builds a user, a product (50.00 × 2), an order, an inventory reservation and a card payment. Returns `{ orderId, providerRef }` for a 100.00 payment.
+- Read helpers: `paymentOf`, `refundsOf`, `refundedOf`, `stampOf` (order's `paymentStatus`), `refundedEvents` (count of `payment.refunded` outbox rows) and `unrecordedEvents` (payloads of `payment.refund_unrecorded` rows).
+- `deliverRefund(providerRef, refundRef)`: delivers a provider refund event through `deliver`.
+- `overtaken()`: a scenario helper. Our 50.00 refund is refused with a transient `provider_unavailable`, then an 80.00 dashboard refund is added and delivered.
+- Main `describe('a refund made in the dashboard')` cases visible here:
+  - Imports once and idempotently. The record has `reason: 'external'`, `idempotencyKey: import:<refundRef>` and the provider's `createdAt` as `settledAt`. The order is stamped `partially_refunded`, one `payment.refunded` event is written, and the buyer mail is sent.
+  - Imports two partial refunds when only one is delivered, and the payment view shows a `partially_refunded` display status.
+  - Skips `pending` refunds until they succeed, and skips `failed` ones silently.
+  - Does not convert a foreign currency. It records nothing and emits `payment.refund_unrecorded` with reason `other_currency`.
+  - Retries `importRefund` when it loses a race: four calls in total, then `lost_race` is announced to staff. No announcement if a later attempt wins.
+  - `syncRefunds` imports a recordable refund once, but re-announces an unrecordable one on every run.
+  - Records a refund larger than the amount paid (130.00), and the order is stamped `refunded`.
+  - The last visible case, about staff being told when the total goes past what was paid, is cut off.
 
 ## Relationships
-- `scenarios/support/doubles/payments/fake.ts`: the fake provider and its dashboard levers (`addFakeExternalRefund`, `setFakeRefundFailure`, `setFakeRefundOutcome`, `fakePaymentProvider`, `refundRefOfRecord`, `setFakeRefundTimeout`).
-- `src/infrastructure/adapters/mailer.ts`: mocked to capture enqueued mail.
-- `src/kernel/events.ts`: `resetDomainEvents` between tests.
-- `src/kernel/outbox.ts`: `outboxEventModel` and `settleOutboxNudges` for asserting and flushing events.
-- `src/modules/payments/events.ts`: `PAYMENT_REFUNDED` and `PAYMENT_REFUND_UNRECORDED` names.
-- `src/modules/payments/repository.ts`: `paymentRepository` for reading payments and spying on `importRefund`.
-- `src/modules/payments/services/index.ts`: `paymentService`, used for `getForOrder` and `syncRefunds`.
-- `src/modules/payments/module.ts`: registered via `registerCheckoutModules`.
-- `src/modules/payments/tests/deliver.ts`: delivers the provider event.
-- `src/modules/payments/tests/factories.ts`: `payByCard`, `refundOrderPayment`.
-- `src/modules/orders/index.ts`, `src/modules/orders/services/index.ts`: the `orderService` import, used to read the order's payment status stamp.
-- `src/modules/orders/tests/factories.ts`: `createOrder`/`toOrderItem` for setup.
-- `src/modules/inventory/index.ts`, `src/modules/inventory/services/index.ts`: the `inventoryService` import, used to reserve stock before paying.
+- `scenarios/support/doubles/payments/fake.ts`: supplies the fake provider's dashboard levers (`addFakeExternalRefund`, `setFakeRefundFailure`, `setFakeRefundTimeout`, `setFakeRefundOutcome`, `refundRefOfRecord`, `fakePaymentProvider`).
+- `src/infrastructure/adapters/mailer.ts`: its `enqueueEmail` is replaced by a mock.
+- `src/kernel/events.ts`: `resetDomainEvents` is called between tests.
+- `src/kernel/outbox.ts`: `outboxEventModel` is queried for events, and `settleOutboxNudges` flushes pending follow-ups.
+- `src/modules/inventory/index.ts` and `src/modules/inventory/services/index.ts`: the inventory service is used to reserve stock when setting up the paid order.
+- `src/modules/orders/index.ts` and `src/modules/orders/services/index.ts`: the order service is used to read the order's stamped payment status.
+- `src/modules/orders/tests/factories.ts`: provides `createOrder` and `toOrderItem`.
+- `src/modules/payments/events.ts`: provides the `PAYMENT_REFUNDED` and `PAYMENT_REFUND_UNRECORDED` names.
+- `src/modules/payments/module.ts`: registered through `registerCheckoutModules`.
+- `src/modules/payments/repository.ts`: `paymentRepository` is used for reads, and `importRefund` is spied on to simulate lost races.
+- `src/modules/payments/services/index.ts`: the payment service's `getForOrder` and `syncRefunds` are exercised.
+- `src/modules/payments/tests/deliver.ts`: delivers the refund event.
+- `src/modules/payments/tests/factories.ts`: `payByCard`, `refundOrderPayment` and `allAttention`.
 
 ## Notes
-- Some imports (`fakePaymentProvider`, `refundRefOfRecord`, `setFakeRefundTimeout`, `refundedOf`) are not used in the visible portion; they presumably serve later cases.
-- `setFakeRefundOutcome` is loaded with a dynamic `import()` inside one test rather than a top-level import.
-- Eventual-consistency assertions use `eventually` together with `settleOutboxNudges`.
-- `jest.restoreAllMocks()` in `afterEach` undoes the `importRefund` spies.
+- Follow-ups are asynchronous, so the tests call `settleOutboxNudges()` and poll with `eventually` before asserting on events and mail.
+- Some imports are not used in the visible part of the file (`fakePaymentProvider`, `refundRefOfRecord`, `setFakeRefundTimeout`, `withEnvironmentOverrides`, `allAttention`, `refundedOf`). They are presumably used in the cut-off remainder.
+- `setFakeRefundOutcome` is imported dynamically inside the pending-refund test rather than at the top.

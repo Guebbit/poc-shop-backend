@@ -1,39 +1,39 @@
 ---
 source: src/modules/observability/module.ts
 source_sha256: d7f9fb871b4c57025c9f4f461b2e3fe37640d883c9e2b5cbd6ff203ddabedd1a
-context_sha256: 94dc45f4afa9269d44f560c76d6f693a9f6a877a7bea09ded8a47b20a7ae3824
-generated_at: 2026-12-14T13:13:59.544574+00:00
+context_sha256: 1558daff87caf89b4a27fb19e59b23652a49cb22a630a6dbe762c2f39f043aef
+generated_at: 2026-12-19T11:38:27.064022+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/observability/module.ts
 
 ## Purpose
-Manifest entry for the `observability` module, the operator-facing view of the running service: health, a metrics overview, the live SSE stream, the Prometheus scrape endpoint, and the audit trail. It depends on `audit-logs` for `GET /observability/audit`. The Prometheus registry and HTTP counters stay in `infrastructure/observability` because every module registers onto that registry.
+Manifest entry for the `observability` module, the operator-facing view of the running service: health, a metrics overview, the live SSE stream, the Prometheus scrape endpoint, and the audit trail. It wires the module's routes, config and locales into the kernel registry and collects the totals other modules contribute to the overview.
 
 ## Key elements
-- **Default export**: an `AppModule` object (`satisfies AppModule`) with these fields:
-  - `name: 'observability'`
-  - `mounts`: `router` from `./routes` at `/observability`.
-  - `workerMounts`: `workerRouter` from `./worker-routes` at `/observability`. This exposes the scrape on the worker's port, because the worker moves counters the API never does.
+- **default export** (`satisfies AppModule`): the manifest.
+  - `name: 'observability'`.
+  - `mounts`: `router` at `/observability` on the API.
+  - `workerMounts`: `workerRouter` at `/observability` on the worker's port. The worker moves counters the API never does, so the scrape is repeated there.
   - `config`: `[observabilityConfig.slice]`, which covers the scrape token's placeholder gate and the telemetry sinks.
   - `onRegistered`: see below.
-  - `locales`: the `locales` directory next to the file.
-  - `personalData: 'none'`: it owns no collection. The audit rows it writes belong to `audit-logs`.
-- **`onRegistered(modules)`**: runs once every enabled module is known. It calls `setFigures(resolveFigures(modules))` to collect the totals other modules add to the overview.
-- **Side-effect import `./metrics`**: registers the `dependency_up` gauge with the metrics registry at module load.
-
-The module declares no event subscriptions and no seeds.
+  - `locales`: the `locales` directory beside the file.
+  - `personalData: 'none'`: the module owns no collection of its own. The audit rows it writes belong to `audit-logs`.
+- **`onRegistered(modules)`**: runs once every enabled module is known. It calls `resolveFigures(modules)` and passes the result to `setFigures`. This is how per-module totals reach the overview without this module importing their owners.
+- **`import './metrics'`**: a side-effect import that registers the `dependency_up` gauge with the metrics registry at load.
 
 ## Relationships
-- `@kernel/registry`: supplies the `AppModule` type and `resolveFigures`. The kernel calls `onRegistered` with the enabled modules.
-- `./routes`: provides the API `router`. Every route is authenticated, but not in the same style (see `routes.ts`).
-- `./worker-routes`: provides the `workerRouter` mounted on the worker.
-- `./config`: provides `observabilityConfig`. Only its `slice` is registered here.
-- `./metrics`: imported only for its load-time gauge registration.
-- `./services/figures`: `setFigures` stores the resolved figures for the overview to use.
+- `src/kernel/registry.ts`: provides the `AppModule` type and `resolveFigures`.
+- `./routes` (`router`): the API routes. The module doc says every route is authenticated, but not in the same style, and points to `routes.ts` for details.
+- `./worker-routes` (`workerRouter`): the worker-port scrape routes.
+- `./config` (`observabilityConfig`): supplies the config slice.
+- `./services/figures` (`setFigures`): stores the resolved figures.
+- `./metrics`: loaded for its side effect, the `dependency_up` gauge.
+- `src/modules/audit-logs/module.ts`: a dependency. `GET /observability/audit` relies on `audit-logs`, which owns the audit rows.
+- `openapi.yaml` files (this module's and `audit-logs`'s): not imported here. They sit alongside the module as API specs.
 
 ## Notes
-- The module reads other domains' counters by string name off the shared registry, for example `metricsRegistry.getSingleMetric('auth_login_total')`. It never imports them. Renaming a counter still compiles but silently breaks the report. `metric-names.test.ts` exists to catch this.
-- Figures flow the other way. Each module declares its own `AppModule.figures`, and this module only aggregates them. Only whole-number totals belong there, never one that could single out a person.
-- This module cannot import the modules that own the figures. That is why aggregation happens in `onRegistered` rather than at import time.
+- The Prometheus registry and the HTTP counters stay in `infrastructure/observability`, because every module registers onto that same registry.
+- This module reads other domains' counters **by string** from the shared registry, for example `metricsRegistry.getSingleMetric('auth_login_total')`, and never by import. Renaming a counter still compiles but silently breaks the report. `metric-names.test.ts` exists to catch this.
+- Figures added through `AppModule.figures` must be whole-number totals only. Never add one that could single out a person.

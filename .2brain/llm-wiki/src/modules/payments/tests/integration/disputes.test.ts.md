@@ -1,50 +1,56 @@
 ---
 source: src/modules/payments/tests/integration/disputes.test.ts
-source_sha256: 83350b9e41838a7a65f9aa8e4828456b96c32e746ba5f17d8310b6cc42890388
+source_sha256: 330eef0e4a909e3810f1494ae4d4b22e0e04bfe09131e137dad5418f9cafcdea
 context_sha256: 26387b67f4fb3ac45f7eacfb9fb344da05abe1a813d761d75bca2289cbbabc4f
-generated_at: 2026-12-15T06:28:20.707392+00:00
+generated_at: 2026-12-19T12:00:21.960277+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/disputes.test.ts
 
 ## Purpose
-Integration test suite for card-payment disputes (chargebacks and inquiries). It runs against real Mongo and the fake provider's dispute lever, going through the payment services' public door. It checks that a provider's dispute report is stored on the payment, ordered by its own `observedAt`, announced, put on the order's staff timeline and surfaced to staff. It also checks that an open chargeback blocks refunds, a lost one reduces what can be refunded, and that a dispute is never treated as a refund (no `payment.refunded`, no credit note, no order change).
+Integration test suite for how the payments module handles card-payment disputes (chargebacks and inquiries) reported by the provider. It runs against real Mongo and the fake provider's dispute lever, and goes through the services' public API. It checks that a dispute is stored, announced, put on the order's staff timeline and shown to staff. It also checks that an open chargeback closes the refund door, that a lost one reduces the refundable amount, and that none of this counts as a refund (no `payment.refunded`, no credit note, no order status change).
 
 ## Key elements
-- `setupTestDb()` and the `beforeEach`/`afterEach` hooks: register the checkout modules plus `paymentsModule`, then reset domain events and restore mocks after each test.
-- `START`, `when(minutes)`, `at(minutes)`: a fixed base instant (2026-10-01T10:00Z) and helpers that produce the provider's clock as a `Date` or ISO string.
-- `paidOrder()`: creates a unique-address buyer, a 50.00 product (qty 2, so 100.00 total) and an order paid by card. It settles the outbox nudges and returns `{ orderId, providerRef }`.
-- `report(over)`: builds a `ProviderDisputeState` for `dp_1`, defaulting to a chargeback in `needs_response` for 100.00 EUR with funds withdrawn. Fields can be overridden per report.
-- `deliverReport(providerRef, over)`: calls `deliver(setFakeDispute(...))`, which mimics the webhook route handing a report to the service.
-- `staffView(orderId)`: reads the payment for an order as an admin.
+- `paidOrder()`: creates a user with a unique email, a product at 50.00, a 2-unit order (100.00) and a card payment. It settles outbox nudges and returns `{ orderId, providerRef }`.
+- `report(over)`: builds a `ProviderDisputeState` for `dp_1` (chargeback, `needs_response`, 100.00 EUR, funds withdrawn, evidence due in 7 days, `observedAt` at the start). Fields can be overridden per test.
+- `deliverReport(providerRef, over)`: wraps `setFakeDispute` and `deliver`, the same path the webhook route uses to hand a delivery to the service.
+- `when(minutes)` / `at(minutes)`: offsets from the fixed `START` (2026-10-01T10:00Z) as a `Date` or an ISO string. They give the provider's own clock for a report.
+- `staffView(orderId)`: reads the payment for an order as an admin, through the payment service.
 - `events(name)`: counts outbox rows for an event name.
-- `refund(orderId, amount?)`: calls `refundOrderPayment` as an admin operator.
-- `describe('a dispute is reported')` covers:
-  - A report is stored, announced once (`PAYMENT_DISPUTE_OPENED`), added to the timeline as `dispute_opened`, and leaves order status and `paymentStatus` unchanged. `displayStatus` stays `succeeded` and `PAYMENT_REFUNDED` is never emitted.
-  - Disputes are visible to staff only. The payer sees `disputes` undefined and `refunds` empty.
-  - A report older than the stored one is ignored, and a repeat announces nothing.
-  - A newer report is applied as `PAYMENT_DISPUTE_UPDATED`, and the timeline gets `dispute_closed` only once.
-  - A closed dispute can flip. A late `won` re-enables the refund action, and a reopened one clears `closedAt` and disables refunds again.
-  - A report for an unknown intent, or one arriving at another provider's endpoint, is dropped.
-  - A report in a different currency than the payment is stored and announced. A lost chargeback in another currency does not reduce the refundable amount.
-- `describe('the refund door while a dispute stands')` covers:
-  - An open chargeback gives a 409 `PAYMENT_DISPUTED` and sets `actions.refund` to false.
-  - Refunds stay allowed during an `inquiry`.
-  - A lost chargeback reduces what is left to refund, so asking for more than the rest is a 422. The visible portion ends at that test, and the file continues beyond it.
+- `refund(orderId, amount?)`: runs `refundOrderPayment` as an admin operator.
+- `describe('a dispute is reported')` covers these cases:
+  - Storing the dispute, announcing it once, adding the timeline row, and leaving the order untouched.
+  - Disputes are visible to staff but not to the payer.
+  - A report older than the stored one is ignored, and repeats announce nothing.
+  - A newer report emits `PAYMENT_DISPUTE_UPDATED` and closes the timeline once.
+  - A closed dispute can flip: a late win gives the refund room back, and a reopened dispute clears `closedAt`.
+  - Reports for an unknown intent or a different provider are dropped.
+  - A dispute in a different currency is stored and announced, and a lost chargeback in another currency does not reduce the refundable amount.
+- `describe('the refund door while a dispute stands')` covers these cases:
+  - An open chargeback gives 409 `PAYMENT_DISPUTED` and sets `actions.refund` to false.
+  - An inquiry still allows refunds.
+  - A lost chargeback reduces what is left to refund, so asking for more than the rest is rejected with a 422. The visible part of the file ends partway into this case.
 
 ## Relationships
-- `@scenarios/support/doubles/payments/fake` supplies `fakePaymentProvider` and `setFakeDispute`, which stage the provider-side dispute state. The "another provider" test re-registers `fakePaymentProvider` under another name.
-- `@modules/payments/tests/deliver` provides `deliver`, which feeds a report in as the webhook route would.
-- `@modules/payments/providers` and `providers/registry` provide the `ProviderDisputeState` type and `registerPaymentProvider`.
-- `@modules/payments/services` is the public door the tests read payments through (for both the staff and payer views). `services/refunds` is reached through `refundOrderPayment` from `@modules/payments/tests/factories`.
-- `@modules/payments/repository` is used to read stored payments, `providerRef`, `userId` and `refunds`.
-- `@modules/payments/events` provides the event-name constants asserted against the outbox. `@kernel/outbox` provides `outboxEventModel` and `settleOutboxNudges`, and `@kernel/events` provides `resetDomainEvents`.
-- `@modules/orders` and `@modules/orders/tests/factories` (`createOrder`, `toOrderItem`, `timelineOf`) set up orders, read the order's status and `paymentStatus`, and read the staff timeline.
-- `@modules/payments/module` is registered via `registerCheckoutModules`. `@modules/payments/model` (`paymentModel`) is imported but not used in the visible portion.
+- `scenarios/support/doubles/payments/fake.ts`: supplies `fakePaymentProvider` and `setFakeDispute`, which creates the provider-side dispute delivery.
+- `src/modules/payments/tests/deliver.ts`: `deliver` pushes a delivery through the webhook path. An optional second argument names the provider endpoint.
+- `src/modules/payments/providers/registry.ts`: `registerPaymentProvider` registers a second, differently named provider for the wrong-provider test.
+- `src/modules/payments/providers/index.ts`: supplies the `ProviderDisputeState` type.
+- `src/modules/payments/services/index.ts`: the payment service exported here is the main entry point under test, used to read the payment for staff and for the payer.
+- `src/modules/payments/services/refunds.ts`: not imported by name. Refunds go through `refundOrderPayment` from `payments/tests/factories`, which presumably calls into it.
+- `src/modules/payments/repository.ts`: the payment repository is used to look up the payment's `providerRef`, `userId` and `refunds`.
+- `src/modules/payments/events.ts`: supplies `PAYMENT_DISPUTE_OPENED`, `PAYMENT_DISPUTE_UPDATED`, `PAYMENT_REFUNDED` and `PAYMENT_REFUND_OWED_AFTER_DISPUTE`.
+- `src/modules/payments/model.ts`: `paymentModel` is imported.
+- `src/modules/payments/module.ts`: `paymentsModule` is registered through `registerCheckoutModules` in `beforeEach`.
+- `src/kernel/outbox.ts`: `outboxEventModel` is used for event counts, and `settleOutboxNudges` flushes pending events.
+- `src/kernel/events.ts`: `resetDomainEvents` runs in `afterEach`.
+- `src/modules/orders/index.ts` and `src/modules/orders/services/index.ts`: the order service is used to check that the order's `status` and `paymentStatus` are unchanged.
+- `src/modules/orders/tests/factories.ts`: `createOrder`, `toOrderItem` and `timelineOf` build orders and read the `dispute_` timeline rows.
 
 ## Notes
-- Each test builds its own buyer with a unique email, using the module-level `buyers` counter.
-- Event counts are only asserted after `settleOutboxNudges()`.
-- Report ordering uses the provider's `observedAt`, not arrival order.
-- `closedAt` follows the `observedAt` of the latest report that closes the dispute, not the first one. A second `lost` report at minute 61 sets `closedAt` to minute 61 and produces a second `PAYMENT_DISPUTE_UPDATED`. The timeline still gets only one `dispute_closed` row.
+- Report ordering uses the provider's `observedAt`, not delivery order. Stale reports are ignored.
+- `displayStatus` stays `'succeeded'` during a dispute. The test comment says this is kept separate from the display label, as Shopify keeps `displayFinancialStatus` separate.
+- Dispute data (`disputes`) is exposed to staff only. The payer's view has `disputes` undefined and `refunds` as `[]`.
+- Each test makes a buyer with a unique email through the module-level `buyers` counter.
+- `PAYMENT_REFUND_OWED_AFTER_DISPUTE`, `paymentModel` and `withEnvironmentOverrides` are imported but not used in the visible part of the file.

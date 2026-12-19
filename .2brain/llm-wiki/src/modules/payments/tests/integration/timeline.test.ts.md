@@ -1,43 +1,41 @@
 ---
 source: src/modules/payments/tests/integration/timeline.test.ts
-source_sha256: 960c72426d9be04c1370eb978308b52fc52fd9ca1da4407d74c88fce2e11d1e7
-context_sha256: a0db9aea53a86ead3e9dbd5f6b2647b8a9034f165ce4e22dc0ba955533121729
-generated_at: 2026-11-22T07:03:18.987844+00:00
+source_sha256: af37ecce339fa9cafa6c38af56058cb9bc742bab94adc59495c1db7bcaf2547d
+context_sha256: de7ff1ed27d7f515a22041ce1970bc502552e5272b9d1f6b6089342896a9a3d7
+generated_at: 2026-12-19T12:03:30.386760+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/payments/tests/integration/timeline.test.ts
 
 ## Purpose
-Integration test suite (real Mongo, via the services' public API) for what the payments module writes onto an order's timeline: the `paid` row and its actor, declines, and a refund's three moments (`refund_issued`, `refund_settled`, `refund_failed`). It verifies that rows carry only ids, money and closed codes, never the provider's raw wording, and that they are written in the same transaction as the fact they record.
+Integration test (real Mongo, through the services' public API) for what the payments module writes to an order's timeline. It covers the settled payment and who recorded it, a decline, and each refund's three moments: issued, settled and failed. It checks that rows carry only ids, money and closed codes, never provider wording, and that they commit with the fact they describe.
 
 ## Key elements
-- `setupTestDb()`: sets up the test database.
-- `beforeEach` registers the checkout modules together with `paymentsModule`. `afterEach` calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
-- `paidOrder()`: helper that creates a user, a 50.00 product and an order with 2 units. It creates a payment intent and confirms it with `pm_card_visa`, then returns `{ user, orderId }`.
-- `refund(orderId, amount)`: helper that calls `refundOrderPayment` as the operator `admin-1` (admin role).
-- `describe('the payment')` covers:
-  - `paid` carries `method: 'card'` and no `actor` for a card payment.
-  - Offline cash payments name the operator (`cashier-1`) and the method `cash`.
-  - `recordDecline` writes a `payment_declined` row once (with `paymentId`) and does not write a second row when called again (the second call returns a falsy result).
-- `describe('a refund')` covers:
-  - A successful refund writes `refund_issued` and then `refund_settled`, with actor, amount, currency `EUR`, reason `goodwill` and a matching `refundId`.
-  - A failed refund writes `refund_failed` with a closed `failureReason` code (`insufficient_funds`). The raw provider text never appears in the rows.
-  - `retryOpenRefunds` retries with `NODE_PAYMENT_REFUND_RETRY_MINUTES=0`. A repeated identical failure reason does not add a row. A new reason (`declined`) does, and the stored refund's `attempts` ends at 4.
-  - The buyer's timeline hides `refund_failed`, while staff see it.
+- `setupTestDb()`, `seedStartingRates`, `registerCheckoutModules([paymentsModule])`: per-test setup. An `afterEach` calls `resetDomainEvents()` and `jest.restoreAllMocks()`.
+- `paidOrder()`: helper that creates a user, a 50.00 product and an order of 2 units. It creates a payment intent, confirms it with `pm_card_visa`, and returns `{ user, orderId }`.
+- `refund(orderId, amount)`: helper that refunds as operator `admin-1`, via `refundOrderPayment` from `../factories`.
+- `describe('the payment')`:
+  - A card payment writes `paid` with `method: 'card'` and no `actor`.
+  - An offline payment (cash, recorded by `cashier-1`) writes `actor` and `method: 'cash'`.
+  - `recordDecline` writes one `payment_declined` row with a `paymentId`. A repeated call writes nothing more, so a decline that lost its race leaves no row.
+- `describe('a refund')`:
+  - A successful refund writes `refund_issued` and `refund_settled`. Both have the same `refundId`, the operator, the amount, the currency and the reason `goodwill`.
+  - A provider failure writes `refund_failed` with `failureReason: 'insufficient_funds'`, and the raw provider text never appears in the rows.
+  - The retry sweep (`retryOpenRefunds`) writes one failure row for repeated identical failures. A different reason (`declined`) adds a new row, and the stored refund's `attempts` ends at 4.
+  - The buyer's timeline hides `refund_failed`. Staff see it.
 
 ## Relationships
-- **Services under test:** `paymentService` (`createIntent`, `confirmPayment`, `recordOfflinePayment`, `retryOpenRefunds`) from `payments/services`, and `recordDecline` from `payments/services/announce`.
-- **Orders module:** `orderService` from `@modules/orders` is used to place the orders for the offline-payment and decline tests.
-- **Repository:** `paymentRepository` from `payments/repository` is used to read the stored payment and check the refund's `attempts`.
-- **Provider double and errors:** `fakePaymentProvider` from `scenarios/support/doubles/payments/fake` is spied on to inject refund failures. `PaymentProviderError` from `payments/providers` supplies the closed error codes.
-- **Factories and helpers:**
-  - `refundOrderPayment` comes from `../factories` (payments tests factories).
-  - `createUser`, `createProduct`, `createOrder`, `toOrderItem`, `timelineOf` and `timelineAs` come from the users, products and orders test factories.
-  - `tests/support/callers` provides `asCustomer`, `asAdmin`, `testCallerContext` and `callerContextAs`.
-- **Kernel and wiring:** `resetDomainEvents` comes from `@kernel/events`. `registerCheckoutModules` comes from `@tests/checkout-modules`, and `withEnvironmentOverrides` comes from `@tests/environment`.
+- Uses `paymentService` (`createIntent`, `confirmPayment`, `recordOfflinePayment`, `retryOpenRefunds`) from `payments/services`, and `recordDecline` from `payments/services/announce`.
+- Uses `orderService` from `@modules/orders` to place orders. Uses `createOrder`, `toOrderItem`, `timelineOf` and `timelineAs` from the orders test factories to read timelines.
+- Reads the stored payment through `paymentRepository` (`payments/repository`) to inspect refund attempts.
+- Mocks the refund method of `fakePaymentProvider` (from `scenarios/support/doubles/payments/fake`) to reject with `PaymentProviderError` from `payments/providers`.
+- Registers `paymentsModule` from `payments/module`.
+- Uses `resetDomainEvents` from `@kernel/events`.
+- Uses the user, product and tax-rules factories (`createUser`, `createProduct`, `seedStartingRates`) for fixtures.
+- Gets caller helpers from `@tests/callers`, `withEnvironmentOverrides` from `@tests/environment`, and test DB setup from `@tests/setup-test-db`.
 
 ## Notes
-- The refund-failure test where `refund` resolves with `{ success: true, status: 201 }` shows that a provider failure does not fail the refund request. The failure is recorded on the timeline instead.
-- The retry test uses four mocked rejections, so one `refund()` call plus three `retryOpenRefunds()` calls makes 4 attempts. The first three rejections share a reason, so they produce only one `refund_failed` row.
-- A non-provider error (`new Error('down')`) is used in the visibility test, and the `refund_failed` row is still shown to staff.
+- The retry test sets `NODE_PAYMENT_REFUND_RETRY_MINUTES` to `'0'` so the sweep retries immediately. It queues four rejections: three `insufficient_funds`, then `declined`.
+- The refund `data` union needs an `'refundId' in data` check before `refundId` can be read.
+- In the buyer-visibility test, the provider is mocked to reject with a plain `Error('down')`, not a `PaymentProviderError`. The refund call still resolves with `success: true, status: 201`.

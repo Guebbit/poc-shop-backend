@@ -1,29 +1,29 @@
 ---
 source: src/infrastructure/config/shared-rules/frontend-links.ts
 source_sha256: 6875ad3d0f49e521e42aa8be9985c4557c05a213cd345543571d41fdac3b6aad
-context_sha256: 93c7ee72b068877380f7b6d6ef91d4bfafb3ee4551ef49e16158e315e9cd8037
-generated_at: 2026-12-14T10:54:22.014300+00:00
+context_sha256: 2c05a335bb5fa181b357c5715924b20c3457ebad330588db4249a0b684602b0b
+generated_at: 2026-12-19T10:58:44.267317+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/infrastructure/config/shared-rules/frontend-links.ts
 
 ## Purpose
-Defines the zod schema for `shared/rules/frontend-links.generated.yaml`. That file lists the frontend paths that mails link to (and a sitemap, where the `sitemap` module exists), the staff screens that work-notice mails point at, and the public pages that take no id. The YAML is assembled from a root file plus one `frontend-links.yaml` per module, so the set of rows depends on which modules are present.
+Defines the zod schema for `shared/rules/frontend-links.generated.yaml`. That file lists the frontend paths that mails link to (and a sitemap, where the `sitemap` module exists), the staff screens that work-notice mails point at, and the public pages that take no id. The YAML is assembled from a root file plus one `frontend-links.yaml` per module, so which rows exist depends on which modules are present.
 
 ## Key elements
-- `linkTemplate`: a non-empty string (`z.string().min(1)`) used as a path template.
+- `linkTemplate`: a zod string with a minimum length of 1. It is a non-empty path template.
 - `frontendLinksSchema`: a strict object (unknown keys are rejected) with three fields:
-  - `links`: a record of link kind to path template, under the frontend's `/<locale>/`.
-  - `staffPages`: a record of name to path template for the staff screens a work-notice mail links to, also under `/<locale>/`.
+  - `links`: a record of string to `linkTemplate`. It holds one path template per kind of link, under the frontend's `/<locale>/`.
+  - `staffPages`: a record of string to `linkTemplate`. It holds the staff screens a work-notice mail links to, also under `/<locale>/`.
   - `staticPages`: an array of strings for public pages that take no id. The empty string is the home page.
 
 ## Relationships
-- `src/infrastructure/http/frontend-link.ts` reads the rows. Its `ownLinkRows` function is where each module checks the rows it owns.
-- `src/infrastructure/config/shared-rules/registry.ts` is in the same shared-rules directory. Presumably it registers this schema, but the file itself doesn't show that.
-- Modules that depend on the schema: `src/modules/account/config.ts`, `src/modules/orders/config.ts`, `src/modules/products/config.ts`, `src/modules/users/config.ts`, `src/modules/notes/sitemap.ts`, `src/modules/notifications/staff-routing.ts`, `src/modules/shop-tasks/services/tasks.ts`, `src/modules/shop-tasks/staff-routing.ts`, `src/modules/tasks/staff-pages.ts` and `src/modules/zammad/services/handover.ts`. They link to the frontend or provide staff pages through these rows.
-- `tests/unit/infrastructure/http/frontend-link.test.ts` tests the link-building behavior.
+- `src/infrastructure/config/shared-rules/registry.ts` sits in the same shared-rules folder and is a graph neighbor. The file content does not show how the two interact.
+- `src/infrastructure/http/frontend-link.ts` reads these rows. Its `ownLinkRows` function checks the rows that belong to each module, because the schema leaves the key sets open.
+- Module files appear as graph neighbors: the `config.ts` files of `account`, `orders`, `products` and `users`, `src/modules/notes/sitemap.ts`, the `staff-routing.ts` files of `notifications` and `shop-tasks`, `src/modules/tasks/staff-pages.ts`, the `account-tasks` and `shop-tasks` task services, and `src/modules/zammad/services/handover.ts`. They are presumably the modules that contribute or consume link rows. The file itself does not name them.
+- `tests/unit/infrastructure/http/frontend-link.test.ts` is a related unit test for `frontend-link.ts`.
 
 ## Notes
-- The `links` and `staffPages` records are open (`z.record(z.string(), ...)`). The schema does not fix their keys. The module that reads a row is responsible for checking it.
-- The file uses relative imports only, because of a constraint documented in `src/infrastructure/config/shared-rules/load.ts`.
+- The `links`, `staffPages` and `staticPages` lists are open, so this schema does not fix which keys exist. The module that reads a row validates it.
+- The file may only use relative imports, because of how `src/infrastructure/config/shared-rules/load.ts` loads it.

@@ -1,36 +1,27 @@
 ---
 source: src/modules/shop-tasks/openapi.tasks.yaml
-generated_at: 2026-12-15T06:30:29.365816+00:00
+source_sha256: c6c34041ccc4958b5ff211862f7afff0692de79ea7aaf090ce1f838a4a85065c
+context_sha256: 5722d624fa12066f6138181336b0ffaf357b3da08d6f4f3e6c32a8cca63b3d4c
+generated_at: 2026-12-19T12:09:38.490570+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/openapi.tasks.yaml
 
 ## Purpose
-This is the shop module's extension to the tasks contract. It lists the task kinds the shop opens on its own, the record types those tasks can link to, and the categories a buyer's contact message can use. It is a fragment, not a standalone API. It declares no paths or schemas, only `x-extends` lists.
+An OpenAPI 3.1.0 fragment (`shop-tasks — tasks extension`, version `0.1.0`) that adds the shop's values to the tasks contract. It lists the kinds of to-do the shop opens by itself, the records those to-dos can link to, and the categories a buyer's contact message can name. It keeps these values out of the core `tasks` module, so projects without a shop don't carry them.
 
 ## Key elements
-- `openapi: 3.1.0` and `info` (title "shop-tasks — tasks extension", version `0.1.0`) identify the fragment.
-- `x-extends.TaskKind` adds these kinds:
-  - `account_review`
-  - `manual_refund_owed`
-  - `refund_refused`
-  - `amount_mismatch`
-  - `dispute`
-  - `dispute_awaiting_bank`
-  - `refund_reversed`
-  - `paid_without_hold`
-  - `consent_due`
-  - `refund_unrecorded`
-  - `return_refund_short`
-- `x-extends.TaskLinkType` adds these link types: `order`, `payment`, `refund`, `dispute`, `fulfillment_order`, `return`.
-- `x-extends.TaskCategory` adds these categories: `order`, `cancellation`, `return`, `payment`.
+The file's only content is an `x-extends` block. It has three enum extensions:
+
+- **`TaskKind`** adds 12 values: `account_review`, `manual_refund_owed`, `refund_refused`, `amount_mismatch`, `dispute`, `dispute_awaiting_bank`, `refund_reversed`, `paid_without_hold`, `consent_due`, `refund_unrecorded`, `return_refund_short`, `tax_rate_missing`.
+- **`TaskLinkType`** adds 7 values: `order`, `payment`, `refund`, `dispute`, `fulfillment_order`, `return`, `tax_class`.
+- **`TaskCategory`** adds 4 values: `order`, `cancellation`, `return`, `payment`.
 
 ## Relationships
-- The payments module's `src/modules/payments/asyncapi.domain-events.yaml` is a graph neighbor. Several kinds and link types here (refunds, disputes, payments, amount mismatches) match payment concepts. The file content shows no explicit reference to it.
+- **`src/modules/tasks/openapi.yaml`** is the base contract. Per the file's header comment, each list here is appended to the enum of the same name in that file. The base file declares `x-enum-from` next to its own values. `tasks` never names the shop values, so without a shop it keeps only `contact` and `export_failed` for `TaskKind`.
 
 ## Notes
-- Each list under `x-extends` is appended to the enum of the same name in the base tasks contract (`../tasks/openapi.yaml`, which declares `x-enum-from` beside its own values). The names `TaskKind`, `TaskLinkType` and `TaskCategory` must match those enums.
-- The base `tasks` contract never names this file. Without the shop, it keeps only `contact` and `export_failed`.
-- The lists only append values. Adding a kind here does not change the `tasks` module.
-- The file header points to `docs/build/contract-fragmentation.md#extending-another-modules-contract` for the extension mechanism.
+- This file is not a standalone API description. It has no paths or schemas, only `x-extends` entries that add to enums defined elsewhere.
+- The enum names (`TaskKind`, `TaskLinkType`, `TaskCategory`) must match the enums in the base contract.
+- The header comment refers to the extension mechanism under the heading "extending another module's contract" in a build doc on contract fragmentation. The comment's path for that doc does not exist in this repository. The fragment tooling is probably in `scripts/contracts/fragments.ts`.

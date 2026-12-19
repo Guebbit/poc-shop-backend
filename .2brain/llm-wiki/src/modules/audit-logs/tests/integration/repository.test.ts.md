@@ -2,81 +2,41 @@
 source: src/modules/audit-logs/tests/integration/repository.test.ts
 source_sha256: 8198dddea568998a15533089fc89cdef28fcbc6e0289b8e96673e2f0d1349e58
 context_sha256: f175feb1c585b71b54dcb5c2c224d8a95ddfb8cc54b8d40e283ffaa1e7bf4164
-<<<<<<< HEAD
-generated_at: 2026-12-14T12:15:14.187671+00:00
-=======
-generated_at: 2026-12-19T06:21:54.531603+00:00
->>>>>>> core
+generated_at: 2026-12-19T11:22:21.820567+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/audit-logs/tests/integration/repository.test.ts
 
 ## Purpose
-<<<<<<< HEAD
-Integration tests for `auditLogRepository`, run against the in-memory Mongo that `setupTestDb()` sets up. They cover appending entries, searching with filter combinations, and time-window bounds. A `deep paging` describe block is also mentioned in the module doc, as a regression case for capped reads.
+Integration tests for `auditLogRepository`, run against the in-memory Mongo that `setupTestDb()` wires up. They cover appending entries, searching with each filter and with filter combinations, and a `deep paging` case. Per the module doc, a capped read fails that case without the fix.
 
 ## Key elements
-- **`setupTestDb()`**: called at module top level to wire up the test database.
-- **`SHIFT_MS` / `at(iso)`**: shift the fixture dates by whole days so they end about a week before now. Mongo's TTL monitor runs on mongod's own clock, which fake timers can't reach. Fixed dates would be deleted once they passed the retention window.
-- **`makeEntry(overrides)`**: builds a complete `Partial<AuditLogDocument>` shaped like what `emitAuditEvent` gives the sink. Its defaults are `user-1`, role `user`, scope `tenant`, outcome `success`, level `info`, and the `SECURITY_REAUTH_REQUIRED` action.
-- **`search(filters, since?, until?)`**: a local helper. It calls `auditLogRepository.search(filters, auditLogRepository.windowScope(since, until), AUDIT_SORT)`. The repository exposes the base three-argument `search`, and the time window and sort are passed in explicitly.
-- **`describe('create')`**: tests these cases:
-  - storing every optional context field;
-  - keeping `actorCredentialId` through the stored row and the search;
-  - rejecting an entry that is missing required fields.
-- **`describe('search')`**: seeds three entries on 3 consecutive days with `beforeEach`. It tests these cases:
-  - newest-first ordering and `meta.totalItems`;
-  - filters on `actor`, `action`, `outcome` and `target`;
-  - ids typed in capitals, for `actor`, `target` and `subject`, including with surrounding spaces;
-  - non-id text that keeps its case, so `Target-9` doesn't match `target-9`;
-  - `credential` matched verbatim, never by prefix (`sk_a1b2c3d45` is a decoy for `sk_a1b2c3d4`), and combined with another filter;
-  - `since` as an exclusive lower bound and `until` as an inclusive upper bound, including a one-millisecond edge case;
-  - `since` staying a `Date` instead of being coerced with `Number()`.
+- **`setupTestDb()`**: called at module level to provide the test database.
+- **`SHIFT_MS` / `at(iso)`**: shift the fixture dates by whole days so they end a week before now. Mongo's TTL monitor uses mongod's own clock, which fake timers can't reach. Fixed dates would be deleted once they passed the retention window.
+- **`makeEntry(overrides)`**: builds a complete `Partial<AuditLogDocument>` shaped like what `emitAuditEvent` hands the sink. Defaults are `user-1`, role `user`, scope `tenant`, outcome `success`, level `info`.
+- **`search(filters, since?, until?)`**: wraps `auditLogRepository.search(filters, auditLogRepository.windowScope(since, until), AUDIT_SORT)`. It passes the window and sort explicitly because they are service policy, not repository defaults.
+- **`describe('create')`**:
+  - Stores every optional context field (ip, userAgent, requestId, traceId, target, metadata).
+  - Keeps `actorCredentialId` through storage and search.
+  - Rejects an entry missing required fields.
+- **`describe('search')`**: seeds three entries over 2026-08-01 to 08-03 (shifted), then checks:
+  - Default order is newest first, and `meta.totalItems` is correct.
+  - Filters by `actor`, `action`, `outcome` and `target`, all matched verbatim.
+  - **Capitalised ids**: `actor`, `target` and `subject` find the row when typed in capitals, with or without surrounding spaces. Text that isn't an id, such as `Target-9`, keeps its case and does not match.
+  - **`credential`**: exact match, never a prefix (`sk_a1b2c3d4` vs `sk_a1b2c3d45`). It never matches rows without a key, and it combines with other filters.
+  - **`since`/`until`**: `since` is an exclusive lower bound and `until` is an inclusive upper bound. A row one millisecond past `until` is excluded. `since` stays a `Date` rather than being coerced with `Number()`.
 
 ## Relationships
-- **`@modules/audit-logs/repository`**: the code under test. It supplies `auditLogRepository` and `AUDIT_SORT`.
-- **`@modules/audit-logs/service`**: imports `auditLogService`, `OWN_ENTRIES_PAGE` and `setStaffReadPurposes`. The visible part of the file doesn't use them.
-- **`@modules/audit-logs/model`**: supplies the `AuditLogDocument` type for fixtures.
-- **`@modules/audit-logs/config`**: imports `auditLogsConfig`. The visible part of the file doesn't use it.
-- **`@infrastructure/observability/audit`**: supplies `coreAuditActions` and the `AuditEntry` type.
-- **`@infrastructure/persistence/create-repository`**: imports `UNSCOPED`. The visible part of the file doesn't use it.
-- **`@tests/setup-test-db`** and **`@tests/stub`**: supply the DB lifecycle setup and `asStub`, which is used to build a deliberately incomplete entry.
-- **`tests/support/spec-arbitraries.ts`**: a graph neighbor, but the visible part of the file has no import from it.
+- Tests `auditLogRepository`, `AUDIT_SORT` and `windowScope` from `modules/audit-logs/repository`.
+- Imports `auditLogService`, `OWN_ENTRIES_PAGE` and `setStaffReadPurposes` from `modules/audit-logs/service`. The visible portion doesn't show how they are used.
+- Imports `auditLogsConfig` from `modules/audit-logs/config`. The visible portion doesn't show how it is used.
+- Uses the `AuditLogDocument` type from `model` and `UNSCOPED` from `infrastructure/persistence/create-repository`. Neither is visibly used in the shown portion.
+- Uses `coreAuditActions` and the `AuditEntry` type from `infrastructure/observability/audit` for fixture data.
+- Uses `setupTestDb` (`@tests/setup-test-db`) for the database, and `asStub` (`@tests/stub`) to build a deliberately incomplete entry.
+- `tests/support/spec-arbitraries.ts` is a graph neighbor, but no use of it is visible in the shown portion.
 
 ## Notes
-- Fixtures use only `coreAuditActions` (the security actions), never a domain's actions. The action vocabulary is built from the enabled modules, so a domain action would stop compiling if that module were removed.
-- The `since` and `until` bounds are applied through the repository's scope (`windowScope`). The search spec's range handling would coerce `Date` bounds with `Number()`, which Mongo can't compare.
-- The `since` semantics match the `>` used by the ring buffer. Paging by the newest timestamp already held must not return that entry again.
-=======
-Integration tests for `auditLogRepository`, run against the in-memory Mongo that `setupTestDb()` provides. They cover appending entries, searching with filter combinations, and a `deep paging` case. That case is described as failing for a capped read without the fix.
-
-## Key elements
-- **`setupTestDb()`**: called at module level to wire up the test database.
-- **`SHIFT_MS` / `at(iso)`**: shift fixture dates by whole days so they end about a week before now. Mongo's TTL monitor uses mongod's own clock, which fake timers can't affect. Fixed dates would eventually be deleted once past the retention window.
-- **`makeEntry(overrides)`**: builds a complete `Partial<AuditLogDocument>` shaped like what `emitAuditEvent` hands to the sink. Its defaults are `user-1`, role `user`, scope `tenant`, a core security action, outcome `success`, and level `info`.
-- **`search(filters, since?, until?)`**: local helper that calls `auditLogRepository.search(filters, auditLogRepository.windowScope(since, until), AUDIT_SORT)`. The base `search` takes three arguments, and the time window and sort are passed explicitly because they are policy the service applies.
-- **`describe('create')`**: tests storing every optional context field (ip, userAgent, requestId, traceId, target, metadata). It also checks that `actorCredentialId` survives storage and search, and that an entry missing required fields is rejected.
-- **`describe('search')`**: seeds three entries (`user-1`, and `user-2` twice) on consecutive days. Tests cover:
-  - Newest-first ordering and total counts.
-  - Filters by `actor`, `action`, `outcome` and `target`, matched verbatim.
-  - Ids typed in capitals: `actor`, `target` and `subject` still find the row, also with surrounding spaces. Text that isn't an id keeps its case, so `Target-9` doesn't match `target-9`.
-  - `credential`: an exact match, not a prefix match (`sk_a1b2c3d4` vs `sk_a1b2c3d45`), which also combines with other filters.
-  - `since` as an exclusive lower bound and `until` as an inclusive upper bound, including a 1 ms edge. `since` stays a `Date` rather than being coerced with `Number()`.
-
-## Relationships
-- **`src/modules/audit-logs/repository.ts`**: the subject under test, using `auditLogRepository` (`create`, `search`, `windowScope`) and `AUDIT_SORT`.
-- **`src/modules/audit-logs/service.ts`**: imports `auditLogService`, `OWN_ENTRIES_PAGE` and `setStaffReadPurposes`. Their usage is not visible in the shown portion.
-- **`src/modules/audit-logs/model.ts`**: supplies the `AuditLogDocument` type for fixtures.
-- **`src/infrastructure/observability/audit.ts`**: supplies `coreAuditActions` and the `AuditEntry` type.
-- **`src/modules/audit-logs/config.ts`**: imports `auditLogsConfig`. Its usage is not visible in the shown portion.
-- **`src/infrastructure/persistence/create-repository.ts`**: imports `UNSCOPED`. Its usage is not visible in the shown portion.
-- **`tests/support/setup-test-db.ts`**: provides the in-memory DB lifecycle.
-- **`tests/support/stub.ts`**: provides `asStub`, used to build an intentionally incomplete entry.
-- **`tests/support/spec-arbitraries.ts`**: a graph neighbor, but not used in the shown portion.
-
-## Notes
-- Fixtures use only `coreAuditActions` (the security actions), never domain actions. The action vocabulary is assembled from the enabled modules, so a domain action would stop compiling if its module were removed.
-- The `since` exclusivity matches the `>` that the ring buffer uses, so paging by the newest timestamp already seen can't return the same entry twice.
-- `since` and `until` ride in `scope` because the search spec's ranges coerce bounds with `Number()`, which Mongo can't compare against a Date.
->>>>>>> core
+- Fixtures use only `coreAuditActions` (the three security actions). The action vocabulary is a union built from the enabled modules, so referencing a domain action such as `admin.product.created` would stop compiling if that module were removed.
+- `since` and `until` travel in the repository `scope`, not in the filters. The search spec's ranges coerce bounds with `Number()`, which breaks `Date` comparison in Mongo.
+- The `since` exclusivity matches the `>` used by the ring buffer. Paging by "newest timestamp I already have" therefore can't return the same entry twice.

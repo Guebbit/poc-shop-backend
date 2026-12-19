@@ -1,23 +1,24 @@
 ---
 source: src/modules/orders/friends/payments.ts
 source_sha256: ab0b0c544732f7424db2aaf6fbd003d3a41c8bb3a0861a600e94697e73a7d95c
-context_sha256: 4b69ae4168a9ab8a5f4154079715f8878b88561bd065fecadef32270b56ae5e7
-generated_at: 2026-12-15T06:20:27.285423+00:00
+context_sha256: 97e6365b0bdcba7f77cd640266d7b733ccdc355048f1f5d7ebc863a1cd653ac1
+generated_at: 2026-12-19T11:42:19.369179+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/orders/friends/payments.ts
 
 ## Purpose
-Declares the single `orders` write operation that the `payments` module is allowed to call. A settled payment is the only thing that moves an order to `paid`, which is why `payments` is the "friend" here. The file is a narrow, explicit re-export, not a general API.
+Declares the `payments` module's "friend" access to the `orders` module. It re-exports the single `orders` write operation that `payments` is allowed to call. The reason given in the file is that a settled payment is the only thing that moves an order to `paid`.
 
 ## Key elements
-- `markPaid`: re-exported from `../services/status`. It is the only export, and the file defines no logic of its own.
+- `markPaid`: re-exported from `../services/status`. This file adds no logic of its own.
 
 ## Relationships
-- `src/modules/orders/services/status.ts`: the source of `markPaid`. This file only re-exports it.
-- Several integration and contract tests are graph neighbors. They cover orders (`outbox`, `timeline`, the API contract), invoicing (issue, correct, download, reencrypt, retention, the API contract) and delivery (`service.test.ts`). The file's content doesn't show how they use it. They are probably related through this export or through the order-to-paid flow.
+- **`src/modules/orders/services/status.ts`**: defines `markPaid`, which this file re-exports.
+- **`src/modules/payments/services/settlement.ts`**: the `payments` side of the friendship. Its presence as a graph neighbor suggests it is the consumer, but this file doesn't show how it calls `markPaid`.
+- **Test files** (the orders contract, outbox and timeline tests, plus the delivery and invoicing integration and contract tests): linked in the dependency graph. The file doesn't show how they use it.
 
 ## Notes
-- The module doc points to `docs/understand/strategic-ddd.md` (section "Published language — the barrel").
-- To let `payments` do more in `orders`, you would add an explicit export here. This is how the "friend" boundary stays narrow.
+- Keep this surface minimal. The header describes it as the one `orders` write `payments` may call, so adding exports widens what `payments` can do to `orders`.
+- The header points to `docs/understand/strategic-ddd.md` (section "Published Language — the barrel") for the design rationale.

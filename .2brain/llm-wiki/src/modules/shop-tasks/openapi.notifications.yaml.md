@@ -1,36 +1,39 @@
 ---
 source: src/modules/shop-tasks/openapi.notifications.yaml
-generated_at: 2026-12-15T06:30:19.546590+00:00
+source_sha256: a6573a1b737d396a3f5607ab08e35d6e40c0ba1998741cb55c8097f15d67570c
+context_sha256: 22aa8c7522a7602921a7582e58efac64d0f3b3e8dd2f48727a8d474c604cd6c4
+generated_at: 2026-12-19T12:09:29.261280+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # src/modules/shop-tasks/openapi.notifications.yaml
 
 ## Purpose
-This OpenAPI 3.1 fragment holds the shop module's additions to the shared notifications contract. These are the buyer-facing messages and the staff work notices that only a shop sends. A project without a shop carries only the five base notices from `notifications` and none of these. Codes follow `shop-tasks.<name>` and `shop-tasks.staff.<name>`. Each code is its own dictionary key in both repos.
+This is the shop-tasks module's extension of the notifications contract. It defines the buyer-facing messages and the staff work notices that only a shop sends. A project without a shop module keeps the five base notices from `notifications` and none of these. Codes are namespaced `shop-tasks.<name>` for buyer notices and `shop-tasks.staff.<name>` for staff notices. Each code is its own dictionary key in both repos.
 
 ## Key elements
 - **`x-extends: Notification`**: lists 21 variants to append to `Notification`'s `oneOf` and `discriminator.mapping`.
-  - Buyer variants: `NotificationFulfillmentHeld`, `NotificationShipmentLost`, `NotificationStockAlert`, `NotificationFulfillmentDelayed`, `NotificationCartLineRemoved`, `NotificationWishlistItemRemoved`, `NotificationCartMergeRefused`.
-  - Staff variants: `NotificationStaffPurchaseHoldPlaced`, `NotificationStaffReturnRequested`, `NotificationStaffOutcomeUnknown`, `NotificationStaffTransfersDue`, `NotificationStaffPreordersLate`, `NotificationStaffDeliveryHoldsOpen`, `NotificationStaffReturnsAwaitingGoods`, `NotificationStaffReturnsProofGoodsLate`, `NotificationStaffReturnsUndecided`, `NotificationStaffLowStock`, `NotificationStaffUnshipped`, `NotificationStaffAwaitingTracking`, `NotificationStaffUndelivered`, `NotificationStaffStaleRefunds`.
-- **`ProductTitles`**: a map of locale to product name. It is copied into the notification because the product may be gone by the time it is read.
+  - Buyer variants (7): `NotificationFulfillmentHeld`, `NotificationShipmentLost`, `NotificationStockAlert`, `NotificationFulfillmentDelayed`, `NotificationCartLineRemoved`, `NotificationWishlistItemRemoved`, `NotificationCartMergeRefused`.
+  - Staff variants (14): `NotificationStaffPurchaseHoldPlaced`, `...ReturnRequested`, `...OutcomeUnknown`, `...TransfersDue`, `...PreordersLate`, `...DeliveryHoldsOpen`, `...ReturnsAwaitingGoods`, `...ReturnsProofGoodsLate`, `...ReturnsUndecided`, `...LowStock`, `...Unshipped`, `...AwaitingTracking`, `...Undelivered`, `...StaleRefunds`.
+- **`ProductTitles`**: a map of locale to product name. It is copied into the notification because the product may be gone by the time it's read.
 - **Params schemas** (all `additionalProperties: false`):
-  - `CartLineRemovedParams`: `productId`, `titles`.
-  - `CartMergeRefusedParams`: `lines[]` of `productId`, `requested`, `titles`. These are the guest-cart lines `POST /cart/merge` could not add at all.
-  - `FulfillmentDelayedParams`: `orderId`, `orderNumber`, `fulfillmentOrderId`, `titles[]`, `agreedAt`, optional `expectedAt`.
-  - `ShipmentLostParams`: `orderId`, `orderNumber`, `shipmentId`, `reason` (`lost`|`damaged`), optional `message` (max 500), `owed[]`, `expectedAt`.
-  - `FulfillmentHeldParams`: `orderId`, `orderNumber`, `fulfillmentOrderId`, `notice` (`check_address`|`delayed`), optional `message` (max 500). It never carries staff's reason.
-- **`Notification*` variant schemas**: each has the same shape. Required fields are `id`, `audience`, `code`, `params`, `severity` and `createdAt`. `code` is a single-value enum such as `shop-tasks.fulfillment-held`. `readAt` is optional and absent while unread. The visible variants are `NotificationFulfillmentHeld`, `NotificationShipmentLost`, `NotificationStockAlert` and `NotificationFulfillmentDelayed`.
+  - `CartLineRemovedParams`: `productId` and `titles`.
+  - `CartMergeRefusedParams`: `lines[]`, each with `productId`, `requested` (integer, minimum 1) and `titles`. These are guest-cart lines that `POST /cart/merge` could not add at all.
+  - `FulfillmentDelayedParams`: `orderId`, `orderNumber`, `fulfillmentOrderId`, `titles[]` and `agreedAt`. `expectedAt` is optional. Both dates are `date` values on the shop's calendar (`Shop.timeZone`).
+  - `ShipmentLostParams`: `orderId`, `orderNumber`, `shipmentId` and `reason` (`lost` or `damaged`). `message` (max 500 characters), `owed[]` and `expectedAt` are optional.
+  - `FulfillmentHeldParams`: `orderId`, `orderNumber`, `fulfillmentOrderId` and `notice` (`check_address` or `delayed`). `message` (max 500 characters) is optional. It never carries staff's reason.
+- **`Notification*` variant schemas**: each has the same envelope of `id`, `audience`, `code`, `params`, `severity` and `createdAt`, plus an optional `readAt`. `code` is a single-value enum, which acts as the discriminator value. Visible examples:
+  - `NotificationFulfillmentHeld` has code `shop-tasks.fulfillment-held`.
+  - `NotificationShipmentLost` has code `shop-tasks.shipment-lost`.
+  - `NotificationStockAlert` has code `shop-tasks.stock-alert`. It is sent once, then the request is gone.
+  - `NotificationFulfillmentDelayed` has code `shop-tasks.fulfillment-delayed`.
 
 ## Relationships
-- **`src/modules/shop-tasks/asyncapi.notifications.yaml`**: the sibling async contract for the same module's notifications.
-- **`src/modules/orders/openapi.root.yaml`**: a graph neighbor. No interaction is visible in the shown portion.
-- Outside the graph neighbors, the file `$ref`s `NotificationAudience` and `NotificationSeverity` from the `notifications` module's `openapi.yaml` and the `Id` schema from the shared contracts' `openapi.root.yaml`. The `notifications` module owns the base `Notification` union that `x-extends` appends to, and it never names these variants.
+- **`src/modules/notifications/openapi.yaml`**: this file extends it. The base contract does not name these variants, and `x-extends` appends them to `Notification`. The variants reference `NotificationAudience` and `NotificationSeverity` from the base file's `components/schemas`.
 
 ## Notes
-- Dates (`agreedAt`, `expectedAt`) are days on the shop's calendar (`Shop.timeZone`), not instants.
-- Visible `$ref`s are not all the same kind. Some use relative paths and some use `#/components/schemas/...`.
-- `NotificationStockAlert` reuses `CartLineRemovedParams` as its `params` in the visible portion.
-- The `readAt` description says the badge counts the notifications without it.
-- Codes are dictionary keys in both repos, so renaming one is a cross-repo change.
-- The header comment points to the extension mechanism in the build docs (`contract-fragmentation.md`, section "extending another module's contract").
+- The dependency runs one way only. `notifications` never references shop-tasks.
+- `NotificationStockAlert` reuses `CartLineRemovedParams` (`productId` and `titles`) for its `params`.
+- Every variant sets `additionalProperties: false`, so new fields must be added to the schema explicitly.
+- `readAt` is absent while a notification is unread, and the badge counts the notifications without it.
+- The file content shown is truncated, so the schemas for the remaining variants (cart-line-removed, wishlist, merge-refused and all staff notices) are not described here.

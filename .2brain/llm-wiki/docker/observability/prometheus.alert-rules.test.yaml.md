@@ -1,40 +1,38 @@
 ---
 source: docker/observability/prometheus.alert-rules.test.yaml
-source_sha256: 462ecbd72edcd65caecac49b3ebe45d756e4563a3f724b3ce8be0d9fabcd301b
+source_sha256: 0f1d06ae93bca6c2f49f8f0b8eb0578b7de4ffec285ae5bf0e1a1235f8169420
 context_sha256: 35422eb94495fb48bd4aaa5211b8adc36b86f1e8cf785ecb202827dfd71e7778
-generated_at: 2026-12-14T09:54:13.080164+00:00
+generated_at: 2026-12-19T10:28:55.197197+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # docker/observability/prometheus.alert-rules.test.yaml
 
 ## Purpose
-
-Generated promtool unit-test file for `prometheus.alert-rules.yaml`. It is run with `promtool test rules` (by the `alert-rules` job in `github/workflows/ci.yml`). It has one firing case per alert, plus "quiet" cases for rules whose expressions are easy to get wrong. Those cases cover the error rate and p95 aggregating across series, the webhook rule joining sides with different labels, and the stale-job rules reading the `task` label.
+Unit tests for the Prometheus alert rules in `prometheus.alert-rules.yaml`, run with `promtool test rules`. It is a generated file, produced by `npm run regenerate` from `prometheus.alert-rules.test.root.yaml` plus every module's test file. Edit those sources and regenerate; don't edit this file directly. CI runs it in the `alert-rules` job of `github/workflows/ci.yml`.
 
 ## Key elements
-
-- `rule_files`: loads `prometheus.alert-rules.yaml`; `evaluation_interval: 1m`.
-- `tests`: a list of cases, each with `input_series` (synthetic series using promtool's `values` notation such as `0x10`, `1x10` and `0+15x20`) and `alert_rule_test` entries (`eval_time`, `alertname`, `exp_alerts` with `exp_labels` and `exp_annotations`).
-- Alerts covered in the visible portion:
-  - `ApiDown` and `WorkerDown`: fire on `up == 0`, quiet on `up == 1`.
-  - `HeldJobsStuck`: per-`channel` alert on `queue_held_jobs_oldest_age_seconds` across the `api` and `worker` jobs. It is quiet at 5m and fires at 20m.
-  - `ApiRestarting`: driven by changes in `process_start_time_seconds`. Several restarts fire it; a single restart (a deploy) stays quiet.
-  - `DependencyUnavailable`: per-`dependency` series. A database outage is `critical`, a queue outage is `warning`. Quiet cases cover a healthy dependency and a blip shorter than the `for` duration.
-  - `HighErrorRate`: sums 5xx series (500 and 502 on different routes) against total traffic. It stays quiet when only 4xx statuses (404, 401, 429) flood in.
-  - `ScheduledJobNeverSucceeded`: a run timestamp with no success series. It is quiet inside the one-hour grace period, and quiet when a success series exists.
-  - `ScheduledJobStale`: uses a 1d interval and fires at 31d when the last success was at time 0.
-  - `HighP95Latency`: histogram buckets across two routes. It fires when all requests land in the 5s bucket and is quiet when they land in the 0.1s bucket.
-  - `HighInFlightRequests`: case starts on `http_requests_in_flight` at 150. Its expectations are cut off in the visible content.
+- **`rule_files`** points at `prometheus.alert-rules.yaml`. The global `evaluation_interval` is `1m`.
+- **`tests`** is a list of cases. Each has synthetic `input_series`, an `alert_rule_test` with an `eval_time`, and the expected `exp_alerts` (labels and annotations) or `[]` for a quiet case.
+- Alerts covered in the visible part:
+  - `ApiDown` and `WorkerDown`: fire when `up` is 0, and stay quiet when it is 1.
+  - `HeldJobsStuck`: fires per `channel` for `queue_held_jobs_oldest_age_seconds`. It has not fired at 5m and has fired at 20m.
+  - `ApiRestarting`: fires on repeated changes in `process_start_time_seconds`. A single restart (a deploy) stays quiet.
+  - `DependencyUnavailable`: severity is `critical` for the database and `warning` for the queue. A brief blip shorter than the `for` duration stays quiet, as does a healthy dependency.
+  - `HighErrorRate`: fires when 5xx responses are more than 5% of requests, aggregated across routes. It stays quiet for a flood of 404, 401 and 429 responses.
+  - `ScheduledJobNeverSucceeded`: fires when a run series exists but no success series, after a one-hour grace period.
+  - `ScheduledJobStale`: tested with a 1d interval, firing when the last success was 31 days ago.
+  - `HighP95Latency`: fires on histogram buckets summed across routes, and stays quiet when latency is fast.
+  - `HighInFlightRequests`: fires on `http_requests_in_flight` at 150. Its case is cut off in the visible content.
 
 ## Relationships
-
-- Tests `docker/observability/prometheus.alert-rules.yaml`, which it loads through `rule_files`. Alert names, labels and annotation text here must match that file's rules.
-- Generated from `docker/observability/prometheus.alert-rules.test.root.yaml` (plus per-module test fragments) via `npm run regenerate`. The root file supplies the base of this output.
+- Tests the alerts defined in `prometheus.alert-rules.yaml`. Its expected labels, summaries and descriptions must match that file.
+- Generated from `prometheus.alert-rules.test.root.yaml` (the root template) plus per-module test files. Changes belong in those sources.
 
 ## Notes
-
-- Do not edit this file directly. Edit the root file or a module's test fragment, then run `npm run regenerate`.
-- Run locally with `promtool test rules docker/observability/prometheus.alert-rules.test.yaml`.
-- Annotations are asserted verbatim, so any wording change in the rules file requires regenerating the tests.
-- Quiet cases are commented with the reason they should not fire (for example, client errors are not server faults, and one restart is a deploy).
+- The header says there is one firing case per alert. Quiet cases are added only for rules whose expressions are easy to get wrong:
+  - the error rate and p95, which aggregate across series;
+  - the webhook rule, which joins sides whose labels differ;
+  - the stale-job rules, which read the `task` label.
+- Run it locally with `promtool test rules docker/observability/prometheus.alert-rules.test.yaml`.
+- Because annotation text is asserted verbatim, any wording change in an alert's annotations requires updating the test sources and regenerating.

@@ -1,40 +1,32 @@
 ---
 source: tests/integration/order-snapshot-locale.test.ts
-source_sha256: 1f3c4b9e0428dbb94d64553379a07063df824ad11a6ac830af7311fb515b0455
-context_sha256: d55c24140f8c1ef434e6d66b7d9a7150f6ae3ec55abbf91cac7d86ffcee0827f
-generated_at: 2026-12-14T15:45:10.230447+00:00
+source_sha256: 065dd652c2e45e4cab248af51df87c24b97c0e5589feb8a5215385c90e4851bb
+context_sha256: 44985fa6d1b68e7262f00406755291f15e4d8de0d9d5d2f6e899b9e81f5ea5c5
+generated_at: 2026-12-19T12:37:03.036072+00:00
 model: claude-code:claude-sonnet-5-5
 ---
 
 # tests/integration/order-snapshot-locale.test.ts
 
 ## Purpose
-Integration tests verifying that an order line snapshot freezes the **buyer's stored locale** (`user.locale`) at embed time. It does not use the request or caller locale, and it is never re-resolved later. The file lives at the top level of `tests/` rather than under one module because it spans `orders`/`cart` (order creation) and `locales` (translation rows). The header comment says the same reasoning applies to `translation-resolution.test.ts`, the read path this file mirrors.
+Integration test verifying that an order line snapshot freezes the **buyer's** stored language (`user.locale`) at the moment it is embedded. The request's or caller's locale and the reader's locale are not used, and the snapshot is never re-resolved later. It sits at the top level of `tests/` rather than under a module because it spans `orders`/`cart` (order creation) and `locales` (translation rows). It mirrors the read-path reasoning of `translation-resolution.test.ts`.
 
 ## Key elements
-- `setupTestDb()`: called at module level to prepare the test database.
-- `FALLBACK`: the constant `'en'`, the fallback locale in the environments this suite runs in (per the comment, see `.env-example`).
-- `givenTranslation(productId, locale, fields)`: helper that calls `translationRepository.upsertEntityLocale` for a `'product'` entity. The source is `'human'`. A `'digest'` argument is passed for every locale except the fallback.
-- `describe("orderService.create ...")` with three cases:
-  - An admin caller with locale `en` places an order for an `it` user. The item gets `locale: 'it'`, the Italian title and description, and keeps the original product `_id`.
-  - A user saved as `pt-br` is stored as `pt-BR`. The snapshot reads the canonical `pt-BR` translation row (created via `givenLocale('PT-br')`) and is frozen under `pt-BR`.
-  - With no translation present, the snapshot falls back to the source text ("Dog Bed") but still records locale `it`.
-- `describe("cartService.orderConfirm ...")`: adds an item to the cart, sets the shipping method to `pickup`, then confirms the order. It asserts `locale: 'it'`, the Italian title, and the preserved product `_id`.
+- `FALLBACK` (`'en'`): the fallback locale assumed in every environment this suite runs in (see `.env-example`).
+- `givenTranslation(productId, locale, fields)`: helper that stores a product translation through `translationRepository.upsertEntityLocale`. It uses source `'human'`, and passes the `'digest'` argument only when the locale isn't the fallback.
+- `setupTestDb()` and `beforeEach(seedStartingRates)`: set up the test DB and seed tax rates before each test.
+- `describe` "orderService.create ...":
+  - Admin-created order for an Italian buyer, with the caller's locale set to `en`. The item's `locale` is `it` and the title and description are the Italian translation. The product `_id` is preserved: `resolveSnapshotProducts` merges through `.toObject()`, not `.toJSON()`.
+  - A buyer saved as `pt-br` is normalized to `pt-BR`. The `PT-br` locale and the `pt-BR` translation row both resolve, and the item is frozen under `pt-BR`.
+  - With no translation, the item falls back to the source text (`Dog Bed`) but is still tagged with the buyer's locale (`it`).
+- `describe` "cartService.orderConfirm ...": the cart flow (set item, set `pickup` shipping, confirm) freezes the Italian title and `locale: 'it'`. It also preserves the product `_id`.
 
 ## Relationships
-- **Services under test:** `orderService` (`@modules/orders`) via `create`, and `cartService` (`@modules/cart`) via `setItemById` and `orderConfirm`.
-- **Cart and locale data access:**
-  - `cartRepository` (`cart/repository`) is used to set the shipping method so the cart can be confirmed.
-  - `translationRepository` (`locales/repository`) is used to seed translations.
-- **Factories:** `createUser` (users), `createProduct` (products), `giveAddress` (addresses) and `givenLocale` (locales) build the fixtures.
-- **Test support:**
-  - `@tests/callers` provides `testCallerContext` and `callerContextAs('admin')`.
-  - `@tests/response` provides `asSuccess`, which unwraps results.
-  - `@tests/setup-test-db` provides `setupTestDb`.
-  - `@tests/http` is imported for its side effects only.
+- Exercises `orderService` (`@modules/orders`) and `cartService` (`@modules/cart`). It also uses `cartRepository` from `cart/repository` to set the shipping method when preparing the cart.
+- Uses `translationRepository` from `locales/repository` to seed translations, and `givenLocale` from the locales factories to register locales.
+- Uses the users, products, addresses (`giveAddress`) and tax-rules (`seedStartingRates`) factories to build fixtures.
+- Test support: `@tests/http` (side-effect import), `setupTestDb`, `testCallerContext` and `callerContextAs('admin')` from `callers`, and `asSuccess` from `response` to unwrap results.
 
 ## Notes
-- In the admin-path test the caller's locale (`en`) is deliberately the wrong answer. The assertions require the buyer's locale (`it`) to win.
-- The product `_id` assertions guard against a fresh id being minted. A comment says `resolveSnapshotProducts` merges through `.toObject()`, not `.toJSON()`, to keep the id.
-- Locale tags are normalized: the user's `pt-br` is stored as `pt-BR`, and the test asserts `user.locale` is `pt-BR`.
-- The cart test passes `undefined` as the third argument to `orderConfirm`.
+- Each `orderService.create` test passes a caller locale of `en` through `callerContextAs('admin')`. The caller's locale is meant to be the wrong answer, so a regression that lets it win would fail the assertions.
+- Locale tags are case-insensitive on input (`pt-br`, `PT-br`) and are stored and frozen in canonical form (`pt-BR`).
