@@ -23,6 +23,7 @@ Artifacts describe commit `411d7d2f05bb1e4d78404ea10b0859c026d063e6`. Before rel
 
 ## Most-used code
 Change these with care — widely depended on:
+<<<<<<< HEAD
 - `setupTestDb()` (496 edges)
 - `createUser()` (477 edges)
 - `api()` (435 edges)
@@ -33,6 +34,18 @@ Change these with care — widely depended on:
 - `successResponse()` (266 edges)
 - `asStub()` (262 edges)
 - `refused()` (253 edges)
+=======
+- `api()` (252 edges)
+- `asStub()` (227 edges)
+- `setupTestDb()` (208 edges)
+- `t` (192 edges)
+- `createUser()` (192 edges)
+- `setEnvironment()` (155 edges)
+- `catchAs()` (143 edges)
+- `Logger` (142 edges)
+- `successResponse()` (125 edges)
+- `generateReject()` (125 edges)
+>>>>>>> core
 
 ## Cross-cutting flows
 - Scheduled workflows that report red runs through notify-failure
@@ -121,8 +134,13 @@ Change these with care — widely depended on:
 ## Index Metadata
 - Provider: `claude-code`
 - Model: `claude-sonnet-5-5`
+<<<<<<< HEAD
 - Index revision: `f2ff059e27be600df61e47ebe583321552a32a9f53db98a42e801dfc6d9d13de`
 - Indexed chunks: `23781`
+=======
+- Index revision: `6a561e746e91c897b35dd8844ffaf1a4a4616ffe63b4f46afdd63f9c01355ed2`
+- Indexed chunks: `14812`
+>>>>>>> core
 - Memory entries: `0`
 
 ## Query

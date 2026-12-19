@@ -6,13 +6,18 @@ tags:
 type: module
 module: src/modules/observability/
 files: 44
+<<<<<<< HEAD
 updated: 2026-12-15T06:52:02.726467+00:00
+=======
+updated: 2026-12-19T06:45:06.343469+00:00
+>>>>>>> core
 ---
 
 # src/modules/observability/
 
 ## Purpose
 
+<<<<<<< HEAD
 The `observability` module is the operator-facing view of the running service. It exposes health, a JSON metrics overview, a live Server-Sent Events (SSE) stream, a Prometheus scrape endpoint, and an incident audit feed, all under `/observability`. It also owns the module's Prometheus alert rules, its authorization declarations, and its API contracts. The Prometheus registry and shared HTTP counters stay in `infrastructure/observability`, because every module registers onto that registry.
 
 ## Key parts
@@ -66,12 +71,65 @@ The `observability` module is the operator-facing view of the running service. I
 - `routes.ts`: shows every endpoint and which guard protects it.
 - `services/health.ts`: shows how the health payload is assembled from the dependency, job and queue readers.
 - `module.ts` gives the manifest and dependency view.
+=======
+The `observability` module is the operator-facing view of the running service. It exposes health, a metrics overview, a live Server-Sent Events (SSE) stream, a Prometheus scrape endpoint, and an incident audit trail, all under `/observability/*`. It also owns the alert rules, contracts, permissions and config that go with those endpoints.
+
+## Key parts
+
+- **Wiring**
+  - `module.ts` is the manifest entry. It registers routes, config and locales with the kernel's `AppModule` registry, and it collects the totals other modules contribute to the overview.
+  - `routes.ts` is the route table, mounted at `/observability`. Guards are chosen per route. `/events` uses cookie auth and `/metrics` uses a bearer credential. The other three routes use the standard admin auth chain.
+  - `index.ts` is the public barrel. It is the only surface a sibling module may import from.
+  - `config.ts` holds the scrape credential and the telemetry-sink settings (Loki, Faro).
+- **Controllers (`controllers/`)**
+  - These cover health, metrics overview, the Prometheus metrics text, the SSE events stream, and the incident audit.
+  - They are thin. Most of the payload building lives in services.
+  - The overview controller looks up domain counters by metric name on the shared prom-client registry instead of importing the domains.
+- **Services (`services/`)**
+  - `services/index.ts` gathers them into one `observabilityService` object.
+  - `health.ts` assembles the health payload from `dependency-health.ts` (in-memory readiness), `job-health.ts` (last outcome per crontab job, read from `leases`) and `parked-jobs.ts` (dead-letter depth per queue, read from the broker).
+  - `stream.ts` is the SSE stream.
+  - `process-snapshot.ts` reads memory and uptime in one place, so every endpoint publishes the same numbers.
+  - `figures.ts` is the registry of named totals that other modules contribute to the overview.
+- **Metrics helpers**
+  - `metrics.ts` defines the `dependency_up` gauge that feeds the `DependencyUnavailable` alert.
+  - `http-readback.ts` turns the shared HTTP Prometheus metrics into totals and approximate p50/p95 latency.
+  - `metrics-scraper.ts` is the static bearer guard for the scrape endpoint. It is deliberately kept off the barrel.
+- **Security and audit**
+  - `audit.ts` registers the module's audit action by augmenting infrastructure's `AuditActionMap`. The action covers a scrape with the wrong bearer token.
+  - `authorization.yaml` declares the permission rule and rule set. `authorization-roles.yaml` declares which roles get them.
+- **Contracts and alerts (YAML)**
+  - `openapi.yaml` and `asyncapi.yaml` hold the HTTP and SSE contracts. The AsyncAPI file is a standalone slice that a bundler merges into the root contracts.
+  - `alerts.yaml` and `alerts.test.yaml` hold the alert rules and their promtool-style tests.
+  - `npm run regenerate` joins the alert and role files into generated root files.
+- **Tests (`tests/`)**
+  - `contract/` pins the JSON response shapes and the 401/403 bodies.
+  - `integration/` covers session-cookie auth on the SSE stream.
+  - `unit/` covers the health fold, `dependency_up`, figures, job health, HTTP read-back, the metrics overview and the scraper guard.
+
+## How it connects
+
+- **`audit-logs`**: `GET /observability/audit` reads incident events from it. This is the one place the module reads beyond its own process snapshot. It exposes incidents only, never what a tenant's customers did.
+- **`infrastructure/` (`http`, `adapters`, and the observability metrics)**: the module builds on the shared HTTP response helpers, the HTTP Prometheus metrics, and the queue adapter that backs parked-job depth. It also extends infrastructure's audit-action type.
+- **`account`**: the overview reads account counters from the shared prom-client registry by name. It does not import them, so removing a domain doesn't break compilation here. Other modules, such as `users`, can contribute totals through `AppModule.figures`.
+- **`scripts/`, `scripts/contracts/`, `shared/`, repo root**: `npm run regenerate` and the contract bundling and linting scripts consume this module's YAML. They produce `shared/rules/authorization-roles.generated.yaml` and `docker/observability/prometheus.alert-rules.yaml`.
+
+## Where to start
+
+- `module.ts`, to see how the module is registered and what it exposes.
+- `routes.ts`, for the endpoint list and the auth guard on each route.
+- Then `services/health.ts` and `services/stream.ts`, which hold the main payload logic.
+>>>>>>> core
 
 ## Connected modules
 ```mermaid
 flowchart LR
     m_src_modules_observability["src/modules/observability/"]
+<<<<<<< HEAD
     m_scripts["scripts/<br/>124 files"]
+=======
+    m_scripts["scripts/<br/>93 files"]
+>>>>>>> core
     m_scripts_contracts["scripts/contracts/<br/>47 files"]
     m_src["src/<br/>46 files"]
     m_src_infrastructure["src/infrastructure/<br/>167 files"]
@@ -111,6 +169,7 @@ flowchart LR
 - `src/modules/observability/openapi.yaml` — OpenAPI 3.1.0 contract for the observability module (`info.version` 0.1.0). It declares the module's HTTP endpoints, covering health, Prometheus metrics, a JSON metrics overview, an incident audit feed and a live SSE stream. It also defines the response schemas that only these paths use. All operations are filed under one tag, `Observability` (family `Core`). Protected endpoints require an admin or operator role.
 - `src/modules/observability/routes.ts` — Route table for the operator dashboard's observability endpoints, exported as an Express `router` (mounted at `/observability`). Guards are chosen per route rather than shared: `/events` and `/metrics` are called by clients that can't carry the ordinary admin JWT (a browser `EventSource` and a Prometheus scraper), while the other three routes use the standard admin auth chain.
 - `src/modules/observability/services/dependency-health.ts` — Reports the current readiness of every backing service (database, cache, queue) in one shared vocabulary. It backs `GET /observability/health` and is deliberately separate from liveness (`GET /livez`), so a degraded dependency never triggers a container restart. It does no I/O: each dependency already tracks its own state, so this only reads memory.
+<<<<<<< HEAD
 - `src/modules/observability/services/figures.ts` — Holds the module-level registry of "figures". These are the totals other modules contribute to the metrics overview (`AppModule.figures`). The file stores them after registration and reads them all to answer one overview request. It names no figure itself and imports no sibling module.
 - `src/modules/observability/services/health.ts` — Builds the payload for `GET /observability/health`: dependency state, telemetry sink configuration, process and system resources, and the last outcome of every job. It sits with the module's other services so the payload shape lives with the readers it assembles, not in the controller that serves it.
 - `src/modules/observability/services/index.ts` — Barrel file for the observability module's services. It gathers the service functions into a single `observabilityService` object, so the rest of the codebase uses one entry point instead of importing each service file.
@@ -120,6 +179,17 @@ flowchart LR
 - `src/modules/observability/services/stream.ts` — Pushes live process and HTTP metrics to dashboards over Server-Sent Events (SSE). SSE was chosen over WebSockets because the data flows one way, it is plain HTTP with no upgrade or extra dependency, and `EventSource` reconnects automatically.
 - `src/modules/observability/tests/contract/api.contract.test.ts` — Contract tests for the `/observability` module's HTTP API. Its JSON endpoints (health snapshot, metrics overview, audit page) are assembled field by field rather than through a shared serializer, so they can drift from the spec unnoticed. These tests pin their shapes and the refusal bodies (401/403). `GET /events` is an endless SSE stream, read only up to its first event here. `stream.test.ts` owns the frame contents.
 - `src/modules/observability/tests/integration/events-auth.test.ts` — Integration tests for the session-cookie authentication of `GET /observability/events`, the event stream. `EventSource` cannot set request headers, so the stream authenticates with the `__Host-session=` cookie. The tests check that forged and revoked cookies are refused. They also check that an already-open stream keeps working across a refresh rotation and closes once its session family is revoked.
+=======
+- `src/modules/observability/services/figures.ts` — Holds the module-level registry of "figures" (named totals that other modules contribute to the metrics overview via `AppModule.figures`) and reads them on demand. The file names no figure itself and imports no sibling module.
+- `src/modules/observability/services/health.ts` — Builds the payload for `GET /observability/health`: dependency state, telemetry sink configuration, process and system resources, and each job's last outcome. It lives with the observability services so the payload shape stays next to the readers it assembles, not in the controller that serves it.
+- `src/modules/observability/services/index.ts` — Barrel file for the observability module's services. It gathers the service functions into a single `observabilityService` object, so the rest of the codebase has one entry point for the module's payloads and probes.
+- `src/modules/observability/services/job-health.ts` — Provides the job half of `GET /observability/health`: the last observed outcome of every crontab job. It reads this straight from each job's `leases` document with one database query. The process keeps no in-memory record of when a job last finished or whether it succeeded, so this file can't avoid I/O. In that respect it differs from `dependency-health.ts`.
+- `src/modules/observability/services/parked-jobs.ts` — Provides the queue half of `GET /observability/health`: each worker queue's current dead-letter ("parked") depth, read live from the broker. Unlike the dependency-health service, it does I/O, because a queue's parked count isn't held in this process's memory. It is a thin wrapper over the queue adapter.
+- `src/modules/observability/services/process-snapshot.ts` — Provides a single function that reads process memory and uptime together, so the SSE stream and two REST endpoints publish consistent numbers instead of each calling `process.memoryUsage()`/`process.uptime()` separately. All units are bytes (memory) and whole seconds (uptime).
+- `src/modules/observability/services/stream.ts` — Streams live process/runtime metrics to dashboards over Server-Sent Events (SSE). SSE was chosen over WebSockets because the data flows one way (server to dashboard), it is plain HTTP with no upgrade or extra dependency, and `EventSource` reconnects automatically.
+- `src/modules/observability/tests/contract/api.contract.test.ts` — Contract tests for the `/observability` module's HTTP API. The three JSON endpoints (health, metrics overview, audit page) build their responses by hand rather than through a shared serializer, so their shapes can drift from the spec unnoticed. These tests pin the shapes. They also check each route's 401/403 refusal bodies. `GET /events` is an endless SSE stream and is read only up to its first event. `stream.test.ts` covers what the frames contain.
+- `src/modules/observability/tests/integration/events-auth.test.ts` — Integration tests for the session-cookie authentication of the `GET /observability/events` SSE stream. `EventSource` cannot set request headers, so the stream authenticates with the `__Host-session` cookie. The file covers cases beyond the contract tests: forged cookies, revoked sessions, and an open stream's periodic recheck surviving a refresh rotation.
+>>>>>>> core
 - `src/modules/observability/tests/unit/dependency-health.test.ts` — Unit tests that pin the readiness "fold" in `services/dependency-health` with every dependency's state controlled. The contract suite can only check that the payload uses the four state words, since the actual values depend on the runner's `.env`. This file fixes the mapping itself, including two easy-to-invert cases: `disabled` must not degrade a service, and `connecting` must not read as broken.
 - `src/modules/observability/tests/unit/dependency-up.test.ts` — Unit tests for the `dependency_up` Prometheus gauge. They pin down how the readiness vocabulary (`ready`, `unavailable`, `connecting`, `disabled`) maps to a gauge value of 1, 0, or no sample at all. The header comment notes that the `DependencyUnavailable` alert relies on this mapping.
 - `src/modules/observability/tests/unit/figures.test.ts` — Unit tests for `readFigures`, the function that gathers the totals other modules contribute to the observability overview. The tests cover four cases: no figures registered, a figure that resolves to zero, a figure that rejects, and a figure that throws synchronously. The module doc says the actual keys and numbers belong to the contributing modules and are tested there.
