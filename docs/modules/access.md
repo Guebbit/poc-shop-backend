@@ -214,6 +214,10 @@ A rule says _what kind_ of thing you may touch. It does not say _whose_. Without
 support agent who holds `update:User` may edit the administrator's account, which is a
 privilege escalation with extra steps. So one permission, `assign:Role`, protects people.
 
+A refusal is audited as `security.forbidden` with `metadata.reason: role_protected` and the marker
+`metadata.tenantRule: true`. The marker is how `audit-logs` leaves the tenant's own refusals off the
+platform operator's incident view without importing this module.
+
 Full detail: [Protecting people](../understand/authorization-people.md).
 
 ## What it stores
