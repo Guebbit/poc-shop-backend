@@ -148,9 +148,10 @@ barrel may not export and a module importing its own barrel. The full rules and 
 
 ## Tiers
 
-- Three tiers: empty → core → shop; the shop becomes its own repo, a fork of core. Today they are
-  four branches here: `hand/fork-empty`, `core`, `main` (becomes empty) and `demo-shop` (the shop).
-- Build on the lowest tier that has the code, then pick or merge it up, one commit per tier.
+- This repo, `poc-shop-backend`, is the shop: a fork of core, a full website (a proof of concept),
+  not a boilerplate. Core is the `core` branch of `boilerplate-node-backend`; locally the shop is
+  that checkout's `demo-shop` branch, with this repo as remote `shop`.
+- Merging `core` in: regenerate generated files, never hand-merge them, never drop a security fix.
 - A conflict keeps both tiers' lines. Every line the result drops is named with its reason, or put back.
 - The check, after staging a tier merge: `git diff --cached $(git -c merge.directoryRenames=false
   merge-tree --write-tree -X no-renames HEAD <other side> | head -1)`; for a cherry-pick step add
@@ -222,11 +223,11 @@ a webhook, or a "who is told" flow updates BY HAND, in the SAME change, wherever
 
 - **Edit only this repository.** When a change belongs in another one, ask the user specifically:
   which repo, what change, why, and how it gets there (that repo's crew, or the user).
-  `npm run sync:frontend` is the one standing exception.
-- **A fork, kept close to core.** The shop is a fork of core and the maintained demo. It may differ,
-  but strongly prefer changing modules and keeping shared files as core has them.
+  `npm run sync:frontend` and the merge of `core` into the shop are the two standing exceptions.
+- **Kept close to core.** It may differ, but strongly prefer changing modules and keeping shared
+  files as core has them.
   - Before changing kernel or infrastructure here, ask whether it belongs on core: if it does,
-    build it there and merge it up.
+    build it on core, in `boilerplate-node-backend`, and merge `core` into the shop.
   - If it stays shop-only, put it in a shop-only file where you can, and write the reason in
     `tier-parity.yaml`.
 

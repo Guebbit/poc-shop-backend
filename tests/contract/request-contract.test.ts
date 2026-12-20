@@ -79,13 +79,16 @@ const adminQuery =
 
 /**
  * {@link adminQuery} for an operation that refuses a request without its required parameters:
- * `base` rides along, and the case's own invalid parameter is appended to it.
+ * `base` rides along, and the case's own parameters replace the base's, so every key is sent once
+ * (a repeated key is refused as malformed on its own, before the case's value is ever judged).
  */
 const adminQueryWith =
     (path: string, base: string) =>
     async (query: string): Promise<Response> => {
         const { bearer } = await authenticateAs('admin');
-        return api().get(`${path}?${base}&${query}`).set('Authorization', bearer);
+        const params = new URLSearchParams(base);
+        for (const [key, value] of new URLSearchParams(query)) params.set(key, value);
+        return api().get(`${path}?${params.toString()}`).set('Authorization', bearer);
     };
 
 /** A locale row real enough for `/locales/{locale}/...` to reach its own query validation, rather than 404ing on an unknown tag first. */
@@ -158,6 +161,9 @@ const QUERY_FIXTURES: Partial<Record<string, QueryFixture>> = {
     'GET /products': { request: adminQuery('/products') },
     'GET /payments': { request: adminQuery('/payments') },
     'GET /payments/refunds': { request: adminQuery('/payments/refunds') },
+    'GET /payments/attention': {
+        request: adminQueryWith('/payments/attention', 'kind=stale_refund')
+    },
     'GET /stats/sales': {
         request: adminQueryWith('/stats/sales', 'from=2026-03-01&to=2026-03-31')
     },
