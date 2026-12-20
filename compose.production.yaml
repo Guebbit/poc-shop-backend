@@ -1165,7 +1165,7 @@ services:
     restore-drill-media:
         logging: *logging
         networks: [default]
-        image: docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+        image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
         profiles: [restore-drill]
         <<: *hardening
         command: ['/garage', 'server', '--single-node', '--default-bucket']
@@ -1278,7 +1278,7 @@ services:
     zammad-redis:
         logging: *logging
         networks: [helpdesk]
-        image: docker.io/library/redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: docker.io/library/redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
         restart: unless-stopped
         profiles: [helpdesk]
         <<: *data-hardening
@@ -1294,7 +1294,7 @@ services:
     zammad-memcached:
         logging: *logging
         networks: [helpdesk]
-        image: docker.io/library/memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+        image: docker.io/library/memcached:1.6.46-alpine@sha256:9924dbe5afe16c70bec5e61ff080891a2d7717c4b8ff0326982d0c3639dfd673
         restart: unless-stopped
         profiles: [helpdesk]
         <<: *data-hardening
@@ -1544,7 +1544,7 @@ services:
     alloy-faro:
         logging: *logging
         networks: [default]
-        image: docker.io/grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+        image: docker.io/grafana/alloy:v1.22.1@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
         restart: unless-stopped
         profiles: [faro]
         <<: *monitoring-hardening
