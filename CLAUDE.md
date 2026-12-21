@@ -18,6 +18,16 @@ The only standing containers are the project's own compose stack, named after it
 unrelated projects, and a prune deletes their data with no undo. Remove only the items you created, by name.
 Anything else needs the user's yes for that exact item.
 
+## Temporary files
+
+Ignored files belong to the folder, not to the branch. A worktree reused for another tier keeps the
+previous tier's ignored state, and a tool that reads it works on the wrong tier.
+
+- **2brain** commits its state in `.2brain/` (graph, manifest, labels, `graphify-out/cache/semantic/`)
+  and writes its own `.gitignore` and `.gitattributes` blocks; each tier keeps its own state on a merge.
+  Commit it with `git add -- .2brain`, never `-f`.
+- **Never delete `graphify-out/cache/`**: it holds AI results already paid for.
+
 ## The gate
 
 ```sh
