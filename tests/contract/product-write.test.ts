@@ -1116,7 +1116,7 @@ describe('a product write answers the product as its own GET reads it (AIP-133/1
                 'create:Product',
                 'update:Product',
                 'delete:Product',
-                'display:Product',
+                'readAll:Product',
                 'update:Translation'
             ]).then((secret) => `Bearer ${secret}`);
 

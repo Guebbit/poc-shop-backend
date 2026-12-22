@@ -24,8 +24,8 @@ export const searchOrdersQuerySchema = SearchOrdersBody.extend({
 });
 
 /**
- * A caller without `display:Order` cannot filter by arbitrary userId; orderService.callerScope enforces their
- * own. `display:Order` by name, asked of the held KEYS rather than of CASL: `holds`
+ * A caller without `readAll:Order` cannot filter by arbitrary userId; orderService.callerScope enforces their
+ * own. `readAll:Order` by name, asked of the held KEYS rather than of CASL: `holds`
  * answers true for `read:Order` too, since both are `read` on `Order`.
  * Shared with the export, which filters by the same rule.
  *
@@ -38,7 +38,7 @@ export const honourUserIdFilter = (
 ): Record<string, unknown> => ({
     userId:
         request.authContext &&
-        heldRules(callerForSubject(request.authContext, 'Order')).has('display:Order')
+        heldRules(callerForSubject(request.authContext, 'Order')).has('readAll:Order')
             ? input.userId
             : undefined
 });
@@ -46,7 +46,7 @@ export const honourUserIdFilter = (
 /**
  * GET /orders
  * List/search orders via query parameters or request body.
- * A caller holding only `read:Order` is scoped to their own orders and the userId filter is ignored; `display:Order` reads every order.
+ * A caller holding only `read:Order` is scoped to their own orders and the userId filter is ignored; `readAll:Order` reads every order.
  */
 export const getOrders = createSearchController({
     entity: 'orders',

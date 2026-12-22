@@ -112,7 +112,7 @@ export const getOrderDocument = (
  * @param documentId - the document to send, by its `_id`
  * @param context - who acted, for the audit row
  * @returns the document row with its new state, a 404, or a 409 when the document is not sendable
- * @internal Hands a frozen legal document to the network: only the staff route calls it, behind `update:Order` and `display:Payment`.
+ * @internal Hands a frozen legal document to the network: only the staff route calls it, behind `updateAll:Order` and `readAll:Payment`.
  */
 export const sendOrderDocument = (
     orderId: string,

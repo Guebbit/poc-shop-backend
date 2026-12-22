@@ -108,7 +108,7 @@ export const orderIdOfFulfillmentOrder = (
 /**
  * One shipment by its own id — the item read of the shipments `listShipmentsForOrder` lists, at the address
  * `PATCH /delivery/shipments/:id` writes. Scoped like the order it belongs to: a buyer reads their
- * own, `display:Order` reads any; someone else's is the same 404 as a missing one.
+ * own, `readAll:Order` reads any; someone else's is the same 404 as a missing one.
  *
  * @param authContext - the caller, for the scope and the record's own `actions`
  * @returns the shipment, or the 404 a missing or unseen one earns
@@ -133,7 +133,7 @@ export const getShipment = (
 
 /**
  * One fulfillment order by its own id — the item read of what its four actions answer, scoped
- * like the order behind it (a buyer's own, or any with `display:Order`).
+ * like the order behind it (a buyer's own, or any with `readAll:Order`).
  *
  * @param authContext - the caller, for the scope and the record's own `actions`
  * @returns the fulfillment order, or the 404 a missing or unseen one earns

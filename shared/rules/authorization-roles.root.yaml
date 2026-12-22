@@ -39,7 +39,7 @@
 #
 # EVERY SET IS LISTED BY NAME, `admin` INCLUDED. There is no wildcard of any kind. Whether a role
 # reads its own rows or everyone's is the ACTION of the rule inside the set (`read:Note` is
-# mine, `display:Note` is every row), so nothing has to be inferred from which wildcard a role
+# mine, `readAll:Note` is every row), so nothing has to be inferred from which wildcard a role
 # happens to hold. `admin` is granted every declared set that the `customer` audience does not
 # already give, for the same reason every other role is: a set nothing lists grants nothing — see
 # `authorization-keys.generated.yaml`'s closing note.

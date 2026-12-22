@@ -9,7 +9,7 @@ What staff see and are sent about a payment, the order timeline entries it write
 
 ## The staff Payments page {#the-staff-payments-page}
 
-Four reads behind one admin page, all `display:Payment` (support, manager, moderator, admin) and never
+Four reads behind one admin page, all `readAll:Payment` (support, manager, moderator, admin) and never
 shared-cached. A payer reads their own payment through `GET /orders/{id}/payments` or, by its own id (the
 `Location` of `POST /payments`), `GET /payments/{id}`; a stranger's is the same 404 as a missing one.
 
@@ -46,7 +46,7 @@ every label both ways.
 | `canceled`           | `canceled`                                                               |
 
 **What staff see that a payer does not.** `providerRef`, each refund's `providerRefundRef` and a
-failed refund's `failureReason`, a refund's `paidOutside.reference`, and the payment's `goodwillVatUntil` (the last day a goodwill refund carries its VAT back: [the goodwill window](./tax-rules.md#goodwill-window); readers of `display:Payment` only). The reason is a closed code (`declined`, `insufficient_funds`,
+failed refund's `failureReason`, a refund's `paidOutside.reference`, and the payment's `goodwillVatUntil` (the last day a goodwill refund carries its VAT back: [the goodwill window](./tax-rules.md#goodwill-window); readers of `readAll:Payment` only). The reason is a closed code (`declined`, `insufficient_funds`,
 `expired_or_canceled_card`, `lost_or_stolen_card`, `provider_unavailable`, `unknown`, and `canceled`, which is not a refusal but a void by staff), Stripe's
 `failure_reason` shape. A provider adapter throws `PaymentProviderError(code, message)`; anything
 else is `unknown`. The provider's own wording goes to the log and is never stored. The fake
@@ -97,7 +97,7 @@ looked at and understand: a refund made in the provider's dashboard beside one r
 with the reason, and the payment leaves the list. If a later refund grows the excess past `reconciledAmount`, the payment is
 open again. The write is one conditional statement (`markReconciled` in the repository, an aggregation-pipeline update that
 reads the excess from the stored totals), so two operators stamp it once; the loser, or a payment that is not over-refunded,
-answers 409 `PAYMENT_NOT_RECONCILABLE`. The rule is `update:Payment` in the set `PaymentReconciling` (moderator, admin; no
+answers 409 `PAYMENT_NOT_RECONCILABLE`. The rule is `updateAll:Payment` in the set `PaymentReconciling` (moderator, admin; no
 step-up, since nothing moves). `actions.reconcile` says whether to offer the button. The three stamp fields are staff-only on the wire.
 The staff steps are in [A payment refunded more than paid](../use-the-shop/when-something-goes-wrong-refunds.md#refunded-more-than-paid).
 

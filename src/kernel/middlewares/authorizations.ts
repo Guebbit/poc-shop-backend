@@ -624,9 +624,9 @@ const wouldHoldOnceEnrolled = <TSubject extends PermissionSubject>(
  * guarded by a rule no module owns would otherwise answer 403 to everyone and look like a
  * permissions problem for as long as nobody tried it.
  *
- * @param action - the action this route requires, e.g. `display`. A STAFF door asks the staff
- *   action (`display`, `admin`), never the plain one: an account may hold the own-rows `read:Note`,
- *   and that must not open `display:Note`'s staff list.
+ * @param action - the action this route requires, e.g. `readAll`. A STAFF door asks the staff
+ *   action (`readAll`, `updateAll`, `deleteAll`), never the plain one: an account may hold the own-rows `read:Note`,
+ *   and that must not open `readAll:Note`'s staff list.
  * @param subject - the CASL subject the action is taken on, e.g. `Note`
  * @throws Error at mount time when no module declares a rule for the pair
  */

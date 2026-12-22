@@ -57,7 +57,7 @@ paths:
             summary: List payments (staff)
             description: >-
                 Every payment in the shop, newest first, for the staff Payments page. Needs
-                `display:Payment`; the payer reads their own through `GET /orders/{id}/payments`.
+                `readAll:Payment`; the payer reads their own through `GET /orders/{id}/payments`.
                 `displayStatus` filters by the label the page shows, and the server maps each label to
                 the stored fields behind it. Each row carries its order's `orderNumber` and `email`,
                 composed from `orders`. Each row carries `actions` for the caller, so a client never
@@ -67,7 +67,7 @@ paths:
                 nowhere a payer reads.
             operationId: listPayments
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
@@ -190,7 +190,7 @@ paths:
             operationId: searchPayments
             x-alias-of: listPayments
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             requestBody:
                 required: true
                 content:
@@ -216,10 +216,10 @@ paths:
             description: >-
                 One row per refund across every payment, newest first, for the Refunds tab. Read
                 only: a refund is opened and settled through `POST /payments/{id}/refunds`
-                and the cancel path. Needs `display:Payment`.
+                and the cancel path. Needs `readAll:Payment`.
             operationId: listRefunds
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
@@ -271,10 +271,10 @@ paths:
                 canceled order's refund is one of them, because its record opens before the provider
                 is asked. `GET /payments/attention/counts` gives every kind's total in one read. An
                 amount mismatch is not here: it is an audit row (`payment.amount_mismatch`), not
-                stored state. Needs `display:Payment`.
+                stored state. Needs `readAll:Payment`.
             operationId: listPaymentAttention
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             parameters:
                 - name: kind
                   in: query
@@ -303,10 +303,10 @@ paths:
             description: >-
                 One row per `PaymentAttentionKind`, every kind listed with a zero sent as zero: the
                 kind picker's totals and the navigation badge, without loading a page of each. It
-                counts what `GET /payments/attention` lists for the kind. Needs `display:Payment`.
+                counts what `GET /payments/attention` lists for the kind. Needs `readAll:Payment`.
             operationId: countPaymentAttention
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             responses:
                 '200':
                     description: Every kind with its count
@@ -329,12 +329,12 @@ paths:
                 audit row `payment.reconciled`), and the payment leaves the attention list. If a later
                 refund grows the excess past the one covered, the payment returns to the list.
                 Answers 409 `PAYMENT_NOT_RECONCILABLE` when the payment is not refunded past what was
-                paid, or is already reconciled at its current excess. Needs `update:Payment`.
+                paid, or is already reconciled at its current excess. Needs `updateAll:Payment`.
             operationId: reconcilePayment
             x-error-codes:
                 '409': [PAYMENT_NOT_RECONCILABLE]
             security:
-                - bearerAuth: ['update:Payment']
+                - bearerAuth: ['updateAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                   description: The payment to mark reconciled
@@ -381,7 +381,7 @@ paths:
                 retried by the refund sweep or, when `actions.settleRefundByHand` lists it, final and
                 waiting for the money to be returned another way. `pending`: hand-paid money
                 waiting for an operator. A refusal is never a 5xx. The reason of a refusal
-                (`failureReason`) is sent to `display:Payment` callers only.
+                (`failureReason`) is sent to `readAll:Payment` callers only.
 
                 On a hand-paid payment (cash, a transfer) the record is only OPENED: it stays
                 `pending` and the payment's `actions.settleRefundByHand` lists it, because nobody here
@@ -488,9 +488,9 @@ paths:
             description: >-
                 One refund record of a payment, which is where `Location` points after
                 `POST /payments/{id}/refunds`. Scoped like `GET /payments/{id}`: the payer's own, or
-                any with `display:Payment`; another account's payment, or a record the payment does
+                any with `readAll:Payment`; another account's payment, or a record the payment does
                 not hold, is the same 404. The provider's refund id and a failed refund's
-                `failureReason` are sent to `display:Payment` callers only.
+                `failureReason` are sent to `readAll:Payment` callers only.
             operationId: getRefund
             security:
                 - bearerAuth: []
@@ -640,7 +640,7 @@ paths:
                 and its status again. Unpaged: an order has one payment row, so `items` holds none or
                 one, like `GET /orders/{id}/credit-notes`. No payment started yet is `{ "items": [] }`,
                 not a 404: absence is an answer, and the client starts the flow with `POST /payments`.
-                `404` only for an order the caller cannot see. A caller holding `display:Payment` reads
+                `404` only for an order the caller cannot see. A caller holding `readAll:Payment` reads
                 anyone's.
             operationId: listOrderPayments
             security:
@@ -724,7 +724,7 @@ paths:
         get:
             tags: [Payments]
             summary: Get a payment
-            description: One payment by its own id, which is where `Location` points after `POST /payments`. The payer reads their own; a caller holding `display:Payment` reads anyone's. Another account's payment is the same 404 as a missing one. The provider's `clientSecret` is never part of a read, only of the answer to `POST /payments`.
+            description: One payment by its own id, which is where `Location` points after `POST /payments`. The payer reads their own; a caller holding `readAll:Payment` reads anyone's. Another account's payment is the same 404 as a missing one. The provider's `clientSecret` is never part of a read, only of the answer to `POST /payments`.
             operationId: getPayment
             security:
                 - bearerAuth: []
@@ -1003,7 +1003,7 @@ components:
                 # wait this deployment can still serve.
                 nextAction:
                     $ref: '#/components/schemas/PaymentNextAction'
-                # Staff only (`display:Payment`): the handle that finds the payment at the provider.
+                # Staff only (`readAll:Payment`): the handle that finds the payment at the provider.
                 goodwillVatUntil:
                     type: string
                     format: date
@@ -1011,13 +1011,13 @@ components:
                         The last day, in the shop's time zone, on which a goodwill refund of this payment
                         still carries its VAT back: the day the money was received plus the country's
                         window. Past it a refund is still allowed, with a warning. Sent only to a caller
-                        holding `display:Payment`; absent when the country has no window or the money
+                        holding `readAll:Payment`; absent when the country has no window or the money
                         was not received yet.
                 providerRef:
                     type: string
                     description: >-
                         The provider's own id for the payment intent (Stripe's `pi_…`). Sent only to
-                        a caller holding `display:Payment`, so support can look the payment up at
+                        a caller holding `readAll:Payment`, so support can look the payment up at
                         the provider; never to the payer. Absent on a `manual` payment.
                 # Only on the staff lists, composed from `orders`.
                 orderNumber:
@@ -1066,20 +1066,20 @@ components:
                     description: >-
                         The only card digits a payment system may remember. Survives a refund —
                         refunding does not clear it.
-                # Staff only (`display:Payment`): a payer is not shown the shop's dispute file.
+                # Staff only (`readAll:Payment`): a payer is not shown the shop's dispute file.
                 disputes:
                     type: array
                     items:
                         $ref: '#/components/schemas/Dispute'
                     description: >-
                         Disputes the buyer's bank opened on this card payment, oldest first. Sent only
-                        to a caller holding `display:Payment`. A payment with none omits the field. An
+                        to a caller holding `readAll:Payment`. A payment with none omits the field. An
                         open chargeback blocks refunds (`actions.refund` is false and the refund door
                         answers 409 `PAYMENT_DISPUTED`); a lost one shrinks what is left to refund by
                         its amount, unless it is in another currency than the payment, which never
                         does (staff check it). `displayStatus` does not change: a dispute is a
                         separate fact.
-                # Staff only (`display:Payment`): set together by `POST /payments/{id}/reconcile`.
+                # Staff only (`readAll:Payment`): set together by `POST /payments/{id}/reconcile`.
                 reconciledAt:
                     type: string
                     format: date-time
@@ -1110,7 +1110,7 @@ components:
             description: >-
                 One attempt to give money back — a record per attempt, not a field on the payment.
                 The idempotency key is stored but never published. The provider's refund id and a
-                failed refund's `failureReason` go to staff only (`display:Payment`); the
+                failed refund's `failureReason` go to staff only (`readAll:Payment`); the
                 provider's own error wording stays in the logs.
             properties:
                 id:
@@ -1159,7 +1159,7 @@ components:
                         The `reference` inside is staff only.
                 failureReason:
                     $ref: '#/components/schemas/RefundFailureReason'
-                    description: Staff only (`display:Payment`).
+                    description: Staff only (`readAll:Payment`).
                 owedAnotherWay:
                     type: boolean
                     description: >-
@@ -1437,7 +1437,7 @@ components:
                 providerRefundRef: { type: string }
                 failureReason:
                     $ref: '#/components/schemas/RefundFailureReason'
-                    description: Staff only (`display:Payment`).
+                    description: Staff only (`readAll:Payment`).
                 settledAt: { type: string, format: date-time }
                 reversedAt: { type: string, format: date-time }
                 createdAt: { type: string, format: date-time }
@@ -1519,7 +1519,7 @@ components:
                 currency: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }
                 failureReason:
                     $ref: '#/components/schemas/RefundFailureReason'
-                    description: Staff only (`display:Payment`).
+                    description: Staff only (`readAll:Payment`).
                 since:
                     type: string
                     format: date-time
@@ -1710,7 +1710,7 @@ components:
                     type: boolean
                     description: >-
                         Whether `POST /payments/{id}/reconcile` would be accepted: the caller holds
-                        `update:Payment` and the payment is refunded past what was paid by more than
+                        `updateAll:Payment` and the payment is refunded past what was paid by more than
                         staff already marked reconciled.
                 recordLateTransfer:
                     type: boolean
@@ -1840,7 +1840,7 @@ components:
                     maxLength: 120
                     description: >-
                         A bank transaction id, a receipt number — whatever ties the refund to the money.
-                        Staff only (`display:Payment`), like `providerRefundRef`.
+                        Staff only (`readAll:Payment`), like `providerRefundRef`.
 
         RecordOfflinePaymentRequest:
             type: object

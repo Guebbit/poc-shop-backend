@@ -43,7 +43,7 @@ const notReconcilable = (): ResponseReject =>
  * @param authContext - the staff member; their id is the stamp's `reconciledBy`
  * @param context - the operator, audited
  * @returns the payment as it now stands, or the 404 / 409
- * @internal A guarded step: the route's `update:Payment` check has already run, so it is never published.
+ * @internal A guarded step: the route's `updateAll:Payment` check has already run, so it is never published.
  */
 export const markReconciled = (
     paymentId: string,

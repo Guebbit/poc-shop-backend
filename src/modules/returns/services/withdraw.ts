@@ -166,14 +166,14 @@ const withdrawEligibleGroups = async (
 
 /**
  * The key a staff member lacks to cancel and refund a whole order on the buyer's behalf, if any:
- * `create:Refund` sends the money back, `update:Order` is the cancel behind it.
+ * `create:Refund` sends the money back, `updateAll:Order` is the cancel behind it.
  * @param authContext - the staff member
  */
 const missingKeyOf = (authContext: AuthContext): string | undefined => {
     if (!holds(callerForSubject(authContext, 'Refund'), 'create', 'Refund')) return 'create:Refund';
-    return holds(callerForSubject(authContext, 'Order'), 'update', 'Order')
+    return holds(callerForSubject(authContext, 'Order'), 'updateAll', 'Order')
         ? undefined
-        : 'update:Order';
+        : 'updateAll:Order';
 };
 
 /**
@@ -185,7 +185,7 @@ const missingKeyOf = (authContext: AuthContext): string | undefined => {
  *          shipment groups are canceled instead ({@link withdrawEligibleGroups}).
  * Race:    a shipment can land between the read and the cancel; the cancel then refuses and the
  *          withdrawal is opened again as a return, whose refund waits for the goods.
- * Staff:   need `create:Refund` (the money goes back) and `update:Order` (the cancel); the cancel
+ * Staff:   need `create:Refund` (the money goes back) and `updateAll:Order` (the cancel); the cancel
  *          runs on the operator's scope, the record names the day the buyer stated it, and the
  *          timeline names the staff member.
  *

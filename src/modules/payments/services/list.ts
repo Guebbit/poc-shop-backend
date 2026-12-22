@@ -1,7 +1,7 @@
 /**
  * @module
  * The staff reads behind the Payments page: the list, the refunds across every payment, and what
- * needs a person. All three are `display:Payment` routes, so every row carries the provider ids.
+ * needs a person. All three are `readAll:Payment` routes, so every row carries the provider ids.
  *
  * Composition: the list asks `orders` for the page's order numbers and emails in one batch
  * (`orderService.findManyByIds`), the same shape `inventory` uses to name products.
@@ -84,7 +84,7 @@ const staffRow = (
  * that an almost-right code was close.
  *
  * @param filters - the validated search
- * @param authContext - the caller (already known to hold `display:Payment`)
+ * @param authContext - the caller (already known to hold `readAll:Payment`)
  */
 export const listPayments = (
     filters: SearchPaymentsRequest,

@@ -54,7 +54,7 @@ What each state does to the rest of the shop:
 | Hidden   | 404                 | `out_of_stock`, 0, kept    | 404           | refused       | ok (staff)    | untouched     |
 | Removed  | 404                 | pulled (`product.deleted`) | 404           | n/a           | refused (409) | untouched     |
 
-Who sees a hidden product is settled by `display:Product` (`manager`, `warehouse`, `editor`,
+Who sees a hidden product is settled by `readAll:Product` (`manager`, `warehouse`, `editor`,
 `admin`); an off-sale product is public, so `GET /products?purchasable=` is open to everyone. The
 line's stock answer lives in [cart](./cart.md#line-availability).
 

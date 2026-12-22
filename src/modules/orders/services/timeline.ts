@@ -128,7 +128,7 @@ export const withTimeline =
  * Leave a staff note on an order: one `note_added` row, written in its own transaction.
  *
  * @param text - what staff wrote (1..2000, checked at the door)
- * @param context - the staff member, who holds `update:Order` (the route asked)
+ * @param context - the staff member, who holds `updateAll:Order` (the route asked)
  * @returns the entry with `201`, or a 404 for an order that is not there. The audit row names the
  *   note's length, never its text.
  */
@@ -160,7 +160,7 @@ export const addNote = (
  *
  * @param orderId - the order the note is on
  * @param eventId - the note's entry id
- * @param context - the staff member, who holds `update:Order` (the route asked)
+ * @param context - the staff member, who holds `updateAll:Order` (the route asked)
  * @returns `204`-shaped success, or a 404. The audit row names the withdrawn text's length.
  */
 export const deleteNote = (
@@ -190,7 +190,7 @@ export const deleteNote = (
  */
 const readsEveryOrder = (authContext: AuthContext | undefined): boolean =>
     authContext !== undefined &&
-    heldRules(callerForSubject(authContext, 'Order')).has('display:Order');
+    heldRules(callerForSubject(authContext, 'Order')).has('readAll:Order');
 
 /**
  * One page of an order's timeline as this caller may read it, newest first. The order itself is

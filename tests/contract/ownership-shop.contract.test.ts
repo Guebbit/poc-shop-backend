@@ -480,7 +480,7 @@ const shopFilterCases = async (world: ShopWorld): Promise<OwnedCase[]> => {
         };
     };
     /**
-     * An `id` filter narrows. A `userId` filter is ignored for a caller without `display:Order`
+     * An `id` filter narrows. A `userId` filter is ignored for a caller without `readAll:Order`
      * (`honourUserIdFilter`), so the page is the caller's own, and must hold none of A's.
      */
     const narrows = { status: 200, emptyPage: true };

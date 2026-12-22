@@ -2,7 +2,7 @@
  * @module
  * POST /payments/:id/reconcile
  * Staff marking a payment refunded past what was paid as understood. Answers the payment. The
- * route carries `update:Payment`; the service refuses a payment that is not over-refunded or is
+ * route carries `updateAll:Payment`; the service refuses a payment that is not over-refunded or is
  * already reconciled at its current excess.
  */
 

@@ -7,7 +7,7 @@ rules:
       description: Read active locales and their dictionaries — the storefront's own view.
       conditions:
           active: true
-    - action: display
+    - action: readAll
       subject: Locale
       module: locales
       scope: tenant
@@ -38,7 +38,7 @@ sets:
       module: locales
       description: Every locale, drafts included.
       rules:
-          - display:Locale
+          - readAll:Locale
     - name: LocaleManagement
       module: locales
       description: Add, change and remove locales and their entries.

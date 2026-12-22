@@ -17,7 +17,7 @@ rules:
       conditions:
           userId: $caller.id
           deletedAt: null
-    - action: display
+    - action: readAll
       subject: Order
       module: orders
       scope: tenant
@@ -27,12 +27,12 @@ rules:
       module: orders
       scope: tenant
       description: Raise an order on someone else's behalf. Checking out is not this key.
-    - action: update
+    - action: updateAll
       subject: Order
       module: orders
       scope: tenant
       description: Move an order along its status path.
-    - action: delete
+    - action: deleteAll
       subject: Order
       module: orders
       scope: tenant
@@ -76,7 +76,7 @@ sets:
       module: orders
       description: Read every order in the shop.
       rules:
-          - display:Order
+          - readAll:Order
     - name: OrderCreation
       module: orders
       description: Raise an order on someone else's behalf.
@@ -86,12 +86,12 @@ sets:
       module: orders
       description: Move an order along its status path.
       rules:
-          - update:Order
+          - updateAll:Order
     - name: OrderRemoval
       module: orders
       description: Remove an order.
       rules:
-          - delete:Order
+          - deleteAll:Order
     - name: OrderOverride
       module: orders
       description: Force a status or delivery move past the lifecycle gate.

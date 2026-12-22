@@ -211,7 +211,7 @@ duplicates do not matter and the language is not part of the key. This module ow
 
 The entry holds the product's `active` and `deletedAt`, because the cache has no caller in its key:
 after the read, each caller is judged with `read:Product`, so a guest never gets a hidden product
-from a hit and staff (`display:Product`) do. The browser always re-checks: `public, no-cache` and an
+from a hit and staff (`readAll:Product`) do. The browser always re-checks: `public, no-cache` and an
 ETag, so an unchanged answer is a `304`.
 
 Mount order matters here and nowhere else in the app. `products` mounts `/:id`, which would read

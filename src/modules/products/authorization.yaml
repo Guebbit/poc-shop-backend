@@ -8,7 +8,7 @@ rules:
       conditions:
           active: true
           deletedAt: null
-    - action: display
+    - action: readAll
       subject: Product
       module: products
       scope: tenant
@@ -39,7 +39,7 @@ sets:
       module: products
       description: Every product, drafts and removed ones included.
       rules:
-          - display:Product
+          - readAll:Product
     - name: ProductManagement
       module: products
       description: Add, change, remove and bring back products.

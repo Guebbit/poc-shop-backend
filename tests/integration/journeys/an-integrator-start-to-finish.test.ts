@@ -61,8 +61,8 @@ it('delivers every event once, signed, in causal order', async () => {
                 permissions: [
                     'create:WebhookSubscription',
                     'read:WebhookSubscription',
-                    'display:Order',
-                    'display:Payment',
+                    'readAll:Order',
+                    'readAll:Payment',
                     'read:Return',
                     'read:User'
                 ],

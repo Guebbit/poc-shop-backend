@@ -2,7 +2,7 @@
  * @module
  * Product reads for an `sk_...` credential: its permissions mean what the same keys mean on a
  * session. `callerScope` takes `request.caller`, which a session and a key both resolve to, so a
- * key holding `display:Product` sees drafts and soft-deleted rows, and a key without it reads
+ * key holding `readAll:Product` sees drafts and soft-deleted rows, and a key without it reads
  * exactly the published catalogue a stranger reads.
  */
 
@@ -20,9 +20,9 @@ setupTestDb();
 const bearerOf = (secret: string): string => `Bearer ${secret}`;
 
 describe('GET /products/:id with an api key', () => {
-    it('shows a soft-deleted product to a key holding display:Product', async () => {
+    it('shows a soft-deleted product to a key holding readAll:Product', async () => {
         const product = await createProduct({ title: 'Withdrawn', deletedAt: new Date() });
-        const secret = await credentialHolding(['display:Product']);
+        const secret = await credentialHolding(['readAll:Product']);
 
         const response = await api()
             .get(`/products/${String(product._id)}`)
@@ -31,7 +31,7 @@ describe('GET /products/:id with an api key', () => {
         expect(response.status).toBe(200);
     });
 
-    it('hides a soft-deleted product from a key without display:Product', async () => {
+    it('hides a soft-deleted product from a key without readAll:Product', async () => {
         const product = await createProduct({ title: 'Withdrawn', deletedAt: new Date() });
         const secret = await credentialHolding(['read:User']);
 
@@ -107,11 +107,11 @@ const titlesAt = async (secret: string): Promise<string[]> => {
 };
 
 describe('GET /products with an api key', () => {
-    it('lists drafts for a key holding display:Product', async () => {
+    it('lists drafts for a key holding readAll:Product', async () => {
         await createProduct({ title: 'Live', active: true });
         await createProduct({ title: 'Draft', active: false });
 
-        expect(await titlesAt(await credentialHolding(['display:Product']))).toEqual([
+        expect(await titlesAt(await credentialHolding(['readAll:Product']))).toEqual([
             'Draft',
             'Live'
         ]);
@@ -130,7 +130,7 @@ describe('the cache scope of a key caller', () => {
      * The cache middleware shares the guest's entry only when this is true, so a key that reads
      * more than a guest must make it false, or its wider answer would be stored under the guest's key.
      */
-    it('is not the guest scope for a caller holding display:Product', () => {
+    it('is not the guest scope for a caller holding readAll:Product', () => {
         expect(hasAnonymousReadScope(productService.callerScope, callerAs('admin'))).toBe(false);
     });
 

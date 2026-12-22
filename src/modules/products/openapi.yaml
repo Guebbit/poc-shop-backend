@@ -20,7 +20,7 @@ paths:
             x-cache: revalidate
             tags: [Products]
             summary: List products (paginated)
-            description: Returns a paginated list of products. Staff holding `display:Locale` may preview a draft language here (see the API description's Language paragraph); that answer is never cached. Each row's `actions` is all `false` for a caller answered from the shared cache; only a caller who sees more than a guest gets a `true`.
+            description: Returns a paginated list of products. Staff holding `readAll:Locale` may preview a draft language here (see the API description's Language paragraph); that answer is never cached. Each row's `actions` is all `false` for a caller answered from the shared cache; only a caller who sees more than a guest gets a `true`.
             operationId: listProducts
             security:
                 - {}
@@ -206,7 +206,7 @@ paths:
                 language. A caller holding `read:Translation` also gets `translations`, every other
                 language the product has a row for (drafts included), and `source`, the stored
                 default-language text, for the editor's form: what the caller may see shapes the body,
-                there is no separate staff URL. Staff holding `display:Locale`
+                there is no separate staff URL. Staff holding `readAll:Locale`
                 may preview a draft language here (see the API description's Language paragraph). A
                 body that differs by caller is never served from, or stored in, the shared cache.
             operationId: getProductById
@@ -406,7 +406,7 @@ paths:
         post:
             tags: [Products]
             summary: Search products (DTO-friendly)
-            description: Searches and filters products via a JSON request body. Functionally equivalent to `GET /products` with query parameters. Staff holding `display:Locale` may preview a draft language here (see the API description's Language paragraph); that answer is never cached.
+            description: Searches and filters products via a JSON request body. Functionally equivalent to `GET /products` with query parameters. Staff holding `readAll:Locale` may preview a draft language here (see the API description's Language paragraph); that answer is never cached.
             operationId: searchProducts
             security:
                 - {}
@@ -1234,7 +1234,7 @@ components:
             description: >-
                 What THIS caller may do to THIS product right now, so a client never restates the
                 rules. A caller answered from the cache shared with every guest gets every flag
-                `false`: only a caller who sees more than a guest (`display:Product`) is answered
+                `false`: only a caller who sees more than a guest (`readAll:Product`) is answered
                 fresh, and only they can read a `true`.
             properties:
                 update:

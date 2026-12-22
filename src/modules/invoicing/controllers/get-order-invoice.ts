@@ -29,7 +29,7 @@ export const getOrderInvoice = (request: Request<{ id?: string }>, response: Res
             const { document: invoice, order } = result.data;
 
             recordStaffRead(request, {
-                key: 'display:Order',
+                key: 'readAll:Order',
                 action: invoicingAuditActions.ADMIN_INVOICE_VIEWED,
                 targetType: 'invoice',
                 /**

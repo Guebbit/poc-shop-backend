@@ -45,7 +45,7 @@ const locked = (): ResponseReject =>
  *
  * @param orderId - the order whose billing address staff correct
  * @param address - the corrected billing address, the VAT number included; replaces the old one whole
- * @param context - the staff member, who holds `update:Order` (the route asked)
+ * @param context - the staff member, who holds `updateAll:Order` (the route asked)
  * @returns the order as it now stands, a 404 for an unknown one, or a 409 once the order is anonymised
  */
 export const correctBillingAddress = (

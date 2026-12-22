@@ -186,7 +186,7 @@ flowchart LR
 - **A malformed and an unmatched reference answer the same empty list.** The filter reads the code
   in its canonical form first (spacing and case tolerated), and a code that is not a valid RF
   reference never reaches the database. Distinguishing the two would tell a guesser which half of
-  a code they got right. The guard is the list's own `display:Payment`, and a staff read of the
+  a code they got right. The guard is the list's own `readAll:Payment`, and a staff read of the
   list is not an audited order read: the answer is a payment row, not the order.
 
 ## Read next

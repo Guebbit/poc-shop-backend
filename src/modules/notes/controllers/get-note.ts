@@ -11,7 +11,7 @@ import { callerContextOf } from '@infrastructure/http/request';
 import { createItemController } from '@infrastructure/surfaces/create-item-controller';
 import { noteService } from '../services';
 
-/** GET /notes/:id — a published note for anyone; the owner's own, or any with `display:Note`. */
+/** GET /notes/:id — a published note for anyone; the owner's own, or any with `readAll:Note`. */
 export const getNote = createItemController({
     entity: 'note',
     notFoundKey: 'notes.not-found',

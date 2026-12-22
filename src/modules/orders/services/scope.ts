@@ -24,10 +24,10 @@ export const callerScope = (context?: AuthContext) => accessibleFilter(context, 
 
 /**
  * Which orders a caller may CANCEL — the write's own scope, never the read one. A warehouse
- * operator or a support agent can READ every order (`display:Order`) without being allowed to
+ * operator or a support agent can READ every order (`readAll:Order`) without being allowed to
  * cancel any: asking `callerScope` here would have scoped a write by a read key.
  *
- * - an operator (`update:Order`): the update scope, every live order that key reaches;
+ * - an operator (`updateAll:Order`): the update scope, every live order that key reaches;
  * - anyone else, or a withdrawal (the consumer's own right, never an operator's): the caller's own
  *   live orders, and nothing at all for a caller with no id.
  *
@@ -41,8 +41,8 @@ export const cancelScope = (
     actorOf(authContext) === 'customer' || ownOnly
         ? authContext
             ? ownLiveScope(authContext.id)
-            : accessibleFilter(undefined, 'Order', 'update')
-        : accessibleFilter(authContext, 'Order', 'update');
+            : accessibleFilter(undefined, 'Order', 'updateAll')
+        : accessibleFilter(authContext, 'Order', 'updateAll');
 
 /**
  * One account's orders, by id rather than by `AuthContext`, WITHOUT excluding soft-deleted rows —
@@ -77,14 +77,14 @@ export const ownLiveScope = (userId: string): Record<string, unknown> => ({
  * a plain admin and hand the sweep's expiry the admin column's wider `canceled` rule, exactly the
  * race this rule closes (see `../domain/lifecycle.ts`'s own comment on `pending.canceled`).
  *
- * Otherwise gated on `update:Order` by name, the same key `cancelOnRequestById` asks for its own
+ * Otherwise gated on `updateAll:Order` by name, the same key `cancelOnRequestById` asks for its own
  * operator/customer split — a broader check would have missed a moderator or manager and
  * silently reduced them to the customer's lifecycle column.
  * @returns the actor whose permissions apply
  */
 export const actorOf = (authContext?: AuthContext): OrderActor => {
     if (isSystemActor(authContext)) return 'system';
-    return authContext && holds(callerForSubject(authContext, 'Order'), 'update', 'Order')
+    return authContext && holds(callerForSubject(authContext, 'Order'), 'updateAll', 'Order')
         ? 'admin'
         : 'customer';
 };

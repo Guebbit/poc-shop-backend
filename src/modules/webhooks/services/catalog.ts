@@ -32,7 +32,7 @@ interface AsyncApiChannelsDocument {
 interface CatalogEvent {
     name: WebhookEventName;
     description?: string;
-    /** A declared tenant rule id (`display:Note`), or `public`. */
+    /** A declared tenant rule id (`readAll:Note`), or `public`. */
     readRule: PermissionRuleId | typeof PUBLIC_RULE;
 }
 

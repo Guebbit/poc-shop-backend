@@ -84,7 +84,7 @@ enforced per rule.
   so a rule that grants more returns more without anybody editing a fragment.
 - **`abilities`** on a sign-in module's session answers publishes the packed rules; the frontend evaluates _those_, not a
   copy of them.
-- Route guards take an action and a subject. a rule such as `admin:Note` can carry `stepUp: critical`, and the
+- Route guards take an action and a subject. a rule such as `deleteAll:Note` can carry `stepUp: critical`, and the
   guard demands the fresh session and audits that it did.
 
 **Where the boilerplate stops short, on purpose.** It ships one site, so most collections carry no

@@ -12,7 +12,7 @@ rules:
       module: invoicing
       scope: tenant
       description: Read what checkout needs of the invoicing settings (the policy and the IDs asked for).
-    - action: display
+    - action: readAll
       subject: InvoicingSetting
       module: invoicing
       scope: tenant
@@ -40,7 +40,7 @@ sets:
       module: invoicing
       description: See the invoicing settings, the stop mark included.
       rules:
-          - display:InvoicingSetting
+          - readAll:InvoicingSetting
     - name: InvoicingSettingManagement
       module: invoicing
       description: Add invoicing setting entries; entries are never edited or removed.

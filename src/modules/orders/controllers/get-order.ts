@@ -36,7 +36,7 @@ export const getOrderItem = (
                 return;
             }
             recordStaffRead(request, {
-                key: 'display:Order',
+                key: 'readAll:Order',
                 action: ordersAuditActions.ADMIN_ORDER_VIEWED,
                 targetType: 'order',
                 targetId: id,

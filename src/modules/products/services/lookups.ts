@@ -18,7 +18,7 @@ export const findByIdRaw = (productId: string) => productRepository.findByIdRaw(
 
 /**
  * {@link findByIdRaw} narrowed to the rows a caller may read ({@link callerScope}): a hidden or
- * removed product is `null` to a caller who lacks `display:Product`, exactly as a missing one is,
+ * removed product is `null` to a caller who lacks `readAll:Product`, exactly as a missing one is,
  * so a write that snapshots the product cannot widen what that caller may read.
  * @param scope - the caller's scope from `callerScope`
  */

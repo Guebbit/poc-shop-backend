@@ -113,10 +113,10 @@ the caller holds the screen's route gate; zero is sent as `0`, never left out.
 
 | Key              | Screen           | Gate              | Counts                                                       |
 | ---------------- | ---------------- | ----------------- | ------------------------------------------------------------ |
-| `salesOrders`    | sales orders     | `display:Order`   | orders with `fulfillmentStatus=awaiting_shipment`, live      |
-| `salesPayments`  | payments         | `display:Payment` | the sum of `GET /payments/attention/counts`, all seven kinds |
+| `salesOrders`    | sales orders     | `readAll:Order`   | orders with `fulfillmentStatus=awaiting_shipment`, live      |
+| `salesPayments`  | payments         | `readAll:Payment` | the sum of `GET /payments/attention/counts`, all seven kinds |
 | `returns`        | sales returns    | `read:Return`     | returns with `status=requested`                              |
-| `salesPreorders` | preorders board  | `display:Order`   | fulfillment orders with `late=true`                          |
+| `salesPreorders` | preorders board  | `readAll:Order`   | fulfillment orders with `late=true`                          |
 | `inventory`      | inventory ledger | `read:StockLevel` | stock levels with `lowOnly=true`                             |
 
 Reading it as the caller is why the route takes a session and no API key: a key resolves to no

@@ -719,7 +719,7 @@ describe('GET /payments/{id}', () => {
         expect(missing.status).toBe(404);
     });
 
-    it('lets a caller holding display:Payment read anyone`s', async () => {
+    it('lets a caller holding readAll:Payment read anyone`s', async () => {
         const { paymentId } = await authenticateWithIntent();
         const admin = await authenticateAs('admin');
 
@@ -1021,7 +1021,7 @@ const refundedPayment = async () => {
 };
 
 describe('GET /payments/{id}/refunds/{refundId}', () => {
-    it('matches the contract for the payer and for display:Payment', async () => {
+    it('matches the contract for the payer and for readAll:Payment', async () => {
         const { buyerBearer, adminBearer, paymentId, refundId } = await refundedPayment();
 
         const own = await api()
@@ -1321,7 +1321,7 @@ describe('POST /payments/{id}/refunds/sync', () => {
         expect((await paymentRepository.findById(intent.body.id))!.refunds).toHaveLength(0);
     });
 
-    it('refuses a caller who can only read payments (display:Payment), and imports nothing', async () => {
+    it('refuses a caller who can only read payments (readAll:Payment), and imports nothing', async () => {
         const { paymentId } = await dashboardRefund();
         const { bearer } = await authenticateAsRole('support');
 

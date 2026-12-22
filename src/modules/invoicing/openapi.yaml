@@ -92,7 +92,7 @@ paths:
                 hand. On an order that has only a sale record they are credit records. Empty
                 for an order never refunded, with no invoice to reverse, or whose money the
                 caller may not read: the buyer sees their own, and staff need the payments staff
-                read (`display:Payment`), so the warehouse that packs the order sees none. `id` is
+                read (`readAll:Payment`), so the warehouse that packs the order sees none. `id` is
                 what `GET /orders/{id}/credit-notes/{creditNoteId}` downloads.
 
                 Unpaged: at most one per refund, correction or staff note of this order.
@@ -201,10 +201,10 @@ paths:
             summary: List the invoicing settings (staff)
             description: >-
                 The dated entries of the shop's invoicing settings, newest first. Entries are never edited or
-                deleted. Needs `display:InvoicingSetting` (admin).
+                deleted. Needs `readAll:InvoicingSetting` (admin).
             operationId: listInvoicingSettings
             security:
-                - bearerAuth: ['display:InvoicingSetting']
+                - bearerAuth: ['readAll:InvoicingSetting']
             responses:
                 '200':
                     description: The entries
@@ -276,11 +276,11 @@ paths:
                 Every document issued for the order, oldest first: its invoices (a corrected one stays beside
                 its replacement), its sale record, its credit notes and credit records. Each row carries the
                 number, the kind, the date, the total and, for an invoice, its sending status. Staff only:
-                needs `display:Payment`. `id` is what `GET /orders/{id}/documents/{documentId}` reads and
+                needs `readAll:Payment`. `id` is what `GET /orders/{id}/documents/{documentId}` reads and
                 `POST /orders/{id}/documents/{documentId}/send` sends again.
             operationId: listOrderDocuments
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -301,10 +301,10 @@ paths:
             summary: Read one tax document of the order (staff)
             description: >-
                 One row of `GET /orders/{id}/documents`, looked up across invoices, sale records and credit
-                notes. A document of another order is a 404. Needs `display:Payment`.
+                notes. A document of another order is a 404. Needs `readAll:Payment`.
             operationId: getOrderDocument
             security:
-                - bearerAuth: ['display:Payment']
+                - bearerAuth: ['readAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '#/components/parameters/DocumentIdParam'
@@ -327,12 +327,12 @@ paths:
                 Sends the document again, with the same number and date. Allowed only for an invoice the network
                 rejected as "never issued" (a fixable data problem); a rejection by the buyer is corrected through
                 the billing address instead, and any other document answers 409 `ORDER_DOCUMENT_NOT_SENDABLE`.
-                Needs `update:Order` and `display:Payment`. Safe to retry with an `Idempotency-Key`.
+                Needs `updateAll:Order` and `readAll:Payment`. Safe to retry with an `Idempotency-Key`.
             operationId: sendOrderDocument
             x-error-codes:
                 '409': [ORDER_DOCUMENT_NOT_SENDABLE]
             security:
-                - bearerAuth: ['update:Order', 'display:Payment']
+                - bearerAuth: ['updateAll:Order', 'readAll:Payment']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '#/components/parameters/DocumentIdParam'
@@ -358,7 +358,7 @@ paths:
                 The frozen credit note `{creditNoteId}` of the order `{id}`, as a binary PDF.
                 Refuses with `404` for a credit note that does not exist, belongs to another
                 order, or sits on an order whose money the caller may not read (staff without
-                `display:Payment`) — all indistinguishable on purpose.
+                `readAll:Payment`) — all indistinguishable on purpose.
             operationId: getOrderCreditNote
             x-error-codes:
                 # An unknown or inaccessible order answers `orders.not-found`.

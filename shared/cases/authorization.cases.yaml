@@ -102,21 +102,21 @@ cases:
       expect: deny
 
     - name: a manager may read a customer's payment
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [display:Payment] }
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [readAll:Payment] }
       action: read
       subject: Payment
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: allow
 
     - name: a manager may not refund a payment
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [display:Payment] }
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [readAll:Payment] }
       action: create
       subject: Refund
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: deny
 
     - name: a support desk that reads every order may not export them
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [display:Order] }
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [readAll:Order] }
       action: export
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_9 }
@@ -138,7 +138,7 @@ cases:
 
     # =============================================================================================
     # Ownership. `read:Order` and `read:Payment` are your own rows, and nothing widens
-    # them by accident — `display:Order` and `display:Payment` are the separate, explicit rules
+    # them by accident — `readAll:Order` and `readAll:Payment` are the separate, explicit rules
     # for everyone's.
     # =============================================================================================
 
@@ -170,25 +170,25 @@ cases:
       resource: { tenantId: tenant_1, userId: null }
       expect: deny
 
-    # `display:Order` and `display:Payment` carry no owner condition, so the support desk and
+    # `readAll:Order` and `readAll:Payment` carry no owner condition, so the support desk and
     # the warehouse can read an order or a payment that is never their own — without the family's
     # old `manage` wildcard, which would also have handed them delete.
-    - name: a caller holding display:Order reads an order that is not their own
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [display:Order] }
+    - name: a caller holding readAll:Order reads an order that is not their own
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [readAll:Order] }
       action: read
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: allow
 
-    - name: display:Order alone does not let that caller delete the order
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [display:Order] }
+    - name: readAll:Order alone does not let that caller delete the order
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [readAll:Order] }
       action: delete
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: deny
 
     # The notes module's two doors, the smallest worked case of own rows against every row: the
-    # plain action narrowed by an owner condition, and the staff action (`admin`) with none.
+    # plain action narrowed by an owner condition, and the staff action (`updateAll`) with none.
     - name: a caller can edit their own note
       caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [update:Note] }
       action: update
@@ -203,8 +203,8 @@ cases:
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: deny
 
-    - name: a caller holding admin:Note edits a note that is not their own
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding updateAll:Note edits a note that is not their own
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note] }
       action: update
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }
@@ -217,8 +217,8 @@ cases:
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: deny
 
-    - name: a caller holding display:Payment reads a payment that is not their own
-      caller: { id: usr_4, scope: tenant, tenantId: tenant_1, permissions: [display:Payment] }
+    - name: a caller holding readAll:Payment reads a payment that is not their own
+      caller: { id: usr_4, scope: tenant, tenantId: tenant_1, permissions: [readAll:Payment] }
       action: read
       subject: Payment
       resource: { tenantId: tenant_1, userId: usr_2 }
@@ -249,8 +249,8 @@ cases:
       resource: { tenantId: tenant_1, active: false }
       expect: deny
 
-    - name: display:Product reads an inactive product, unlike read:Product
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [display:Product] }
+    - name: readAll:Product reads an inactive product, unlike read:Product
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [readAll:Product] }
       action: read
       subject: Product
       resource: { tenantId: tenant_1, active: false }
@@ -340,7 +340,7 @@ cases:
       expect: allow
 
     - name: the warehouse may read a draft product, so the stock form can list it
-      caller: { id: usr_5, scope: tenant, tenantId: tenant_1, permissions: [display:Product, read:StockLevel] }
+      caller: { id: usr_5, scope: tenant, tenantId: tenant_1, permissions: [readAll:Product, read:StockLevel] }
       action: read
       subject: Product
       resource: { tenantId: tenant_1, active: false }
@@ -352,7 +352,7 @@ cases:
               id: usr_5,
               scope: tenant,
               tenantId: tenant_1,
-              permissions: [display:Product, read:StockLevel, create:StockMovement, update:Shipment]
+              permissions: [readAll:Product, read:StockLevel, create:StockMovement, update:Shipment]
           }
       action: delete
       subject: Product
@@ -365,7 +365,7 @@ cases:
               id: usr_5,
               scope: tenant,
               tenantId: tenant_1,
-              permissions: [display:Product, read:StockLevel, create:StockMovement, update:Shipment]
+              permissions: [readAll:Product, read:StockLevel, create:StockMovement, update:Shipment]
           }
       action: update
       subject: Product
@@ -386,7 +386,7 @@ cases:
       resource: { tenantId: tenant_1 }
       expect: allow
 
-    # `start:Shipment` is narrower than `update:Order` on purpose: the warehouse can
+    # `start:Shipment` is narrower than `updateAll:Order` on purpose: the warehouse can
     # begin fulfillment without being handed the run of the order record.
     - name: the warehouse may start fulfilling a paid order
       caller: { id: usr_5, scope: tenant, tenantId: tenant_1, permissions: [start:Shipment] }
@@ -422,7 +422,7 @@ cases:
       expect: deny
 
     - name: a payment cannot be deleted, because no rule grants it — not even holding every other payment rule
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [read:Payment, display:Payment, create:Payment, create:Refund] }
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [read:Payment, readAll:Payment, create:Payment, create:Refund] }
       action: delete
       subject: Payment
       resource: { tenantId: tenant_1, userId: usr_2 }
@@ -535,8 +535,8 @@ cases:
       resource: { tenantId: tenant_1 }
       expect: allow
 
-    - name: display:Locale reads a draft language nobody has published yet
-      caller: { id: usr_8, scope: tenant, tenantId: tenant_1, permissions: [display:Locale] }
+    - name: readAll:Locale reads a draft language nobody has published yet
+      caller: { id: usr_8, scope: tenant, tenantId: tenant_1, permissions: [readAll:Locale] }
       action: read
       subject: Locale
       resource: { tenantId: tenant_1, active: false }
@@ -575,7 +575,7 @@ cases:
               id: usr_7,
               scope: tenant,
               tenantId: tenant_1,
-              permissions: [display:Product, create:Product, update:Product, delete:Product]
+              permissions: [readAll:Product, create:Product, update:Product, delete:Product]
           }
       action: read
       subject: Translation
@@ -756,7 +756,7 @@ cases:
       expect: allow
 
     - name: a verified manager may check out, beside the staff rules the role adds
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [checkout:Cart, read:Order, display:Order] }
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [checkout:Cart, read:Order, readAll:Order] }
       action: checkout
       subject: Cart
       resource: { tenantId: tenant_1 }
@@ -770,7 +770,7 @@ cases:
       expect: deny
 
     - name: a staff member holding both order rules reads their own order and a stranger's
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [read:Order, display:Order] }
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [read:Order, readAll:Order] }
       action: read
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_9 }
@@ -798,42 +798,57 @@ cases:
       expect: allow
 
     # =============================================================================================
-    # The staff actions. `display` is every row where `read` is the caller's own, `admin` is edit or
-    # remove any row where `update` and `delete` are the caller's own. A route guard asks for the
+    # The staff actions. `readAll` is every row where `read` is the caller's own, `updateAll` and
+    # `deleteAll` edit and remove any row where `update` and `delete` are the caller's own. A route guard asks for the
     # staff action, so the rule every signed-in account holds can never open a staff door; a holder
     # of the staff action also passes the plain one, so one query serves both.
     # =============================================================================================
 
-    - name: a customer's own-rows read does not open the staff display of orders
+    - name: a customer's own-rows read does not open the staff readAll of orders
       caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [read:Order] }
-      action: display
+      action: readAll
       subject: Order
       resource: { tenantId: tenant_1 }
       expect: deny
 
-    - name: the staff display of orders also answers a plain read of a stranger's order
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [display:Order] }
+    - name: the staff readAll of orders also answers a plain read of a stranger's order
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [readAll:Order] }
       action: read
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_9 }
       expect: allow
 
-    - name: the staff display of orders is not a write
-      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [display:Order] }
+    - name: the staff readAll of orders is not a write
+      caller: { id: usr_2, scope: tenant, tenantId: tenant_1, permissions: [readAll:Order] }
       action: update
       subject: Order
       resource: { tenantId: tenant_1, userId: usr_9 }
       expect: deny
 
-    - name: the staff admin of notes removes someone else's note
-      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding deleteAll:Note removes someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [deleteAll:Note] }
       action: delete
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: allow
 
-    - name: the staff admin of notes does not read them
-      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding deleteAll:Note does not edit someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [deleteAll:Note] }
+      action: update
+      subject: Note
+      resource: { tenantId: tenant_1, userId: usr_2 }
+      expect: deny
+
+    - name: a caller holding updateAll:Note does not remove someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note] }
+      action: delete
+      subject: Note
+      resource: { tenantId: tenant_1, userId: usr_2 }
+      expect: deny
+
+    - name: the staff editors of notes do not read them
+      caller:
+          { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note, deleteAll:Note] }
       action: read
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }

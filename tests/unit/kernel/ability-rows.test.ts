@@ -54,7 +54,7 @@ describe('holdsSet', () => {
     });
 
     it('needs every rule of the set: a moderator reads every note but may not remove any', () => {
-        // `NoteDisplay` is `display:Note`; `NoteManagement` adds `admin:Note`, which a moderator lacks.
+        // `NoteDisplay` is `readAll:Note`; `NoteManagement` adds `updateAll:Note` and `deleteAll:Note`, which a moderator lacks.
         const moderator = callerAs('moderator', 'mod-1');
 
         expect(holdsSet(moderator, 'NoteDisplay')).toBe(true);

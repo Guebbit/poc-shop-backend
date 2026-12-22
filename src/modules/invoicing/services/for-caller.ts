@@ -43,7 +43,7 @@ const creditNoteNotIssued = (): ResponseReject =>
  * Who may see an order's credit notes: the buyer, or staff who may also read the money. A credit
  * note carries the refund amount and the billing address, so being able to read the ORDER (the
  * warehouse packs everyone's) is not enough: the warehouse is refused the refund list for the same
- * reason (`display:Payment`). A refusal is audited as a forbidden attempt, since no route guard
+ * reason (`readAll:Payment`). A refusal is audited as a forbidden attempt, since no route guard
  * sees it: the route serves buyers and staff alike.
  *
  * @param order - the order, already read through the caller's own scope
@@ -58,12 +58,12 @@ const mayReadCreditNotes = (
 ): boolean => {
     if (!authContext) return false;
     if (isBuyer(order, authContext)) return true;
-    if (holds(callerForSubject(authContext, 'Payment'), 'display', 'Payment')) return true;
+    if (holds(callerForSubject(authContext, 'Payment'), 'readAll', 'Payment')) return true;
 
     auditForbidden(context, {
         targetType: 'order',
         targetId: String(order._id),
-        metadata: { reason: 'missing_permission', permission: 'display:Payment' }
+        metadata: { reason: 'missing_permission', permission: 'readAll:Payment' }
     });
     return false;
 };

@@ -46,13 +46,13 @@ import {
 } from '@api/permission-vocabulary';
 
 /**
- * The id of the rule that does `action` to `subject`: `display:Note`.
+ * The id of the rule that does `action` to `subject`: `readAll:Note`.
  *
  * The one spelling every list of rules uses — a role's expanded permissions, a credential's
  * `permissions`, an audit row's `permission`, the conformance fixtures. No two declared rules
  * share an id; that is checked when the file is read.
  *
- * @param action - a declared action, e.g. `display`
+ * @param action - a declared action, e.g. `readAll`
  * @param subject - the CASL subject the rule is about, e.g. `Note`
  */
 export const ruleId = (action: string, subject: string): string => `${action}:${subject}`;
@@ -84,7 +84,7 @@ const stepUpTierSchema = z.enum(STEP_UP_TIERS);
  * One declared rule: an action on a subject, narrowed by its conditions.
  *
  * `subject` is the CASL subject type — the concrete thing a rule is about. A module's folder is
- * plural; the subject is the singular type, so `display:Note` is a permission and `Note` is a
+ * plural; the subject is the singular type, so `readAll:Note` is a permission and `Note` is a
  * thing.
  */
 export interface PermissionRule {
@@ -155,7 +155,7 @@ export interface PermissionSet {
     name: PermissionSetName;
     module: string;
     description: string;
-    /** The ids (`display:Note`) of the rules the set bundles. */
+    /** The ids (`readAll:Note`) of the rules the set bundles. */
     rules: readonly string[];
 }
 

@@ -44,14 +44,14 @@ components:
                 salesOrders:
                     type: integer
                     minimum: 0
-                    description: Orders with `fulfillmentStatus=awaiting_shipment`, live — the list that value opens. Needs `display:Order`.
+                    description: Orders with `fulfillmentStatus=awaiting_shipment`, live — the list that value opens. Needs `readAll:Order`.
                 salesPayments:
                     type: integer
                     minimum: 0
                     description: >-
                         The rows `GET /payments/attention` lists, every kind together (the sum of
                         `GET /payments/attention/counts`). Transfers still awaited are not counted: the buyer acts
-                        there. Needs `display:Payment`.
+                        there. Needs `readAll:Payment`.
                 returns:
                     type: integer
                     minimum: 0
@@ -59,7 +59,7 @@ components:
                 salesPreorders:
                     type: integer
                     minimum: 0
-                    description: Preorder fulfillment orders past their expected date (`late=true`). Needs `display:Order`.
+                    description: Preorder fulfillment orders past their expected date (`late=true`). Needs `readAll:Order`.
                 inventory:
                     type: integer
                     minimum: 0

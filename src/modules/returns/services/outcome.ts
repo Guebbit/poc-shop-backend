@@ -142,7 +142,7 @@ export const badStatement = (
 
 /**
  * The 403 for a staff caller without a key a staff act needs (`create:Refund` for money out,
- * `update:Order` for the cancel behind a withdrawal before dispatch). Audited, since no route guard
+ * `updateAll:Order` for the cancel behind a withdrawal before dispatch). Audited, since no route guard
  * can see this refusal: the keys depend on what the order turns out to be.
  *
  * @param order - the order the act was aimed at

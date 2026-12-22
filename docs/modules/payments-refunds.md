@@ -280,7 +280,7 @@ flowchart TD
 - **Re-sync refunds.** `POST /payments/{id}/refunds/sync` (`syncRefunds`) runs the same idempotent
   walk on demand: a refund already recorded is carried, never imported twice, so a second call imports
   nothing twice. It needs `create:Refund`, so it asks the same fresh session as every refund button;
-  `display:Payment` alone is refused, because it writes money records. It answers the payment with its
+  `readAll:Payment` alone is refused, because it writes money records. It answers the payment with its
   `actions`, where `syncRefunds` says whether the button is offered (a card payment that succeeded,
   for a holder of `create:Refund`). A refund it cannot record (another currency) stays unrecorded and is
   announced again on each run: staff record it themselves and close the to-do, and a later re-sync or
@@ -329,15 +329,15 @@ flowchart TD
 Each response that carries a payment, the answer to every write included, carries `PaymentActions`,
 computed per caller so a client never decides the next step itself:
 
-| Action               | Offered when                                                                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pay`                | the buyer may confirm, or take a waiting transfer over with a card when a provider is configured                                             |
-| `sync`               | an in-flight payment may be finished at the provider; narrower than its route, never true together with `pay`                                |
-| `refund`             | `create:Refund`, a `succeeded` payment and something left; an open refund counts against what is left                                        |
-| `settleRefundByHand` | the ids of the records a caller may mark returned                                                                                            |
-| `cancelRefund`       | the ids of the records a caller may void, see [Cancelling a refund](#cancelling-a-refund)                                                    |
-| `syncRefunds`        | a card payment that succeeded, for a holder of `create:Refund`                                                                               |
-| `reconcile`          | `update:Payment` and refunds past what was paid by more than staff covered, see [Reconciling](./payments-staff-and-retention.md#reconciling) |
+| Action               | Offered when                                                                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pay`                | the buyer may confirm, or take a waiting transfer over with a card when a provider is configured                                                |
+| `sync`               | an in-flight payment may be finished at the provider; narrower than its route, never true together with `pay`                                   |
+| `refund`             | `create:Refund`, a `succeeded` payment and something left; an open refund counts against what is left                                           |
+| `settleRefundByHand` | the ids of the records a caller may mark returned                                                                                               |
+| `cancelRefund`       | the ids of the records a caller may void, see [Cancelling a refund](#cancelling-a-refund)                                                       |
+| `syncRefunds`        | a card payment that succeeded, for a holder of `create:Refund`                                                                                  |
+| `reconcile`          | `updateAll:Payment` and refunds past what was paid by more than staff covered, see [Reconciling](./payments-staff-and-retention.md#reconciling) |
 
 ### Cancelling a refund {#cancelling-a-refund}
 

@@ -6,7 +6,7 @@
  * `orders`, one batched read a page.
  *
  * Who may read: the audience of the orders themselves. The route asks `read:Order`, which every
- * signed-in account holds, so the scope is in the query: staff holding `display:Order` see every
+ * signed-in account holds, so the scope is in the query: staff holding `readAll:Order` see every
  * row, anyone else only their own orders'.
  *
  * @see docs/modules/delivery.md#the-preorder-board
@@ -44,7 +44,7 @@ export interface BoardQuery extends PaginationInput {
 }
 
 /**
- * The orders the caller may read, or `undefined` for all of them. Staff holding `display:Order`
+ * The orders the caller may read, or `undefined` for all of them. Staff holding `readAll:Order`
  * read every order; anyone else reads their own live ones, and a caller with no id reads none.
  *
  * @param authContext - the caller
@@ -53,7 +53,7 @@ const readableOrders = (
     authContext: AuthContext | undefined
 ): Promise<readonly string[] | undefined> => {
     if (!authContext) return Promise.resolve([]);
-    const readsEvery = heldRules(callerForSubject(authContext, 'Order')).has('display:Order');
+    const readsEvery = heldRules(callerForSubject(authContext, 'Order')).has('readAll:Order');
     return readsEvery ? Promise.resolve(undefined) : orderService.ownLiveOrderIds(authContext.id);
 };
 

@@ -15,7 +15,7 @@ import { padDecimal } from '@domain-primitives/money';
 import { displayStatusOf, owesBuyerAnotherWay } from './domain';
 import type { PaymentDocument, RefundRecord } from './model';
 
-/** The stored fields only a caller holding `display:Payment` is sent. */
+/** The stored fields only a caller holding `readAll:Payment` is sent. */
 interface StaffFields {
     providerRef?: string;
     reconciledAt?: string;

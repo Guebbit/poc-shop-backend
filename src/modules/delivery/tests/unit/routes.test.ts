@@ -93,7 +93,7 @@ describe('delivery routes', () => {
             expect(guardsOn(router, signature)).toContain('isAuth');
             expect(row?.permissions.map(({ action, subject }) => `${action}:${subject}`)).toEqual([
                 'update:Product',
-                'display:Order'
+                'readAll:Order'
             ]);
         }
     );

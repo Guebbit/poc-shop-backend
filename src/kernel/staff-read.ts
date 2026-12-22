@@ -2,7 +2,7 @@
  * @module
  * The audit entry for staff reading someone else's record: `admin.<resource>.viewed`. A customer
  * reading their own note is not an event, so only a caller holding the resource's staff read rule
- * (`display:<Subject>` or `read:<Subject>`) is recorded, and not when the record is their own.
+ * (`readAll:<Subject>` or `read:<Subject>`) is recorded, and not when the record is their own.
  * "Own" means a session caller's own record: a key shares its minter's id, so a key reading its
  * minter is recorded. Detail reads only — a list
  * would write one entry per page, and the entry that matters is the one naming a record.
@@ -18,7 +18,7 @@ import { recordAudit, type AuditAction } from '@infrastructure/observability/aud
 
 /** What one staff read names. */
 export interface StaffReadTarget {
-    /** The wide-read permission key whose holder is "staff" for this resource, e.g. `display:Note`. */
+    /** The wide-read permission key whose holder is "staff" for this resource, e.g. `readAll:Note`. */
     key: PermissionRuleId;
     /** The `admin.<resource>.viewed` action to record. */
     action: AuditAction;

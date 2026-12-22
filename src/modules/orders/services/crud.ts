@@ -160,7 +160,7 @@ export const create = async (
 
     /**
      * `Promise.all([])` settles without a query, so an empty basket still costs no round trip. The
-     * read is scoped to what the caller may see (`display:Product` reads hidden products): a product
+     * read is scoped to what the caller may see (`readAll:Product` reads hidden products): a product
      * outside it is a plain 404, and a snapshot never widens the caller's read.
      */
     const resolvedItems = await resolveItemProducts(

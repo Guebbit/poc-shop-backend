@@ -146,8 +146,8 @@ and a key already needs "only rules you hold" (`api-keys/services/api-keys.ts#is
 event declares the rule that reads what it carries, in its own channel:
 
 - `x-read-rule` in `src/modules/<module>/asyncapi.webhooks.yaml`: `public`, or a declared
-  tenant-scoped rule with no `conditions` (an every-row staff rule: `display:Order`,
-  `display:Payment`, `read:Return`, `read:User`). Own-rows rules such as `read:Order` are refused at
+  tenant-scoped rule with no `conditions` (an every-row staff rule: `readAll:Order`,
+  `readAll:Payment`, `read:Return`, `read:User`). Own-rows rules such as `read:Order` are refused at
   boot: every customer holds them, so they would gate nothing.
 - `services/catalog.ts` reads it with the channel names and throws at boot on a missing, undeclared,
   platform or conditioned value. `asyncapi.public.yaml` carries it whole, so the contract documents

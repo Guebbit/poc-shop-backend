@@ -84,18 +84,18 @@ router.use(getAuth, isAuth);
  * are all POSTs on a longer path). Never shared-cached: the answer is the whole shop's money, and
  * `noStore` is the POST rule — RFC 9111 §3.5.
  */
-router.get('/', requirePermission('display', 'Payment'), privateNoCache, getPayments);
-router.post('/search', requirePermission('display', 'Payment'), noStore, getPayments);
-router.get('/refunds', requirePermission('display', 'Payment'), privateNoCache, getRefunds);
+router.get('/', requirePermission('readAll', 'Payment'), privateNoCache, getPayments);
+router.post('/search', requirePermission('readAll', 'Payment'), noStore, getPayments);
+router.get('/refunds', requirePermission('readAll', 'Payment'), privateNoCache, getRefunds);
 router.get(
     '/attention',
-    requirePermission('display', 'Payment'),
+    requirePermission('readAll', 'Payment'),
     privateNoCache,
     getPaymentAttention
 );
 router.get(
     '/attention/counts',
-    requirePermission('display', 'Payment'),
+    requirePermission('readAll', 'Payment'),
     privateNoCache,
     getPaymentAttentionCounts
 );
@@ -175,10 +175,10 @@ router.post(
 
 /**
  * POST /payments/:id/reconcile — staff marking a payment refunded past what was paid as understood.
- * `update:Payment` carries no step-up: nothing moves, and the audit row keeps the reason. No
+ * `updateAll:Payment` carries no step-up: nothing moves, and the audit row keeps the reason. No
  * Idempotency-Key: reconciling twice is refused by the record itself (409), never repeated.
  */
-router.post('/:id/reconcile', requirePermission('update', 'Payment'), postPaymentReconcile);
+router.post('/:id/reconcile', requirePermission('updateAll', 'Payment'), postPaymentReconcile);
 
 /**
  * POST /payments/:id/confirm — the payment form's submit. The three velocity limiters and the

@@ -90,10 +90,10 @@ Every rule this module declares and who holds it, role by role. The rule is what
 | Rule                  | Set                      | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                                                                  |
 | --------------------- | ------------------------ | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `read:Order`          | `OrderOwn`               | —       | ✅ own       | ✅ own     | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own orders.                                                                                                         |
-| `display:Order`       | `OrderDisplay`           | —       | —            | —          | ✅        | ✅          | ✅        | —        | ✅          | ✅      | —          | ✅         | Read every order in the shop — the support desk and the warehouse, who help with or pack an order that is never their own.            |
+| `readAll:Order`       | `OrderDisplay`           | —       | —            | —          | ✅        | ✅          | ✅        | —        | ✅          | ✅      | —          | ✅         | Read every order in the shop — the support desk and the warehouse, who help with or pack an order that is never their own.            |
 | `create:Order`        | `OrderCreation`          | —       | —            | —          | ✅        | —           | —         | —        | —           | ✅      | —          | ✅         | Raise an order on someone else's behalf. Checking out is not this key.                                                                |
-| `update:Order`        | `OrderEditing`           | —       | —            | —          | ✅        | —           | —         | —        | ✅          | ✅      | —          | ✅         | Move an order along its status path.                                                                                                  |
-| `delete:Order`        | `OrderRemoval`           | —       | —            | —          | ✅        | —           | —         | —        | —           | ✅      | —          | ✅         | Remove an order.                                                                                                                      |
+| `updateAll:Order`     | `OrderEditing`           | —       | —            | —          | ✅        | —           | —         | —        | ✅          | ✅      | —          | ✅         | Move an order along its status path.                                                                                                  |
+| `deleteAll:Order`     | `OrderRemoval`           | —       | —            | —          | ✅        | —           | —         | —        | —           | ✅      | —          | ✅         | Remove an order.                                                                                                                      |
 | `override:Order`      | `OrderOverride`          | —       | —            | —          | —         | —           | —         | —        | —           | ✅ ⚡c  | —          | —          | Skip the normal lifecycle gate to force a delivery move, or correct a status by hand, with a recorded reason.                         |
 | `export:Order`        | `OrderExport`            | —       | —            | —          | ✅ ⚡s    | —           | —         | —        | —           | ✅ ⚡s  | —          | —          | Take every order out of the shop as a CSV file, customer emails included. An API key cannot use it, since its step-up needs a person. |
 | `read:PurchaseHold`   | `PurchaseHoldDisplay`    | —       | —            | —          | —         | —           | ✅        | —        | ✅          | ✅      | —          | ✅         | See which accounts are held and which the shop flagged for review.                                                                    |
@@ -144,7 +144,7 @@ The status enum is the module's public vocabulary:
 | `shipped` · `delivered` | fulfilment                                   | [`delivery`](./delivery.md): `shipped` once the LAST unit has left (an order shipped in parts stays `processing` until then), `delivered` once the last shipment arrived |
 | `canceled`              | units released, refund issued if one was due | admin, or an expired hold. A product hidden, taken off sale or removed afterwards does not cancel it ([why](./products.md#hiding-taking-off-sale-removing))              |
 
-An operator's cancel (a caller holding `update:Order`) asks for a fresh session first, since it
+An operator's cancel (a caller holding `updateAll:Order`) asks for a fresh session first, since it
 can refund or keep a paid order's money (`401 REAUTH_REQUIRED` on a stale one); the buyer's own
 cancel is never prompted. Holding the key is the whole rule: there is no rank, so an operator
 cancels a staff member's order, or their own, like anyone's.
@@ -164,7 +164,7 @@ flowchart LR
     X["inventory: a hold timed out"] --> D3["expireReservationById"]
     E["users: an account erased"] --> D4["cancelForErasureById"]
     P["payments: a payment mismatch"] --> D5["cancelForPaymentMismatchById"]
-    D1 -->|"update:Order held?"| C["private cancel(id, cause)"]
+    D1 -->|"updateAll:Order held?"| C["private cancel(id, cause)"]
     D2 --> C
     D3 --> C
     D4 --> C
@@ -184,7 +184,7 @@ flowchart LR
 | `markUndeliverable`            | `lost`                | system     | nobody                 | none: the remainder cancel refunded   |
 
 The one door that serves two actors, `cancelOnRequestById`, resolves which inside the service: a
-caller holding `update:Order` is the operator. The controller never makes that decision. A new
+caller holding `updateAll:Order` is the operator. The controller never makes that decision. A new
 reason is a new row and a new door.
 
 Any of these except `paid` (`system`-only, absolute) can also be reached by an admin override with
@@ -389,7 +389,7 @@ Full detail: [Withdrawal window, purchase hold and shop identity](./orders-withd
 
 ## Correcting the shipping address {#correcting-the-shipping-address}
 
-`PUT /orders/{id}/shipping-address` (`update:Order`) replaces where an order ships, for the case a held
+`PUT /orders/{id}/shipping-address` (`updateAll:Order`) replaces where an order ships, for the case a held
 `incorrect_address` fulfillment order creates: nothing else could change an address after checkout.
 Shopify allows it on a partly fulfilled order too, and Solidus keeps the address a carton shipped to;
 the buyer's own edit is a later, optional step.
@@ -398,7 +398,7 @@ Full detail: [Creating an order, exports and mails](./orders-creation-and-export
 
 ## Correcting the billing address {#correcting-the-billing-address}
 
-`PUT /orders/{id}/billing-address` (`update:Order`) replaces who the order is invoiced to, with an
+`PUT /orders/{id}/billing-address` (`updateAll:Order`) replaces who the order is invoiced to, with an
 optional buyer VAT number: the case where the buyer writes in that the name, address or VAT number
 on the invoice is wrong. Unlike the shipping one it is accepted at any status, because an invoice
 may already exist.
@@ -536,11 +536,11 @@ from it, naming the payment day, the day the class's 0 % entry started and "ask 
 Order numbers are sequential, on purpose. Shopify numbers orders the same way. The number is a label:
 access to an order is guarded by its ObjectId and by ownership, never by guessing a number.
 
-## The staff door is `display:Order` {#the-staff-door}
+## The staff door is `readAll:Order` {#the-staff-door}
 
 Every signed-in account holds `read:Order`, so a guard that accepted it for the staff list would
-let every customer in. The staff door asks `display:Order`, which no customer holds. A holder of
-`display:Order` also passes a plain `read` check, because the ability emits the implied rule beside
+let every customer in. The staff door asks `readAll:Order`, which no customer holds. A holder of
+`readAll:Order` also passes a plain `read` check, because the ability emits the implied rule beside
 it (`implies:` in `shared/authorization-keys.generated.yaml`): one query serves a customer's own rows and a
 staff member's every row. A subject with no own-rows rule keeps plain `read`, so `read:Task` is
 the staff door of the inbox.

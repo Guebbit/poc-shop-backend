@@ -283,7 +283,7 @@ describe('create', () => {
     it.each([
         ['hidden', { active: false }],
         ['soft-deleted', { deletedAt: new Date() }]
-    ])('answers 404 for a %s product to a caller without display:Product', async (_name, flags) => {
+    ])('answers 404 for a %s product to a caller without readAll:Product', async (_name, flags) => {
         const user = await createUser();
         const product = await createProduct({
             title: 'Mouse',
@@ -296,7 +296,7 @@ describe('create', () => {
             String(user._id),
             user.email,
             [{ productId: String(product._id), quantity: 1 }],
-            // A shopper holds no `display:Product`; no stock role lacks it while holding create:Order.
+            // A shopper holds no `readAll:Product`; no stock role lacks it while holding create:Order.
             callerContextAs('customer')
         );
 
@@ -304,7 +304,7 @@ describe('create', () => {
         expect(await countOrders()).toBe(0);
     });
 
-    it('still sells an off-sale product to a caller without display:Product, since it is public', async () => {
+    it('still sells an off-sale product to a caller without readAll:Product, since it is public', async () => {
         const user = await createUser();
         const product = await createProduct({
             title: 'Mouse',

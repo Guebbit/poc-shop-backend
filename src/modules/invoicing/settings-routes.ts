@@ -24,7 +24,7 @@ settingsRouter.get(
     '/settings',
     getAuth,
     isAuth,
-    requirePermission('display', 'InvoicingSetting'),
+    requirePermission('readAll', 'InvoicingSetting'),
     privateNoCache,
     getInvoicingSettings
 );

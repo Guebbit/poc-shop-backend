@@ -65,20 +65,20 @@ router.post(
 // The documents of an order, for staff who may see payments.
 router.get(
     '/:id/documents',
-    requirePermission('display', 'Payment'),
+    requirePermission('readAll', 'Payment'),
     privateNoCache,
     getOrderDocuments
 );
 router.get(
     '/:id/documents/:documentId',
-    requirePermission('display', 'Payment'),
+    requirePermission('readAll', 'Payment'),
     privateNoCache,
     getOneOrderDocument
 );
 router.post(
     '/:id/documents/:documentId/send',
-    requirePermission('update', 'Order'),
-    requirePermission('display', 'Payment'),
+    requirePermission('updateAll', 'Order'),
+    requirePermission('readAll', 'Payment'),
     idempotencyKey,
     postOrderDocumentSend
 );

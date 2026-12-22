@@ -297,7 +297,7 @@ date this order was expecting, not the product's previous date.
 | `POST /delivery/shipments/{id}/deliver`                    | the shipment                                                                                                                                                                           |
 | `POST /delivery/shipments/{id}/mark-lost`                  | the shipment, `lost`                                                                                                                                                                   |
 
-The key each route asks is in `src/modules/delivery/routes.ts`: the shipment doors take `update:Shipment` (`fulfill` also `start:Shipment` from `paid`), `process` takes `start:Shipment`, the reads are `display:Order`, the order's owner, or public for the methods.
+The key each route asks is in `src/modules/delivery/routes.ts`: the shipment doors take `update:Shipment` (`fulfill` also `start:Shipment` from `paid`), `process` takes `start:Shipment`, the reads are `readAll:Order`, the order's owner, or public for the methods.
 
 Every button a client draws comes from the record's own `actions` (or `GET /returns/options`): the
 frontend never re-derives a rule. Every staff door asks the key and nothing else: [no rank](../understand/authorization-people.md#protecting-people).

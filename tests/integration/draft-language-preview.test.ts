@@ -1,7 +1,7 @@
 /**
  * Staff preview a draft language's product text, and nobody else ever reads it.
  *
- * The trap this file exists for: a credential holding `display:Locale` WITHOUT `display:Product`
+ * The trap this file exists for: a credential holding `readAll:Locale` WITHOUT `readAll:Product`
  * reads the anonymous catalogue scope, so `scopeKey` says it may share the visitors' Redis entry.
  * The preview must bypass the cache on its own flag, in both directions. Every case drives the
  * real routes against an in-memory Redis double, and the canary proves the double WOULD have
@@ -143,10 +143,10 @@ const READS = [
     }
 ] as const;
 
-describe('a staff credential that holds display:Locale and nothing else', () => {
+describe('a staff credential that holds readAll:Locale and nothing else', () => {
     it('canary: shares the visitors cache entry in a live language, so the suite is not vacuous', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const visitor = await api().get(`/products/${id}`).set(asking('en'));
         const staff = await api().get(`/products/${id}`).set(asking('en', key));
@@ -159,7 +159,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
         '$name: reads the draft uncached and leaves the visitors entry alone',
         async ({ read, titleOf }) => {
             const id = await givenDraftGerman();
-            const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+            const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
             const visitor = await read(id, asking('de'));
             const preview = await read(id, asking('de', key));
@@ -181,7 +181,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('cold cache: previewing first stores nothing, so the first visitor still gets a MISS', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         await api().get(`/products/${id}`).set(asking('de', key));
         const visitor = await api().get(`/products/${id}`).set(asking('de'));
@@ -193,7 +193,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers a field the draft lacks from the live chain, field by field', async () => {
         const id = await givenDraftGerman({ title: DRAFT_TITLE });
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const preview = await api().get(`/products/${id}`).set(asking('de', key));
 
@@ -203,7 +203,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the same preview its own tag with an empty 304, keeping ETag and no-store', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const first = await api().get(`/products/${id}`).set(asking('de', key));
 
         const again = await api()
@@ -218,7 +218,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the draft body to a visitor’s tag: the live answer’s tag never matches it', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const visitor = await api().get(`/products/${id}`).set(asking('de'));
 
         const preview = await api()
@@ -231,7 +231,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('finds a product by a word that only the draft text holds, and a visitor does not', async () => {
         await givenDraftGerman({ title: 'Hundekorb', description: 'Zauberwort' });
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const staff = await api().get('/products?text=Zauberwort').set(asking('de', key));
         const visitor = await api().get('/products?text=Zauberwort').set(asking('de'));
@@ -242,7 +242,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('lists in the live language when the draft is not the first choice', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const response = await api().get(`/products/${id}`).set(asking('en, de;q=0.5', key));
 
@@ -279,7 +279,7 @@ describe('everyone else asking for the draft', () => {
 describe('the oracle', () => {
     it('shows the preview exactly as a visitor reads it once the language is switched on', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const preview = await api().get(`/products/${id}`).set(asking('de', key));
         const { bearer } = await authenticateAs('admin');
 

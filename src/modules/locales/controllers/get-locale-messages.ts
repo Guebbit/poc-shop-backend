@@ -16,7 +16,7 @@ import { hasAnonymousReadScope } from '@kernel/access/query';
  * The client's dictionary for one language, built from the stored entries and served
  * nested to match GET /locales/:locale. Public and cacheable; every admin write
  * clears `locale:<code>` and `locales:manifest`, so an edit is visible on the next request. A caller whose read
- * scope differs from a stranger's (`display:Locale`) also gets inactive languages — the draft preview.
+ * scope differs from a stranger's (`readAll:Locale`) also gets inactive languages — the draft preview.
  */
 export const getLocaleMessages = (
     request: Request<{ locale: string }, unknown, unknown, unknown>,

@@ -40,13 +40,13 @@ import { routeFlag } from '@infrastructure/http/middlewares/route-flag';
 import { idempotencyKey } from '@infrastructure/http/middlewares/idempotency';
 
 /**
- * Whether this cancel comes from someone who holds `update:Order`: an operator's cancel can
+ * Whether this cancel comes from someone who holds `updateAll:Order`: an operator's cancel can
  * keep a paid order's money, or refund it, so it needs a fresh session. A customer's own cancel is
  * never prompted — the guard asks the key, and a buyer without it passes through.
  */
 const isOperatorCancel = (request: Request): boolean =>
     request.authContext !== undefined &&
-    holds(callerForSubject(request.authContext, 'Order'), 'update', 'Order');
+    holds(callerForSubject(request.authContext, 'Order'), 'updateAll', 'Order');
 
 /** Express router for order management (authenticated; `read:Order` alone sees only the caller's own orders). */
 export const router = Router();
@@ -109,13 +109,13 @@ router.post(
  * PUT /orders/:id/shipping-address — staff correcting where an unshipped order goes (a held
  * `incorrect_address` fulfillment order needs it). Before `/:id`, which PUT would otherwise match.
  */
-router.put('/:id/shipping-address', requirePermission('update', 'Order'), putShippingAddress);
+router.put('/:id/shipping-address', requirePermission('updateAll', 'Order'), putShippingAddress);
 
 /**
  * PUT /orders/:id/billing-address — staff correcting who an order is invoiced to; an invoice
  * already issued is cancelled and reissued by `invoicing`. Before `/:id`, like the shipping one.
  */
-router.put('/:id/billing-address', requirePermission('update', 'Order'), putBillingAddress);
+router.put('/:id/billing-address', requirePermission('updateAll', 'Order'), putBillingAddress);
 
 /**
  * GET /orders/:id/timeline — the order's history; scoped like the order itself, and what each
@@ -130,14 +130,14 @@ router.get('/:id/timeline', privateNoCache, getOrderTimeline);
  */
 router.post(
     '/:id/timeline/notes',
-    requirePermission('update', 'Order'),
+    requirePermission('updateAll', 'Order'),
     ordersNoteLimiter,
     idempotencyKey,
     postOrderNote
 );
 router.delete(
     '/:id/timeline/notes/:eventId',
-    requirePermission('update', 'Order'),
+    requirePermission('updateAll', 'Order'),
     deleteOrderNote
 );
 
@@ -148,21 +148,21 @@ router.delete(
 router.get('/:id', privateNoCache, getOrderItem);
 
 // PUT /orders/:id — admin only (replace)
-router.put('/:id', requirePermission('update', 'Order'), replaceOrderById);
+router.put('/:id', requirePermission('updateAll', 'Order'), replaceOrderById);
 
 // PATCH /orders/:id — admin only (merge)
-router.patch('/:id', requirePermission('update', 'Order'), updateOrderById);
+router.patch('/:id', requirePermission('updateAll', 'Order'), updateOrderById);
 
 // DELETE /orders/:id — admin only (soft delete unless ?hardDelete=true)
-router.delete('/:id', requirePermission('delete', 'Order'), deleteOrders);
+router.delete('/:id', requirePermission('deleteAll', 'Order'), deleteOrders);
 
 // POST /orders/:id/restore — undo a soft delete; a second DELETE never does
-router.post('/:id/restore', requirePermission('delete', 'Order'), restoreOrders);
+router.post('/:id/restore', requirePermission('deleteAll', 'Order'), restoreOrders);
 
 // DELETE /orders/:id/hard — the same operation, with the flag spelled in the path
 router.delete(
     '/:id/hard',
-    requirePermission('delete', 'Order'),
+    requirePermission('deleteAll', 'Order'),
     routeFlag('hardDelete'),
     deleteOrders
 );

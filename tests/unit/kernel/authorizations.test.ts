@@ -107,7 +107,7 @@ const [ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT] = ['delete', 'ApiKey'] as const;
 const runLocalesStaffGuard = (authContext: AuthContext) => {
     const next = jest.fn();
     const response = makeResponseStub();
-    requirePermission('display', 'Locale')(makeRequest({ authContext }), response, next);
+    requirePermission('readAll', 'Locale')(makeRequest({ authContext }), response, next);
     return { next, response };
 };
 
@@ -1033,7 +1033,7 @@ describe('requirePermission', () => {
 
     it('refuses a caller holding only the narrow key of the same action and subject', () => {
         /**
-         * `read:Locale` and `display:Locale` are both `read` on `Locale`, and every
+         * `read:Locale` and `readAll:Locale` are both `read` on `Locale`, and every
          * signed-in account holds the first: the guard asks for the literal key, or a customer
          * reads the staff list.
          */

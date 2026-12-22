@@ -818,7 +818,7 @@ describe('markReconciled', () => {
         expect(await attentionRows()).toEqual([]);
     });
 
-    it('offers reconcile to a caller holding update:Payment and to nobody else', async () => {
+    it('offers reconcile to a caller holding updateAll:Payment and to nobody else', async () => {
         const { payment } = await overRefunded(4);
         const paymentId = String(payment._id);
         const as = async (caller: Parameters<typeof paymentService.getById>[1]) =>

@@ -89,7 +89,7 @@ paths:
             description: >-
                 What actually left for an order: the shipments cut from its fulfillment orders, oldest
                 first, with tracking code and delivered date. Each carries its own `actions`, decided per
-                caller. Scoped like the order: a buyer reads their own, staff holding `display:Order`
+                caller. Scoped like the order: a buyer reads their own, staff holding `readAll:Order`
                 read any; someone else's order is a 404, and an order with nothing shipped is
                 `items: []`. Unpaged. Each item has its own read at `GET /delivery/shipments/{id}`,
                 which is also where the `Location` of a newly cut shipment points.
@@ -120,7 +120,7 @@ paths:
                 Reports that fulfillment has started — the order moves `paid → processing`. The verb names
                 the status it reaches, as `cancel` does; the module behind it is `delivery`'s. No
                 shipment exists yet at this point; that comes later, at
-                `POST /delivery/fulfillment-orders/{id}/shipments`. Narrower than `update:Order` on
+                `POST /delivery/fulfillment-orders/{id}/shipments`. Narrower than `updateAll:Order` on
                 purpose — `start:Shipment` lets the warehouse begin work on an order without
                 being handed the run of the order record. Refuses an order that is not `paid`
                 with a named 409.
@@ -157,7 +157,7 @@ paths:
                 for stock, allocated and not yet shipped, or part shipped. `dueWithin=N` is its warning: still
                 waiting for stock, and expected within the next N days — see it coming.
 
-                Same audience as the orders it belongs to: staff holding `display:Order` see every row, anyone
+                Same audience as the orders it belongs to: staff holding `readAll:Order` see every row, anyone
                 else only their own orders'. `delivered` is true once nothing remains and every shipment arrived.
             operationId: listPreorderFulfillmentOrders
             security:
@@ -252,11 +252,11 @@ paths:
 
                 `releaseDate` absent or blank previews a CLEARED date, which tells every waiting buyer. The same
                 format and "at most one year ahead" rule as the product save apply (422). An unchanged date counts
-                nothing. For the product form; a holder of both `update:Product` and `display:Order`. The response
+                nothing. For the product form; a holder of both `update:Product` and `readAll:Order`. The response
                 is never cached.
             operationId: previewReleaseDateImpact
             security:
-                - bearerAuth: ['update:Product', 'display:Order']
+                - bearerAuth: ['update:Product', 'readAll:Order']
             parameters:
                 - name: productId
                   in: query
@@ -295,11 +295,11 @@ paths:
 
                 `restockDate` absent or blank previews a CLEARED date, which tells every buyer who was promised that date. A buyer promised the 30-day default is left alone. The same
                 format and "at most one year ahead" rule as the product save apply (422). An unchanged date counts
-                nothing. For the product form; a holder of both `update:Product` and `display:Order`. The response
+                nothing. For the product form; a holder of both `update:Product` and `readAll:Order`. The response
                 is never cached.
             operationId: previewRestockDateImpact
             security:
-                - bearerAuth: ['update:Product', 'display:Order']
+                - bearerAuth: ['update:Product', 'readAll:Order']
             parameters:
                 - name: productId
                   in: query
@@ -331,7 +331,7 @@ paths:
             tags: [Delivery]
             summary: Get a fulfillment order
             description: >-
-                One fulfillment order by its own id, the record `ship`, `fulfill`, `hold` and `release` act on, with the same `actions` they answer. Scoped like the order it belongs to (`read:Order`): a buyer reads their own, staff holding `display:Order` read any. Someone else's, an unknown id and a malformed one are the same 404.
+                One fulfillment order by its own id, the record `ship`, `fulfill`, `hold` and `release` act on, with the same `actions` they answer. Scoped like the order it belongs to (`read:Order`): a buyer reads their own, staff holding `readAll:Order` read any. Someone else's, an unknown id and a malformed one are the same 404.
             operationId: getFulfillmentOrder
             security:
                 - bearerAuth: ['read:Order']
@@ -520,7 +520,7 @@ paths:
             tags: [Delivery]
             summary: Get a shipment
             description: >-
-                One shipment by its own id, at the address `PATCH` corrects it. Scoped like the order it belongs to (`read:Order`): a buyer reads their own, staff holding `display:Order` read any. Someone else's shipment, an unknown id and a malformed one are the same 404.
+                One shipment by its own id, at the address `PATCH` corrects it. Scoped like the order it belongs to (`read:Order`): a buyer reads their own, staff holding `readAll:Order` read any. Someone else's shipment, an unknown id and a malformed one are the same 404.
             operationId: getShipment
             security:
                 - bearerAuth: ['read:Order']

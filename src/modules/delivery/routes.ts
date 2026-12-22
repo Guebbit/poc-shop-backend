@@ -40,7 +40,7 @@ router.get('/methods', environmentCache, getShippingMethods);
 /**
  * GET /delivery/fulfillment-orders and /summary — the preorder board's reads. `read:Order`, the
  * key of the orders they are about, which every signed-in account holds: the service narrows the
- * rows to the caller's own orders unless they hold `display:Order` and read every order.
+ * rows to the caller's own orders unless they hold `readAll:Order` and read every order.
  */
 router.get(
     '/fulfillment-orders',
@@ -67,7 +67,7 @@ router.get(
     getAuth,
     isAuth,
     requirePermission('update', 'Product'),
-    requirePermission('display', 'Order'),
+    requirePermission('readAll', 'Order'),
     noStore,
     getReleaseDateImpact
 );
@@ -81,7 +81,7 @@ router.get(
     getAuth,
     isAuth,
     requirePermission('update', 'Product'),
-    requirePermission('display', 'Order'),
+    requirePermission('readAll', 'Order'),
     noStore,
     getRestockDateImpact
 );
@@ -147,7 +147,7 @@ router.post(
 
 /**
  * GET /delivery/shipments/:id and /fulfillment-orders/:id — the item reads. `read:Order` like the
- * lists; the service narrows to the caller's own orders unless they hold `display:Order`, and
+ * lists; the service narrows to the caller's own orders unless they hold `readAll:Order`, and
  * answers 404 for what they may not see.
  */
 router.get('/shipments/:id', getAuth, isAuth, requirePermission('read', 'Order'), getShipment);

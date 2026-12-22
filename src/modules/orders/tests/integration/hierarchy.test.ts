@@ -44,7 +44,7 @@ const orderOf = async (role: string, status: OrderStatus = OrderStatus.pending) 
 const statusOf = (id: string) => orderRepository.findById(id).then((order) => order?.status);
 
 describe('cancelOnRequestById — the write’s own scope', () => {
-    // A warehouse and a support agent both hold `display:Order`: that is a read, not a cancel.
+    // A warehouse and a support agent both hold `readAll:Order`: that is a read, not a cancel.
     it.each(['warehouse', 'support'])(
         'refuses a %s a customer’s pending order, which it can read',
         async (role) => {
@@ -95,7 +95,7 @@ describe('cancelOnRequestById — the write’s own scope', () => {
     });
 
     it.each(['moderator', 'manager', 'admin'])(
-        'lets a %s, holding update:Order, cancel a customer’s order',
+        'lets a %s, holding updateAll:Order, cancel a customer’s order',
         async (role) => {
             const order = await orderOf('customer');
 

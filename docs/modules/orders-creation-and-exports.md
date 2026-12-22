@@ -76,7 +76,7 @@ order for someone, or ring up a counter sale (the staff "New order" screen):
 - staff may sell a hidden or off-sale product by hand (the shopper's shelf rules are checkout's, not
   this door's); only a removed (soft-deleted) one is refused with `409 ORDER_PRODUCT_UNAVAILABLE`,
   every one named in `details.productIds`. The product is read through the caller's own scope, so a
-  role without `display:Product` gets `404` for a hidden or removed product and an order never
+  role without `readAll:Product` gets `404` for a hidden or removed product and an order never
   copies a product its caller may not read;
 - it holds stock for the default reservation window like any other order, so an unpaid correction
   order is cancelled by the same reservation sweep as an abandoned checkout, and its buyer gets the
@@ -165,7 +165,7 @@ zero. The words are the demo's; the operator adapts them with a lawyer (see
 
 ## Correcting the shipping address {#correcting-the-shipping-address}
 
-`PUT /orders/{id}/shipping-address` (`update:Order`) replaces where an order ships, for the case a held
+`PUT /orders/{id}/shipping-address` (`updateAll:Order`) replaces where an order ships, for the case a held
 `incorrect_address` fulfillment order creates: nothing else could change an address after checkout.
 Shopify allows it on a partly fulfilled order too, and Solidus keeps the address a carton shipped to;
 the buyer's own edit is a later, optional step.
@@ -183,7 +183,7 @@ the buyer's own edit is a later, optional step.
 
 ## Correcting the billing address {#correcting-the-billing-address}
 
-`PUT /orders/{id}/billing-address` (`update:Order`) replaces who the order is invoiced to, the buyer VAT
+`PUT /orders/{id}/billing-address` (`updateAll:Order`) replaces who the order is invoiced to, the buyer VAT
 number included (`OrderBillingAddress`: the address fields plus `vatNumber`, 4 to 20 characters, country
 prefix first; not checked against VIES).
 

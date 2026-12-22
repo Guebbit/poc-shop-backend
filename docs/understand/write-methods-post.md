@@ -142,12 +142,12 @@ The item reads, and what each is scoped by:
 | Item read                                            | Scoped by                                              |
 | ---------------------------------------------------- | ------------------------------------------------------ |
 | `GET /webhooks/subscriptions/{id}`                   | the tenant's own subscriptions                         |
-| `GET /payments/{id}`                                 | the payer's own, or `display:Payment`                  |
+| `GET /payments/{id}`                                 | the payer's own, or `readAll:Payment`                  |
 | `GET /payments/{id}/refunds/{refundId}`              | the payment's scope; a record it does not hold         |
 | `GET /tasks/{id}`                                    | `read:Task`, and for a system task its route set       |
 | `GET /account/addresses/{addressId}`                 | the caller's own book                                  |
-| `GET /delivery/shipments/{id}`                       | the order's scope: the buyer's own, or `display:Order` |
-| `GET /delivery/fulfillment-orders/{id}`              | the order's scope: the buyer's own, or `display:Order` |
+| `GET /delivery/shipments/{id}`                       | the order's scope: the buyer's own, or `readAll:Order` |
+| `GET /delivery/fulfillment-orders/{id}`              | the order's scope: the buyer's own, or `readAll:Order` |
 | `GET /notifications/{id}`                            | the caller's own inbox                                 |
 | `GET /inventory/levels/{productId}`                  | `read:StockLevel`, the stock board's key               |
 | `GET /api-keys/{id}`                                 | this tenant's credentials, `read:ApiKey`               |

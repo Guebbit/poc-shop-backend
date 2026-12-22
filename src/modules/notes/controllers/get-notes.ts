@@ -23,7 +23,7 @@ const searchNotesQuerySchema = SearchNotesBody.extend({
     pageSize: pageSizeSchema
 });
 
-/** GET /notes and POST /notes/search — the caller's own notes, or everyone's with `display:Note`. */
+/** GET /notes and POST /notes/search — the caller's own notes, or everyone's with `readAll:Note`. */
 export const getNotes = createSearchController({
     entity: 'notes',
     schema: searchNotesQuerySchema,

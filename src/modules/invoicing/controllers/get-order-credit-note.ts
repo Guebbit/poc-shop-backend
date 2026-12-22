@@ -35,7 +35,7 @@ export const getOrderCreditNote = (
             const { document: creditNote, order } = result.data;
 
             recordStaffRead(request, {
-                key: 'display:Order',
+                key: 'readAll:Order',
                 action: invoicingAuditActions.ADMIN_CREDIT_NOTE_VIEWED,
                 targetType: 'credit_note',
                 // The row id, not the number: it repeats across the invoice series.

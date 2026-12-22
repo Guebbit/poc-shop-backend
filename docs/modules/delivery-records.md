@@ -249,7 +249,7 @@ flowchart LR
 - `releaseDate` absent or blank previews a **cleared** date.
 - The same format and "at most one year ahead" rule as the product save.
 - An order with several groups to tell counts once.
-- Guarded by `update:Product` **and** `display:Order`: an editor moves dates but sees no order volume.
+- Guarded by `update:Product` **and** `readAll:Order`: an editor moves dates but sees no order volume.
 - A snapshot: a payment or a shipment between the preview and the save can shift the count.
 
 Every notice is one transaction with the state it leaves on the fulfillment order and one outbox
@@ -302,7 +302,7 @@ reason all live on it, and `orders → delivery` is forbidden, so `orders` could
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `GET /delivery/fulfillment-orders`                     | one row per fulfillment order, with its buyer, `paidAt`, `state`, `late`, `delivered`, `slippedDays` |
 | `GET /delivery/fulfillment-orders/summary`             | per product, in units: paid, waiting, allocated, shipped, canceled, late                             |
-| `GET /delivery/fulfillment-orders/release-date-impact` | orders a release-date move would email, before it is saved (`update:Product` + `display:Order`)      |
+| `GET /delivery/fulfillment-orders/release-date-impact` | orders a release-date move would email, before it is saved (`update:Product` + `readAll:Order`)      |
 
 Filters on the list: `cause` (`preorder`, `backorder`, or `any` wait that carries an agreed date),
 `state`, `productId`, `late` and `dueWithin`.
@@ -323,7 +323,7 @@ does not write to the buyer about. `dueWithin=N` is its early warning, for fulfi
 and expected within N days. The queue key stock is allocated by is the hold's `committedAt`, stamped in the payment's own
 transaction, so `paidAt` here orders the buyers the way `inventory` does.
 
-**Who reads it** is the audience of the orders themselves: the key is `display:Order` (decided A5.2,
+**Who reads it** is the audience of the orders themselves: the key is `readAll:Order` (decided A5.2,
 because there is one audience and one permission for it). A route guard cannot tell that key from a
 buyer's own `read:Order`, which collapses onto it, so the scope is in the query: staff who read
 every order see every row; anyone else sees only their own orders' fulfillment orders, and not those of

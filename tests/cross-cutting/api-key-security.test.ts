@@ -28,7 +28,7 @@ const KEY_AWARE_OPTIONAL_READS = new Set([
     ...(isDeployed('products')
         ? ['GET /products', 'POST /products/search', 'GET /products/{id}']
         : []),
-    // Inventory's availability reads: a key holding `display:Product` also sees hidden products.
+    // Inventory's availability reads: a key holding `readAll:Product` also sees hidden products.
     ...(isDeployed('inventory')
         ? ['GET /products/availability', 'GET /products/{id}/availability']
         : [])

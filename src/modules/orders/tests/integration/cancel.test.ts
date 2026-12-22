@@ -255,7 +255,7 @@ describe('cancelOnRequestById — who gets their money back', () => {
 
     it('lets a moderator cancel without returning the money too', async () => {
         /**
-         * The bug this pins: `update:Order` is held by name, not through the scope
+         * The bug this pins: `updateAll:Order` is held by name, not through the scope
          * wildcard a moderator never holds — asking for the wildcard alone forced a refund
          * this operator had a reason not to make.
          */
@@ -779,9 +779,9 @@ describe('withActions', () => {
         expect(admin.actions?.pay).toBe(false);
     });
 
-    it("gives the warehouse `process` on a paid order, without `update:Order`'s admin column", async () => {
+    it("gives the warehouse `process` on a paid order, without `updateAll:Order`'s admin column", async () => {
         /**
-         * Holds `start:Shipment` but not `update:Order` — `actorOf` alone would read
+         * Holds `start:Shipment` but not `updateAll:Order` — `actorOf` alone would read
          * this caller as a plain customer, which must not decide `process`.
          */
         const user = await createUser();

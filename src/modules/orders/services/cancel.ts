@@ -357,7 +357,7 @@ const cancel = (
 
 /**
  * `POST /orders/{id}/cancel` — a customer cancelling their own order, or an operator cancelling
- * anyone's. Which of the two is decided here, not by the controller: whoever holds `update:Order`
+ * anyone's. Which of the two is decided here, not by the controller: whoever holds `updateAll:Order`
  * is the operator, and asking for anything broader would have missed a role holding exactly that
  * key and treated it as a customer, forcing a refund it had a reason not to make.
  *

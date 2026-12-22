@@ -556,7 +556,7 @@ describe('GET /delivery/shipments/{id}', () => {
         });
     });
 
-    it('lets staff holding display:Order read any shipment', async () => {
+    it('lets staff holding readAll:Order read any shipment', async () => {
         const { order } = await authenticateWithShipment();
         const { bearer } = await authenticateAs('admin');
         const [shipment] = await shipmentsOf(String(order._id));
@@ -607,7 +607,7 @@ describe('GET /delivery/fulfillment-orders/{id}', () => {
         expect(response.body).toMatchObject({ id: String(fulfillmentOrder._id) });
     });
 
-    it('lets staff holding display:Order read any fulfillment order', async () => {
+    it('lets staff holding readAll:Order read any fulfillment order', async () => {
         const { order } = await authenticateWithShipment();
         const { bearer } = await authenticateAs('admin');
         const [fulfillmentOrder] = await fulfillmentOrdersOf(String(order._id));

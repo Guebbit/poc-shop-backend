@@ -17,7 +17,7 @@ A signed-in user's own notes, each with a draft, published, archived life.
 
 A note is a title (translatable), a body and a status. The owner writes it, publishes it, archives it,
 and can take an archived one back to draft. A published note is readable by anyone; a draft only by its
-owner, or by staff who hold the display rule.
+owner, or by staff who hold the `readAll` rule.
 
 | Status      | Reached by                                 | Who can read it      |
 | ----------- | ------------------------------------------ | -------------------- |
@@ -39,14 +39,15 @@ Every rule this module declares and who holds it, role by role. The rule is what
 
 <!-- permissions:start -->
 
-| Rule           | Set                             | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                              |
-| -------------- | ------------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | --------------------------------------------------------------------------------- |
-| `read:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own notes, drafts included.                                     |
-| `create:Note`  | `NoteAuthoring`                 | —       | —            | —          | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | —          | Write a new note of one's own.                                                    |
-| `update:Note`  | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Edit the caller's own notes, and move them through draft, published and archived. |
-| `delete:Note`  | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Remove the caller's own notes.                                                    |
-| `display:Note` | `NoteDisplay`, `NoteManagement` | —       | —            | —          | —         | —           | —         | —        | ✅          | ✅      | —          | —          | Read every note, whoever owns it.                                                 |
-| `admin:Note`   | `NoteManagement`                | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | —          | Edit or remove any note, whoever owns it.                                         |
+| Rule             | Set                             | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                               |
+| ---------------- | ------------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------- |
+| `read:Note`      | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own notes, drafts included.                                      |
+| `create:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | —          | Write a new note of one's own.                                                     |
+| `update:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Edit the caller's own notes, and move them through draft, published and archived.  |
+| `delete:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own      | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Remove the caller's own notes.                                                     |
+| `readAll:Note`   | `NoteDisplay`, `NoteManagement` | —       | —            | —          | —         | —           | —         | —        | ✅          | ✅      | —          | —          | Read every note, whoever owns it.                                                  |
+| `updateAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | —          | Edit any note, whoever owns it, and move it through draft, published and archived. |
+| `deleteAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | —          | Remove any note, whoever owns it.                                                  |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
 Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
@@ -60,7 +61,7 @@ evaluator — [Authorization](../understand/authorization.md) explains the model
 | Route                                          | What it does                                                                                                           |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `GET /notes/{id}`                              | Read one note. Open: a published note is anyone's.                                                                     |
-| `GET /notes`, `POST /notes/search`             | The caller's notes, filtered; `text` also finds the title in the caller's language. Staff with `display` see them all. |
+| `GET /notes`, `POST /notes/search`             | The caller's notes, filtered; `text` also finds the title in the caller's language. Staff with `readAll` see them all. |
 | `POST /notes`                                  | Create a note. Rate-limited, and takes an `Idempotency-Key`.                                                           |
 | `PUT /notes/{id}`, `PATCH /notes/{id}`         | Replace a note, or change the fields sent.                                                                             |
 | `POST /notes/{id}/publish\|archive\|unarchive` | One door per lifecycle event.                                                                                          |

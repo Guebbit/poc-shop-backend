@@ -31,7 +31,7 @@ import { ERROR_CODES } from '@api/error-codes';
  * Copy an order's lines back into the caller's cart.
  *
  * Scoped to the caller's OWN, still-visible orders — `ownLiveScope`, never `callerScope`:
- * `callerScope` is a ROLE-based read boundary (an admin's `display:Order` legitimately reads
+ * `callerScope` is a ROLE-based read boundary (an admin's `readAll:Order` legitimately reads
  * every order for search/support), which is the wrong question for a feature that fills MY cart
  * from MY history — an admin reordering must not be able to refill their basket from a stranger's
  * purchase. `ownLiveScope` carries `deletedAt: null`, so a soft-deleted order is excluded as it is

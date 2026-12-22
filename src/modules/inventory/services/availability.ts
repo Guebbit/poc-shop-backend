@@ -158,7 +158,7 @@ const entriesOf = (unique: readonly string[]): Promise<Map<string, Stored>> =>
  * The availability of each product the caller may read, in the order asked.
  *
  * One MGET for every entry, one rebuild for the missing ones. A hidden or removed product is
- * answered for staff (`display:Product`) and left out for everyone else, a guest included, from a
+ * answered for staff (`readAll:Product`) and left out for everyone else, a guest included, from a
  * hit as much as from a rebuild.
  *
  * @param productIds - well-formed ids; duplicates are answered once
@@ -171,7 +171,7 @@ const readMany = (
     const unique = [...new Set(productIds)];
 
     return entriesOf(unique).then((entries) => {
-        // `read:Product` is "active and not deleted"; `display:Product` has no condition.
+        // `read:Product` is "active and not deleted"; `readAll:Product` has no condition.
         const permits = permitsOnRows(caller ?? anonymousCaller(), 'Product', ['read']);
         return unique.flatMap((productId) => {
             const entry = entries.get(productId);

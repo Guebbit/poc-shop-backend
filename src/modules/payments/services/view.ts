@@ -61,7 +61,7 @@ export const getForOrder = (
  * order has one payment row). The order is read first, so a caller who cannot see it gets the 404
  * and one who can gets `[]` for an order nobody has started paying.
  *
- * @param authContext - the caller; sees only their own, `display:Payment` sees anyone's
+ * @param authContext - the caller; sees only their own, `readAll:Payment` sees anyone's
  * @returns the list, or the 404 for an order the caller cannot see
  */
 export const listForOrder = (
@@ -100,7 +100,7 @@ export const orderIdOf = (paymentId: string): Promise<string | undefined> =>
 /**
  * One payment by its own id — the address `Location` names after `POST /payments`.
  *
- * @param authContext - the caller; sees only their own, `display:Payment` sees anyone's
+ * @param authContext - the caller; sees only their own, `readAll:Payment` sees anyone's
  * @returns the payment with its `actions`, or the same 404 whether it is missing or another's
  */
 export const getById = (
@@ -282,10 +282,10 @@ export const withActions = (
         settleRefundByHand: settleableByHand(payment, authContext),
         cancelRefund: cancelableRefunds(payment, authContext),
         syncRefunds: maySyncRefunds(payment, authContext),
-        /** Staff who hold `update:Payment`, for a payment still past what was paid and not reconciled at that excess. */
+        /** Staff who hold `updateAll:Payment`, for a payment still past what was paid and not reconciled at that excess. */
         reconcile:
             authContext !== undefined &&
-            holds(callerForSubject(authContext, 'Payment'), 'update', 'Payment') &&
+            holds(callerForSubject(authContext, 'Payment'), 'updateAll', 'Payment') &&
             isReconcilable(payment),
         /**
          * The by-hand recording of a late transfer: the same `isLateTransfer` the door asks, and the

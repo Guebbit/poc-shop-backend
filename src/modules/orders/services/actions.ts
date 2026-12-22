@@ -45,7 +45,7 @@ type OrderForActions = Lean<OrderDocument>;
 /**
  * `delivery`'s start door, plus `orders`' own override — neither decided by `actorOf`'s
  * customer/admin split, since a warehouse operator holds `start:Shipment` without
- * `update:Order` and would otherwise read as a plain customer. Each is asked of the caller's
+ * `updateAll:Order` and would otherwise read as a plain customer. Each is asked of the caller's
  * OWN key, at the same tenant scope `actorOf` already resolves. The ship, deliver and fulfill doors
  * are not here: they act on a fulfillment order or a shipment, each of which carries its own
  * `actions` (`delivery`'s presenter).
@@ -65,8 +65,8 @@ const startAndOverrideActions = (
     const reachesProcessing = canProcessOrder(status);
     return {
         process: holds(caller, 'start', 'Shipment') && reachesProcessing,
-        correctAddress: holds(caller, 'update', 'Order') && canCorrectAddress(order),
-        correctBilling: holds(caller, 'update', 'Order') && canCorrectBilling(order),
+        correctAddress: holds(caller, 'updateAll', 'Order') && canCorrectAddress(order),
+        correctBilling: holds(caller, 'updateAll', 'Order') && canCorrectBilling(order),
         /** The door's own stock guard, so no target is offered that answers 409. */
         overrideStatus: holds(caller, 'override', 'Order')
             ? overridableTargetsFrom(status, isDigitalOnlyOrder(order.items)).filter(
@@ -147,7 +147,7 @@ const deleteActions = (
     authContext: AuthContext | undefined
 ): Pick<OrderActions, 'delete' | 'hardDelete' | 'restore'> => {
     if (!authContext) return { delete: false, hardDelete: false, restore: false };
-    const mayDelete = holds(callerForSubject(authContext, 'Order'), 'delete', 'Order');
+    const mayDelete = holds(callerForSubject(authContext, 'Order'), 'deleteAll', 'Order');
     return {
         delete: mayDelete && !order.deletedAt && softDeletable(order),
         hardDelete: mayDelete && hardDeletable(order),

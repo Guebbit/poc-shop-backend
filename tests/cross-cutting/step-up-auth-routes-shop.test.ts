@@ -67,7 +67,7 @@ const STEP_UP_ROUTES: Record<string, string[]> = {
     'returns POST /': [`requireFreshAuthWhen(critical)`],
     /**
      * An operator's cancel can keep or refund a paid order's money; a customer's own is never
-     * prompted (the predicate asks `update:Order`).
+     * prompted (the predicate asks `updateAll:Order`).
      */
     'orders POST /:id/cancel': [`requireFreshAuthWhen(critical)`]
 };

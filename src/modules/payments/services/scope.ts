@@ -20,7 +20,7 @@ export const callerScope = (context?: AuthContext) => accessibleFilter(context, 
 /**
  * Which payments a caller may CONFIRM or SYNC: their own, and nobody else's. These are the
  * customer's money steps, so the scope is the payer's — never {@link callerScope}, the READ scope,
- * which a role holding `display:Payment` would otherwise stretch across everyone's.
+ * which a role holding `readAll:Payment` would otherwise stretch across everyone's.
  *
  * @param context - the caller; with none, the anonymous read scope, which matches nothing
  */
@@ -29,7 +29,7 @@ export const payerScope = (context?: AuthContext): Record<string, unknown> =>
 
 /**
  * Which orders a caller may open a payment intent on: their own live ones. The same reasoning as
- * {@link payerScope} — paying is the buyer's step, not whatever `display:Order` reaches.
+ * {@link payerScope} — paying is the buyer's step, not whatever `readAll:Order` reaches.
  *
  * @param context - the caller; with none, the anonymous read scope, which matches nothing
  */
@@ -43,4 +43,4 @@ export const buyerOrderScope = (context?: AuthContext): Record<string, unknown> 
  * @param context - the caller, or `undefined` for no request behind this read
  */
 export const readsAllPayments = (context?: AuthContext): boolean =>
-    context !== undefined && heldRules(callerForSubject(context, 'Payment')).has('display:Payment');
+    context !== undefined && heldRules(callerForSubject(context, 'Payment')).has('readAll:Payment');

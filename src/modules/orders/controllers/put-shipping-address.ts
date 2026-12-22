@@ -1,7 +1,7 @@
 /**
  * @module
  * `PUT /orders/:id/shipping-address` — staff correcting where an unshipped order ships. Thin wiring
- * onto `orderService.correctShippingAddress`; the route's `requirePermission('update', 'Order')`
+ * onto `orderService.correctShippingAddress`; the route's `requirePermission('updateAll', 'Order')`
  * has already confirmed the caller may edit orders.
  */
 

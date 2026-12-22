@@ -153,7 +153,7 @@ describe('POST /orders/{id}/timeline/notes', () => {
         expect(JSON.stringify(rows[0])).not.toContain('Monday');
     });
 
-    it('is refused to a caller without update:Order, and writes nothing', async () => {
+    it('is refused to a caller without updateAll:Order, and writes nothing', async () => {
         const { orderId, buyer } = await seed();
 
         const response = await leaveNote(orderId, buyer);
@@ -254,7 +254,7 @@ describe('DELETE /orders/{id}/timeline/notes/{eventId}', () => {
         ).toBe(404);
     });
 
-    it('is refused to a caller without update:Order', async () => {
+    it('is refused to a caller without updateAll:Order', async () => {
         const { orderId, staff, buyer } = await seed();
         const location = await writeNote(orderId, staff);
 

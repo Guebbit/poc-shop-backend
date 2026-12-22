@@ -140,7 +140,7 @@ paths:
                 window, judged on `requestedAt`, and its Art. 16 exclusion. It does everything the
                 buyer's own withdrawal does, and the customer is told when they stated it and when the
                 shop recorded it. Shipped goods need `update:Return`; before dispatch the order is
-                canceled and refunded, which needs `create:Refund` (money out) and `update:Order` (the
+                canceled and refunded, which needs `create:Refund` (money out) and `updateAll:Order` (the
                 cancel); a remainder cancel needs `create:Refund`. Any request carrying `statedVia`
                 asks a fresh session: the record is a legal act, and the check fails closed. The
                 buyer sends neither `requestedAt` nor `statedVia` (422): the server sets them. Sending
@@ -170,7 +170,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Return'
                 '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
-                # A staff `cancellation`, or a staff withdrawal before dispatch, by a caller without the keys it needs (`create:Refund`, `update:Order`).
+                # A staff `cancellation`, or a staff withdrawal before dispatch, by a caller without the keys it needs (`create:Refund`, `updateAll:Order`).
                 '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
                 # Not the caller's order and no `update:Return` to act for the buyer, or no such order.
                 '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }

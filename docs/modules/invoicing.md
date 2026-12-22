@@ -206,7 +206,7 @@ The documents freeze the buyer's IDs the billing address carried at checkout: th
 
 ## Settings {#settings}
 
-`GET /invoicing/settings` (staff, `display:InvoicingSetting`), `POST /invoicing/settings` (`create:InvoicingSetting`,
+`GET /invoicing/settings` (staff, `readAll:InvoicingSetting`), `POST /invoicing/settings` (`create:InvoicingSetting`,
 fresh sign-in) and `GET /invoicing/settings/current` (open to guests: checkout asks before sign-in). An entry holds
 the consumer policy (`always`, `on_request`, `never`), the buyer IDs checkout asks for (`askedIds`: `tax_code`,
 `vat_number`, `network_address`), the **stop mark** for cross-border digital sales and the PDF's title and notice.
@@ -351,7 +351,7 @@ Every rule this module declares and who holds it, role by role.
 | -------------------------- | ---------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | -------------------------------------------------------------------------------------- |
 | `create:CreditNote`        | `CreditNoteIssuing`          | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Issue a credit note by hand, or fix a line's VAT category on an invoice.               |
 | `read:InvoicingSetting`    | `InvoicingSettingStorefront` | ✅      | ✅           | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Read what checkout needs of the invoicing settings (the policy and the IDs asked for). |
-| `display:InvoicingSetting` | `InvoicingSettingDisplay`    | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | List the invoicing settings, the stop mark included.                                   |
+| `readAll:InvoicingSetting` | `InvoicingSettingDisplay`    | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | List the invoicing settings, the stop mark included.                                   |
 | `create:InvoicingSetting`  | `InvoicingSettingManagement` | —       | —            | —          | —         | —           | —         | —        | —           | ✅ ⚡c  | —          | —          | Add an invoicing setting entry.                                                        |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
@@ -378,7 +378,7 @@ The invoice template renders fixed markup, so the app generates HTML beyond mail
 each year). The owner's own download records nothing.
 
 **Credit notes need the money, not only the order.** A credit note carries the refund amount and the billing
-address, so staff other than the buyer must hold `display:Payment` as well as the order read: the warehouse
+address, so staff other than the buyer must hold `readAll:Payment` as well as the order read: the warehouse
 packs everyone's order and is refused the refund list for the same reason, so for it the credit-note list is
 empty and a download answers `404 ORDER_CREDIT_NOTE_NOT_ISSUED` (a stranger gets `ORDER_NOT_FOUND`), with a `security.forbidden` audit row.
 
@@ -485,7 +485,7 @@ keeps the state. The development double (`scenarios/support/doubles/invoicing/le
 ### Reading the documents {#documents}
 
 `GET /orders/{id}/documents` lists every document of an order for staff
-(`display:Payment`): kind, number, date, total, transmission and whether sending again would work. The item
+(`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work. The item
 route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes are unchanged.
 
 ## The order timeline

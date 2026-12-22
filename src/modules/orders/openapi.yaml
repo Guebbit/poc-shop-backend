@@ -61,7 +61,7 @@ paths:
             summary: List orders (paginated)
             description: |
                 Returns a paginated list of orders.
-                A caller holding `read:Order` alone sees their own orders, and the `userId` filter is ignored for them; `display:Order` reads every order and may narrow by `userId`.
+                A caller holding `read:Order` alone sees their own orders, and the `userId` filter is ignored for them; `readAll:Order` reads every order and may narrow by `userId`.
             operationId: listOrders
             security:
                 - bearerAuth: []
@@ -156,7 +156,7 @@ paths:
                 Staff may sell a hidden (`active: false`) or off-sale (`purchasable: false`) product by
                 hand, as Solidus and Shopify draft orders allow; only a removed (soft-deleted) one is
                 refused, with `409 ORDER_PRODUCT_UNAVAILABLE`. A product the caller may not read
-                (hidden, to a role without `display:Product`) answers `404` like an unknown id, so an
+                (hidden, to a role without `readAll:Product`) answers `404` like an unknown id, so an
                 order never widens what the caller reads. Stock is held as at checkout
                 (`409 ORDER_INSUFFICIENT_STOCK`).
 
@@ -300,7 +300,7 @@ paths:
             summary: Search orders (DTO-friendly)
             description: |
                 Searches and filters orders via a JSON request body. Functionally equivalent to `GET /orders`.
-                A caller holding `read:Order` alone sees their own orders, and the `userId` filter is ignored for them; `display:Order` reads every order and may narrow by `userId`.
+                A caller holding `read:Order` alone sees their own orders, and the `userId` filter is ignored for them; `readAll:Order` reads every order and may narrow by `userId`.
             operationId: searchOrders
             x-alias-of: listOrders
             security:
@@ -356,7 +356,7 @@ paths:
                 on this body. See `docs/modules/orders-status-and-timeline.md#placement-and-permission`.
             operationId: replaceOrderById
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -387,7 +387,7 @@ paths:
                 on this body. See `docs/modules/orders-status-and-timeline.md#placement-and-permission`.
             operationId: updateOrderById
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -418,7 +418,7 @@ paths:
             x-error-codes:
                 '409': [ORDER_HAS_MONEY_HISTORY, ORDER_INVOICED, ORDER_NOT_CANCELED]
             security:
-                - bearerAuth: ['delete:Order']
+                - bearerAuth: ['deleteAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/HardDeleteParam'
@@ -443,7 +443,7 @@ paths:
             x-error-codes:
                 '409': [ORDER_NOT_DELETED]
             security:
-                - bearerAuth: ['delete:Order']
+                - bearerAuth: ['deleteAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -472,7 +472,7 @@ paths:
                 '409': [ORDER_HAS_MONEY_HISTORY, ORDER_INVOICED, ORDER_NOT_CANCELED]
             x-alias-of: deleteOrderById
             security:
-                - bearerAuth: ['delete:Order']
+                - bearerAuth: ['deleteAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -496,7 +496,7 @@ paths:
                 the order's held stock in every case. Whether the MONEY goes back is `refund`:
                 a customer is always refunded and cannot waive it, an operator chooses. Later
                 statuses need their own flow (a return). A customer can cancel only their own
-                orders; an operator (a caller holding `update:Order`) can cancel anyone's, and must have proved
+                orders; an operator (a caller holding `updateAll:Order`) can cancel anyone's, and must have proved
                 themselves recently: a stale session answers `401 REAUTH_REQUIRED`, while the buyer's own
                 cancel is never prompted. The check and the write are one atomic statement, so a cancel racing a status change resolves
                 to exactly one winner.
@@ -544,7 +544,7 @@ paths:
                 status moves, payments and refunds, shipments, returns, documents, staff notes.
                 Paged rather than capped: staff notes make a history grow without limit, and
                 `meta.totalItems` counts the rows this caller may read. Every caller who may read the order may read this,
-                but not the same rows. A caller holding `display:Order` sees every row, with the
+                but not the same rows. A caller holding `readAll:Order` sees every row, with the
                 `actor` who made it and any `text` staff wrote. The buyer sees only the
                 buyer-visible types and never an `actor`: a manual correction, a hold and a failed
                 refund stay with staff.
@@ -572,7 +572,7 @@ paths:
             summary: Leave a staff note on an order
             description: >-
                 Appends a `note_added` row to the order's timeline: a call, an agreement, anything staff
-                want the next person to know. Needs `update:Order`. The row is staff-only (`audience:
+                want the next person to know. Needs `updateAll:Order`. The row is staff-only (`audience:
                 staff`): the buyer's timeline never shows it, but it is the buyer's data and so it is in
                 their `POST /account/export`. The text is stored encrypted, unset when the order's personal
                 data is erased and after `NODE_ORDER_EVENT_TEXT_RETENTION_DAYS`, and never written to the
@@ -582,7 +582,7 @@ paths:
                 '409': [IDEMPOTENCY_IN_FLIGHT]
                 '422': [IDEMPOTENCY_KEY_MISMATCH]
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
@@ -617,11 +617,11 @@ paths:
             description: >-
                 Unsets the text of one `note_added` row: the row stays in the timeline, without its
                 text, so the history still shows that a note was written and withdrawn (GDPR Art. 16 and
-                17). Needs `update:Order`. An id that is not a note of this order is a 404. Writes an audit
+                17). Needs `updateAll:Order`. An id that is not a note of this order is a 404. Writes an audit
                 row with the note's length, never its text. A second call on the same note is a 404.
             operationId: deleteOrderNote
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - name: eventId
@@ -642,7 +642,7 @@ paths:
             summary: Correct where an unshipped order ships (staff)
             description: >-
                 Replaces the order's shipping address, as staff do when a fulfillment order was held
-                for `incorrect_address` and the buyer wrote back. Needs `update:Order`. Allowed while
+                for `incorrect_address` and the buyer wrote back. Needs `updateAll:Order`. Allowed while
                 units remain to send (held and awaiting-stock ones included) and the order has a
                 shipping address at all (`409 ORDER_ADDRESS_LOCKED` otherwise). A parcel already cut
                 keeps the address it went to: each shipment stores its own `destination`. The country
@@ -654,7 +654,7 @@ paths:
                 '409': [ORDER_ADDRESS_LOCKED]
                 '422': [ORDER_SHIP_TO_COUNTRY_NOT_SUPPORTED]
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -683,7 +683,7 @@ paths:
             description: >-
                 Replaces the order's billing address, with an optional buyer VAT number, as staff do
                 once the buyer wrote in that the name, address or VAT number on the invoice is wrong
-                and the accountant agreed. Needs `update:Order`. The order already invoiced is not
+                and the accountant agreed. Needs `updateAll:Order`. The order already invoiced is not
                 edited: an invoice is a frozen legal record, so `invoicing` cancels it with a credit
                 note for what is still invoiced (`reason: correction`, no refund behind it) and issues a
                 new invoice to the corrected buyer, both in one step and with no money moving (EU VAT
@@ -698,7 +698,7 @@ paths:
             x-error-codes:
                 '409': [ORDER_BILLING_LOCKED]
             security:
-                - bearerAuth: ['update:Order']
+                - bearerAuth: ['updateAll:Order']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -2818,13 +2818,13 @@ components:
                     type: boolean
                     description: >-
                         Whether `PUT /orders/{id}/shipping-address` would be accepted for this caller:
-                        they hold `update:Order`, the order has a shipping address, and units remain
+                        they hold `updateAll:Order`, the order has a shipping address, and units remain
                         to send.
                 correctBilling:
                     type: boolean
                     description: >-
                         Whether `PUT /orders/{id}/billing-address` would be accepted for this caller:
-                        they hold `update:Order` and retention has not erased the order's personal data.
+                        they hold `updateAll:Order` and retention has not erased the order's personal data.
                         Offered at any status: an unpaid order has no invoice yet, a paid one gets it
                         cancelled and reissued.
                 withdraw:
@@ -2853,19 +2853,19 @@ components:
                     type: boolean
                     description: >-
                         Whether `DELETE /orders/{id}` would be accepted for this caller: the caller
-                        holds `delete:Order`, the order is `canceled` and not already hidden.
+                        holds `deleteAll:Order`, the order is `canceled` and not already hidden.
                 hardDelete:
                     type: boolean
                     description: >-
                         Whether `DELETE /orders/{id}?hardDelete=true` would be accepted for this
-                        caller: the caller holds `delete:Order`, and the order is `canceled`, was
+                        caller: the caller holds `deleteAll:Order`, and the order is `canceled`, was
                         never paid (a paid order's invoice must survive it) and holds no money
                         recorded after the cancel (a late payment and its refund still point at it).
                 restore:
                     type: boolean
                     description: >-
                         Whether `POST /orders/{id}/restore` would be accepted for this caller: the
-                        caller holds `delete:Order` and the order is soft-deleted (`deletedAt` is set).
+                        caller holds `deleteAll:Order` and the order is soft-deleted (`deletedAt` is set).
                 invoice:
                     type: boolean
                     description: >-

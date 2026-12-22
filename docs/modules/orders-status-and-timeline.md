@@ -576,7 +576,7 @@ outlive the original. The free text `orders` owns is an override's reason and a 
 Staff have somewhere on the order to record a call or an agreement (Shopify's staff-only comment,
 WooCommerce's and Magento's private order notes): `POST /orders/{id}/timeline/notes` with
 `{ "text": "..." }` (1 to 2000 characters), and a note box above the timeline on the order page for
-holders of `update:Order`.
+holders of `updateAll:Order`.
 
 | Rule        | What it does                                                                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

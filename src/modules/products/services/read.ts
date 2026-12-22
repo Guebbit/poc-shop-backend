@@ -20,7 +20,7 @@ import type { ProductDocument } from '../model';
  * Which products a caller is allowed to read.
  *
  * Takes `request.caller`, not the session: a session and an API key both resolve to one, so a key
- * holding `display:Product` sees what a session holding it sees. `{}` for an unrestricted
+ * holding `readAll:Product` sees what a session holding it sees. `{}` for an unrestricted
  * caller, the published catalogue for everyone else. Why the scope rides in the read rather than
  * being checked after it is the shared rule's to explain — see `accessibleFilterFor`.
  *

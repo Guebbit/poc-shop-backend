@@ -98,7 +98,7 @@ anyone else still gets a 404.
   `statedVia` (`phone`, `email`, `letter`, `other`) are required; the buyer's own withdrawal is
   stamped now and `online`, and the buyer sending either is a 422 `RETURN_STATEMENT_INVALID`.
 - **Keys.** Shipped goods: `update:Return`. Before dispatch the order is cancelled and refunded, which
-  needs `create:Refund` (the money) and `update:Order` (the cancel, run on the operator's scope with
+  needs `create:Refund` (the money) and `updateAll:Order` (the cancel, run on the operator's scope with
   the staff member on the timeline). A remainder cancel needs `create:Refund`.
 - **Fresh session.** Any request carrying `statedVia` asks for one, whoever sends it: the record is a
   legal act and, before dispatch, a refund. Written as "the body carries it", not "the caller is

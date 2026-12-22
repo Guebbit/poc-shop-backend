@@ -2,7 +2,7 @@
  * @module
  * Staff notes on an order: `POST /orders/:id/timeline/notes` writes one, `DELETE
  * /orders/:id/timeline/notes/:eventId` withdraws its text. Thin wiring onto `orderService`; the
- * route's `requirePermission('update', 'Order')` has already run.
+ * route's `requirePermission('updateAll', 'Order')` has already run.
  */
 
 import type { Request, Response } from 'express';

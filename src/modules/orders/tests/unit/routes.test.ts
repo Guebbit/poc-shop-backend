@@ -92,7 +92,7 @@ describe('order routes — authorization', () => {
 
     it('gates the override door behind its own permission, not the ordinary write one', () => {
         /**
-         * A distinct key (`override:Order`), so `update:Order` alone never reaches this
+         * A distinct key (`override:Order`), so `updateAll:Order` alone never reaches this
          * door — see `shared/authorization-keys.generated.yaml`'s `stepUp: critical` on it.
          */
         expect(guardsOn(router, 'POST /:id/override-status')).toContain('requirePermissionGuard');
@@ -128,7 +128,7 @@ describe('order routes — the export budget', () => {
 
 describe('order routes — staff notes', () => {
     it.each(['POST /:id/timeline/notes', 'DELETE /:id/timeline/notes/:eventId'])(
-        '%s needs update:Order',
+        '%s needs updateAll:Order',
         (signature) => {
             expect(guardsOn(router, signature)).toContain('requirePermissionGuard');
         }

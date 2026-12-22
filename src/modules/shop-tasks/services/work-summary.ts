@@ -23,7 +23,7 @@ interface Badge {
 }
 
 /**
- * The screen's route gate, asked of the held keys: `display:Order` by name, which `read:Order`
+ * The screen's route gate, asked of the held keys: `readAll:Order` by name, which `read:Order`
  * (every signed-in account) does not satisfy.
  */
 const mayOpen =
@@ -41,7 +41,7 @@ const totalOf = ({ meta }: { meta: { totalItems: number } }): number => meta.tot
 const BADGES: readonly Badge[] = [
     {
         key: 'salesOrders',
-        opens: mayOpen('display', 'Order'),
+        opens: mayOpen('readAll', 'Order'),
         /**
          * No third argument to `search`: a caller context there fires an `orders_viewed`
          * analytics event, and a badge refresh is not a person viewing orders.
@@ -56,7 +56,7 @@ const BADGES: readonly Badge[] = [
     },
     {
         key: 'salesPayments',
-        opens: mayOpen('display', 'Payment'),
+        opens: mayOpen('readAll', 'Payment'),
         count: () =>
             paymentService
                 .attentionCounts()
@@ -70,7 +70,7 @@ const BADGES: readonly Badge[] = [
     },
     {
         key: 'salesPreorders',
-        opens: mayOpen('display', 'Order'),
+        opens: mayOpen('readAll', 'Order'),
         count: (caller) =>
             deliveryService
                 .listPreorderFulfillmentOrders({ ...ONE_ROW, late: true }, caller)

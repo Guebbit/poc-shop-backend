@@ -3,7 +3,7 @@
  * Staff preview a draft language's text on a core entity, and nobody else ever reads it.
  *
  * The core twin of `tests/integration/draft-language-preview.test.ts`, which holds the shop's
- * cached catalogue (a credential holding `display:Locale` WITHOUT `display:Product` reading the
+ * cached catalogue (a credential holding `readAll:Locale` WITHOUT `readAll:Product` reading the
  * shared Redis entry). The note is the translatable entity every deployment keeps; its item read
  * is private by design, so the cache half of the rule is the original's and the preview half — who
  * sees the draft, in what language, under which validator — is proved here.
@@ -79,10 +79,10 @@ const asking = (language: string, bearer?: string): Record<string, string> => ({
     ...(bearer ? { Authorization: bearer } : {})
 });
 
-describe('a staff credential that holds display:Locale and nothing else', () => {
+describe('a staff credential that holds readAll:Locale and nothing else', () => {
     it('reads the draft, labelled with the draft language and kept out of any shared cache', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const visitor = await api().get(`/notes/${id}`).set(asking('de'));
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
@@ -96,7 +96,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers a field the draft lacks from the live chain, field by field', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
 
@@ -106,7 +106,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the same preview its own tag with an empty 304, keeping ETag and no-store', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const first = await api().get(`/notes/${id}`).set(asking('de', key));
 
         const again = await api()
@@ -121,7 +121,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the draft body to a visitor’s tag: the live answer’s tag never matches it', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const visitor = await api().get(`/notes/${id}`).set(asking('de'));
 
         const preview = await api()
@@ -134,7 +134,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers in the live language when the draft is not the first choice', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const response = await api().get(`/notes/${id}`).set(asking('en, de;q=0.5', key));
 
@@ -169,7 +169,7 @@ describe('everyone else asking for the draft', () => {
 describe('the oracle', () => {
     it('shows the preview exactly as a visitor reads it once the language is switched on', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
         const { bearer } = await authenticateAs('admin');
 

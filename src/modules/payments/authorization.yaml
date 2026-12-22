@@ -8,7 +8,7 @@ rules:
       description: Read the caller's own payments.
       conditions:
           userId: $caller.id
-    - action: display
+    - action: readAll
       subject: Payment
       module: payments
       scope: tenant
@@ -30,7 +30,7 @@ rules:
       # Money leaving the shop. The one action here whose damage cannot be undone by another
       # request.
       stepUp: critical
-    - action: update
+    - action: updateAll
       subject: Payment
       module: payments
       scope: tenant
@@ -47,7 +47,7 @@ sets:
       module: payments
       description: Read every payment in the shop.
       rules:
-          - display:Payment
+          - readAll:Payment
     - name: PaymentRecording
       module: payments
       description: Record a payment that arrived outside the provider.
@@ -62,4 +62,4 @@ sets:
       module: payments
       description: Mark a payment refunded past what was paid as reconciled.
       rules:
-          - update:Payment
+          - updateAll:Payment

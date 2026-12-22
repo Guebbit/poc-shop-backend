@@ -350,7 +350,7 @@ signed in, the way an order's own cancel works, and "own" is the ORDER's owner.
 | `create:Refund`  | moderator, admin                              | cancels an unshipped remainder, as a refund (`stepUp: critical`) — see [above](#cancelling-what-has-not-shipped) |
 
 `receive` is narrower than `update` the way `start:Shipment` is narrower than
-`update:Order`: the warehouse holds the parcel and may say it arrived, without being handed the
+`updateAll:Order`: the warehouse holds the parcel and may say it arrived, without being handed the
 decision of whether the return was owed.
 
 ## Configuration

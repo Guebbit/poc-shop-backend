@@ -1,7 +1,7 @@
 /**
  * @module
  * `PUT /orders/:id/billing-address` — staff correcting who an order is invoiced to. Thin wiring
- * onto `orderService.correctBillingAddress`; the route's `requirePermission('update', 'Order')`
+ * onto `orderService.correctBillingAddress`; the route's `requirePermission('updateAll', 'Order')`
  * has already confirmed the caller may edit orders.
  */
 
