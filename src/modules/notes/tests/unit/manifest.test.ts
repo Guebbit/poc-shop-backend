@@ -8,6 +8,7 @@ import module from '../../module';
 import { NOTE_PUBLISHED } from '../../events';
 import { notesRateLimits } from '../../rate-limits';
 import { asStub } from '@tests/stub';
+import { KEYED_BY_CREDENTIAL_OR_ACCOUNT } from '@infrastructure/http/middlewares/rate-limit';
 
 describe('the note manifest', () => {
     it('is named for its folder and mounted at the plural collection path', () => {
@@ -53,11 +54,11 @@ describe('the note manifest', () => {
 });
 
 describe('the creation budget', () => {
-    it('is keyed on the account, spent by success, and audited when refused', () => {
+    it('is keyed on the key or the account, spent by success, and audited when refused', () => {
         const [budget] = notesRateLimits;
 
         expect(budget.environmentVariable).toBe('NODE_NOTE_RATE_LIMIT_MAX');
-        expect(budget.keyedBy).toBe('the authenticated account');
+        expect(budget.keyedBy).toBe(KEYED_BY_CREDENTIAL_OR_ACCOUNT);
         expect(budget.skipSuccessfulRequests).toBeUndefined();
         expect(budget.audited).toBe(true);
     });

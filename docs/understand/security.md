@@ -126,12 +126,12 @@ See [shared rules](shared-rules.md#rule-data-the-twin-will-need-yaml-generated-t
 
 <!-- rate-limit-budgets:start -->
 
-| Budget            | Namespace     | Owner            | Env var                       | Default | Window                      | Keyed by                                                                                                                 | Audited          |
-| ----------------- | ------------- | ---------------- | ----------------------------- | ------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| Note creation     | `note-create` | `notes`          | `NODE_NOTE_RATE_LIMIT_MAX`    | 30      | `NODE_RATE_LIMIT_WINDOW_MS` | the authenticated account                                                                                                | yes              |
-| Browsing (global) | `global`      | `infrastructure` | `NODE_RATE_LIMIT_MAX`         | 100     | `NODE_RATE_LIMIT_WINDOW_MS` | address (IPv6 /56)                                                                                                       | no               |
-| Api-key requests  | `api-key`     | `infrastructure` | `NODE_API_KEY_RATE_LIMIT_MAX` | 120     | `NODE_RATE_LIMIT_WINDOW_MS` | the api-key credential                                                                                                   | first per window |
-| Image uploads     | `uploads`     | `infrastructure` | `NODE_UPLOAD_RATE_LIMIT_MAX`  | 20      | `NODE_RATE_LIMIT_WINDOW_MS` | the uploader: the api-key credential, else the authenticated account (falls back to address block when neither resolved) | yes              |
+| Budget            | Namespace     | Owner            | Env var                       | Default | Window                      | Keyed by                                                                                                   | Audited          |
+| ----------------- | ------------- | ---------------- | ----------------------------- | ------- | --------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------- |
+| Note creation     | `note-create` | `notes`          | `NODE_NOTE_RATE_LIMIT_MAX`    | 30      | `NODE_RATE_LIMIT_WINDOW_MS` | the api-key credential, else the authenticated account (falls back to address block when neither resolved) | yes              |
+| Browsing (global) | `global`      | `infrastructure` | `NODE_RATE_LIMIT_MAX`         | 100     | `NODE_RATE_LIMIT_WINDOW_MS` | address (IPv6 /56)                                                                                         | no               |
+| Api-key requests  | `api-key`     | `infrastructure` | `NODE_API_KEY_RATE_LIMIT_MAX` | 120     | `NODE_RATE_LIMIT_WINDOW_MS` | the api-key credential                                                                                     | first per window |
+| Image uploads     | `uploads`     | `infrastructure` | `NODE_UPLOAD_RATE_LIMIT_MAX`  | 20      | `NODE_RATE_LIMIT_WINDOW_MS` | the api-key credential, else the authenticated account (falls back to address block when neither resolved) | yes              |
 
 <!-- rate-limit-budgets:end -->
 

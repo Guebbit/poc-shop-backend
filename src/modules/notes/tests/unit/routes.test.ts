@@ -1,7 +1,7 @@
 /**
  * @module
- * The note route table. Everything below `router.use(getAuth, isAuth)` is signed-in purely by
- * position, and nothing looks wrong either way if a route is typed in the wrong half, so these
+ * The note route table. Everything below `router.use(getAuth, isAuthOrCredential)` is signed-in
+ * purely by position, and nothing looks wrong either way if a route is typed in the wrong half, so these
  * assertions are positional (see `tests/support/routes.ts`).
  */
 
@@ -57,10 +57,11 @@ describe('note routes: the positional guard', () => {
         'POST /:id/unarchive',
         'DELETE /:id',
         'PUT /:id/cover'
-    ])('%s sits below the gate and is keyed', (signature) => {
+    ])('%s sits below the gate, which admits an api key, and is keyed', (signature) => {
         const guards = guardsOn(router, signature);
 
         expect(guards).toContain('getAuth');
+        expect(guards).toContain('isAuthOrCredential');
         expect(identityGuardIndex(guards)).toBeGreaterThanOrEqual(0);
         expect(guards).toContain('requirePermissionGuard');
     });

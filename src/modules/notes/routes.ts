@@ -1,7 +1,8 @@
 /**
  * @module
- * In any module: the route table. Public routes sit ABOVE one `router.use(getAuth, isAuth)` and
- * everything below it is signed-in, so which half a route is in is decided by where it is typed.
+ * In any module: the route table. Public routes sit ABOVE one
+ * `router.use(getAuth, isAuthOrCredential)` and everything below it is signed-in (a session or an
+ * api-key), so which half a route is in is decided by where it is typed.
  * Each mount states the one key its own action needs. Here: one open read, then the caller's
  * own notes (or everyone's, for a key that says so).
  *
@@ -9,7 +10,7 @@
  */
 
 import { Router } from 'express';
-import { getAuth, isAuth, requirePermission } from '@kernel/middlewares/authorizations';
+import { getAuth, isAuthOrCredential, requirePermission } from '@kernel/middlewares/authorizations';
 import { previewDraftLanguage } from '@kernel/middlewares/locale-preview';
 import { noStore, privateNoCache } from '@infrastructure/http/middlewares/cache';
 import { uploadLimiter } from '@infrastructure/http/middlewares/rate-limit';
@@ -39,10 +40,10 @@ router.get('/:id', getAuth, previewDraftLanguage, privateNoCache, getNote);
 
 /**
  * Everything below is signed-in, and POSITIONAL: the guard covers routes under it, not above.
- * `isAuth`, not `isAuthOrCredential`: the own-rows rules narrow by WHO is asking, and an API key
- * resolves to no session to narrow by.
+ * `isAuthOrCredential`: an API key carries its owner's id as the caller, so the own-rows rules
+ * narrow a key to its owner's notes the same way they narrow a session.
  */
-router.use(getAuth, isAuth);
+router.use(getAuth, isAuthOrCredential);
 
 /**
  * `search` is declared before `/:id` so the word cannot be read as an id. A POST answer is never
