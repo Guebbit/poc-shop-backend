@@ -15,10 +15,14 @@ import {
 } from '@infrastructure/http/response';
 import { type OrderPaymentsResponse, type Payment, type Refund, type AuthContext } from '@types';
 import { orderService, isPayable } from '@modules/orders';
+import { shopTimezone } from '@modules/shop';
+import { taxRulesService } from '@modules/tax-rules';
+import { dayInZone } from '@domain-primitives/time';
 import type { OrderDocument } from '@modules/orders';
 import { paymentRepository } from '../repository';
 import type { PaymentDocument } from '../model';
 import {
+    addMonthsToDay,
     CONFIRMABLE_PAYMENT_STATUSES,
     isReconcilable,
     IN_FLIGHT_PAYMENT_STATUSES,
@@ -69,7 +73,15 @@ export const listForOrder = (
 
         return paymentRepository
             .findByOrderId(orderId, callerScope(authContext))
-            .then((payment) => (payment ? [withActions(payment, order, authContext)] : []))
+            .then((payment) =>
+                payment
+                    ? withGoodwillWindow(
+                          withActions(payment, order, authContext),
+                          payment,
+                          authContext
+                      ).then((wire) => [wire])
+                    : []
+            )
             .then((items) => generateSuccess({ items }));
     });
 
@@ -288,6 +300,35 @@ export const withActions = (
 });
 
 /**
+ * A payment on the wire with the last day a goodwill refund still carries its VAT back: the day the
+ * money was received plus the window of the country entry in force that day. Sent only to a caller
+ * who reads every payment; absent when no window is in force or the money has not been received.
+ *
+ * @param wire - the payment as it goes out
+ * @param payment - the stored payment
+ * @param authContext - the caller
+ */
+export const withGoodwillWindow = (
+    wire: Payment,
+    payment: PaymentDocument,
+    authContext?: AuthContext
+): Promise<Payment> => {
+    if (!readsAllPayments(authContext) || !payment.receivedAt) return Promise.resolve(wire);
+    const { receivedAt } = payment;
+    return taxRulesService.countryRulesAt(receivedAt).then(({ goodwillVatWindow }) =>
+        goodwillVatWindow
+            ? {
+                  ...wire,
+                  goodwillVatUntil: addMonthsToDay(
+                      dayInZone(receivedAt, shopTimezone()),
+                      goodwillVatWindow.months
+                  )
+              }
+            : wire
+    );
+};
+
+/**
  * A payment on the wire for the response of a write that moved it (confirm, sync, intent), with
  * its `actions`: the order is read for `pay` alone, the same read {@link getForOrder} does.
  *
@@ -300,4 +341,5 @@ export const presentWithActions = (
 ): Promise<Payment> =>
     orderService
         .getById(String(payment.orderId), orderService.callerScope(authContext))
-        .then((order) => withActions(payment, order ?? undefined, authContext));
+        .then((order) => withActions(payment, order ?? undefined, authContext))
+        .then((wire) => withGoodwillWindow(wire, payment, authContext));

@@ -28,15 +28,53 @@
                 "shipping-title": "Shipping",
                 "shipping-row": "Shipping, taxed at {{rate}}",
                 "summary-title": "VAT summary",
-                "summary-row": "Taxed at {{rate}}",
                 "net-total": "Net total",
                 "tax-total": "VAT total",
                 "grand-total": "Grand total",
                 "vat-number": "VAT number: {{number}}",
-                "vat-number-missing": "VAT number not configured"
+                "vat-number-missing": "VAT number not configured",
+                "summary-row-s": "Taxed at {{rate}}",
+                "summary-row-z": "Zero-rated ({{rate}})",
+                "summary-row-e": "Exempt ({{rate}})",
+                "exemption-note": "{{text}} — Natura {{natura}} — {{reference}}"
             },
             "partial-refund-line": "Refund",
-            "remainder-line": "Remainder of invoice {{invoice}} (goods as listed there), after credit notes {{creditNotes}}"
+            "remainder-line": "Remainder of invoice {{invoice}} (goods as listed there), after credit notes {{creditNotes}}",
+            "sale-record-title": "[LEGAL TEXT NEEDED: the sale record's PDF title, written by the shop owner or a lawyer] Lorem ipsum",
+            "sale-record-meta-title": "Order summary {{number}}",
+            "sale-record-notice": "[LEGAL TEXT NEEDED: the \"not an invoice\" line on the sale record, written by the shop owner or a lawyer] Lorem ipsum dolor sit amet.",
+            "credit-record-title": "[LEGAL TEXT NEEDED: the credit record's PDF title, written by the shop owner or a lawyer] Lorem ipsum",
+            "credit-record-meta-title": "Credit record {{number}}",
+            "credit-record-notice": "[LEGAL TEXT NEEDED: any line printed on the credit record, written by the shop owner or a lawyer] Lorem ipsum dolor sit amet.",
+            "return-code": "Return code: {{code}}",
+            "einvoice-copy-line": "[LEGAL TEXT NEEDED: the \"copy of the e-invoice\" line, written by a lawyer or the shop's accountant] Lorem ipsum dolor sit amet.",
+            "stamp-line": "[LEGAL TEXT NEEDED: the stamp duty line, written by the shop's accountant] Lorem ipsum {{amount}}.",
+            "buyer-tax-code": "Buyer tax code: {{code}}"
+        },
+        "document-not-found": "This order has no such document.",
+        "document-not-sendable": "Only an invoice the e-invoice network rejected as never issued can be sent again.",
+        "credit-nothing": "Say which goods came back, or a goodwill amount: one of them, not both.",
+        "credit-over-room": "The invoice does not have that much left to credit.",
+        "credit-goods-unknown": "One of the returned products is not on the invoice.",
+        "line-not-found": "The invoice has no line for that product.",
+        "category-reason-required": "An exempt line needs the reason it is exempt.",
+        "category-reason-refused": "A zero-rated line takes no exemption reason.",
+        "category-reason-unknown": "That exemption reason was not in force on the invoice's day.",
+        "category-exempt-refused": "You may choose zero-rated only; exempt lines need a role that manages VAT.",
+        "category-nothing-left": "Nothing is left invoiced to correct."
+    },
+    "validation": {
+        "attributes": {
+            "askedIds": "Asked IDs",
+            "consumerInvoicePolicy": "Invoice policy for consumers",
+            "goods": "Returned goods",
+            "goodwillAmount": "Goodwill amount",
+            "goodwillVatWindow": "Goodwill VAT window",
+            "months": "Months",
+            "pdfNotice": "Invoice notice",
+            "pdfTitle": "Invoice title",
+            "reasonKey": "Reason",
+            "stopMark": "Stop mark"
         }
     }
 }

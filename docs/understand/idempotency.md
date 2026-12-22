@@ -129,6 +129,8 @@ source of truth, so — like every other durable, TTL-bound collection in this r
 | `POST /orders/{id}/timeline/notes`, `POST /tasks/{id}/notes`                              | A retry after a lost answer must not write the same note twice. A task note has no delete door, so a duplicate would stay for good.                                       |
 | `POST /products`                                                                          | A product with no SKU has no other key: a retry would put a second live product in the shop, and the opening stock would land on the copy. See the limits below.          |
 | `POST /account/addresses`                                                                 | A retry must not write a duplicate entry that burns a slot of the address cap.                                                                                            |
+| `POST /orders/{id}/credit-notes`, `POST /orders/{id}/invoice/line-category`               | Each issues a numbered legal document (a credit note; a correction note and a new invoice): a retry after a lost answer must replay, never number a second one.           |
+| `POST /orders/{id}/documents/{documentId}/send`                                           | Sends an invoice to the e-invoice network again; a retry must not send twice.                                                                                             |
 
 ## Do-not-retry operations
 

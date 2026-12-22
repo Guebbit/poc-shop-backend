@@ -44,7 +44,15 @@
             "consent_due": "Consenso dell'acquirente al ritardo da ottenere",
             "refund_unrecorded": "Rimborso fatto presso il provider, non registrato",
             "return_refund_short": "Rimborso del reso inferiore al dovuto",
-            "tax_rate_missing": "Vendite bloccate: manca un'aliquota IVA"
+            "tax_rate_missing": "Vendite bloccate: manca un'aliquota IVA",
+            "credit_note_review": "Nota di credito inferiore al rimborso",
+            "einvoice_rejected": "Fattura elettronica rifiutata",
+            "digital_cross_border_paused": "Vendite digitali verso altri paesi UE in pausa",
+            "digital_cross_border_near_pause": "Vendite digitali vicine alla soglia di blocco",
+            "digital_country_unverified": "Vendita digitale: paese della carta non verificato",
+            "invoice_reissue_review": "Fattura riemessa da controllare",
+            "tax_category_review": "Una riga di fattura richiede la categoria IVA",
+            "stamp_outside_sdi": "Bollo da assolvere fuori da SdI"
         },
         "task-category": {
             "order": "Ordine",

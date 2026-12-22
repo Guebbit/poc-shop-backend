@@ -8,7 +8,11 @@ import { Types } from 'mongoose';
 import { registerTranslationPort, type TranslationPort } from '@kernel/translation';
 import { freezeOrderLines } from '../../services/snapshot';
 import { setupTestDb } from '@tests/setup-test-db';
-import { seedStartingRates, startingRate } from '@modules/tax-rules/tests/factories';
+import {
+    seedStartingRates,
+    seedStartingRules,
+    startingRate
+} from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
 beforeEach(seedStartingRates);
@@ -102,45 +106,67 @@ describe('freezeOrderLines', () => {
     });
 
     /**
-     * Unlike `taxClass` (resolved into `taxRate`, then dropped), `rateType` has no resolved
-     * form — an invoice needs the actual reason code, not a decimal, so it rides across as-is.
+     * The category rides across as given; for `E` the reason is worded as the country words it
+     * today and frozen with its Natura code and legal reference (BR-E-10), so the invoice prints
+     * what the order froze, never today's rules.
      */
-    it('freezes the product’s rateType onto the line, same as sku/weight — unlike taxClass', () => {
+    it('freezes an exempt line with its reason key, wording, Natura code and reference', async () => {
         registerTranslationPort(fakePort());
+        await seedStartingRules();
 
-        return freezeOrderLines(
+        const [item] = await freezeOrderLines(
             'en',
             [
                 {
                     _id: new Types.ObjectId(),
-                    title: 'Book',
+                    title: 'Course',
                     price: '10.00',
                     taxClass: 'zero',
-                    rateType: 'exempt'
+                    vatCategory: 'E',
+                    vatExemptionReason: 'art_10'
                 }
             ],
             [1]
-        ).then(([item]) => {
-            expect(item.product.rateType).toBe('exempt');
+        );
+
+        expect(item.product).toMatchObject({
+            taxRate: 0,
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10',
+            naturaCode: 'N4',
+            legalReference: 'art. 10 DPR 633/72'
         });
+        expect(item.product.exemptionText).toContain('art. 10');
     });
 
-    it('leaves rateType absent when the product has none, rather than defaulting it', () => {
+    it('freezes a zero-rated line without a reason, and a taxed line as S', async () => {
         registerTranslationPort(fakePort());
 
-        return freezeOrderLines(
+        const [zero, taxed] = await freezeOrderLines(
             'en',
-            [{ _id: new Types.ObjectId(), title: 'Dog Bed', price: '10.00' }],
-            [1]
-        ).then(([item]) => {
-            expect(item.product.rateType).toBeUndefined();
-        });
+            [
+                {
+                    _id: new Types.ObjectId(),
+                    title: 'Zero',
+                    price: '10.00',
+                    taxClass: 'zero',
+                    vatCategory: 'Z'
+                },
+                { _id: new Types.ObjectId(), title: 'Dog Bed', price: '10.00' }
+            ],
+            [1, 1]
+        );
+
+        expect(zero.product).toMatchObject({ vatCategory: 'Z', taxRate: 0 });
+        expect(zero.product.vatExemptionReason).toBeUndefined();
+        expect(taxed.product.vatCategory).toBe('S');
     });
 
-    it('never carries `taxClass` on the frozen line — only the resolved rate', () => {
+    it('freezes the `taxClass` beside the rate, so the payment day can re-rate the line', () => {
         /**
-         * The type-level guarantee (`FrozenOrderLineProduct` omits it) restated at runtime: an
-         * order line must not even be able to hold the class it came from.
+         * The class is stored only: the wire's `OrderLineProduct` never shows it
+         * (`orders/tests/integration/order-tax-fields.test.ts`).
          */
         registerTranslationPort(fakePort());
 
@@ -149,7 +175,10 @@ describe('freezeOrderLines', () => {
             [{ _id: new Types.ObjectId(), title: 'Book', price: '10.00', taxClass: 'reduced' }],
             [1]
         ).then(([item]) => {
-            expect(item.product).not.toHaveProperty('taxClass');
+            expect(item.product).toMatchObject({
+                taxClass: 'reduced',
+                taxRate: startingRate('reduced')
+            });
         });
     });
 

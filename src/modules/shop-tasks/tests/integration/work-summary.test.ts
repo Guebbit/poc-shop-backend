@@ -22,8 +22,10 @@ import { paymentService } from '@modules/payments';
 import { asAdmin, callerContextAs } from '@tests/callers';
 import { resetDomainEvents } from '@kernel/events';
 import { OrderStatus } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 afterEach(() => resetDomainEvents());
 

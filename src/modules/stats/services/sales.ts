@@ -1,13 +1,12 @@
 /**
  * @module
- * Sales over time: money from `invoicing`, orders and units from `orders`, returned units from
- * `returns`, merged by currency and bucket. Each owner answers already grouped, at most a few
+ * Sales over time: money from `invoicing`, orders and units from `orders`, refunded units from
+ * `invoicing`, merged by currency and bucket. Each owner answers already grouped, at most a few
  * hundred rows, so this file only merges by key — no big in-memory join.
  */
 
 import { invoicingService } from '@modules/invoicing';
 import { orderService } from '@modules/orders';
-import { returnService } from '@modules/returns';
 import type { SalesStats } from '@types';
 import { addRawFigures, emptyRawFigures, figuresOf, type RawFigures } from '../domain/figures';
 import type { Period, WithoutLimits } from './range';
@@ -39,8 +38,8 @@ const rawFiguresFor = (window: Period['window']): Promise<ByCurrency> =>
     Promise.all([
         invoicingService.moneyBuckets(window),
         orderService.paidBuckets(window),
-        returnService.returnedBuckets(window)
-    ]).then(([money, paid, returned]) => {
+        invoicingService.creditedUnits(window)
+    ]).then(([money, paid, refunded]) => {
         const table: ByCurrency = new Map();
         for (const row of money)
             Object.assign(cellOf(table, row.currency, row.bucket), {
@@ -58,7 +57,7 @@ const rawFiguresFor = (window: Period['window']): Promise<ByCurrency> =>
                 orders: row.orders,
                 unitsOrdered: row.units
             });
-        for (const row of returned)
+        for (const row of refunded)
             Object.assign(cellOf(table, row.currency, row.bucket), { unitsReversed: row.units });
         return table;
     });

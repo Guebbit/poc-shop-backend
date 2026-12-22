@@ -10,7 +10,10 @@
 
 import { announceInTransaction, announceWithin, type OutboxAnnouncements } from '@kernel/outbox';
 import { inventoryService } from '@modules/inventory';
-import { ORDER_CANCELED, ORDER_STATUS_CHANGED } from '../events';
+import { ORDER_CANCELED, ORDER_LINE_CATEGORY_UNRESOLVED, ORDER_STATUS_CHANGED } from '../events';
+import { enqueueOutboxEvent } from '@kernel/outbox';
+import { shopDayOf } from '@modules/shop';
+import { refreezeAtPayment, type UnresolvedLine } from './tax-point';
 import { OrderStatus } from '@types';
 import type { ClientSession } from 'mongoose';
 import type { OrderDocument } from '../model';
@@ -127,6 +130,29 @@ const settleRetaken = (
     });
 
 /**
+ * Tell staff the lines the tax point could not categorise, in the payment's own transaction.
+ *
+ * @param order - the order as the paid move left it, `null` when it could no longer be paid
+ * @param unresolved - the lines the re-rating left unresolved
+ * @param paidAt - the day the money arrived
+ * @param session - the payment's transaction
+ */
+const announceUnresolved = (
+    order: OrderDocument | null,
+    unresolved: readonly UnresolvedLine[] | undefined,
+    paidAt: Date,
+    session: ClientSession
+): Promise<OrderDocument | null> =>
+    order && unresolved && unresolved.length > 0
+        ? enqueueOutboxEvent(
+              ORDER_LINE_CATEGORY_UNRESOLVED,
+              { orderId: String(order._id), paidOn: shopDayOf(paidAt), lines: [...unresolved] },
+              String(order._id),
+              session
+          ).then(() => order)
+        : Promise.resolve(order);
+
+/**
  * Report that a payment settled.
  *
  * Caller:     `payments`' `settlePayment`, the one place money is reconciled.
@@ -142,6 +168,9 @@ const settleRetaken = (
  * @param orderId - the order the payment was for
  * @param paymentMethod - `card` when the provider took the money, even if checkout chose bank
  *   transfer; offline money leaves the checkout choice alone (the payment row carries the method)
+ * @param paidAt - when the money arrived (the payment's `receivedAt`): the day the lines are re-rated
+ *   on and the invoice is dated. `order.paidAt` stays "now" — it drives the delivery queue,
+ *   retention and withdrawal
  * @param by - for the timeline: the `actor` who recorded offline money (absent for the provider
  *   and the system) and the `method` the payment row carries, which says how it was really paid
  * @param session - the settlement's transaction, when the move belongs to one; absent, the move
@@ -151,13 +180,25 @@ const settleRetaken = (
  */
 export const markPaid = (
     orderId: string,
-    paymentMethod?: 'card',
+    paymentMethod: 'card' | undefined,
+    paidAt: Date,
     by: { actor?: string | null | undefined; method?: string | undefined } = {},
     session?: ClientSession
 ): Promise<OrderDocument | null> => {
     const { from, to } = ORDER_EVENTS.pay;
     const movePaid = withTimeline(
-        (active) => orderRepository.markPaid(orderId, from[0], paymentMethod, active),
+        (active) =>
+            // The lines re-rated on the day the money arrived (`paidAt`), written with the move.
+            orderRepository
+                .findInSession(orderId, active)
+                .then((current) => (current ? refreezeAtPayment(current, paidAt) : undefined))
+                .then((taxPoint) =>
+                    orderRepository
+                        .markPaid(orderId, from[0], paymentMethod, active, taxPoint?.write)
+                        .then((order) =>
+                            announceUnresolved(order, taxPoint?.unresolved, paidAt, active)
+                        )
+                ),
         (order) => {
             const method = by.method ?? paymentMethod ?? order.paymentMethod;
             // No known method is the absent key, never `null`.

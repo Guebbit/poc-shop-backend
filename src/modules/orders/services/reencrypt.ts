@@ -10,7 +10,14 @@ import { getPiiEncryptionKeyRing, piiBinding } from '@infrastructure/security/pi
 import type { OrderBillingAddress } from '@types';
 import type { OrderDocument, OrderEventDocument } from '../model';
 import { orderEventRepository, orderRepository } from '../repository';
-import { ADDRESS_PATHS, addressAad, addressFieldsOf, notesAad, timelineNoteAad } from '../pii';
+import {
+    ADDRESS_PATHS,
+    NETWORK_ADDRESS,
+    addressAad,
+    addressFieldsOf,
+    notesAad,
+    timelineNoteAad
+} from '../pii';
 
 /** Every encrypted value one order holds, bound to its own `_id`. */
 const fieldsOf = (order: OrderDocument): EncryptedField[] => {
@@ -33,6 +40,17 @@ const fieldsOf = (order: OrderDocument): EncryptedField[] => {
                   ];
         })
     );
+    const networkAddress = order.billingAddress?.networkAddress;
+    const network = networkAddress
+        ? [
+              {
+                  path: 'billingAddress.networkAddress.value',
+                  stored: networkAddress.value,
+                  binding: piiBinding(addressAad('billingAddress', NETWORK_ADDRESS, id)),
+                  label: 'orders.billingAddress.networkAddress.value'
+              }
+          ]
+        : [];
     const notes =
         order.notes === undefined
             ? []
@@ -44,7 +62,7 @@ const fieldsOf = (order: OrderDocument): EncryptedField[] => {
                       label: 'orders.notes'
                   }
               ];
-    return [...addresses, ...notes];
+    return [...addresses, ...network, ...notes];
 };
 
 /** The one encrypted value a staff note holds, bound to the order it is on. */

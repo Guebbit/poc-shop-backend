@@ -47,6 +47,7 @@ import { fulfillmentOrdersOf, setFirstLineShipped } from '@modules/delivery/test
 import { deliveryService } from '@modules/delivery';
 import { withdrawalRefundDueBy } from '@modules/orders';
 import { shopTimezone } from '@modules/shop';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -57,6 +58,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 const mockEnqueueEmail = enqueueEmail as jest.MockedFunction<typeof enqueueEmail>;
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule, invoicingModule, returnsModule]);

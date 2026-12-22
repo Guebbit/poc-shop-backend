@@ -5,10 +5,12 @@ dependsOn:
     - addresses # the checkout's delivery address
     - delivery # shipping price, pure functions
     - inventory # how much can be sold, read from the ledger
+    - invoicing # checkout reads the invoicing policy, the IDs to ask for, the stop mark and the cross-border digital count
     - orders # placeOrder — the one function every order is written through
     - payments # listPaymentMethods, to validate the requested method
     - products # prices and availability
     - shop # the currency and the countries the shop ships to
+    - tax-rules # reads the EU members and the EUR 10 000 threshold, generated from `shared/rules/vat.yaml` into tax-rules
     - users # the buyer
 rateLimits:
     checkout:

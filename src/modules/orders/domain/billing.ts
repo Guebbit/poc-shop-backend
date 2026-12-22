@@ -18,8 +18,8 @@ export const canCorrectBilling = (order: { email: string }): boolean =>
     order.email !== ANONYMIZED_EMAIL;
 
 /**
- * Whether a corrected address says what the order already says, field for field, the VAT number
- * and the optional phone included. A PUT that changes nothing must change nothing (RFC 9110
+ * Whether a corrected address says what the order already says, field for field, the buyer's IDs
+ * (tax code, VAT number, network address) and the optional phone included. A PUT that changes nothing must change nothing (RFC 9110
  * section 9.2.2: a repeat has the same effect as one), so it writes no row, announces no event
  * and burns no invoice number.
  *
@@ -37,4 +37,8 @@ export const isSameBillingAddress = (
     current.zip === corrected.zip &&
     current.country === corrected.country &&
     current.phone === corrected.phone &&
-    current.vatNumber === corrected.vatNumber;
+    current.taxCode === corrected.taxCode &&
+    current.vatNumber === corrected.vatNumber &&
+    // An object on the wire (kind and value), so it is compared by what it holds.
+    current.networkAddress?.kind === corrected.networkAddress?.kind &&
+    current.networkAddress?.value === corrected.networkAddress?.value;

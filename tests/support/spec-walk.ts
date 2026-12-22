@@ -39,6 +39,8 @@ export interface SchemaNode {
     exclusiveMinimum?: number;
     /** Highest accepted number, inclusive. */
     maximum?: number;
+    /** OpenAPI 3.1 numeric form: the bound itself, which is not a valid value. */
+    exclusiveMaximum?: number;
     /** Shortest accepted string. */
     minLength?: number;
     /** Longest accepted string. */
@@ -502,6 +504,7 @@ export const SUPPORTED_KEYWORDS = new Set([
     'minimum',
     'exclusiveMinimum',
     'maximum',
+    'exclusiveMaximum',
     'minLength',
     'maxLength',
     'minItems',

@@ -166,6 +166,7 @@ export default {
         shop: [
             'order.otherPending',
             'order.paid',
+            'order.paidInvoiced',
             'order.paidExpress',
             'order.shipped',
             /**

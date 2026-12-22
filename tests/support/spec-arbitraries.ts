@@ -152,34 +152,46 @@ const stringArbitrary = (
 /** fast-check arbitrary for a number schema: boundaries plus uniform draws inside its range. */
 const numberArbitrary = (schema: SchemaNode): fc.Arbitrary<number> => {
     const min = schema.exclusiveMinimum ?? schema.minimum ?? -1_000_000;
-    const max = schema.maximum ?? 1_000_000;
+    const max = schema.exclusiveMaximum ?? schema.maximum ?? 1_000_000;
 
     /**
      * The boundaries themselves, which uniform generation reaches with probability ~0 — kept
      * inside [min, max]: a `0` for a field with `minimum: 1` is a spec-INVALID value, and a 422
      * for it tests the validator rather than the handler.
      * `exclusiveMinimum` makes `min` itself spec-invalid: `0` for an amount that must be positive
-     * would be rejected at the edge, testing the validator, not the handler.
+     * would be rejected at the edge, testing the validator, not the handler. Likewise
+     * `exclusiveMaximum` for `max` (a rate below 1).
      */
     const excludesMin = schema.exclusiveMinimum !== undefined;
+    const excludesMax = schema.exclusiveMaximum !== undefined;
     const inBounds = (edges: number[]) =>
-        edges.filter((edge) => (excludesMin ? edge > min : edge >= min) && edge <= max);
+        edges.filter(
+            (edge) =>
+                (excludesMin ? edge > min : edge >= min) && (excludesMax ? edge < max : edge <= max)
+        );
 
     if (typeNames(schema)[0] === 'integer')
         return fc.oneof(
             { weight: 2, arbitrary: fc.constantFrom(...inBounds([min, max, 0, 1])) },
-            { weight: 1, arbitrary: fc.integer({ min: excludesMin ? min + 1 : min, max }) }
+            {
+                weight: 1,
+                arbitrary: fc.integer({
+                    min: excludesMin ? min + 1 : min,
+                    max: excludesMax ? max - 1 : max
+                })
+            }
         );
 
     return fc.oneof(
         { weight: 2, arbitrary: fc.constantFrom(...inBounds([min, max, 0, 0.1, 99.99])) },
         {
             weight: 1,
-            // fast-check: `minExcluded` drops the lower bound itself from the range.
+            // fast-check: `minExcluded` / `maxExcluded` drop the bound itself from the range.
             arbitrary: fc.double({
                 min,
                 max,
                 minExcluded: excludesMin,
+                maxExcluded: excludesMax,
                 noNaN: true,
                 noDefaultInfinity: true
             })

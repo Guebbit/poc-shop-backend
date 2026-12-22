@@ -135,7 +135,7 @@ call fails the product stays at zero, a valid state, and the page says to add st
 
 **An edit says what it changed.** `admin.product.updated` carries `metadata.changes` with `{ from, to }`
 for every non-text field an update (PUT or PATCH) actually moved, an absent key meaning unset: `price`,
-`taxClass`, `rateType`, `active`, `purchasable`, `allowBackorder`, `weight`, `requiresShipping`,
+`taxClass`, `active`, `purchasable`, `allowBackorder`, `weight`, `requiresShipping`,
 `noWithdrawal`, `sku`, `categories`, `tags`, `releaseDate` and `restockDate`. Those decide what a
 buyer pays, what VAT is charged, what shipping weighs, the buyer's right of withdrawal and whether
 the product is published or on sale, so "who removed the withdrawal right on Tuesday" and "lower,
@@ -241,6 +241,18 @@ later rate change never moves a placed order. `zero` is always 0 and needs no en
 A class with no rate in force cannot be sold: checkout and a staff order are refused before anything
 is held (`CART_TAX_RATE_MISSING`, `ORDER_TAX_RATE_MISSING`), see
 [When a class has no rate](./tax-rules.md#when-a-class-has-no-rate). There are no VAT environment variables any more.
+
+### Why a product at 0 % says why {#vat-category}
+
+A product whose class gives 0 % on the day (`zero`, or a class whose rate is 0) names its own `vatCategory` and, for an exempt one, a
+`vatExemptionReason`: `E` for goods the law exempts (a key of the country's exemption reasons), `Z` for zero-rated goods taxed at 0 %. A class above 0 % carries
+neither. Only the categories the country allows are accepted (`tax-rules`' country setting), and a reason must be one in force today; the product
+write is refused with a field error otherwise. The pair is **frozen onto the order line at checkout**, and
+[the tax point](./orders.md#the-tax-point) may change it at payment.
+
+`GET /products/tax-options` (`update:Product`) answers today's choices for the product form: the classes with their rate today (`zero`
+always 0), the categories a class at 0 % may carry, and the exemption reasons in force, one per key. It exists so an editor needs no
+`read:TaxRule`: the VAT-rules lists are admin-only. It answers today's values only.
 
 ## Configuration
 

@@ -1,5 +1,11 @@
 {
     "products": {
+        "vat-category-needs-zero-rate": "A VAT category only applies while the tax class is at 0 %",
+        "vat-category-required": "A product at 0 % VAT needs a category",
+        "vat-category-not-allowed": "The country does not allow this VAT category",
+        "vat-reason-required": "An exempt product needs a legal reason",
+        "vat-reason-not-allowed": "A zero-rated product takes no legal reason",
+        "vat-reason-not-in-force": "No such legal reason is in force today",
         "not-found": "The requested product was not found.",
         "field-price-extra-decimals": "The price can have at most {{places}} decimal places in {{currency}}",
         "field-release-date-too-far": "The release date can be at most one year ahead",
@@ -15,7 +21,8 @@
             "priceMax": "Maximum price",
             "priceMin": "Minimum price",
             "purchasable": "Purchasable",
-            "rateType": "Rate type",
+            "vatCategory": "VAT category",
+            "vatExemptionReason": "Legal reason",
             "requiresShipping": "Requires shipping",
             "sku": "SKU",
             "tags": "Tags",

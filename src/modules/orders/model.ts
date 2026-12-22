@@ -19,7 +19,7 @@
 
 import { model, Schema, Types } from 'mongoose';
 import type { Document, Model } from 'mongoose';
-import type { ProductSnapshot } from '@modules/products';
+import type { ProductSnapshot, TaxClass } from '@modules/products';
 import { postalAddressPaths } from '@infrastructure/persistence/postal-address-paths';
 import { revisionPlugin } from '@infrastructure/persistence/revision-plugin';
 import { applySerialization } from '@infrastructure/persistence/serialize';
@@ -39,19 +39,33 @@ import {
     type StampedPaymentStatus,
     type StampedReturnStatus
 } from './domain/projections';
-import { OrderStatus, PaymentMethodId, PurchaseHoldReason, RateType } from '@types';
+import { OrderStatus, OrderVatCategory, PaymentMethodId, PurchaseHoldReason } from '@types';
 import type { Order } from '@types';
 
 /**
- * `ProductSnapshot` minus `taxClass`, plus the resolved `taxRate`: an order line freezes the
- * RESOLVED rate, never the class it came from, so the class must not even be reachable to store here.
+ * `ProductSnapshot` with its tax terms replaced by what the line froze: the resolved `taxRate`, the
+ * `taxClass` it came from (kept, so the payment day can re-rate the line), the VAT category as of
+ * now and, for a 0 % line, the exemption reason as the country worded it that day.
  *
- * `rateType` is NOT omitted — unlike `taxClass`, it has no resolved numeric form to stand in for
- * it, so it stays on `ProductSnapshot` and rides across untouched, the same as `sku`/`weight`.
+ * Only `vatCategory` goes on the wire; the class and the reason's key, codes, wording and legal
+ * reference are stored only (`applyOrderLineProductTransform` drops them).
  */
-export type FrozenOrderLineProduct = Omit<ProductSnapshot, 'taxClass'> & {
+export type FrozenOrderLineProduct = Omit<
+    ProductSnapshot,
+    'taxClass' | 'vatCategory' | 'vatExemptionReason'
+> & {
     /** The decimal VAT rate this line was actually charged — see the schema field's own comment. */
     taxRate: number;
+    /** The class the rate came from; absent means `standard`. Stored only. */
+    taxClass?: TaxClass;
+    /** `S` taxed, `Z` zero-rated, `E` exempt; absent means `S`. */
+    vatCategory?: OrderVatCategory;
+    /** The exemption reason's key (stored only), with what the country said it meant that day. */
+    vatExemptionReason?: string;
+    vatexCode?: string;
+    exemptionText?: string;
+    naturaCode?: string;
+    legalReference?: string;
     /**
      * The line was sold before its release date, decided once at checkout from `releaseDate` (kept
      * on the snapshot as `ProductSnapshot` carries it). Stored rather than derived: the date
@@ -258,7 +272,17 @@ const orderAddressSchema = new Schema(postalAddressPaths, { _id: false });
  * Its own schema, so a shipping address cannot store one.
  */
 const orderBillingAddressSchema = new Schema(
-    { ...postalAddressPaths, vatNumber: { type: String } },
+    {
+        ...postalAddressPaths,
+        vatNumber: { type: String },
+        taxCode: { type: String },
+        networkAddress: {
+            type: new Schema(
+                { kind: { type: String, required: true }, value: { type: String, required: true } },
+                { _id: false }
+            )
+        }
+    },
     { _id: false }
 );
 
@@ -307,13 +331,20 @@ const orderLineProductSchema = new Schema(
          * from the product's CURRENT class.
          */
         taxRate: { type: Number, required: true, min: 0, max: 1 },
+        /** The class `taxRate` came from, kept so the payment day can re-rate the line. Stored only. */
+        taxClass: { type: String },
         /**
-         * WHY `taxRate` is 0, when it is — copied straight from `Product.rateType`, unlike
-         * `taxClass` above it (resolved into `taxRate`, then discarded). There is no numeric rate
-         * for `rateType` to resolve into, and an invoice needs the category (Z vs E) the order was
-         * actually placed under — see `services/snapshot.ts#freezeOrderLines`.
+         * WHY the line's rate is 0, when it is: `Z` or `E`, or `S` for a taxed line. Frozen at
+         * checkout and re-frozen with the rate at payment — see `services/snapshot.ts#freezeOrderLines`
+         * and `services/status.ts#markPaid`.
          */
-        rateType: { type: String, enum: Object.values(RateType) }
+        vatCategory: { type: String, enum: Object.values(OrderVatCategory) },
+        /** The exemption reason's key, and what the country said it meant that day. Stored only. */
+        vatExemptionReason: { type: String },
+        vatexCode: { type: String },
+        exemptionText: { type: String },
+        naturaCode: { type: String },
+        legalReference: { type: String }
     },
     { timestamps: true }
 );
@@ -323,6 +354,15 @@ const orderLineProductSchema = new Schema(
  * unlike `applyProductTransform`, there is no live currency or `actions` to stamp on a frozen line.
  */
 const applyOrderLineProductTransform = applySerialization(orderLineProductSchema, {
+    // Stored only: the class and the reason's key, codes, wording and reference never go on the wire.
+    omit: [
+        'taxClass',
+        'vatExemptionReason',
+        'vatexCode',
+        'exemptionText',
+        'naturaCode',
+        'legalReference'
+    ],
     after: (serialized) => {
         /**
          * The frozen promise goes out as the shop's day, like the catalogue's `releaseDate`. Only a
@@ -520,6 +560,10 @@ export const orderSchema = new Schema<OrderDocument>(
         billingAddress: {
             type: orderBillingAddressSchema
         },
+        /** "I want an invoice", ticked at checkout. Absent on a staff-placed order. */
+        invoiceRequested: { type: Boolean },
+        /** "I confirm I live in X", ticked at checkout: a digital order may then be paid by an EU card of another country. */
+        billingCountryConfirmed: { type: Boolean },
         /**
          * Set when an order is soft-deleted. Orders carry no `active` flag, so unlike a product
          * this is the only fact that hides one: `callerScope` (`services/scope.ts`) requires its

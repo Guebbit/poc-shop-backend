@@ -44,11 +44,13 @@ import { cartService } from '@modules/cart/services';
 import { wishlistService } from '@modules/wishlist/service';
 import { stockAlertModel } from '@modules/stock-alerts/model';
 import { anonymizeDueOrders } from '@modules/orders/services/retention';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 /** The fake PSP's "always succeeds" reference (`scenarios/support/doubles/payments/fake.ts`). */
 const FAKE_SUCCESS_METHOD = 'pm_card_visa';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerCheckoutModules([

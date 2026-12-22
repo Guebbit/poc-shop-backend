@@ -159,7 +159,7 @@ services and the rest: [Getting Started — Production](../first-deploy.md#secre
 
 ### One-shot setup
 
-`setup` runs `db:sync`, `access:bootstrap` and `tax-rules:bootstrap` once, then exits: the equivalent of an `initContainer` or a
+`setup` runs `db:sync`, `access:bootstrap`, `tax-rules:bootstrap` and `invoicing:bootstrap` once, then exits: the equivalent of an `initContainer` or a
 one-off Job. `app`, `worker` and `cron` wait for it to finish successfully, so a fresh deployment has its indexes and its
 tenant's row before anything serves a request.
 

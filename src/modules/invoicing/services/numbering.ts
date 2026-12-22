@@ -13,6 +13,7 @@ import { isDuplicateKey } from '@infrastructure/persistence/mongo-errors';
 import { formatYearlySequence } from '@infrastructure/persistence/yearly-counter';
 import { yearInZone } from '@domain-primitives/time';
 import { invoicingRepository } from '../repository';
+import type { CreditKind, InvoiceDocument } from '../model';
 import { shopTimezone } from '@modules/shop';
 
 /**
@@ -32,6 +33,24 @@ export const allocateInvoiceNumber = (issuedAt: Date, session: ClientSession): P
     const year = yearInZone(issuedAt, shopTimezone());
     return invoicingRepository
         .incrementInvoiceNumberCounter(year, session)
+        .then((sequence) => formatYearlySequence(year, sequence));
+};
+
+/**
+ * Allocates and formats the next sale-record number for the shop-calendar year of `issuedAt` — its
+ * own series: a sale record is no invoice, so it never borrows an invoice number.
+ * @param issuedAt - the instant the record will carry as its date
+ * @param session - the transaction that inserts the record. Required, for the same reason
+ * @returns the formatted number for a new sale record
+ * @internal The step beneath the issuing path; it never leaves the barrel.
+ */
+export const allocateSaleRecordNumber = (
+    issuedAt: Date,
+    session: ClientSession
+): Promise<string> => {
+    const year = yearInZone(issuedAt, shopTimezone());
+    return invoicingRepository
+        .incrementSaleRecordNumberCounter(year, session)
         .then((sequence) => formatYearlySequence(year, sequence));
 };
 
@@ -76,3 +95,28 @@ export const readWinner =
             return existing;
         });
     };
+
+/**
+ * The number of the credit-side document reversing `invoice`. A fiscal invoice's credit note draws
+ * from the credit-note series; a sale record's credit record has no series of its own: its number is
+ * the sale record's number and a sequence, the return code (`2026-14-1`).
+ *
+ * @param invoice - the invoice or sale record being reversed
+ * @param issuedAt - the instant the credit document will carry as its date
+ * @param session - the transaction that inserts the credit document
+ * @internal The step beneath the issuing paths; it never leaves the barrel.
+ */
+export const allocateCreditSideNumber = (
+    invoice: Pick<InvoiceDocument, '_id' | 'kind' | 'number'>,
+    issuedAt: Date,
+    session: ClientSession
+): Promise<{ kind: CreditKind; number: string; returnCode?: string }> =>
+    invoice.kind === 'invoice'
+        ? allocateCreditNoteNumber(issuedAt, session).then((number) => ({
+              kind: 'credit_note' as const,
+              number
+          }))
+        : invoicingRepository.countCreditRecords(invoice._id, session).then((issued) => {
+              const returnCode = `${invoice.number}-${String(issued + 1)}`;
+              return { kind: 'credit_record' as const, number: returnCode, returnCode };
+          });

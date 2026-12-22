@@ -12,11 +12,16 @@ jest.mock('@infrastructure/http/middlewares/rate-limit', () =>
 import { router } from '@modules/invoicing/routes';
 
 describe('invoicing routes — what is mounted', () => {
-    it('mounts the invoice, the credit-note list and one credit note', () => {
+    it('mounts the downloads, the staff writes and the documents reads', () => {
         expect(routeSignatures(router)).toEqual([
             'GET /:id/invoice',
             'GET /:id/credit-notes',
-            'GET /:id/credit-notes/:creditNoteId'
+            'GET /:id/credit-notes/:creditNoteId',
+            'POST /:id/credit-notes',
+            'POST /:id/invoice/line-category',
+            'GET /:id/documents',
+            'GET /:id/documents/:documentId',
+            'POST /:id/documents/:documentId/send'
         ]);
     });
 });

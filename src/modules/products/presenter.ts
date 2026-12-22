@@ -29,7 +29,10 @@ export const presentProduct = (document: ProductDocument): Product => {
         currency: shopCurrency(),
         actions: NO_PRODUCT_ACTIONS,
         ...(document.taxClass === undefined ? {} : { taxClass: document.taxClass }),
-        ...(document.rateType === undefined ? {} : { rateType: document.rateType }),
+        ...(document.vatCategory === undefined ? {} : { vatCategory: document.vatCategory }),
+        ...(document.vatExemptionReason === undefined
+            ? {}
+            : { vatExemptionReason: document.vatExemptionReason }),
         ...(document.sku === undefined ? {} : { sku: document.sku }),
         ...(document.description ? { description: document.description } : {}),
         ...(document.active === undefined ? {} : { active: document.active }),

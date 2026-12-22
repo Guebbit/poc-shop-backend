@@ -1,0 +1,65 @@
+# Which line of a document counts toward the EU-wide threshold of EUR 10 000 for cross-border sales
+# of digital content to consumers. A line counts when it ships nothing (`requiresShipping: false`),
+# the buyer gave no VAT number, and the buyer's country is an EU member state other than the seller's.
+# Goods never count. Both backends must answer these the same.
+#
+#   requiresShipping  false = digital; true or absent = a parcel
+#   buyerCountry      the billing country, ISO-3166; absent = no buyer block
+#   buyerHasVatNumber a business buyer
+#   sellerCountry     the shop's country
+#   counts            the expected answer
+cases:
+    - {
+          name: digital to a German consumer counts,
+          requiresShipping: false,
+          buyerCountry: DE,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: true
+      }
+    - {
+          name: digital to a German business does not,
+          requiresShipping: false,
+          buyerCountry: DE,
+          buyerHasVatNumber: true,
+          sellerCountry: IT,
+          counts: false
+      }
+    - {
+          name: digital to an Italian consumer is domestic,
+          requiresShipping: false,
+          buyerCountry: IT,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: false
+      }
+    - {
+          name: digital to a Swiss consumer is outside the EU,
+          requiresShipping: false,
+          buyerCountry: CH,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: false
+      }
+    - {
+          name: goods to a German consumer never count,
+          requiresShipping: true,
+          buyerCountry: DE,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: false
+      }
+    - {
+          name: a line with no shipping flag is a parcel,
+          buyerCountry: DE,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: false
+      }
+    - {
+          name: a document with no buyer block does not count,
+          requiresShipping: false,
+          buyerHasVatNumber: false,
+          sellerCountry: IT,
+          counts: false
+      }

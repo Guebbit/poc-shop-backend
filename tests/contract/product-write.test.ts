@@ -15,8 +15,17 @@ import { givenLocale } from '@modules/locales/tests/factories';
 import { translator } from '@infrastructure/i18n';
 import { sendTwice } from '@tests/replay';
 import { credentialHolding } from '@tests/credentials';
+import { startOfShopDay } from '@modules/shop';
+import {
+    addExemptionReason,
+    allowCategories,
+    dayFromToday,
+    seedStartingRates,
+    seedStartingRules
+} from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(() => seedStartingRates().then(seedStartingRules));
 
 /** The sentence a negative price answers with (it is not a non-negative decimal), from the shipped English copy. */
 const fieldPriceMin = () => {
@@ -741,45 +750,89 @@ describe('SKU', () => {
     });
 });
 
-describe('VAT rate type', () => {
+describe('VAT category and reason', () => {
     /**
-     * `rateType` says WHY a `taxClass: zero` product is 0% — `zero_rated` or `exempt` — round
-     * tripping each value the same way `taxClass` itself already does.
+     * A product at 0 % carries why: `Z` zero-rated, or `E` exempt with the key of a reason in force.
+     * `S` is never stored: a taxed product has no category at all.
      */
-    it.each(['zero_rated', 'exempt'] as const)(
-        'creates a product carrying rateType %s',
-        async (rateType) => {
-            const { bearer } = await authenticateAsRole('editor');
+    it('creates an exempt product with its reason, and a zero-rated one without', async () => {
+        await allowCategories(['S', 'Z', 'E']);
+        const { bearer } = await authenticateAsRole('editor');
 
-            const response = await api().post('/products').set('Authorization', bearer).send({
-                price: '24.90',
-                taxClass: 'zero',
-                rateType,
-                title: 'Dog Bed'
-            });
+        const exempt = await api().post('/products').set('Authorization', bearer).send({
+            price: '24.90',
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10',
+            title: 'Course'
+        });
+        const zero = await api()
+            .post('/products')
+            .set('Authorization', bearer)
+            .send({ price: '24.90', taxClass: 'zero', vatCategory: 'Z', title: 'Export' });
 
-            expect(response.status).toBe(201);
-            expect(response.body.rateType).toBe(rateType);
-        }
-    );
+        expect(exempt.status).toBe(201);
+        expect(exempt.body).toMatchObject({ vatCategory: 'E', vatExemptionReason: 'art_10' });
+        expect(zero.status).toBe(201);
+        expect(zero.body.vatCategory).toBe('Z');
+        expect(zero.body.vatExemptionReason).toBeUndefined();
+    });
 
-    // `rateType: null` means "back to standard", same as `taxClass`'s own clearing rule.
-    it('clears rateType back to standard on an explicit null', async () => {
+    it('never stores S, and refuses a reason that has not started yet', async () => {
+        await addExemptionReason({
+            key: 'art_future',
+            naturaCode: 'N4',
+            validFrom: startOfShopDay(dayFromToday(3))
+        });
+        const { bearer } = await authenticateAsRole('editor');
+        const write = (body: object) =>
+            api()
+                .post('/products')
+                .set('Authorization', bearer)
+                .send({ price: '10.00', title: 'Thing', taxClass: 'zero', ...body });
+
+        const standard = await write({ vatCategory: 'S' });
+        const notYet = await write({ vatCategory: 'E', vatExemptionReason: 'art_future' });
+
+        expect([standard.status, notYet.status]).toEqual([422, 422]);
+    });
+
+    it('refuses a category on a taxed product, a missing reason and an unknown reason with 422', async () => {
+        const { bearer } = await authenticateAsRole('editor');
+        const write = (body: object) =>
+            api()
+                .post('/products')
+                .set('Authorization', bearer)
+                .send({ price: '10.00', title: 'Thing', ...body });
+
+        const taxed = await write({ vatCategory: 'Z' });
+        const noReason = await write({ taxClass: 'zero', vatCategory: 'E' });
+        const unknown = await write({
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'nope'
+        });
+
+        expect([taxed.status, noReason.status, unknown.status]).toEqual([422, 422, 422]);
+    });
+
+    // `null` clears them, with the class, like `taxClass`'s own clearing rule.
+    it('clears the category on an explicit null', async () => {
         const { bearer } = await authenticateAsRole('editor');
         const product = await createProduct({
             title: 'Bed',
             price: '10.00',
             taxClass: 'zero',
-            rateType: 'exempt'
+            vatCategory: 'Z'
         });
 
         const response = await api()
             .patch(`/products/${String(product._id)}`)
             .set('Authorization', bearer)
-            .send({ rateType: null });
+            .send({ taxClass: null, vatCategory: null });
 
         expect(response.status).toBe(200);
-        expect(response.body.rateType).toBeUndefined();
+        expect(response.body.vatCategory).toBeUndefined();
     });
 });
 

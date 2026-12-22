@@ -33,6 +33,8 @@ describe('shared/rules/vat.yaml', () => {
         expect(vatRules.ratedClasses).toEqual(loaded.ratedClasses);
         expect(vatRules.zeroClass).toBe(loaded.zeroClass);
         expect(vatRules.categories).toEqual(loaded.categories);
+        expect(vatRules.euMembers).toEqual(loaded.euMembers);
+        expect(vatRules.euThresholdMinor).toBe(loaded.euThresholdMinor);
     });
 
     it('is the list a product’s TaxClass spells out in the contract', () => {
@@ -51,7 +53,13 @@ describe('shared/rules/vat.yaml', () => {
 describe('the vat schema', () => {
     /** A file that is right, for a case to break one thing in. */
     const valid = {
-        vat: { ratedClasses: ['standard', 'reduced'], zeroClass: 'zero', categories: ['S', 'Z'] }
+        vat: {
+            ratedClasses: ['standard', 'reduced'],
+            zeroClass: 'zero',
+            categories: ['S', 'Z'],
+            euMembers: ['IT', 'DE'],
+            euThresholdMinor: 1_000_000
+        }
     };
 
     it('accepts a right file', () => {
@@ -62,6 +70,8 @@ describe('the vat schema', () => {
         ['a class listed twice', { ...valid.vat, ratedClasses: ['standard', 'standard'] }],
         ['the zero class also rated', { ...valid.vat, ratedClasses: ['standard', 'zero'] }],
         ['a category listed twice', { ...valid.vat, categories: ['S', 'S'] }],
+        ['a member state listed twice', { ...valid.vat, euMembers: ['IT', 'IT'] }],
+        ['a threshold that is not a whole positive number', { ...valid.vat, euThresholdMinor: 0 }],
         ['a class name that is not a contract word', { ...valid.vat, ratedClasses: ['Standard'] }],
         ['a key it does not know', { ...valid.vat, extra: true }]
     ])('refuses %s', (_name, vat) => {

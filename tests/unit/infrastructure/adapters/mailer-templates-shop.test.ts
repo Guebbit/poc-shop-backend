@@ -347,6 +347,7 @@ describe('email templates render in every supported locale', () => {
                 // The provider adds the logo; the template needs one to render.
                 logoDataUri: 'data:image/svg+xml;base64,AAAA',
                 ...buildDocumentView(locale, {
+                    id: 'doc-1',
                     kind: 'invoice',
                     number: '2026-000001',
                     issuedAt: new Date('2026-01-15'),
@@ -367,7 +368,13 @@ describe('email templates render in every supported locale', () => {
                     shippingNetAmount: '0.00',
                     shippingTaxAmount: '0.00',
                     taxSummary: [
-                        { rate: 0.22, netAmount: '16.39', taxAmount: '3.61', grossAmount: '20.00' }
+                        {
+                            category: 'S',
+                            rate: 0.22,
+                            netAmount: '16.39',
+                            taxAmount: '3.61',
+                            grossAmount: '20.00'
+                        }
                     ],
                     shippingByRate: [],
                     grandTotal: '20.00'

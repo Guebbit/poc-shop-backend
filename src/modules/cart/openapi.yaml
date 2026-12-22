@@ -14,6 +14,7 @@ x-error-codes:
     CART_ADDRESS_NOT_FOUND: { status: 404, description: 'The named address does not exist, or does not belong to the caller.' }
     CART_ADDRESS_REQUIRED: { status: 422, description: 'A shipping address is required and none was supplied or found on file.' }
     CART_BILLING_ADDRESS_REQUIRED: { status: 422, description: 'No billing address could be resolved — none was named, nothing ships, and the address book has no default.' }
+    CART_BUYER_TAX_CODE_REQUIRED: { status: 422, description: 'An invoice will be issued to a billing address in the shop''s own country, with no VAT number and no tax code, and the shop asks for the tax code: field error on `billingAddressId`.' }
     CART_CHANGED: { status: 409, description: 'The cart changed between the request that read it and this write — reload and retry.' }
     CART_EMPTY: { status: 409, description: 'Checkout was attempted on a cart with no lines.' }
     CART_LINE_LIMIT_REACHED: { status: 409, description: 'The cart already holds `NODE_CART_MAX_LINES` lines (100 by default), so a NEW product cannot be added — remove one first. Raising a line already there is never refused.' }
@@ -29,6 +30,8 @@ x-error-codes:
     CART_SHIPPING_NOT_APPLICABLE: { status: 409, description: 'The chosen shipping method does not apply to an all-digital cart.' }
     CART_TAX_RATE_MISSING: { status: 409, description: 'The shop has no VAT rate in force for the tax class of one or more lines, so they cannot be sold right now — see `errors[].details.lines`, one entry per refused line with its `productId`, `title` and `taxClass`. The shop''s staff are told; the buyer can remove those lines and buy the rest.' }
     CART_TOTAL_CHANGED: { status: 409, description: 'The total the buyer was shown is not the total this checkout would charge — a price, a shipping cost or the cart itself changed. `errors[].details` carries `expected` (what the request named) and `actual` (what the order would cost now), each `{ amount, currency }` with the amount as a decimal string; show the new total and let the buyer confirm.' }
+    CART_DIGITAL_COUNTRY_NOT_SUPPORTED: { status: 422, description: 'The billing country is outside what the shop sells digital content to (non-EU).' }
+    CART_DIGITAL_CROSS_BORDER_PAUSED: { status: 409, description: 'The shop paused cross-border digital sales: the EU-wide threshold of EUR 10 000 (or the shop''s own stop mark) would be passed. Staff are told.' }
     CART_SHIP_TO_COUNTRY_NOT_SUPPORTED: { status: 422, description: 'The address''s country is outside this deployment''s configured ship-to list.' }
     EMAIL_NOT_VERIFIED: { status: 403, description: 'Checkout requires a verified email address — see `POST /account/email-verification/resend`.' }
     REORDER_UNAVAILABLE: { status: 409, description: 'The past order named for reorder has no line left to add: every one was removed from the catalogue. An order with lines merely off sale answers 200, by the merge rule.' }
@@ -243,9 +246,9 @@ paths:
                 '404': [CART_ADDRESS_NOT_FOUND, CART_SHIPPING_METHOD_NOT_FOUND]
                 # A stored shipping choice the basket no longer fits (gone digital-only, outgrown the method) is not a
                 # refusal here: it reads as no choice, as in `GET /cart`'s `shipping.selected`.
-                '409': [CART_ADDRESS_NOT_APPLICABLE, CART_CHANGED, CART_EMPTY, CART_INSUFFICIENT_STOCK, CART_OPEN_ORDER_LIMIT_REACHED, CART_PAYMENT_METHOD_NOT_AVAILABLE, CART_PURCHASE_HOLD, CART_TAX_RATE_MISSING, CART_TOTAL_CHANGED, IDEMPOTENCY_IN_FLIGHT, CART_PRODUCT_UNAVAILABLE]
+                '409': [CART_ADDRESS_NOT_APPLICABLE, CART_CHANGED, CART_EMPTY, CART_INSUFFICIENT_STOCK, CART_OPEN_ORDER_LIMIT_REACHED, CART_PAYMENT_METHOD_NOT_AVAILABLE, CART_PURCHASE_HOLD, CART_TAX_RATE_MISSING, CART_TOTAL_CHANGED, IDEMPOTENCY_IN_FLIGHT, CART_PRODUCT_UNAVAILABLE, CART_DIGITAL_CROSS_BORDER_PAUSED]
                 # A `billingAddressId` that names none of the caller's addresses is the same 404 as `addressId`.
-                '422': [CART_ADDRESS_REQUIRED, CART_BILLING_ADDRESS_REQUIRED, CART_SHIPPING_METHOD_REQUIRED, CART_SHIP_TO_COUNTRY_NOT_SUPPORTED, IDEMPOTENCY_KEY_MISMATCH, CART_QUANTITY_LIMIT]
+                '422': [CART_ADDRESS_REQUIRED, CART_BILLING_ADDRESS_REQUIRED, CART_BUYER_TAX_CODE_REQUIRED, CART_SHIPPING_METHOD_REQUIRED, CART_SHIP_TO_COUNTRY_NOT_SUPPORTED, CART_DIGITAL_COUNTRY_NOT_SUPPORTED, IDEMPOTENCY_KEY_MISMATCH, CART_QUANTITY_LIMIT]
             security:
                 - bearerAuth: ['checkout:Cart']
             parameters:
@@ -581,7 +584,21 @@ components:
                         refuses with 422, `errors[].code` `CART_BILLING_ADDRESS_REQUIRED`. An
                         all-digital checkout asks for this one only. An id that matches none of the
                         caller's addresses refuses with 404, `CART_ADDRESS_NOT_FOUND`. Unlike the
-                        shipping address, billing is not held to `NODE_SHIP_TO_COUNTRIES`.
+                        shipping address, billing is not held to `NODE_SHIP_TO_COUNTRIES`. An
+                        invoice to a billing address in the shop's own country with no VAT number
+                        and no tax code, when the shop's settings ask for the tax code, refuses
+                        with 422, `CART_BUYER_TAX_CODE_REQUIRED`, as a field error here.
+                invoiceRequested:
+                    type: boolean
+                    description: >-
+                        The buyer ticked "I want an invoice". Stored on the order; with the shop's
+                        invoicing policy `on_request` it decides between a numbered invoice and a
+                        sale record. The IDs the shop asks for come from `GET /invoicing/settings/current`.
+                confirmCardCountry:
+                    type: boolean
+                    description: >-
+                        "I confirm I live in X": the buyer confirms the billing country when it
+                        differs from the country of the EU card, on digital lines.
                 paymentMethod:
                     allOf:
                         [

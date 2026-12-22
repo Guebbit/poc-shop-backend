@@ -7,12 +7,20 @@ audience: [staff, owner]
 
 **For the admin who sets the shop's VAT rates, and for anyone who sees a product the shop refuses to sell.** Each entry has the same three parts: what you see, what to do, whose job it is.
 
-| Something odd happened                             | Go to                                     |
-| -------------------------------------------------- | ----------------------------------------- |
-| Buyers are told a product cannot be sold right now | [No VAT rate for a product](#no-vat-rate) |
-| A VAT rate changes by law on a given day           | [A rate changes](#rate-changes)           |
-| A rate was typed wrongly                           | [A wrong rate](#wrong-rate)               |
-| A new shop has no rates at all                     | [A shop with no rates](#no-rates-at-all)  |
+| Something odd happened                                    | Go to                                                                |
+| --------------------------------------------------------- | -------------------------------------------------------------------- |
+| Buyers are told a product cannot be sold right now        | [No VAT rate for a product](#no-vat-rate)                            |
+| A VAT rate changes by law on a given day                  | [A rate changes](#rate-changes)                                      |
+| A rate was typed wrongly                                  | [A wrong rate](#wrong-rate)                                          |
+| A new shop has no rates at all                            | [A shop with no rates](#no-rates-at-all)                             |
+| An e-invoice was rejected by the network                  | [An e-invoice was rejected](#einvoice-rejected)                      |
+| A reissued invoice has an adjustment line                 | [A reissued invoice has an adjustment line](#invoice-reissue-review) |
+| A credit note came out smaller than the refund            | [A credit note came out smaller](#credit-note-short)                 |
+| Recording a payment is refused: no rate that day          | [The payment day has no VAT rate](#payment-day-no-rate)              |
+| An invoice line needs a VAT category                      | [A line's VAT category is unknown](#tax-category-review)             |
+| A stamp did not go through SdI                            | [A stamp was not paid through SdI](#stamp-outside-sdi)               |
+| The quarterly stamps to pay                               | [The quarterly stamps to pay](#quarterly-stamps)                     |
+| Digital sales to other EU countries paused or close to it | [Digital sales to other EU countries](#digital-cross-border)         |
 
 ## No VAT rate for a product {#no-vat-rate}
 
@@ -57,7 +65,7 @@ flowchart LR
 use it while older orders and invoices keep the rate they were sold at.
 
 **What to do.** On the **VAT rates** screen fill the form for the class, with the new rate as a percentage and the day
-it starts, and press **Add rate**. Past entries are never edited, so the screen is also the history. A day before today is refused.
+it starts, and press **Add rate**. Past entries are never edited, so the screen is also the history. A day before today is refused, except for a class's very first entry (see [The payment day has no VAT rate](#payment-day-no-rate)).
 
 **Whose job.** The admin. The shop asks for a fresh sign-in before it saves a rate, because every future price is split by it.
 → [The tax-rules module](../modules/tax-rules.md#what-is-in-force-on-a-day)
@@ -86,3 +94,74 @@ rate of every class you use on the **VAT rates** screen, with a start day of tod
 
 **Whose job.** The admin, once, when the shop is set up.
 → [Starting values](../modules/tax-rules.md#starting-values)
+
+## An e-invoice was rejected {#einvoice-rejected}
+
+**What you see.** A to-do "E-invoice rejected" for an order, and its **Tax documents** list on the order page reads "Rejected by the e-invoice network", with the network's words.
+
+**What to do.** Read the words. If the network never issued it (a data problem: a wrong code, a missing address), fix the data, then press **Send again** on that document:
+the same number and date go out again. If the buyer's side refused it, correct the billing address on the order instead; the invoice is cancelled and reissued. Then resolve the to-do.
+
+**Whose job.** Whoever edits orders. → [The e-invoicing port](../modules/invoicing.md#the-e-invoicing-port)
+
+## A reissued invoice has an adjustment line {#invoice-reissue-review}
+
+**What you see.** A to-do "Reissued invoice to check". Correcting the buyer reissued an invoice after a credit note had already taken part of it, and the new one carries an
+**adjustment line**: the money kept on a returned item, per VAT category and rate.
+
+**What to do.** Have your accountant check the adjustment line. If it is wrong, issue the credit note that corrects it with **Issue credit note** on the order page, then resolve the to-do.
+
+**Whose job.** Whoever issues credit notes. → [A reissue with an adjustment](../modules/invoicing.md#reissue-adjustment)
+
+## A credit note came out smaller than the refund {#credit-note-short}
+
+**What you see.** A to-do "Credit note smaller than the refund". A refund was bigger than what its invoice still stands for, so its credit note was capped or not written.
+
+**What to do.** Ask your accountant how to document the rest, issue what is owed by hand with **Issue credit note** on the order page, then resolve the to-do.
+
+**Whose job.** Whoever issues credit notes.
+
+## The payment day has no VAT rate {#payment-day-no-rate}
+
+**What you see.** Recording a payment is refused with a message on **Date received**: no rate (or no exemption reason) was in force that day.
+
+**What to do.** Add the earlier rate or reason on the **VAT rates** / **Country VAT rules** screen. A rate or reason may start before today when it is the first one for its class (or key); the start day must be on or
+before the day the money arrived. Then record the payment again.
+
+**Whose job.** The admin.
+
+## A line's VAT category is unknown {#tax-category-review}
+
+**What you see.** A to-do "Invoice line needs a VAT category". A product was taxed when it was ordered and was at 0 % by the day the money arrived, so the invoice kept the old rate and the line has no category.
+
+**What to do.** Ask your accountant which category (and, if exempt, which legal reason) applies. On the order page press **Fix a line's VAT category**, pick the line and the category (and the reason, if you may see the list), and the invoice is cancelled and
+reissued. Then resolve the to-do. The exempt category and its reasons are offered only to those who may read the VAT rules.
+
+**Whose job.** Whoever issues credit notes.
+
+## A stamp was not paid through SdI {#stamp-outside-sdi}
+
+**What you see.** A to-do "Stamp duty to settle outside SdI": an invoice, credit note or reissued invoice to a buyer abroad carries a stamp and did not go through SdI.
+
+**What to do.** How such a stamp is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+Record what you did in a note on the order, then resolve the to-do.
+
+**Whose job.** Whoever issues credit notes. → [Stamp duty](../modules/invoicing.md#stamp-duty)
+
+## Digital sales to other EU countries {#digital-cross-border}
+
+**What you see.** Either a to-do "Digital sales close to the stop mark" (this year's count reached 90 % of the stop mark), or "Digital sales to other EU countries paused": buyers in other EU countries are refused digital goods until the year turns or the
+stop mark is raised. A third to-do, "Digital sale: card country not verified", comes with a transfer or a provider that does not say where a card was issued.
+
+**What to do.** Talk to your accountant before the mark. To change the stop mark, add a new invoicing setting entry (admin screen **Invoicing settings**). For an unverified sale, check the buyer's country yourself and note it on the order.
+
+**Whose job.** The admin for the stop mark; whoever edits orders for an unverified sale. → [Cross-border digital sales](../modules/invoicing.md#digital)
+
+## The quarterly stamps to pay {#quarterly-stamps}
+
+**What you see.** The **Stamp duty** page under Sales → Stats shows, for each quarter of the year, the stamps of documents the e-invoice network accepted ("via SdI") and the stamps frozen on documents it has not accepted ("frozen, not sent").
+
+**What to do.** What the stamp is, when it applies and that the shop pays it by F24 each quarter: [LEGAL TEXT NEEDED: the stamp-duty owner note, EN + IT. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+A document that did not go through SdI is its own entry: [A stamp was not paid through SdI](#stamp-outside-sdi).
+
+**Whose job.** The admin, each quarter. → [Stamp duty](../modules/invoicing.md#stamp-duty)

@@ -28,8 +28,10 @@ import { eventually } from '@tests/eventually';
 import { creditNoteModel, invoiceModel } from '../../model';
 import { invoicingRepository } from '../../repository';
 import { waitForInvoice } from '../factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerModules([

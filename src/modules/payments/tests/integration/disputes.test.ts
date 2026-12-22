@@ -16,6 +16,8 @@ import { orderService } from '@modules/orders';
 import { resetDomainEvents } from '@kernel/events';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { paymentService } from '@modules/payments/services';
+import { openReturnRefund } from '@modules/payments/services/return-refunds';
+import { withTransaction } from '@infrastructure/runtime/database';
 import { deliver } from '@modules/payments/tests/deliver';
 import { registerPaymentProvider } from '@modules/payments/providers/registry';
 import { paymentRepository } from '@modules/payments/repository';
@@ -890,5 +892,56 @@ describe('keptInOtherCurrencyOn', () => {
         expect(
             await paymentService.keptInOtherCurrencyOn('65dc8a99604c307b702b5ccc')
         ).toBeUndefined();
+    });
+});
+
+/** A return refund of `amount` asked of the order's payment, in its own transaction. */
+const askReturnRefund = (orderId: string, amount: string) =>
+    withTransaction((session) =>
+        openReturnRefund(
+            orderId,
+            {
+                returnId: new Types.ObjectId().toHexString(),
+                amount,
+                currency: 'EUR',
+                lines: [],
+                shipping: '0.00'
+            },
+            callerContextAs('admin'),
+            session
+        )
+    );
+
+/** The `cause` of every `payment.return_refund_short` event written. */
+const shortCauses = () =>
+    outboxEventModel
+        .find({ name: 'payment.return_refund_short' })
+        .lean()
+        .exec()
+        .then((rows) =>
+            rows.map(
+                ({ payload }) =>
+                    // The event's contract: its payload carries a `cause` string.
+                    (payload as { cause: string }).cause
+            )
+        );
+
+describe('a return that asks for more than a lost chargeback left', () => {
+    it('names the lost chargeback as the cause: it wins over "used up"', async () => {
+        const { orderId, providerRef } = await paidOrder();
+        await deliverReport(providerRef, { status: 'lost', observedAt: at(60) });
+
+        await askReturnRefund(orderId, '30.00');
+
+        expect(await shortCauses()).toEqual(['chargeback_lost']);
+    });
+
+    it('names "used up" when nothing was lost to a chargeback', async () => {
+        const { orderId } = await paidOrder();
+        await paymentModel.updateOne({ orderId }, { amountRefunded: '100.00' });
+
+        await askReturnRefund(orderId, '30.00');
+
+        expect(await shortCauses()).toEqual(['used_up']);
     });
 });

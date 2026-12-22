@@ -43,8 +43,10 @@ import { carryOrderTo, fulfillmentOrdersOf } from '@modules/delivery/tests/facto
 import { deliveryService } from '@modules/delivery';
 import { OrderStatus } from '@types';
 import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 beforeEach(seedStartingRates);
 
 /** The modules whose routes this file sweeps. */

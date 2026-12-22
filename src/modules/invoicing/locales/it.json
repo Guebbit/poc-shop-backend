@@ -28,15 +28,53 @@
                 "shipping-title": "Spedizione",
                 "shipping-row": "Spedizione, tassata al {{rate}}",
                 "summary-title": "Riepilogo IVA",
-                "summary-row": "Tassato al {{rate}}",
                 "net-total": "Totale imponibile",
                 "tax-total": "Totale IVA",
                 "grand-total": "Totale generale",
                 "vat-number": "Partita IVA: {{number}}",
-                "vat-number-missing": "Partita IVA non configurata"
+                "vat-number-missing": "Partita IVA non configurata",
+                "summary-row-s": "Tassato al {{rate}}",
+                "summary-row-z": "Aliquota zero ({{rate}})",
+                "summary-row-e": "Esente ({{rate}})",
+                "exemption-note": "{{text}} — Natura {{natura}} — {{reference}}"
             },
             "partial-refund-line": "Rimborso",
-            "remainder-line": "Residuo della fattura {{invoice}} (beni come elencati), dopo le note di credito {{creditNotes}}"
+            "remainder-line": "Residuo della fattura {{invoice}} (beni come elencati), dopo le note di credito {{creditNotes}}",
+            "sale-record-title": "[LEGAL TEXT NEEDED: titolo del PDF del documento di vendita, scritto dal titolare del negozio o da un legale] Lorem ipsum",
+            "sale-record-meta-title": "Riepilogo ordine {{number}}",
+            "sale-record-notice": "[LEGAL TEXT NEEDED: la dicitura \"non è una fattura\" del documento di vendita, scritta dal titolare del negozio o da un legale] Lorem ipsum dolor sit amet.",
+            "credit-record-title": "[LEGAL TEXT NEEDED: titolo del PDF del documento di storno, scritto dal titolare del negozio o da un legale] Lorem ipsum",
+            "credit-record-meta-title": "Documento di storno {{number}}",
+            "credit-record-notice": "[LEGAL TEXT NEEDED: ogni riga stampata sul documento di storno, scritta dal titolare del negozio o da un legale] Lorem ipsum dolor sit amet.",
+            "return-code": "Codice di reso: {{code}}",
+            "einvoice-copy-line": "[LEGAL TEXT NEEDED: la riga \"copia della fattura elettronica\", scritta da un legale o dal commercialista del negozio] Lorem ipsum dolor sit amet.",
+            "stamp-line": "[LEGAL TEXT NEEDED: la riga dell'imposta di bollo, scritta dal commercialista del negozio] Lorem ipsum {{amount}}.",
+            "buyer-tax-code": "Codice fiscale dell'acquirente: {{code}}"
+        },
+        "document-not-found": "Questo ordine non ha un documento di questo tipo.",
+        "document-not-sendable": "Si può inviare di nuovo solo una fattura che la rete di fatturazione elettronica ha respinto come mai emessa.",
+        "credit-nothing": "Indica quali merci sono tornate, oppure un importo di cortesia: una delle due cose, non entrambe.",
+        "credit-over-room": "La fattura non ha tanto margine da stornare.",
+        "credit-goods-unknown": "Uno dei prodotti resi non è nella fattura.",
+        "line-not-found": "La fattura non ha una riga per quel prodotto.",
+        "category-reason-required": "Una riga esente richiede il motivo dell'esenzione.",
+        "category-reason-refused": "Una riga a aliquota zero non ha un motivo di esenzione.",
+        "category-reason-unknown": "Quel motivo di esenzione non era in vigore nel giorno della fattura.",
+        "category-exempt-refused": "Puoi scegliere solo aliquota zero; le righe esenti richiedono un ruolo che gestisce l'IVA.",
+        "category-nothing-left": "Non resta nulla di fatturato da correggere."
+    },
+    "validation": {
+        "attributes": {
+            "askedIds": "ID richiesti",
+            "consumerInvoicePolicy": "politica di fatturazione ai consumatori",
+            "goods": "merce restituita",
+            "goodwillAmount": "importo di cortesia",
+            "goodwillVatWindow": "finestra IVA di cortesia",
+            "months": "mesi",
+            "pdfNotice": "avviso sul documento",
+            "pdfTitle": "titolo del documento",
+            "reasonKey": "motivo",
+            "stopMark": "soglia di blocco"
         }
     }
 }

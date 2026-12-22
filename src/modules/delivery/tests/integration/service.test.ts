@@ -183,7 +183,7 @@ describe('the fulfillment orders of a paid order', () => {
             status: OrderStatus.pending
         });
         // The listener is wired by the app's module registry; this stands in for its trigger.
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await settleOutboxNudges();
 
         const all = await fulfillmentOrderRepository.findByOrderId(String(order._id));
@@ -359,7 +359,7 @@ describe('a staff order sent with two lines for one product', () => {
             admin
         );
         const orderId = String(asSuccess(placed).data._id);
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
 
         const shipped = await shipFrom(orderId);
 

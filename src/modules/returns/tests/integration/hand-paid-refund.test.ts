@@ -24,8 +24,10 @@ import { paymentService, PAYMENT_REFUNDED } from '@modules/payments';
 import returnsModule from '../../module';
 import { returnService } from '../../services';
 import { returnRepository } from '../../repository';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The audit rows written since the test began. */
 let audited: AuditEntry[] = [];

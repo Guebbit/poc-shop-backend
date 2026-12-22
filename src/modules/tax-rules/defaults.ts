@@ -50,6 +50,7 @@ const countryDefaultsSchema = z.strictObject({
                     naturaCodes: z.array(z.string().min(1)).min(1)
                 })
                 .optional(),
+            goodwillVatWindow: z.strictObject({ months: z.number().int().min(1) }).optional(),
             validFrom: daySchema
         })
     )

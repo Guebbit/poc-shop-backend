@@ -78,7 +78,9 @@ const ensureAddress = (caller: Caller): Promise<void> =>
                       street: 'Via Roma 1',
                       city: 'Modena',
                       zip: '41121',
-                      country: 'IT'
+                      country: 'IT',
+                      // An Italian invoice buyer needs one: checkout refuses the order without it.
+                      taxCode: 'RSSMRA80A01H501U'
                   })
         )
         .then(() => undefined);
@@ -107,7 +109,7 @@ const ensureAddress = (caller: Caller): Promise<void> =>
 export const checkout = async (
     caller: Caller,
     lines: Line[],
-    options: { shippingMethodId?: string; paymentMethod?: string } = {}
+    options: { shippingMethodId?: string; paymentMethod?: string; invoiceRequested?: boolean } = {}
 ): Promise<string> => {
     await ensureAddress(caller);
     for (const line of lines) await caller.call('POST', '/cart/items', line);

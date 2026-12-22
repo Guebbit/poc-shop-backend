@@ -83,6 +83,16 @@ describe('bootstrap', () => {
         expect(created.every(({ actorRole }) => actorRole === 'system')).toBe(true);
     });
 
+    it('carries the defaults file’s goodwill window into the stored country setting', async () => {
+        const window = defaultsFor('IT')?.countrySettings[0].goodwillVatWindow;
+        expect(window).toBeDefined();
+
+        await taxRulesService.bootstrap('IT');
+
+        const rules = await taxRulesService.countryRulesAt(new Date());
+        expect(rules.goodwillVatWindow).toEqual(window);
+    });
+
     it('adds nothing when run a second time', async () => {
         await taxRulesService.bootstrap('IT');
         const first = await counts();

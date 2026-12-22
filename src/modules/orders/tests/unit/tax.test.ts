@@ -108,6 +108,54 @@ describe('orderTaxBreakdown — a fully-VAT order', () => {
     });
 });
 
+/** A line at 0 % under a category. */
+const zeroLine = (price: number, vatCategory: 'Z' | 'E'): TaxableLineItem => ({
+    quantity: 1,
+    product: { price, taxRate: 0, vatCategory }
+});
+
+describe('orderTaxBreakdown — rows keyed by category and rate', () => {
+    it('gives a zero-rated and an exempt line a row each, never one shared 0 % row', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [zeroLine(10, 'Z'), zeroLine(20, 'E')],
+            currency: 'EUR'
+        });
+
+        expect(
+            breakdown.taxSummary.map((row) => [row.category, row.rate, row.grossAmount])
+        ).toEqual([
+            ['Z', 0, '10.00'],
+            ['E', 0, '20.00']
+        ]);
+        expect(breakdown.taxTotal).toBe('0.00');
+    });
+
+    it('keeps a taxed row apart from the 0 % rows', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(122, 1, 0.22), zeroLine(20, 'E')],
+            currency: 'EUR'
+        });
+
+        expect(breakdown.taxSummary.map((row) => row.category)).toEqual(['E', 'S']);
+    });
+
+    it('puts the shipping of a free-only order in the S row at the standard rate', () => {
+        const breakdown = orderTaxBreakdown({
+            items: [line(0, 1, 0)],
+            shippingCost: '5.00',
+            standardRate: 0.22,
+            currency: 'EUR'
+        });
+
+        expect(
+            breakdown.shippingByRate.map((row) => [row.category, row.rate, row.grossAmount])
+        ).toEqual([['S', 0.22, '5.00']]);
+        expect(breakdown.taxSummary.some((row) => row.category === 'S' && row.rate === 0.22)).toBe(
+            true
+        );
+    });
+});
+
 describe('orderTaxBreakdown — shipping, apportioned pro-rata by line value', () => {
     it("folds shipping's own tax into taxTotal, on top of the lines' own", () => {
         /**
@@ -239,13 +287,19 @@ describe('orderTaxBreakdown — shipping when no shipped line has a value', () =
         });
 
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0.22, netAmount: '20.49', taxAmount: '4.51', grossAmount: '25.00' }
+            {
+                category: 'S',
+                rate: 0.22,
+                netAmount: '20.49',
+                taxAmount: '4.51',
+                grossAmount: '25.00'
+            }
         ]);
         expect(breakdown.shippingTaxAmount).toBe('0.90');
         expect(breakdown.shippingNetAmount).toBe('4.10');
         expect(breakdown.taxTotal).toBe('4.51');
         expect(breakdown.shippingByRate).toEqual([
-            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+            { category: 'S', rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
         ]);
     });
 
@@ -258,7 +312,7 @@ describe('orderTaxBreakdown — shipping when no shipped line has a value', () =
         });
 
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+            { category: 'S', rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
         ]);
         expect(breakdown.taxTotal).toBe('0.90');
     });
@@ -272,7 +326,7 @@ describe('orderTaxBreakdown — shipping when no shipped line has a value', () =
         });
 
         expect(breakdown.shippingByRate).toEqual([
-            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+            { category: 'S', rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
         ]);
         expect(breakdown.taxTotal).toBe('0.90');
     });
@@ -374,7 +428,7 @@ describe('orderTaxBreakdown — taxSummary, one row per distinct rate', () => {
         const breakdown = orderTaxBreakdown({ items: [line(50, 1, 0)], currency: 'EUR' });
 
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0, netAmount: '50.00', taxAmount: '0.00', grossAmount: '50.00' }
+            { category: 'S', rate: 0, netAmount: '50.00', taxAmount: '0.00', grossAmount: '50.00' }
         ]);
     });
 
@@ -542,7 +596,7 @@ describe('orderTaxBreakdown — VAT rounded once per rate (EN 16931 BR-CO-17), w
         expect(breakdown.taxTotal).toBe('0.05');
         expect(breakdown.netTotal).toBe('0.25');
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0.22, netAmount: '0.25', taxAmount: '0.05', grossAmount: '0.30' }
+            { category: 'S', rate: 0.22, netAmount: '0.25', taxAmount: '0.05', grossAmount: '0.30' }
         ]);
     });
 
@@ -577,12 +631,24 @@ describe('orderTaxBreakdown — VAT rounded once per rate (EN 16931 BR-CO-17), w
         });
 
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0.1, netAmount: '16.59', taxAmount: '1.66', grossAmount: '18.25' },
-            { rate: 0.22, netAmount: '36.11', taxAmount: '7.94', grossAmount: '44.05' }
+            {
+                category: 'S',
+                rate: 0.1,
+                netAmount: '16.59',
+                taxAmount: '1.66',
+                grossAmount: '18.25'
+            },
+            {
+                category: 'S',
+                rate: 0.22,
+                netAmount: '36.11',
+                taxAmount: '7.94',
+                grossAmount: '44.05'
+            }
         ]);
         expect(breakdown.shippingByRate).toEqual([
-            { rate: 0.1, netAmount: '1.60', taxAmount: '0.15', grossAmount: '1.75' },
-            { rate: 0.22, netAmount: '3.49', taxAmount: '0.76', grossAmount: '4.25' }
+            { category: 'S', rate: 0.1, netAmount: '1.60', taxAmount: '0.15', grossAmount: '1.75' },
+            { category: 'S', rate: 0.22, netAmount: '3.49', taxAmount: '0.76', grossAmount: '4.25' }
         ]);
         expect(breakdown.lines).toEqual([
             { taxAmount: '7.18', netAmount: '32.62', grossAmount: '39.80' },
@@ -607,8 +673,14 @@ describe('orderTaxBreakdown — VAT rounded once per rate (EN 16931 BR-CO-17), w
         });
 
         expect(breakdown.taxSummary).toEqual([
-            { rate: 0, netAmount: '10.00', taxAmount: '0.00', grossAmount: '10.00' },
-            { rate: 0.22, netAmount: '8.20', taxAmount: '1.80', grossAmount: '10.00' }
+            { category: 'S', rate: 0, netAmount: '10.00', taxAmount: '0.00', grossAmount: '10.00' },
+            {
+                category: 'S',
+                rate: 0.22,
+                netAmount: '8.20',
+                taxAmount: '1.80',
+                grossAmount: '10.00'
+            }
         ]);
     });
 
@@ -647,7 +719,7 @@ describe('lineTaxFromRateTotals — an issued document re-derives its lines from
         const lines = lineTaxFromRateTotals(
             [line(0.1, 1, 0.22), line(0.1, 1, 0.22), line(0.1, 1, 0.22), line(1, 1, 0)],
             'EUR',
-            new Map([[0.22, '0.05']])
+            new Map([['S:0.22', '0.05']])
         );
 
         expect(lines.map((row) => row.taxAmount)).toEqual(['0.03', '0.01', '0.01', '0.00']);

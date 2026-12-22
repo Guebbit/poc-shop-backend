@@ -180,7 +180,7 @@ export const SHARED_RULES: Readonly<Record<string, SharedRuleEntry>> = {
                     shape: 'verbatim',
                     field: 'vat',
                     description:
-                        'The tax classes a product may carry and the VAT categories a country may allow.'
+                        'The tax classes a product may carry, the VAT categories a country may allow, the EU member states and the EU-wide digital-sales threshold.'
                 }
             ]
         }

@@ -31,8 +31,10 @@ import type { Payment } from '@types';
 import { loginWithCookie } from './support';
 import { emptyFileSandbox } from '@tests/file-sandbox';
 import { settleInlineExports } from '../../services/export';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 // A requested export is built in the background and written to the sandbox: wait, then sweep.
 afterEach(() => settleInlineExports().then(emptyFileSandbox));

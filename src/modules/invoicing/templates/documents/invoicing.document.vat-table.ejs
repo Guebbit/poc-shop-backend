@@ -11,7 +11,7 @@
     <tbody>
         <% rows.forEach(function(row) { %>
             <tr>
-                <td><%= row.description %></td>
+                <td><%= row.description %><% if (row.exemptionNote) { %><div class="secondary"><%= row.exemptionNote %></div><% } %></td>
                 <td class="num"><%= row.netAmount %></td>
                 <td class="num"><%= row.taxAmount %></td>
                 <td class="num"><%= row.grossAmount %></td>

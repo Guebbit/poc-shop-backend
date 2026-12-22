@@ -7,7 +7,8 @@
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { successResponse } from '@infrastructure/http/response';
-import { catchAs, namedHandler } from '@infrastructure/http/controller';
+import { catchAs, namedHandler, parseBody } from '@infrastructure/http/controller';
+import { readInput } from '@infrastructure/http/request';
 import { requireId } from '@infrastructure/http/ids';
 import { toStoredId } from '@infrastructure/persistence/create-repository';
 import { blankToUndefined } from '@infrastructure/http/schemas';
@@ -19,6 +20,25 @@ export const getSalesStats = statsHandler(
     'getSalesStats',
     z.strictObject({ ...periodFields, interval: intervalField }),
     (period) => statsService.getSalesStats(period)
+);
+
+/** `GET /stats/stamp-duty`: the year's frozen stamps by quarter. A year, not a period. */
+export const getStampDutyStats = namedHandler(
+    'getStampDutyStats',
+    (request: Request, response: Response) => {
+        const query = parseBody(
+            z.strictObject({ year: z.coerce.number().int().min(2000).max(2999) }),
+            readInput(request, { surface: 'list' }),
+            response
+        );
+        if (!query) return undefined;
+        return statsService
+            .getStampDutyStats(query.year)
+            .then((data) => {
+                successResponse(response, data);
+            })
+            .catch(catchAs(response, 'getStampDutyStats'));
+    }
 );
 
 /** `GET /stats/products`. */

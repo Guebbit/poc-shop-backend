@@ -179,7 +179,8 @@ export const refundUnrecordedOpening = (
  * @param short.asked - what the return owes the buyer, a decimal
  * @param short.opened - what the refund record opened for, a decimal (`0.00` when none was)
  * @param short.currency - the ISO code of both figures
- * @param short.cause - `no_payment`: nothing paid stands behind the return; `used_up`: the payment had less left
+ * @param short.cause - `no_payment`: nothing paid stands behind the return; `used_up`: the payment had less left;
+ *   `chargeback_lost`: the buyer's bank already gave the money back
  * @param dueAt - when it is overdue
  */
 export const returnRefundShortOpening = (
@@ -189,7 +190,7 @@ export const returnRefundShortOpening = (
         asked: string;
         opened: string;
         currency: string;
-        cause: 'no_payment' | 'used_up';
+        cause: 'no_payment' | 'used_up' | 'chargeback_lost';
     },
     dueAt: Date
 ): ShopOpening => ({
@@ -198,12 +199,15 @@ export const returnRefundShortOpening = (
     link: { type: TaskLinkType.return, id: short.returnId },
     subject: 'Return refund is smaller than owed',
     message:
-        `Return ${short.returnId} of order ${short.orderId}: ${short.asked} ${short.currency} was owed, ${short.opened} ${short.currency} could be sent; ` +
-        (short.cause === 'no_payment'
-            ? 'no succeeded payment stands behind the order, so nothing was sent. '
-            : 'the rest of the payment already went back another way. ') +
-        'Check whether the buyer got what this return is owed and pay any rest outside the app. ' +
-        'A return that is still received stays open until you press "Close return" on it, which clears this; otherwise close this yourself.',
+        short.cause === 'chargeback_lost'
+            ? `Return ${short.returnId} of order ${short.orderId}: ${short.asked} ${short.currency} was owed. ` +
+              "The buyer's bank already gave the money back (lost chargeback). Do not refund again. Close the return. Ask your accountant whether a credit note is needed."
+            : `Return ${short.returnId} of order ${short.orderId}: ${short.asked} ${short.currency} was owed, ${short.opened} ${short.currency} could be sent; ` +
+              (short.cause === 'no_payment'
+                  ? 'no succeeded payment stands behind the order, so nothing was sent. '
+                  : 'the rest of the payment already went back another way. ') +
+              'Check whether the buyer got what this return is owed and pay any rest outside the app. ' +
+              'A return that is still received stays open until you press "Close return" on it, which clears this; otherwise close this yourself.',
     dueAt
 });
 
@@ -516,4 +520,223 @@ export const accountReviewOpening = (userId: string, now: Date): ShopOpening => 
     subject: 'Account flagged for review',
     message: `Account ${userId} canceled paid orders over the limit. Review it: place a purchase hold, or lift the flag.`,
     dueAt: new Date(now.getTime() + REVIEW_WINDOW_MS)
+});
+
+/** How long staff have to review a credit note, a reissue, a category or a stamp: a working week. */
+const INVOICE_REVIEW_WINDOW_MS = 5 * DAY_MS;
+
+/** How long an e-invoice the network rejected may wait before it is overdue. */
+const EINVOICE_WINDOW_MS = 2 * DAY_MS;
+
+/**
+ * What an order's credit documents leave open: a refund bigger than what the invoice had left, or a
+ * cancel by an operator with no refund while the invoice still stands. Staff decide whether a credit
+ * note is owed.
+ *
+ * @param orderId - the order the credit is about
+ * @param text - what to tell staff, after the order id
+ * @param now - the clock
+ * @param paymentId - the payment a refund came off: the to-do links it instead of the order
+ */
+export const creditNoteReviewOpening = (
+    orderId: string,
+    text: string,
+    now: Date,
+    paymentId?: string
+): ShopOpening => ({
+    kind: TaskKind.credit_note_review,
+    routeSet: 'CreditNoteIssuing',
+    link:
+        paymentId === undefined
+            ? { type: TaskLinkType.order, id: orderId }
+            : { type: TaskLinkType.payment, id: paymentId },
+    subject: 'Credit note to review',
+    message: `Order ${orderId}: ${text} Issue a credit note on the order page if one is owed.`,
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * An invoice the e-invoice network rejected. "Never issued" is a data problem staff fix and send
+ * again with the same number and date; "refused by the buyer" is corrected through the billing
+ * address.
+ *
+ * @param rejected - the document and why it was rejected
+ * @param rejected.orderId - the order the invoice belongs to
+ * @param rejected.number - the document's number
+ * @param rejected.rejection - which kind of rejection
+ * @param rejected.reason - the network's words, when it gave any
+ * @param now - the clock
+ */
+export const einvoiceRejectedOpening = (
+    rejected: {
+        orderId: string;
+        documentId: string;
+        number: string;
+        rejection: 'never_issued' | 'refused_by_buyer';
+        reason?: string | undefined;
+    },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.einvoice_rejected,
+    routeSet: 'OrderEditing',
+    link: { type: TaskLinkType.order, id: rejected.orderId },
+    subject: `E-invoice ${rejected.number} rejected`,
+    message:
+        `Invoice ${rejected.number} of order ${rejected.orderId} was rejected by the e-invoice network` +
+        (rejected.reason ? `: ${rejected.reason}. ` : '. ') +
+        (rejected.rejection === 'never_issued'
+            ? 'It was never issued: fix the data it complains about, then send it again from the order page (same number, same date).'
+            : "The buyer's side refused it: correct the billing address on the order, which cancels the invoice and issues a new one."),
+    dueAt: new Date(now.getTime() + EINVOICE_WINDOW_MS)
+});
+
+/**
+ * Cross-border digital sales are paused at checkout: last year went over the EU-wide threshold, or
+ * this year reached the shop's stop mark. Staff who manage the invoicing settings decide.
+ *
+ * @param pause - the year and why
+ * @param pause.year - the year counted
+ * @param pause.reason - what stopped the sales
+ * @param now - the clock
+ */
+export const digitalPausedOpening = (
+    pause: { year: number; reason: 'last_year_over_threshold' | 'stop_mark' },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.digital_cross_border_paused,
+    routeSet: 'InvoicingSettingManagement',
+    link: { type: TaskLinkType.tax_class, id: String(pause.year) },
+    subject: 'Digital sales to other EU countries are paused',
+    message:
+        (pause.reason === 'last_year_over_threshold'
+            ? `Last year (${String(pause.year - 1)}) the cross-border digital sales went over the EU-wide threshold, so checkout refuses them.`
+            : `This year (${String(pause.year)}) the cross-border digital sales reached the stop mark in the invoicing settings, so checkout refuses them.`) +
+        ' Ask your accountant whether to register for the EU one-stop shop (OSS), then change the stop mark in the invoicing settings when it is decided.',
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * This year's cross-border digital sales are at or over 90 percent of the stop mark.
+ *
+ * @param near - the count and the stop mark
+ * @param near.year - the year counted
+ * @param near.count - the counted net amount
+ * @param near.stopMark - the stop mark in the settings
+ * @param now - the clock
+ */
+export const digitalNearPauseOpening = (
+    near: { year: number; count: string; stopMark: string },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.digital_cross_border_near_pause,
+    routeSet: 'InvoicingSettingManagement',
+    link: { type: TaskLinkType.tax_class, id: String(near.year) },
+    subject: 'Digital sales to other EU countries are near the pause',
+    message: `This year's cross-border digital sales are ${near.count}, close to the stop mark of ${near.stopMark}. At the stop mark checkout pauses them. Ask your accountant whether to register for the EU one-stop shop (OSS) before then.`,
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * Money arrived for digital goods with no card country to check against the billing country (a
+ * bank transfer, or a provider that does not say). Staff check where the buyer lives.
+ *
+ * @param orderId - the order with the digital lines
+ * @param now - the clock
+ */
+export const digitalCountryUnverifiedOpening = (orderId: string, now: Date): ShopOpening => ({
+    kind: TaskKind.digital_country_unverified,
+    routeSet: 'OrderEditing',
+    link: { type: TaskLinkType.order, id: orderId },
+    subject: "Digital order: the buyer's country is not verified",
+    message: `Order ${orderId} has digital goods and was paid without a card country to check the billing country against. Check where the buyer lives and correct the billing address if it is wrong.`,
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * An invoice was reissued with adjustment lines: money kept on returned items, per VAT category and
+ * rate. Staff have the accountant check it.
+ *
+ * @param reissue - what the reissue carried
+ * @param reissue.orderId - the order whose invoice was reissued
+ * @param reissue.number - the new invoice's number
+ * @param reissue.adjustments - what each adjustment line nets
+ * @param now - the clock
+ */
+export const invoiceReissueReviewOpening = (
+    reissue: {
+        orderId: string;
+        number: string;
+        adjustments: readonly { category: string; rate: number; amount: string }[];
+    },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.invoice_reissue_review,
+    routeSet: 'CreditNoteIssuing',
+    link: { type: TaskLinkType.order, id: reissue.orderId },
+    subject: `Invoice ${reissue.number} was reissued with an adjustment`,
+    message:
+        `Order ${reissue.orderId}: invoice ${reissue.number} replaced a cancelled one and carries adjustment lines: ` +
+        reissue.adjustments
+            .map((line) => `${line.amount} at ${line.category} ${String(line.rate * 100)}%`)
+            .join(', ') +
+        '. Have your accountant check it. The order page has the credit-note action that corrects it.',
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * Lines whose class dropped to 0 percent before payment kept their taxed rate: staff pick `Z` or
+ * `E` for each.
+ *
+ * @param unresolved - the order and its lines
+ * @param unresolved.orderId - the order whose lines need a category
+ * @param unresolved.paidOn - the payment day on the shop calendar
+ * @param unresolved.lines - the lines left unresolved, each with the day its class's 0 % entry started
+ * @param now - the clock
+ */
+export const taxCategoryReviewOpening = (
+    unresolved: {
+        orderId: string;
+        paidOn: string;
+        lines: readonly { productId: string; taxClass: string; zeroSince?: string }[];
+    },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.tax_category_review,
+    routeSet: 'CreditNoteIssuing',
+    link: { type: TaskLinkType.order, id: unresolved.orderId },
+    subject: 'Pick the VAT category of a line',
+    message:
+        `Order ${unresolved.orderId}: paid on ${unresolved.paidOn}, ${String(unresolved.lines.length)} line(s) were at 0% VAT that day and kept the rate they were sold at: ` +
+        unresolved.lines
+            .map(
+                (line) =>
+                    `product ${line.productId} (${line.taxClass}${line.zeroSince === undefined ? '' : `, 0% since ${line.zeroSince}`})`
+            )
+            .join(', ') +
+        '. Ask your accountant whether each is zero-rated or exempt, then pick it on the order page; that reissues the invoice. Resolve this when done.',
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * A stamped document went to a buyer outside Italy under an e-invoice provider that does not send
+ * through SdI, so its stamp duty must be paid another way.
+ *
+ * @param stamped - the document
+ * @param stamped.orderId - the order the stamped document belongs to
+ * @param stamped.number - the document's number
+ * @param now - the clock
+ */
+export const stampOutsideSdiOpening = (
+    stamped: { orderId: string; number: string; documentKind: 'invoice' | 'credit_note' },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.stamp_outside_sdi,
+    routeSet: 'CreditNoteIssuing',
+    link: { type: TaskLinkType.order, id: stamped.orderId },
+    subject: `Stamp duty of ${stamped.number} did not go through SdI`,
+    message:
+        `The ${stamped.documentKind === 'invoice' ? 'invoice' : 'credit note'} ${stamped.number} of order ${stamped.orderId} carries a stamp duty and went to a buyer outside Italy without passing through SdI. ` +
+        "[LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.] " +
+        'Note how you settled it on this to-do, then resolve it.',
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });

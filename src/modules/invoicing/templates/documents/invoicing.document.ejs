@@ -72,6 +72,10 @@
         <div class="notice"><%= reversalNotice %></div>
     <% } %>
 
+    <% (typeof notices !== 'undefined' ? notices : []).forEach(function(line) { %>
+        <div class="notice"><%= line %></div>
+    <% }); %>
+
     <table class="meta">
         <tr>
             <td><div class="caption"><%= meta.numberCaption %></div><div class="value"><%= meta.number %></div></td>
@@ -98,6 +102,9 @@
                     <% if (billing.vatNumberLine) { %>
                         <div class="secondary"><%= billing.vatNumberLine %></div>
                     <% } %>
+                    <% if (billing.taxCodeLine) { %>
+                        <div class="secondary"><%= billing.taxCodeLine %></div>
+                    <% } %>
                 <% } else if (typeof buyerErasedNotice !== 'undefined' && buyerErasedNotice) { %>
                     <div class="caption"><%= parties.buyerCaption %></div>
                     <div class="secondary"><em><%= buyerErasedNotice %></em></div>
@@ -122,7 +129,7 @@
         <tbody>
             <% vat.rows.forEach(function(row) { %>
                 <tr>
-                    <td class="strong"><%= row.description %></td>
+                    <td class="strong"><%= row.description %><% if (row.exemptionNote) { %><div class="secondary"><%= row.exemptionNote %></div><% } %></td>
                     <td class="num"><%= row.quantity %></td>
                     <td class="num"><%= row.unitPrice %></td>
                     <td class="num"><%= row.netAmount %></td>
@@ -154,5 +161,9 @@
             </td>
         </tr>
     </table>
+
+    <% (typeof acceptedLines !== 'undefined' ? acceptedLines : []).forEach(function(line) { %>
+        <div class="secondary"><%= line %></div>
+    <% }); %>
 </body>
 </html>

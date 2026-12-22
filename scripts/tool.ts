@@ -23,6 +23,7 @@ const TOOLS: ReadonlyMap<string, string> = new Map([
     ['config:check', 'scripts/ops/check-config.ts'],
     ['access:bootstrap', 'src/modules/access/scripts/bootstrap-access.ts'],
     ['tax-rules:bootstrap', 'src/modules/tax-rules/scripts/bootstrap-tax-rules.ts'],
+    ['invoicing:bootstrap', 'src/modules/invoicing/scripts/bootstrap-invoicing.ts'],
     ['zammad:setup', 'scripts/ops/zammad-setup.ts'],
     ['zammad:replay-erasures', 'scripts/ops/zammad-replay-erasures.ts'],
     ['ops:reapply-erasures', 'scripts/ops/reapply-erasures.ts'],

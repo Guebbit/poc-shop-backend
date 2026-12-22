@@ -16,35 +16,50 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | Orders, stock and parcels | [Orders, stock and parcels that need a person](./when-something-goes-wrong-orders-and-delivery.md) |
 | VAT and invoices          | [VAT and invoices that need a person](./when-something-goes-wrong-invoices-and-vat.md)             |
 
-| Something odd happened                                                 | Go to                                                                                                  |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| A refund is owed and the money must be paid back by hand               | [A refund owed by hand](./when-something-goes-wrong-refunds.md#refund-owed-by-hand)                    |
-| The card refused to take a refund back                                 | [A card refund the card refused](./when-something-goes-wrong-refunds.md#card-refund-refused)           |
-| The bank sent a refund back after the shop had marked it paid          | [A refund the bank sent back](./when-something-goes-wrong-refunds.md#refund-bounced)                   |
-| A buyer asked their bank to take a card payment back (a dispute)       | [A card dispute](./when-something-goes-wrong-refunds.md#card-dispute)                                  |
-| The buyer was asked how they want their money and has not answered     | [The buyer does not answer](./when-something-goes-wrong-refunds.md#buyer-silent)                       |
-| A refund was also made in the provider's own dashboard                 | [Refunded in the dashboard as well](./when-something-goes-wrong-refunds.md#refund-covered-elsewhere)   |
-| Two refunds were opened by mistake                                     | [Two refunds by mistake](./when-something-goes-wrong-refunds.md#two-refunds)                           |
-| The provider took money for a payment the shop has no record of        | [Money for an unknown payment](./when-something-goes-wrong-refunds.md#unknown-payment)                 |
-| A card payment has waited at the provider for over an hour             | [A payment stuck in flight](./when-something-goes-wrong-refunds.md#payment-stuck-in-flight)            |
-| A payment shows as refunded more than the buyer paid                   | [A payment refunded more than paid](./when-something-goes-wrong-refunds.md#refunded-more-than-paid)    |
-| A return was received but its refund will never come the usual way     | [A return that cannot finish](./when-something-goes-wrong-returns.md#return-cannot-finish)             |
-| A return was approved but the buyer never sent the goods               | [The buyer never sent it back](./when-something-goes-wrong-returns.md#buyer-never-sent-it)             |
-| A return parcel was lost on its way back to the shop                   | [The return parcel was lost](./when-something-goes-wrong-returns.md#return-parcel-lost)                |
-| A return for a faulty or wrong item needs a decision                   | [A faulty item: repair, replace, refund or reduce](./when-something-goes-wrong-returns.md#faulty-item) |
-| Money arrived by bank transfer for an order that was already cancelled | [A transfer for a cancelled order](./when-something-goes-wrong-orders-and-delivery.md#late-transfer)   |
-| The shelf holds fewer units than the orders promised                   | [Fewer on the shelf than promised](./when-something-goes-wrong-orders-and-delivery.md#fewer-on-shelf)  |
-| An order stays in "being prepared" and nothing moves                   | [An order stuck in processing](./when-something-goes-wrong-orders-and-delivery.md#stuck-in-processing) |
-| A parcel left a long time ago and nobody recorded its arrival          | [Shipped but not arrived](./when-something-goes-wrong-orders-and-delivery.md#shipped-not-arrived)      |
-| A parcel was lost, or damaged on the way, and the buyer never got it   | [A parcel lost or damaged](./when-something-goes-wrong-orders-and-delivery.md#lost-parcel)             |
-| A parcel was lost and the shelf has none left to send again            | [Lost, and none left](./when-something-goes-wrong-orders-and-delivery.md#lost-none-left)               |
-| A parcel marked lost has arrived after all                             | [The lost parcel arrived](./when-something-goes-wrong-orders-and-delivery.md#lost-parcel-arrived)      |
-| A parcel came back to the shop (returned to sender)                    | [It came back to us](./when-something-goes-wrong-orders-and-delivery.md#parcel-came-back)              |
-| Buyers are told a product cannot be sold right now: no VAT rate for it | [No VAT rate for a product](./when-something-goes-wrong-invoices-and-vat.md#no-vat-rate)               |
-| A VAT rate changes by law on a given day                               | [A rate changes](./when-something-goes-wrong-invoices-and-vat.md#rate-changes)                         |
-| A VAT rate was typed wrongly                                           | [A wrong rate](./when-something-goes-wrong-invoices-and-vat.md#wrong-rate)                             |
-| A new shop has no VAT rates at all                                     | [A shop with no rates](./when-something-goes-wrong-invoices-and-vat.md#no-rates-at-all)                |
-| The server stopped while a refund, stock change or shipment was sent   | [After the server crashed](#after-server-crashed)                                                      |
+| Something odd happened                                                 | Go to                                                                                                       |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| A refund is owed and the money must be paid back by hand               | [A refund owed by hand](./when-something-goes-wrong-refunds.md#refund-owed-by-hand)                         |
+| A refund went out but its credit note is smaller                       | [A refund only partly on a credit note](./when-something-goes-wrong-refunds.md#refund-partly-credited)      |
+| A credit note is owed with no refund behind it                         | [Issue a credit note yourself](./when-something-goes-wrong-refunds.md#issue-credit-note)                    |
+| A warning says the goodwill-VAT window has passed                      | [A late goodwill refund](./when-something-goes-wrong-refunds.md#late-goodwill)                              |
+| The card refused to take a refund back                                 | [A card refund the card refused](./when-something-goes-wrong-refunds.md#card-refund-refused)                |
+| The bank sent a refund back after the shop had marked it paid          | [A refund the bank sent back](./when-something-goes-wrong-refunds.md#refund-bounced)                        |
+| A buyer asked their bank to take a card payment back (a dispute)       | [A card dispute](./when-something-goes-wrong-refunds.md#card-dispute)                                       |
+| The buyer was asked how they want their money and has not answered     | [The buyer does not answer](./when-something-goes-wrong-refunds.md#buyer-silent)                            |
+| A refund was also made in the provider's own dashboard                 | [Refunded in the dashboard as well](./when-something-goes-wrong-refunds.md#refund-covered-elsewhere)        |
+| Two refunds were opened by mistake                                     | [Two refunds by mistake](./when-something-goes-wrong-refunds.md#two-refunds)                                |
+| The provider took money for a payment the shop has no record of        | [Money for an unknown payment](./when-something-goes-wrong-refunds.md#unknown-payment)                      |
+| A card payment has waited at the provider for over an hour             | [A payment stuck in flight](./when-something-goes-wrong-refunds.md#payment-stuck-in-flight)                 |
+| A payment shows as refunded more than the buyer paid                   | [A payment refunded more than paid](./when-something-goes-wrong-refunds.md#refunded-more-than-paid)         |
+| A return was received but its refund will never come the usual way     | [A return that cannot finish](./when-something-goes-wrong-returns.md#return-cannot-finish)                  |
+| The goods came back after the bank took the money back                 | [Goods back after a lost chargeback](./when-something-goes-wrong-returns.md#goods-after-chargeback)         |
+| A return was approved but the buyer never sent the goods               | [The buyer never sent it back](./when-something-goes-wrong-returns.md#buyer-never-sent-it)                  |
+| A return parcel was lost on its way back to the shop                   | [The return parcel was lost](./when-something-goes-wrong-returns.md#return-parcel-lost)                     |
+| A return for a faulty or wrong item needs a decision                   | [A faulty item: repair, replace, refund or reduce](./when-something-goes-wrong-returns.md#faulty-item)      |
+| Money arrived by bank transfer for an order that was already cancelled | [A transfer for a cancelled order](./when-something-goes-wrong-orders-and-delivery.md#late-transfer)        |
+| An order was cancelled with no refund after it was invoiced            | [Cancelled without refund](./when-something-goes-wrong-orders-and-delivery.md#cancelled-no-refund)          |
+| Digital sales to other EU countries are paused                         | [Foreign digital sales paused](./when-something-goes-wrong-orders-and-delivery.md#digital-paused)           |
+| A digital buyer's country could not be checked                         | [A digital buyer's country](./when-something-goes-wrong-orders-and-delivery.md#digital-unverified)          |
+| The shelf holds fewer units than the orders promised                   | [Fewer on the shelf than promised](./when-something-goes-wrong-orders-and-delivery.md#fewer-on-shelf)       |
+| An order stays in "being prepared" and nothing moves                   | [An order stuck in processing](./when-something-goes-wrong-orders-and-delivery.md#stuck-in-processing)      |
+| A parcel left a long time ago and nobody recorded its arrival          | [Shipped but not arrived](./when-something-goes-wrong-orders-and-delivery.md#shipped-not-arrived)           |
+| A parcel was lost, or damaged on the way, and the buyer never got it   | [A parcel lost or damaged](./when-something-goes-wrong-orders-and-delivery.md#lost-parcel)                  |
+| A parcel was lost and the shelf has none left to send again            | [Lost, and none left](./when-something-goes-wrong-orders-and-delivery.md#lost-none-left)                    |
+| A parcel marked lost has arrived after all                             | [The lost parcel arrived](./when-something-goes-wrong-orders-and-delivery.md#lost-parcel-arrived)           |
+| A parcel came back to the shop (returned to sender)                    | [It came back to us](./when-something-goes-wrong-orders-and-delivery.md#parcel-came-back)                   |
+| Buyers are told a product cannot be sold right now: no VAT rate for it | [No VAT rate for a product](./when-something-goes-wrong-invoices-and-vat.md#no-vat-rate)                    |
+| A VAT rate changes by law on a given day                               | [A rate changes](./when-something-goes-wrong-invoices-and-vat.md#rate-changes)                              |
+| A VAT rate was typed wrongly                                           | [A wrong rate](./when-something-goes-wrong-invoices-and-vat.md#wrong-rate)                                  |
+| A new shop has no VAT rates at all                                     | [A shop with no rates](./when-something-goes-wrong-invoices-and-vat.md#no-rates-at-all)                     |
+| An e-invoice was rejected by the network                               | [An e-invoice was rejected](./when-something-goes-wrong-invoices-and-vat.md#einvoice-rejected)              |
+| A reissued invoice carries an adjustment line                          | [An adjustment line](./when-something-goes-wrong-invoices-and-vat.md#invoice-reissue-review)                |
+| A credit note came out smaller than the refund                         | [A credit note smaller than the refund](./when-something-goes-wrong-invoices-and-vat.md#credit-note-short)  |
+| Recording a payment is refused: no VAT rate on the day it arrived      | [The payment day has no VAT rate](./when-something-goes-wrong-invoices-and-vat.md#payment-day-no-rate)      |
+| An invoice line needs a VAT category                                   | [A line's VAT category is unknown](./when-something-goes-wrong-invoices-and-vat.md#tax-category-review)     |
+| A stamp on a document did not go through SdI                           | [A stamp outside SdI](./when-something-goes-wrong-invoices-and-vat.md#stamp-outside-sdi)                    |
+| Digital sales to other EU countries are paused, or close to it         | [Digital sales to other EU countries](./when-something-goes-wrong-invoices-and-vat.md#digital-cross-border) |
+| The quarterly stamps to pay                                            | [The quarterly stamps to pay](./when-something-goes-wrong-invoices-and-vat.md#quarterly-stamps)             |
+| The server stopped while a refund, stock change or shipment was sent   | [After the server crashed](#after-server-crashed)                                                           |
 
 ## After the server crashed {#after-server-crashed}
 

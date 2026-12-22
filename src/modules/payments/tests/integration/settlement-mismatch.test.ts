@@ -32,6 +32,8 @@ import * as auditPort from '@infrastructure/observability/audit';
 import { observePort } from '@tests/ports';
 import { generateReject } from '@infrastructure/http/response';
 import { t } from '@infrastructure/i18n';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 /**
  * The audit port is REPLACED, not spied on — see `orders/tests/integration/create-audit.test.ts`:
@@ -42,6 +44,8 @@ jest.mock('@infrastructure/observability/audit', () =>
 );
 
 setupTestDb();
+beforeEach(seedStartingRates);
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule, invoicingModule]);
@@ -271,7 +275,7 @@ describe('the other doors into the same settlement', () => {
         expect(payment).toMatchObject({ amount: '50.00', currency: 'EUR' });
         const mismatch = await outboxEventModel.findOne({ name: PAYMENT_AMOUNT_MISMATCH }).lean();
         expect(mismatch?.payload).toMatchObject({
-            fields: ['currency', 'amount'],
+            fields: ['currency', 'amount', 'chargedAt'],
             received: { currency: 'USD' }
         });
         expect(mismatch?.payload).not.toHaveProperty('received.amount');

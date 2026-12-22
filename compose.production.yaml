@@ -696,6 +696,7 @@ services:
 
     # Runs once, then exits: `db:sync` reconciles the index set, `access:bootstrap` upserts the one
     # tenant, `tax-rules:bootstrap` writes the starting VAT rates into an empty table,
+    # `invoicing:bootstrap` writes the starting invoicing settings into an empty store,
     # `db:sync-media` switches the media bucket's website on and carries the
     # fixture images into it. `app`/`cron` both wait on this finishing successfully before they
     # start — the Compose-native form of an orchestrator's initContainer/one-off Job, a shape that
@@ -747,7 +748,7 @@ services:
             [
                 'sh',
                 '-c',
-                'node --import tsx scripts/db/sync-indexes.ts && node --import tsx src/modules/access/scripts/bootstrap-access.ts && node --import tsx src/modules/tax-rules/scripts/bootstrap-tax-rules.ts && node --import tsx scripts/db/sync-media.ts'
+                'node --import tsx scripts/db/sync-indexes.ts && node --import tsx src/modules/access/scripts/bootstrap-access.ts && node --import tsx src/modules/tax-rules/scripts/bootstrap-tax-rules.ts && node --import tsx src/modules/invoicing/scripts/bootstrap-invoicing.ts && node --import tsx scripts/db/sync-media.ts'
             ]
         # A one-shot job: its exit code is the signal, which `depends_on: service_completed_successfully`
         # already reads. It declares no healthcheck, and the image carries none.

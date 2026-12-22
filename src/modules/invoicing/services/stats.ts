@@ -9,8 +9,17 @@
  * payment by seconds, a credit note its refund's settlement.
  */
 
-import { NO_MONEY, toMinorUnits, type Money } from '@domain-primitives/money';
+import {
+    addMoney,
+    NO_MONEY,
+    toDecimalString,
+    toMinorUnits,
+    type Money
+} from '@domain-primitives/money';
+import { startOfDayInZone } from '@domain-primitives/time';
+import { shopCurrency, shopTimezone } from '@modules/shop';
 import { type ReportWindow } from '@infrastructure/persistence/report';
+import { remainderOf } from './figures';
 import { invoicingRepository, type DocumentBucketRow } from '../repository';
 
 /** What one kind of document adds up to in one bucket, in minor units. */
@@ -80,3 +89,98 @@ export const moneyBuckets = (window: ReportWindow): Promise<MoneyBucket[]> =>
         for (const row of creditNotes) cellOf(row).credited = totalsOf(row);
         return [...merged.values()];
     });
+
+/** One quarter's frozen stamps: what SdI accepted, and every other one. */
+export interface StampQuarter {
+    quarter: number;
+    viaSdi: string;
+    frozenNotSent: string;
+}
+
+/**
+ * The year's stamp duty by calendar quarter of the shop's zone, invoices plus credit notes: each
+ * credit note carries a stamp of its own, owed too. "Via
+ * SdI" is the stamps of documents the network accepted: what the tax agency asks the shop to pay.
+ * Every other frozen stamp (unsent, pending or rejected documents) is "frozen, not sent".
+ *
+ * @param year - the shop-local calendar year
+ * @returns the currency and the four quarters, in order
+ */
+export const stampDutyByQuarter = (
+    year: number
+): Promise<{ currency: string; quarters: StampQuarter[] }> => {
+    const timezone = shopTimezone();
+    const currency = shopCurrency();
+    const window = {
+        from: startOfDayInZone(`${String(year)}-01-01`, timezone),
+        to: startOfDayInZone(`${String(year + 1)}-01-01`, timezone)
+    };
+    return Promise.all([
+        invoicingRepository.sumInvoiceStamps(window, timezone),
+        invoicingRepository.sumCreditNoteStamps(window, timezone)
+    ]).then(([invoices, credits]) => {
+        const sumOf = (
+            rows: readonly { quarter: number; accepted: unknown; other: unknown }[],
+            quarter: number,
+            side: 'accepted' | 'other'
+        ): Money =>
+            addMoney(
+                NO_MONEY,
+                ...rows
+                    .filter((row) => row.quarter === quarter)
+                    .map((row) => toMinorUnits(row[side], currency))
+            );
+        return {
+            currency,
+            quarters: [1, 2, 3, 4].map((quarter) => ({
+                quarter,
+                viaSdi: toDecimalString(
+                    addMoney(
+                        sumOf(invoices, quarter, 'accepted'),
+                        sumOf(credits, quarter, 'accepted')
+                    ),
+                    currency
+                ),
+                frozenNotSent: toDecimalString(
+                    addMoney(sumOf(invoices, quarter, 'other'), sumOf(credits, quarter, 'other')),
+                    currency
+                )
+            }))
+        };
+    });
+};
+
+/**
+ * Whether anything is left to credit on the order's live invoice: what an operator's cancel with
+ * no refund asks staff to look at.
+ *
+ * @param orderId - the order whose live invoice is looked at
+ */
+export const hasCreditLeft = (orderId: string): Promise<boolean> =>
+    invoicingRepository
+        .findInvoiceByOrderId(orderId)
+        .then((invoice) =>
+            invoice
+                ? invoicingRepository
+                      .findCreditNotesByInvoiceId(invoice._id)
+                      .then((notes) => remainderOf(invoice, notes) !== undefined)
+                : false
+        );
+
+/**
+ * What credit documents took back per order and product in a window: the units and the net, for the
+ * product and category tables.
+ * @param window - the half-open window
+ */
+export const creditedLines = (window: { from: Date; to: Date }) =>
+    invoicingRepository
+        .sumCreditedLines(window)
+        .then((rows) => rows.map((row) => ({ ...row, net: toMinorUnits(row.net, row.currency) })));
+
+/**
+ * The units credit documents took back per currency and bucket: the sales figures' "refunded units".
+ * @param window - the half-open window and the bucket size
+ * @param productId - narrow to one product, for its series
+ */
+export const creditedUnits = (window: ReportWindow, productId?: string) =>
+    invoicingRepository.sumCreditedUnits(window, productId);

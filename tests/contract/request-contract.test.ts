@@ -33,7 +33,7 @@ import { isNullable, listOperations, type Operation, type SchemaNode } from '@te
 import { seedWorld, buildUrl, requiredHeadersOf, OBJECT_ID, type World } from '@tests/spec-world';
 import * as zodSchemas from '@api/schemas.zod';
 import { givenLocale } from '@modules/locales/tests/factories';
-import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { dayFromToday, seedStartingRates } from '@modules/tax-rules/tests/factories';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -206,7 +206,8 @@ const QUERY_FIXTURES: Partial<Record<string, QueryFixture>> = {
     'GET /webhooks/subscriptions': { request: adminQuery('/webhooks/subscriptions') },
     'GET /stats/products': {
         request: adminQueryWith('/stats/products', 'from=2026-03-01&to=2026-03-31')
-    }
+    },
+    'GET /stats/stamp-duty': { request: adminQueryWith('/stats/stamp-duty', 'year=2026') }
 };
 
 /**
@@ -434,6 +435,16 @@ const ACCEPTS_ANY_TYPE = new Set(
 /** Operations whose violations are not answered 422, because the refusal comes earlier. */
 const REFUSED_BEFORE_VALIDATION = new Set(idsOwnedBy('payments', ['receivePaymentWebhook']));
 
+/**
+ * A product's tax fields as the schema cannot pair them: `S` is never stored, `Z` takes no reason
+ * and `E` needs one in force on the day. The legal body names a class and leaves the rest out.
+ */
+const TAX_FIELDS_LEGAL: Record<string, FieldOverride> = {
+    taxClass: () => 'standard',
+    vatCategory: () => undefined,
+    vatExemptionReason: () => undefined
+};
+
 /** Computes the real value for one field from the seeded rows and the payload around it. */
 type FieldOverride = (world: World, payload: Record<string, unknown>) => unknown;
 
@@ -455,10 +466,25 @@ const FIELD_OVERRIDES: Record<string, Record<string, FieldOverride>> = {
          * `translations` is a `Record<locale, ...>` to the schema: it cannot say a key must be a
          * language other than the default one, whose row must exist. No other language is legal here.
          */
-        createProduct: { translations: () => ({}) },
+        createProduct: { translations: () => ({}), ...TAX_FIELDS_LEGAL },
         searchProducts: { id: () => [OBJECT_ID] },
-        replaceProductById: { translations: () => ({}) },
-        updateProductById: { translations: () => ({}) }
+        replaceProductById: { translations: () => ({}), ...TAX_FIELDS_LEGAL },
+        updateProductById: { translations: () => ({}), ...TAX_FIELDS_LEGAL }
+    }),
+    ...ownedBy('tax-rules', {
+        /**
+         * A generated start day is a fixed calendar date that goes stale: an entry may not start before
+         * today on the shop's calendar. Tomorrow, counted in the shop's own zone, is always legal.
+         */
+        createTaxRate: { validFrom: () => dayFromToday(1) },
+        createExemptionReason: { validFrom: () => dayFromToday(1) },
+        createCountrySetting: { validFrom: () => dayFromToday(1) }
+    }),
+    ...ownedBy('invoicing', {
+        /** Goods or a goodwill amount, never both: the schema cannot say so. */
+        createOrderCreditNote: { goods: () => undefined },
+        /** `Z` takes no reason, `E` needs one in force: the legal body is the zero-rated one. */
+        fixOrderLineCategory: { category: () => 'Z', reasonKey: () => undefined }
     }),
     ...ownedBy('orders', {
         // A generated date-time can be in the past; a purchase hold must end in the future.

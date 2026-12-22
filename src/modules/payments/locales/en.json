@@ -2,6 +2,8 @@
     "payments": {
         "order-not-found": "The order to pay was not found",
         "card-not-available": "Card payments are not offered by this shop.",
+        "card-country-not-supported": "This shop sells digital content to buyers in the EU only: that card was issued elsewhere. Use another card.",
+        "card-country-mismatch": "The card was issued in another EU country than the billing country ({{country}}). Confirm that you live in {{country}} to pay with this card, or use another card.",
         "order-not-payable": "This order cannot be paid in its current status.",
         "not-found": "No payment was found",
         "not-confirmable": "This payment is not awaiting confirmation.",
@@ -13,6 +15,8 @@
         "not-reconcilable": "This payment is not refunded past what was paid, or that excess is already reconciled.",
         "refund-in-flight": "The card provider has not given a final answer on this refund, so it cannot be marked returned or canceled yet. It is retried automatically.",
         "in-flight": "A card payment is already in progress for this order — wait for it to resolve before recording money by hand.",
+        "received-at-unpriced": "No VAT rate or legal reason \"{{name}}\" was in force on that day: its first entry starts on {{day}}. Add an earlier entry in the VAT rules first.",
+        "received-at-unpriced-none": "No VAT rate or legal reason \"{{name}}\" was ever entered. Add it in the VAT rules first.",
         "received-at-future": "The date the money arrived cannot be in the future.",
         "webhook-not-configured": "No payment provider is installed under that name.",
         "webhook-unverified": "That delivery could not be verified.",

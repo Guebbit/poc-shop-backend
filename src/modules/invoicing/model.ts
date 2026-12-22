@@ -14,7 +14,15 @@
 import { model, Schema, Types } from 'mongoose';
 import type { Document, Model } from 'mongoose';
 import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
-import { RateType, type Operator, type OrderTaxSummaryRow } from '@types';
+import { applySerialization } from '@infrastructure/persistence/serialize';
+import {
+    OrderVatCategory,
+    type BuyerIdKind,
+    type InvoicingPolicy,
+    type InvoicingSetting,
+    type Operator,
+    type OrderTaxSummaryRow
+} from '@types';
 
 /**
  * One frozen line — a product's title, quantity and the price/rate it was actually sold at. No
@@ -38,11 +46,26 @@ export interface InvoiceLine {
     /** The decimal VAT rate this line was actually charged — `0.22` for 22%. */
     taxRate: number;
     /**
-     * WHY `taxRate` is 0, when it is — copied straight from the order line's own frozen
-     * `rateType`. Absent means `standard`. `emails.ts#taxCategoryCode` reads this alongside
-     * `taxRate` to print EN 16931's `Z` (zero-rated) vs `E` (exempt) category code.
+     * The VAT category (EN 16931 `S`, `Z`, `E`) this line was charged under, copied from the order
+     * line's own freeze; absent means `S`. `emails.ts#taxCategoryCode` prints it.
      */
-    rateType?: RateType;
+    vatCategory?: OrderVatCategory;
+    /** The exemption reason's key and what it said when the order froze it (BR-E-10), copied from the order line. */
+    vatExemptionReason?: string;
+    vatexCode?: string;
+    exemptionText?: string;
+    naturaCode?: string;
+    legalReference?: string;
+    /**
+     * Whether the product ships, copied from the order line: the cross-border digital count reads
+     * it. Absent on a credit note's own lines and on adjustment lines.
+     */
+    requiresShipping?: boolean;
+    /**
+     * On a credit note's goods line: the units of the product it took back, so the next note and a
+     * reissue know how many are left. Absent elsewhere.
+     */
+    returnedUnits?: number;
 }
 
 /** A billing or seller postal address, frozen onto the document at issue — Art. 226(e)/(f). */
@@ -54,6 +77,10 @@ export interface InvoiceParty {
     country: string;
     /** The buyer's VAT number (Art. 226(4)), when the order carried one. Absent for a private buyer. */
     vatNumber?: string;
+    /** The buyer's tax code (Italian `codice fiscale`), when the order carried one. */
+    taxCode?: string;
+    /** Where the e-invoice network delivers the invoice to the buyer, when the order carried one. */
+    networkAddress?: { kind: 'sdi_code' | 'pec' | 'peppol_id'; value: string };
 }
 
 /**
@@ -102,13 +129,57 @@ export interface FrozenTaxDocument {
     taxTotal: string;
     shippingNetAmount: string;
     shippingTaxAmount: string;
-    /** One row per distinct VAT rate — BR-CO-17: sums back to `netTotal`/`taxTotal` exactly. */
+    /** One row per distinct (VAT category, rate) — BR-CO-17: sums back to `netTotal`/`taxTotal` exactly. */
     taxSummary: OrderTaxSummaryRow[];
-    /** Shipping's own slice of `taxSummary`, broken out per rate — see `orders/domain/tax.ts`. */
+    /** Shipping's own slice of `taxSummary`, broken out per (category, rate) — see `orders/domain/tax.ts`. */
     shippingByRate: OrderTaxSummaryRow[];
     /** Every line's gross plus shipping — the amount actually paid. */
     grandTotal: string;
+    /**
+     * The stamp duty frozen at issue (never part of the buyer's total), when the document's VAT-free
+     * lines pass the country's threshold. Absent otherwise, and on a sale record or credit record.
+     */
+    stampDuty?: { amount: string };
+    /**
+     * Set only on a fiscal document sold across an EU border to a consumer that carries digital
+     * content: the buyer's country and the net amount of the digital lines. The count of the EU-wide
+     * threshold reads it; frozen at issue because the buyer block is encrypted and cannot be queried.
+     */
+    digitalSale?: { country: string; net: string };
+    /** The settings' PDF title and notice at issue, printed on this document as they were then. */
+    pdfTitle?: string;
+    pdfNotice?: string;
+    /** Delivery to the e-invoice network. Absent on a sale record and a credit record, which are never sent. */
+    transmission?: Transmission;
 }
+
+/** Where the e-invoice network has got to with a document. `not_sent` for a provider that sends nothing. */
+export type TransmissionStatus = 'not_sent' | 'pending' | 'accepted' | 'rejected';
+
+/** Why the network rejected a document: a fixable data problem, or the buyer refused it. */
+export type RejectionKind = 'never_issued' | 'refused_by_buyer';
+
+/** A document's e-invoice delivery. */
+export interface Transmission {
+    status: TransmissionStatus;
+    /** The network's own id for the document, once it holds one. */
+    networkId?: string;
+    rejectionKind?: RejectionKind;
+    rejectionReason?: string;
+    /** How many times it was sent. */
+    attempts: number;
+    lastAttemptAt?: Date;
+}
+
+/**
+ * What a document is. `invoice` and `credit_note` are the fiscal documents with their own gap-free
+ * numbers; `sale_record` is the non-fiscal record of a sale the shop does not invoice, and
+ * `credit_record` its non-fiscal reversal, numbered by the sale record's number and a sequence.
+ */
+export type InvoiceKind = 'invoice' | 'sale_record';
+
+/** What a credit-side document is: see {@link InvoiceKind}. */
+export type CreditKind = 'credit_note' | 'credit_record';
 
 /**
  * Whether an invoice is the order's current one. `corrected`: staff corrected the buyer's details,
@@ -121,13 +192,17 @@ export type InvoiceStatus = 'issued' | 'corrected';
 export interface InvoiceDocument extends FrozenTaxDocument, Document {
     /** `issued` for the order's one live invoice; see {@link InvoiceStatus}. */
     status: InvoiceStatus;
+    /** An invoice, or the non-fiscal sale record of a sale the shop does not invoice. */
+    kind: InvoiceKind;
+    /** The invoice this one replaced after a correction. Absent on a first issue. */
+    replacesInvoiceId?: Types.ObjectId;
 }
 
 /** Invoice model type. */
 export type InvoiceModel = Model<InvoiceDocument>;
 
 /** Why a credit note was issued: a refund settled, or staff corrected the buyer's details. */
-export type CreditNoteReason = 'refund' | 'correction';
+export type CreditNoteReason = 'refund' | 'correction' | 'goodwill' | 'return';
 
 /**
  * One issued credit note — the reversal of ONE refund, or the cancellation of an invoice whose
@@ -135,6 +210,10 @@ export type CreditNoteReason = 'refund' | 'correction';
  * carries only the refunded share, so an order refunded in parts has one credit note per part.
  */
 export interface CreditNoteDocument extends FrozenTaxDocument, Document {
+    /** A fiscal credit note, or the non-fiscal credit record of a sale record. */
+    kind: CreditKind;
+    /** A credit record's return code: the sale record's number and a sequence. Absent on a credit note. */
+    returnCode?: string;
     reason: CreditNoteReason;
     /**
      * The `payments` refund record this credit note is for — what makes issuing it idempotent.
@@ -163,7 +242,14 @@ const partySchema = new Schema<InvoiceParty>(
         city: { type: String, required: true },
         zip: { type: String, required: true },
         country: { type: String, required: true },
-        vatNumber: { type: String }
+        vatNumber: { type: String },
+        taxCode: { type: String },
+        networkAddress: {
+            type: new Schema(
+                { kind: { type: String, required: true }, value: { type: String, required: true } },
+                { _id: false }
+            )
+        }
     },
     { _id: false }
 );
@@ -189,7 +275,14 @@ const lineSchema = new Schema<InvoiceLine>(
         quantity: { type: Number, required: true },
         unitPrice: moneyPath({ required: true }),
         taxRate: { type: Number, required: true, min: 0, max: 1 },
-        rateType: { type: String, enum: Object.values(RateType) }
+        vatCategory: { type: String, enum: Object.values(OrderVatCategory) },
+        vatExemptionReason: { type: String },
+        vatexCode: { type: String },
+        exemptionText: { type: String },
+        naturaCode: { type: String },
+        legalReference: { type: String },
+        requiresShipping: { type: Boolean },
+        returnedUnits: { type: Number, min: 0 }
     },
     { _id: false }
 );
@@ -197,6 +290,7 @@ const lineSchema = new Schema<InvoiceLine>(
 /** One VAT-rate summary row, embedded — the shape `orders/domain/tax.ts#TaxRateSummary` returns. */
 const taxSummaryRowSchema = new Schema<OrderTaxSummaryRow>(
     {
+        category: { type: String, enum: Object.values(OrderVatCategory), required: true },
         rate: { type: Number, required: true },
         netAmount: moneyPath({ required: true }),
         taxAmount: moneyPath({ required: true }),
@@ -225,7 +319,35 @@ const frozenTaxDocumentFields = {
     shippingTaxAmount: moneyPath({ required: true }),
     taxSummary: { type: [taxSummaryRowSchema], required: true },
     shippingByRate: { type: [taxSummaryRowSchema], required: true },
-    grandTotal: moneyPath({ required: true })
+    grandTotal: moneyPath({ required: true }),
+    stampDuty: {
+        type: new Schema({ amount: moneyPath({ required: true }) }, { _id: false })
+    },
+    digitalSale: {
+        type: new Schema(
+            { country: { type: String, required: true }, net: moneyPath({ required: true }) },
+            { _id: false }
+        )
+    },
+    pdfTitle: { type: String, maxlength: 200 },
+    pdfNotice: { type: String, maxlength: 1000 },
+    transmission: {
+        type: new Schema(
+            {
+                status: {
+                    type: String,
+                    enum: ['not_sent', 'pending', 'accepted', 'rejected'],
+                    required: true
+                },
+                networkId: { type: String },
+                rejectionKind: { type: String, enum: ['never_issued', 'refused_by_buyer'] },
+                rejectionReason: { type: String },
+                attempts: { type: Number, required: true, default: 0 },
+                lastAttemptAt: { type: Date }
+            },
+            { _id: false }
+        )
+    }
 };
 
 /**
@@ -236,7 +358,14 @@ const frozenTaxDocumentFields = {
 const invoiceSchema = new Schema<InvoiceDocument, InvoiceModel>(
     {
         ...frozenTaxDocumentFields,
-        status: { type: String, enum: ['issued', 'corrected'], required: true, default: 'issued' }
+        status: { type: String, enum: ['issued', 'corrected'], required: true, default: 'issued' },
+        kind: {
+            type: String,
+            enum: ['invoice', 'sale_record'],
+            required: true,
+            default: 'invoice'
+        },
+        replacesInvoiceId: { type: Schema.Types.ObjectId }
     },
     { timestamps: true }
 );
@@ -261,6 +390,12 @@ invoiceSchema.index(
 // Range scan for the stats read by issue date.
 invoiceSchema.index({ issuedAt: 1 }, { name: 'invoices_issuedAt' });
 
+// What the e-invoice sweep reads: the documents the network has not decided yet.
+invoiceSchema.index(
+    { 'transmission.lastAttemptAt': 1 },
+    { name: 'invoices_transmission', partialFilterExpression: { 'transmission.status': 'pending' } }
+);
+
 /** Mongoose model for issued invoices. */
 export const invoiceModel = model<InvoiceDocument, InvoiceModel>('Invoice', invoiceSchema);
 
@@ -270,7 +405,19 @@ const creditNoteSchema = new Schema<CreditNoteDocument, CreditNoteModel>(
         ...frozenTaxDocumentFields,
         invoiceId: { type: Schema.Types.ObjectId, required: true },
         invoiceNumber: { type: String, required: true },
-        reason: { type: String, enum: ['refund', 'correction'], required: true, default: 'refund' },
+        kind: {
+            type: String,
+            enum: ['credit_note', 'credit_record'],
+            required: true,
+            default: 'credit_note'
+        },
+        returnCode: { type: String },
+        reason: {
+            type: String,
+            enum: ['refund', 'correction', 'goodwill', 'return'],
+            required: true,
+            default: 'refund'
+        },
         refundId: { type: String },
         correctionKey: { type: String }
     },
@@ -310,11 +457,34 @@ creditNoteSchema.index(
     }
 );
 
+/**
+ * One credit record per return code — the code is the sale record's number and a sequence read off
+ * a count, so two records issued together would otherwise both take the same one. The loser aborts
+ * on this index and its event is retried against the new count, as a lost invoice number is.
+ */
+creditNoteSchema.index(
+    { returnCode: 1 },
+    {
+        name: 'creditNotes_returnCode',
+        unique: true,
+        partialFilterExpression: { returnCode: { $exists: true } }
+    }
+);
+
 // Backs the per-order list `GET /orders/{id}/credit-notes` reads.
 creditNoteSchema.index({ orderId: 1, issuedAt: 1 }, { name: 'creditNotes_orderId_issuedAt' });
 
 // Same range scan as `invoices_issuedAt`, over the reversals.
 creditNoteSchema.index({ issuedAt: 1 }, { name: 'creditNotes_issuedAt' });
+
+// The e-invoice sweep's read, as for invoices.
+creditNoteSchema.index(
+    { 'transmission.lastAttemptAt': 1 },
+    {
+        name: 'creditNotes_transmission',
+        partialFilterExpression: { 'transmission.status': 'pending' }
+    }
+);
 
 /** Mongoose model for issued credit notes. */
 export const creditNoteModel = model<CreditNoteDocument, CreditNoteModel>(
@@ -342,8 +512,57 @@ export const invoiceNumberCounterModel = model<NumberCounterDocument, NumberCoun
     numberCounterSchema
 );
 
+/** The sale-record series' own counter: a sale record is no invoice, so it never borrows an invoice number. */
+export const saleRecordNumberCounterModel = model<NumberCounterDocument, NumberCounterModel>(
+    'SaleRecordNumberCounter',
+    numberCounterSchema
+);
+
 /** The credit-note series' own counter — independent from both the invoice and the order series. */
 export const creditNoteNumberCounterModel = model<NumberCounterDocument, NumberCounterModel>(
     'CreditNoteNumberCounter',
     numberCounterSchema
+);
+
+/** A stored invoicing setting entry as a repository search answers it: the wire shape, the date still an instant. */
+export type InvoicingSettingRow = Omit<InvoicingSetting, 'createdAt'> & { createdAt: Date };
+
+/** The stored document of a setting entry: its wire fields without `id`, plus Mongoose's. */
+export type InvoicingSettingDocument = Omit<InvoicingSettingRow, 'id'> & Document;
+
+/**
+ * The shop's invoicing settings: dated, add-only entries, the newest in force. Nothing is ever
+ * updated, so there is no `updatedAt`; who added each and when is the log.
+ */
+export const invoicingSettingSchema = new Schema<
+    InvoicingSettingDocument,
+    Model<InvoicingSettingDocument>
+>({
+    pdfTitle: { type: String, maxlength: 200 },
+    pdfNotice: { type: String, maxlength: 1000 },
+    consumerInvoicePolicy: {
+        type: String,
+        enum: ['always', 'on_request', 'never'] satisfies InvoicingPolicy[],
+        required: true
+    },
+    askedIds: {
+        type: [String],
+        enum: ['tax_code', 'vat_number', 'network_address'] satisfies BuyerIdKind[],
+        required: true
+    },
+    // Decimal text in the shop's currency: compared as minor units, never as a float.
+    stopMark: { type: String, required: true },
+    createdAt: { type: Date, required: true },
+    createdBy: { type: String, required: true, maxlength: 64 }
+});
+
+invoicingSettingSchema.index({ createdAt: -1, _id: -1 });
+
+/** Normalizes a serialized setting entry (`_id` to `id`, `__v` dropped), for lean results too. */
+export const applyInvoicingSettingTransform = applySerialization(invoicingSettingSchema);
+
+/** The invoicing settings model. */
+export const invoicingSettingModel = model<InvoicingSettingDocument>(
+    'InvoicingSetting',
+    invoicingSettingSchema
 );

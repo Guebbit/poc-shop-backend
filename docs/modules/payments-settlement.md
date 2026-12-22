@@ -146,6 +146,13 @@ flowchart TD
 - **A hold expiring on a paid order is no longer possible.** The commit lands with the `paid` move,
   so the reservation sweep (which only releases `held` holds) never sees a paid order's hold.
 
+## Digital goods and the country of the card {#digital-country}
+
+For an order with digital lines the settlement also reads where the card came from (`cardCountry`, see [the provider port](./payments-provider-port.md#chargedat-and-cardcountry)).
+A transfer, or a provider that reports no card country, cannot be checked: the payment settles and `payment.digital_country_unverified` (outbox, written
+with the settlement) opens a to-do for the staff who edit orders ([shop to-dos](./shop-tasks-todos.md)). Who is told: the holders of `OrderEditing`. The payment carries the
+staff-only field `goodwillVatUntil`: the day the money arrived plus the country's [goodwill window](./tax-rules.md#goodwill-window), absent without a window.
+
 ## Lost webhooks {#lost-webhooks}
 
 A provider's webhook is the authority on a payment, and a webhook can be lost: a deploy at the wrong

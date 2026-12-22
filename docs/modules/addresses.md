@@ -127,6 +127,13 @@ The address PII field list (`fullName`, `street`, `city`, `zip`, `country`, `pho
 
 No demo persona keeps an address book of its own seeding: staff and administrators do not shop, so none needs a billing address to check out. The second customer a two-customer journey needs is `secondUser`, whose book holds one default entry. The orders in the dataset all belong to the customer base; the operator, the staff and the owner own none.
 
+### The buyer IDs an invoice may carry {#buyer-ids}
+
+An entry may also carry the IDs an invoice prints: a `taxCode`, a `vatNumber` and a `networkAddress` (`{ kind, value }`: an SDI code, a PEC or a Peppol ID). All three are
+optional; **which of them the shop asks** is the invoicing setting's `askedIds` ([invoicing](./invoicing.md#settings)), read through `GET /invoicing/settings/current`.
+Each is personal data and **encrypted at rest** like the postal fields (the network address's value too), and re-encrypted with them when the key rotates. Checkout copies them from the
+billing entry onto the order's billing address, and the document freezes them from there. The staff correction of an order's billing address carries the same fields.
+
 ## No PATCH on the default {#no-patch-on-the-default}
 
 `PUT /account/addresses/{id}/default` has no `PATCH`: it sets one flag, and a `PATCH` would say exactly what the `PUT` says.

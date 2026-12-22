@@ -171,6 +171,27 @@ paths:
                                 $ref: '#/components/schemas/CatalogFacetsResponse'
                 '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
 
+    /products/tax-options:
+        get:
+            x-cache: private-no-cache
+            tags: [Products]
+            summary: The VAT choices a product form offers
+            description: >-
+                What a product form needs to pick a tax class and, for a class at 0 %, why: each tax class with the rate it has today, the categories the country allows today and the exemption reasons in force today (key, wording, VATEX code, Natura code, legal reference). Only today's values: no history, no future entries. Not cached: it follows the staff's own VAT entries. For staff who can edit a product, who cannot read the VAT rules themselves (`read:TaxRule`).
+            operationId: getProductTaxOptions
+            security:
+                - bearerAuth: ['update:Product']
+                - apiKeyAuth: ['update:Product']
+            responses:
+                '200':
+                    description: Today's tax options
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ProductTaxOptions'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+
     /products/{id}:
         # Bundler: adds the `If-Match` parameter and 412 to the writes listed, and `ETag` to the 200s.
         x-versioned: [get, put, patch, delete]
@@ -213,9 +234,9 @@ paths:
             summary: Replace product
             description: |
                 Replaces the product identified by `{id}` in the path (RFC 9110 §9.3.4) — every
-                writable scalar field is required, since none of them but `taxClass`/`rateType`/
+                writable scalar field is required, since none of them but `taxClass`/`vatCategory`/`vatExemptionReason`/
                 `sku`/`weight`/`releaseDate`/`restockDate` has a legal "cleared" state, and an omitted one of
-                those six is cleared, not left alone. The image is outside the representation: it is set by an
+                those seven is cleared, not left alone. The image is outside the representation: it is set by an
                 upload, cleared by an explicit `imageUrl: null`, and kept when a PUT never mentions
                 it — a client cannot send the current path back. `title` is required and `description`
                 is one of the cleared-by-omission fields: both are the default language's own words.
@@ -622,8 +643,10 @@ components:
                     description: Gross — VAT included. Same convention as `Product.price`.
                 taxClass:
                     $ref: '#/components/schemas/TaxClass'
-                rateType:
-                    $ref: '#/components/schemas/RateType'
+                vatCategory:
+                    $ref: '#/components/schemas/ProductVatCategory'
+                vatExemptionReason:
+                    $ref: '#/components/schemas/ProductVatExemptionReason'
                 sku:
                     $ref: '#/components/schemas/Sku'
                 # ---------- On `active`, and why it is declared here but not on the updates ----------
@@ -708,8 +731,10 @@ components:
                     description: Gross — VAT included. Same convention as `Product.price`.
                 taxClass:
                     $ref: '#/components/schemas/TaxClass'
-                rateType:
-                    $ref: '#/components/schemas/RateType'
+                vatCategory:
+                    $ref: '#/components/schemas/ProductVatCategory'
+                vatExemptionReason:
+                    $ref: '#/components/schemas/ProductVatExemptionReason'
                 sku:
                     $ref: '#/components/schemas/Sku'
                 # Same default, same reasoning as `CreateProductRequest.active` above.
@@ -761,7 +786,7 @@ components:
                         minLength: 1
 
         # PUT /products/{id} — RFC 9110 §9.3.4: every scalar field the resource has is required,
-        # since none of them but taxClass/rateType/sku/weight/description/releaseDate has a legal "cleared"
+        # since none of them but taxClass/vatCategory/vatExemptionReason/sku/weight/description/releaseDate has a legal "cleared"
         # state; those stay optional-nullable, same as PATCH. `imageUrl` is outside the representation: an
         # omission keeps the image. `translations` is the whole set of the OTHER languages: a
         # stored locale it leaves out is deleted.
@@ -788,11 +813,15 @@ components:
                     oneOf:
                         - $ref: '#/components/schemas/TaxClass'
                         - type: 'null'
-                # `null` clears it back to `standard`, same as `taxClass`. Omitted on a PUT is
-                # the same as `null` — see the operation description.
-                rateType:
+                # `null` clears it, same as `taxClass`. Omitted on a PUT is the same as `null` —
+                # see the operation description.
+                vatCategory:
                     oneOf:
-                        - $ref: '#/components/schemas/RateType'
+                        - $ref: '#/components/schemas/ProductVatCategory'
+                        - type: 'null'
+                vatExemptionReason:
+                    oneOf:
+                        - $ref: '#/components/schemas/ProductVatExemptionReason'
                         - type: 'null'
                 sku:
                     oneOf:
@@ -859,10 +888,14 @@ components:
                     type: string
                     allOf:
                         - $ref: '#/components/schemas/TaxClass'
-                rateType:
+                vatCategory:
                     type: string
                     allOf:
-                        - $ref: '#/components/schemas/RateType'
+                        - $ref: '#/components/schemas/ProductVatCategory'
+                vatExemptionReason:
+                    type: string
+                    allOf:
+                        - $ref: '#/components/schemas/ProductVatExemptionReason'
                 sku:
                     type: string
                     allOf:
@@ -932,11 +965,14 @@ components:
                     oneOf:
                         - $ref: '#/components/schemas/TaxClass'
                         - type: 'null'
-                # `null` clears it back to `standard`, same as `taxClass`. Omitted leaves the
-                # stored value alone.
-                rateType:
+                # `null` clears it, same as `taxClass`. Omitted leaves the stored value alone.
+                vatCategory:
                     oneOf:
-                        - $ref: '#/components/schemas/RateType'
+                        - $ref: '#/components/schemas/ProductVatCategory'
+                        - type: 'null'
+                vatExemptionReason:
+                    oneOf:
+                        - $ref: '#/components/schemas/ProductVatExemptionReason'
                         - type: 'null'
                 sku:
                     oneOf:
@@ -1009,10 +1045,14 @@ components:
                     type: string
                     allOf:
                         - $ref: '#/components/schemas/TaxClass'
-                rateType:
+                vatCategory:
                     type: string
                     allOf:
-                        - $ref: '#/components/schemas/RateType'
+                        - $ref: '#/components/schemas/ProductVatCategory'
+                vatExemptionReason:
+                    type: string
+                    allOf:
+                        - $ref: '#/components/schemas/ProductVatExemptionReason'
                 sku:
                     type: string
                     allOf:
@@ -1070,6 +1110,54 @@ components:
                 meta:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/PaginationMeta'
 
+        ProductTaxOptions:
+            type: object
+            additionalProperties: false
+            required: [taxClasses, categories, exemptionReasons]
+            properties:
+                taxClasses:
+                    type: array
+                    description: Every class with a rate in force today, `zero` (always 0) included.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [taxClass, rate]
+                        properties:
+                            taxClass:
+                                $ref: '#/components/schemas/TaxClass'
+                            rate:
+                                type: number
+                                minimum: 0
+                                exclusiveMaximum: 1
+                                description: The decimal rate today, `0.22` for 22 %.
+                categories:
+                    type: array
+                    description: The categories a class at 0 % may carry in this country today.
+                    items:
+                        $ref: '#/components/schemas/ProductVatCategory'
+                exemptionReasons:
+                    type: array
+                    description: The exemption reasons in force today, one per key.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [key, text, naturaCode, legalReference]
+                        properties:
+                            key:
+                                $ref: '#/components/schemas/ProductVatExemptionReason'
+                            text:
+                                type: string
+                                description: The wording printed on the document.
+                            vatex:
+                                type: string
+                                description: The VATEX code the e-invoice carries.
+                            naturaCode:
+                                type: string
+                                description: The Italian Natura code the e-invoice carries.
+                            legalReference:
+                                type: string
+                                description: The legal reference printed with the wording.
+
         # The product's VAT class: a name, not a rate. The rate is the newest dated entry of that
         # class started by the day of sale (`tax-rules`), and the RESOLVED decimal rate, not this
         # class, is what gets frozen onto an order line — see `OrderLineProduct.taxRate`. The
@@ -1083,20 +1171,24 @@ components:
                 and `super_reduced`, or `zero`. What each charges is the shop's own dated rate for
                 the class. Absent means `standard`.
 
-        # EN 16931's VAT category codes distinguish a 0%-rated line (`Z`) from an exempt one
-        # (`E`) — reasons that both resolve `TaxClass: zero` to the same 0% rate but print a
-        # different code on an invoice. `standard` covers every non-zero rate (`reduced` and the
-        # shop's default alike); absent means `standard`, same convention as `TaxClass` itself.
-        # the products service does not enforce `taxClass: zero` alongside a non-`standard`
-        # value here — an invoice's category-code render (`invoicing/emails.ts`) only consults
-        # this field once the frozen rate is actually 0, so a mismatched pair is inert rather
-        # than rejected.
-        RateType:
+        # Why a product's resolved VAT rate is 0 %, when it is: EN 16931's `Z` (zero-rated) or `E`
+        # (exempt). `S` (standard) is never stored: a rate above 0 % needs no category. Only a
+        # category the country allows today (`GET /products/tax-options`) is accepted.
+        ProductVatCategory:
             type: string
-            enum: [standard, zero_rated, exempt]
+            enum: [Z, E]
             description: >-
-                WHY a product's resolved VAT rate is 0%, when it is — `TaxClass: zero` alone
-                cannot say. Meaningless when the resolved rate isn't 0%.
+                WHY a product's resolved VAT rate is 0 %, when it is: `Z` zero-rated, `E` exempt.
+                Required while the class resolves to 0 %; absent otherwise.
+
+        ProductVatExemptionReason:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[a-z0-9_]+$'
+            description: >-
+                The key of the exemption reason, from `GET /products/tax-options`, that a
+                product at `E` carries. Required with `E`; refused with `Z`.
 
         ReleaseDate:
             type: string
@@ -1192,8 +1284,10 @@ components:
                         reports the shop's CURRENT setting.
                 taxClass:
                     $ref: '#/components/schemas/TaxClass'
-                rateType:
-                    $ref: '#/components/schemas/RateType'
+                vatCategory:
+                    $ref: '#/components/schemas/ProductVatCategory'
+                vatExemptionReason:
+                    $ref: '#/components/schemas/ProductVatExemptionReason'
                 sku:
                     $ref: '#/components/schemas/Sku'
                 description:

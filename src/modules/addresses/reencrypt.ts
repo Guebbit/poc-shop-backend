@@ -8,25 +8,35 @@ import type { EncryptedField } from '@infrastructure/security/reencrypt';
 import { getPiiEncryptionKeyRing, piiBinding } from '@infrastructure/security/pii-encryption';
 import type { AddressBookDocument } from './model';
 import { addressBookRepository } from './repository';
-import { ADDRESS_PII_FIELDS, addressAad } from './pii';
+import { ITEM_PII_FIELDS, NETWORK_ADDRESS, addressAad } from './pii';
 
 /** Every encrypted value one book holds, with the path to write it back to. */
 const fieldsOf = (book: AddressBookDocument): EncryptedField[] =>
-    book.items.flatMap((entry, index) =>
-        ADDRESS_PII_FIELDS.flatMap((field) => {
-            const stored = entry[field];
-            return stored === undefined
-                ? []
-                : [
+    book.items.flatMap((entry, index) => [
+        ...ITEM_PII_FIELDS.flatMap((field) => {
+            const stored = entry[field as keyof typeof entry];
+            return typeof stored === 'string'
+                ? [
                       {
                           path: `items.${String(index)}.${field}`,
                           stored,
                           binding: piiBinding(addressAad(field, entry._id!)),
                           label: `addressbooks.items.${field}`
                       }
-                  ];
-        })
-    );
+                  ]
+                : [];
+        }),
+        ...(entry.networkAddress
+            ? [
+                  {
+                      path: `items.${String(index)}.networkAddress.value`,
+                      stored: entry.networkAddress.value,
+                      binding: piiBinding(addressAad(NETWORK_ADDRESS, entry._id!)),
+                      label: 'addressbooks.items.networkAddress.value'
+                  }
+              ]
+            : [])
+    ]);
 
 /**
  * Re-encrypts every address book onto the newest PII key.

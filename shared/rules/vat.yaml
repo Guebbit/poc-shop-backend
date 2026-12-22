@@ -7,7 +7,41 @@
 # `ratedClasses` are the Directive's names (standard, reduced, second reduced, super-reduced): each
 # has a dated rate entry. `zeroClass` is always 0 and has none. A product's `taxClass` is one of
 # the two. `categories` are EN 16931's S (standard), Z (zero-rated) and E (exempt).
+#
+# `euMembers` are the EU member states' ISO-3166 codes. `euThresholdMinor` is the EU-wide
+# threshold of EUR 10 000, in euro cents, for cross-border sales to consumers of digital content.
 vat:
     ratedClasses: [standard, reduced, second_reduced, super_reduced]
     zeroClass: zero
     categories: [S, Z, E]
+    euMembers:
+        [
+            AT,
+            BE,
+            BG,
+            HR,
+            CY,
+            CZ,
+            DK,
+            EE,
+            FI,
+            FR,
+            DE,
+            GR,
+            HU,
+            IE,
+            IT,
+            LV,
+            LT,
+            LU,
+            MT,
+            NL,
+            PL,
+            PT,
+            RO,
+            SK,
+            SI,
+            ES,
+            SE
+        ]
+    euThresholdMinor: 1000000

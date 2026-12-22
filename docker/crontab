@@ -37,6 +37,8 @@
 8 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts reap:invoice-pdfs
 # Blanks an invoice's or credit note's buyer block once its tax retention has ended; the numbered document stays and its cached PDF is deleted.
 14 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts reap:invoices
+# Sends the invoices the e-invoice network has not accepted yet, and asks it again about the ones it is still deciding; a rejection opens a to-do for staff.
+*/15 * * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:einvoices
 # Anonymizes an order's remaining PII once its retention window has passed, and unsets a timeline row's staff text once its own window has.
 10 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts reap:orders
 # Reduces every expired purchase hold to the date that restarts the count of cancellations, dropping its note and who set it.

@@ -1,6 +1,7 @@
 /**
  * @module
- * The scheduled job `invoicing` owns: the stored-PDF reaper and the buyer-block reaper.
+ * The scheduled jobs `invoicing` owns: the stored-PDF reaper, the buyer-block reaper and the
+ * e-invoice sweep.
  *
  * @see docs/reference/ops.md#scheduled-jobs
  */
@@ -11,6 +12,7 @@ import { logger } from '@infrastructure/adapters/logger';
 import { reapDocuments } from './providers/document-store';
 import { invoicingConfig } from './config';
 import { eraseDueBuyers } from './services/retention';
+import { sweepTransmissions } from './services/transmission';
 import { DAY_MS } from '@domain-primitives/time';
 
 /** The jobs `invoicing` owns. */
@@ -32,6 +34,18 @@ export const invoicingJobs: readonly JobDeclaration[] = [
         run: () =>
             eraseDueBuyers().then((erased) => {
                 logger.info({ message: 'Invoice buyer blocks erased.', ...erased });
+            })
+    },
+    {
+        ...invoicingJobData.sweepEinvoices,
+        run: () =>
+            sweepTransmissions().then(({ checked, failed }) => {
+                logger.info({ message: 'Pending e-invoices swept.', checked, failed });
+                // A sweep that sent nothing must not end as a success: the red streak is the alert.
+                if (failed > 0)
+                    throw new Error(
+                        `${String(failed)} of ${String(checked)} e-invoices could not be sent or checked.`
+                    );
             })
     }
 ];

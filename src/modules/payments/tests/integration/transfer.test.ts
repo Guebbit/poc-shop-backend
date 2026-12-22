@@ -27,6 +27,7 @@ import { asReject, asSuccess } from '@tests/response';
 import { OrderStatus } from '@types';
 import { registerAuditSink, type AuditEntry } from '@infrastructure/observability/audit';
 import { transferOrder } from '../factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -37,6 +38,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 const mockEnqueueEmail = enqueueEmail as jest.MockedFunction<typeof enqueueEmail>;
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule]);

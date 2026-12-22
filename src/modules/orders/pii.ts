@@ -28,20 +28,24 @@ const ORDER_ADDRESS_PII_FIELDS: [Exclude<keyof OrderAddress, PostalAddressField>
     : never = POSTAL_ADDRESS_FIELDS;
 
 /**
- * Every field an order's addresses encrypt: the shared postal fields, plus the buyer's VAT number,
- * which only the billing address carries.
+ * Every field an order's addresses encrypt: the shared postal fields, plus the buyer's VAT number
+ * and tax code, which only the billing address carries. Its network address's value is encrypted
+ * too, under {@link NETWORK_ADDRESS}.
  */
-export type OrderAddressField = PostalAddressField | 'vatNumber';
+export type OrderAddressField = PostalAddressField | 'vatNumber' | 'taxCode';
+
+/** The field name binding the network address's value, which sits one level down on the billing address. */
+export const NETWORK_ADDRESS = 'networkAddress';
 
 /**
- * The fields walked for one path. The VAT number is the buyer's tax identity, personal data of a
- * sole trader, and lives on the billing address alone.
+ * The fields walked for one path. The VAT number and the tax code are the buyer's tax identity,
+ * personal data of a sole trader or a private person, and live on the billing address alone.
  *
  * @param path - which of the two addresses
  */
 export const addressFieldsOf = (path: OrderAddressPath): readonly OrderAddressField[] =>
     path === 'billingAddress'
-        ? [...ORDER_ADDRESS_PII_FIELDS, 'vatNumber']
+        ? [...ORDER_ADDRESS_PII_FIELDS, 'vatNumber', 'taxCode']
         : ORDER_ADDRESS_PII_FIELDS;
 
 /** The two embedded addresses an order carries. */
@@ -60,7 +64,7 @@ interface OrderPiiFields {
 /** The associated data binding one address field to one order. */
 export const addressAad = (
     path: OrderAddressPath,
-    field: OrderAddressField,
+    field: OrderAddressField | typeof NETWORK_ADDRESS,
     orderId: string
 ): string => `orders:${path}.${field}:${orderId}`;
 
@@ -79,13 +83,18 @@ export const timelineNoteAad = (orderId: string): string => `orders:timeline-not
 const mapAddress = <T extends OrderBillingAddress>(
     address: T,
     path: OrderAddressPath,
-    convert: (value: string, field: OrderAddressField) => string
+    convert: (value: string, field: OrderAddressField | typeof NETWORK_ADDRESS) => string
 ): T => {
     const result: T = { ...address };
     for (const field of addressFieldsOf(path)) {
         const value = address[field];
         if (value !== undefined) result[field] = convert(value, field);
     }
+    if (address.networkAddress)
+        result.networkAddress = {
+            kind: address.networkAddress.kind,
+            value: convert(address.networkAddress.value, NETWORK_ADDRESS)
+        };
     return result;
 };
 

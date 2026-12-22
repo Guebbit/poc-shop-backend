@@ -63,6 +63,7 @@ flowchart LR
     orders -. "order.canceled" .-> payments
     orders -. "order.created" .-> payments
     orders -. "order.canceled" .-> shop_tasks
+    orders -. "order.line_category_unresolved" .-> shop_tasks
     orders -. "order.purchase_hold_placed" .-> shop_tasks
     orders -. "order.tax_rate_missing" .-> shop_tasks
     orders -. "purchase_hold.review_cleared" .-> shop_tasks
@@ -358,6 +359,26 @@ and `GET /orders/{id}/credit-notes` by sharing this module's `/orders` basePath 
 
 Full detail: [Creating an order, exports and mails](./orders-creation-and-exports.md#the-invoice).
 
+## The tax point {#the-tax-point}
+
+The day the money arrived decides the VAT an order is invoiced at. `markPaid` takes that day (a card's capture time, or the day staff
+recorded; `payments` gives it) and **re-rates every line** on it (`src/modules/orders/services/tax-point.ts`): each line keeps its gross, the shop absorbs
+the difference, and net and VAT are re-split from the new rate. The line's VAT category follows its rate:
+
+- a line taxed at checkout and still taxed becomes no different; a line that was 0 % and is taxed that day becomes `S` and drops its reason;
+- a line taxed at checkout whose class is **0 % on the payment day** has no category to pick by itself. It keeps its checkout rate, the
+  order is paid and invoiced, and `order.line_category_unresolved` (outbox, written in `markPaid`'s transaction, `lines[]` in its payload)
+  opens a `tax_category_review` to-do for the holders of `CreditNoteIssuing`: ask the accountant which category and reason apply, fix the
+  line with [the line-category action](./invoicing.md#line-category), then resolve the to-do.
+
+A day with nothing in force is refused before the payment is written: `recordOfflinePayment` asks orders whether the order can be priced on
+that day (a rate for each line's class and for `standard`, and a reason key only on the lines that stay at 0 %), and answers 422 on `receivedAt`
+otherwise ([payments-offline](./payments-offline.md#the-received-day)). The category is never checked there.
+
+An order line freezes `vatCategory` (`S`, `Z`, `E`) and, for `E`, the reason's key, wording, VATEX and Natura codes and legal reference; the order's
+`taxSummary` has one row per (category, rate). The order also keeps the buyer's `invoiceRequested` and, on its billing address, the buyer IDs
+(tax code, VAT number, e-invoice address), which `invoicing` freezes onto the document. The IDs are personal data: they are encrypted at rest, like the address.
+
 ## The withdrawal window {#the-withdrawal-window}
 
 The EU right of withdrawal (Consumer Rights Directive Art. 9 and 11a) is decided here and made in
@@ -418,6 +439,16 @@ the withdrawal notice prints); the return address, the phone and who pays the re
 to [shop](./shop.md). `orders` reads both. A partly-set return address counts as none.
 
 Full detail: [Withdrawal window, purchase hold and shop identity](./orders-withdrawal-and-hold.md#shop-identity).
+
+## Who is told {#who-is-told}
+
+| Event                                                                          | To-do                                                             | Who                                |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------- |
+| `order.line_category_unresolved` (outbox, in `markPaid`'s transaction)         | `tax_category_review`: a taxed line was at 0 % on the payment day | the holders of `CreditNoteIssuing` |
+| `order.canceled` by an operator with no refund, while the invoice still stands | `credit_note_review`                                              | the holders of `CreditNoteIssuing` |
+| `order.tax_rate_missing` (in-process)                                          | `tax_rate_missing`                                                | the holders of `TaxRuleManagement` |
+
+The buyer is told none of these. Staff guide: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
 
 ## Configuration
 
@@ -488,14 +519,17 @@ An order freezes each line's decimal VAT rate when it is placed (`resolveTaxRate
 entry for the product's class, from [`tax-rules`](./tax-rules.md)), and the **standard rate** beside them
 (`standardTaxRate`, stored, never on the API). The figures an order shows (`taxAmount`, `netTotal`,
 `taxSummary`) are worked out again on every read from those frozen rates, so a later rate change
-never moves a placed order. The standard rate is only read to tax shipping when no shipped line has a
-value; see [Per-rate VAT](./invoicing.md#per-rate-vat-and-where-shipping-s-own-split-goes).
+never moves a placed order. The one exception is the payment itself: `markPaid` re-rates every
+line on the day the money arrived ([the tax point](#the-tax-point)), keeping its gross. The standard rate is only read to
+tax shipping when no shipped line has a value; see [Per-rate VAT](./invoicing.md#per-rate-vat-and-where-shipping-s-own-split-goes).
 
 `placeOrder` checks every line's class (and the standard one) **before** it writes or holds anything.
 A class with no rate in force refuses the placing: `409 CART_TAX_RATE_MISSING` at checkout,
 `409 ORDER_TAX_RATE_MISSING` for a staff order, each with `details.lines`. It announces
 `order.tax_rate_missing` in-process (`{ taxClasses }`); [`shop-tasks`](./shop-tasks-todos.md) opens the
-to-do. Staff steps: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
+to-do. `order.line_category_unresolved` is the other event this module writes about VAT, through the outbox in `markPaid`'s
+transaction (`{ orderId, paidOn, lines: [{ productId, taxClass, zeroSince }] }`); `shop-tasks` opens `tax_category_review`
+from it, naming the payment day, the day the class's 0 % entry started and "ask your accountant". Staff steps: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
 
 ## Order numbers {#order-numbers}
 

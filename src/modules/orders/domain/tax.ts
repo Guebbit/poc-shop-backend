@@ -16,6 +16,7 @@ import {
     type Money,
     NO_MONEY
 } from '@domain-primitives/money';
+import type { OrderVatCategory } from '@types';
 import { isShippedItem } from './rules';
 import { lineGross } from './totals';
 
@@ -23,7 +24,12 @@ import { lineGross } from './totals';
 export interface TaxableLineItem {
     quantity?: unknown;
     /** `unknown` because it is raw aggregate output; `null` is an unpopulated ref. */
-    product?: { price?: unknown; taxRate?: unknown; requiresShipping?: unknown } | null;
+    product?: {
+        price?: unknown;
+        taxRate?: unknown;
+        requiresShipping?: unknown;
+        vatCategory?: unknown;
+    } | null;
 }
 
 /**
@@ -46,7 +52,9 @@ export interface LineTaxBreakdown {
  * taxAmount`, not re-derived from a price, so it can never drift from the two figures beside it.
  */
 export interface TaxRateSummary {
-    /** The decimal rate this row is for (`0.22` for 22%) — never repeated across rows. */
+    /** The VAT category this row is for: `S` taxed, `Z` zero-rated, `E` exempt. */
+    category: OrderVatCategory;
+    /** The decimal rate this row is for (`0.22` for 22%); one row per (category, rate), never repeated. */
     rate: number;
     netAmount: string;
     taxAmount: string;
@@ -130,8 +138,26 @@ const frozenRate = (item: TaxableLineItem): number => {
     return Number.isFinite(rate) ? rate : 0;
 };
 
-/** One VAT rate's goods and shipping gross, and the tax rounded ONCE across both. */
+/**
+ * The category a line was frozen under. Only a line at 0 % can carry `Z` or `E`; a taxed line is
+ * `S`, and so is a 0 % line that froze no category.
+ */
+const frozenCategory = (item: TaxableLineItem): OrderVatCategory => {
+    const category = item.product?.vatCategory;
+    return frozenRate(item) === 0 && (category === 'Z' || category === 'E') ? category : 'S';
+};
+
+/** One VAT row's identity: its category and its rate. */
+export const rowKey = (category: OrderVatCategory, rate: number): string =>
+    `${category}:${String(rate)}`;
+
+/** The order rows are listed in: lowest rate first, then `S`, `Z`, `E`. */
+const CATEGORY_ORDER: readonly OrderVatCategory[] = ['S', 'Z', 'E'];
+
+/** One VAT row's goods and shipping gross, and the tax rounded ONCE across both. */
 interface RateGroup {
+    category: OrderVatCategory;
+    rate: number;
     goodsGross: Money;
     shippingGross: Money;
     tax: Money;
@@ -140,69 +166,84 @@ interface RateGroup {
 }
 
 /**
+ * Extracts each row's VAT ONCE, from the row's whole taxable total, and splits it between goods and
+ * shipping, so the two parts always sum to it exactly.
+ * @param groups - the rows with their goods and shipping gross
+ * @returns the same rows with their tax figured
+ */
+const completeGroups = (groups: Map<string, RateGroup>): Map<string, RateGroup> => {
+    for (const [key, group] of groups) {
+        const tax = extractTax(addMoney(group.goodsGross, group.shippingGross), group.rate);
+        const [goodsTax, shippingTax] = apportion(tax, [group.goodsGross, group.shippingGross]);
+        groups.set(key, { ...group, tax, goodsTax, shippingTax });
+    }
+    return groups;
+};
+
+/**
  * Groups gross amounts by rate and extracts each rate's VAT ONCE, from the rate's whole taxable
  * total — goods and shipping together (EN 16931 BR-CO-17: VAT is rate x taxable amount per rate,
  * rounded once, never a sum of per-line rounded amounts). The rounded tax is then split between
  * goods and shipping by `apportion`, so the two parts always sum to it exactly.
  * @param grossByLine - each line's gross goods amount
  * @param shippingByLine - each line's apportioned gross shipping share
- * @param rates - each line's own frozen rate
+ * @param lines - each line's own frozen category and rate
  * @param ownService - shipping that follows no line, added to the group at its rate
  * @returns one group per distinct rate
  */
 const groupByRate = (
     grossByLine: readonly Money[],
     shippingByLine: readonly Money[],
-    rates: readonly number[],
+    lines: readonly { category: OrderVatCategory; rate: number }[],
     ownService?: { rate: number; gross: Money }
-): Map<number, RateGroup> => {
-    const groups = new Map<number, RateGroup>();
-    for (const [index, rate] of rates.entries()) {
-        const current = groups.get(rate);
-        const goodsGross = addMoney(current?.goodsGross ?? NO_MONEY, grossByLine[index]);
-        const shippingGross = addMoney(current?.shippingGross ?? NO_MONEY, shippingByLine[index]);
-        groups.set(rate, {
-            goodsGross,
-            shippingGross,
-            tax: NO_MONEY,
-            goodsTax: NO_MONEY,
-            shippingTax: NO_MONEY
+): Map<string, RateGroup> => {
+    const groups = new Map<string, RateGroup>();
+    const blank = (category: OrderVatCategory, rate: number): RateGroup => ({
+        category,
+        rate,
+        goodsGross: NO_MONEY,
+        shippingGross: NO_MONEY,
+        tax: NO_MONEY,
+        goodsTax: NO_MONEY,
+        shippingTax: NO_MONEY
+    });
+    for (const [index, { category, rate }] of lines.entries()) {
+        const key = rowKey(category, rate);
+        const current = groups.get(key) ?? blank(category, rate);
+        groups.set(key, {
+            ...current,
+            goodsGross: addMoney(current.goodsGross, grossByLine[index]),
+            shippingGross: addMoney(current.shippingGross, shippingByLine[index])
         });
     }
     if (ownService) {
-        const current = groups.get(ownService.rate);
-        groups.set(ownService.rate, {
-            goodsGross: current?.goodsGross ?? NO_MONEY,
-            shippingGross: addMoney(current?.shippingGross ?? NO_MONEY, ownService.gross),
-            tax: NO_MONEY,
-            goodsTax: NO_MONEY,
-            shippingTax: NO_MONEY
+        // Shipping that follows no line is a service of its own: taxed, so category `S`.
+        const key = rowKey('S', ownService.rate);
+        const current = groups.get(key) ?? blank('S', ownService.rate);
+        groups.set(key, {
+            ...current,
+            shippingGross: addMoney(current.shippingGross, ownService.gross)
         });
     }
-    for (const [rate, group] of groups) {
-        const tax = extractTax(addMoney(group.goodsGross, group.shippingGross), rate);
-        const [goodsTax, shippingTax] = apportion(tax, [group.goodsGross, group.shippingGross]);
-        groups.set(rate, { ...group, tax, goodsTax, shippingTax });
-    }
-    return groups;
+    return completeGroups(groups);
 };
 
 /**
- * Spreads each rate's goods VAT over the lines carrying that rate, pro-rata by gross value, so a
- * rate's line taxes sum EXACTLY to its one rounded figure.
+ * Spreads each row's goods VAT over the lines in that row, pro-rata by gross value, so a row's
+ * line taxes sum EXACTLY to its one rounded figure.
  * @param grossByLine - each line's gross goods amount
- * @param rates - each line's own frozen rate
- * @param goodsTaxByRate - the goods VAT owed at each rate
+ * @param keys - each line's row, `rowKey(category, rate)`
+ * @param goodsTaxByKey - the goods VAT owed in each row
  * @returns one tax amount per line, in line order
  */
 const allocateLineTax = (
     grossByLine: readonly Money[],
-    rates: readonly number[],
-    goodsTaxByRate: ReadonlyMap<number, Money>
+    keys: readonly string[],
+    goodsTaxByKey: ReadonlyMap<string, Money>
 ): Money[] => {
     const taxes = grossByLine.map(() => NO_MONEY);
-    for (const [rate, goodsTax] of goodsTaxByRate) {
-        const indexes = rates.flatMap((lineRate, index) => (lineRate === rate ? [index] : []));
+    for (const [key, goodsTax] of goodsTaxByKey) {
+        const indexes = keys.flatMap((lineKey, index) => (lineKey === key ? [index] : []));
         const shares = apportion(
             goodsTax,
             indexes.map((index) => grossByLine[index])
@@ -217,20 +258,20 @@ const allocateLineTax = (
  * re-derives each printed line without the shipping it no longer carries per line.
  * @param items - the document's lines
  * @param currency - the ISO-4217 code the amounts are in
- * @param goodsTaxByRate - the frozen goods VAT at each rate, a decimal
+ * @param goodsTaxByRow - the frozen goods VAT of each row, keyed `rowKey(category, rate)`, a decimal
  * @returns one figure set per line, in line order; net + tax is exactly the line's gross
  */
 export const lineTaxFromRateTotals = (
     items: readonly TaxableLineItem[],
     currency: string,
-    goodsTaxByRate: ReadonlyMap<number, string>
+    goodsTaxByRow: ReadonlyMap<string, string>
 ): LineTaxBreakdown[] => {
-    const rates = items.map((item) => frozenRate(item));
+    const keys = items.map((item) => rowKey(frozenCategory(item), frozenRate(item)));
     const grossByLine = items.map((item) => lineGross(item, currency));
     const taxes = allocateLineTax(
         grossByLine,
-        rates,
-        new Map([...goodsTaxByRate].map(([rate, tax]) => [rate, toMinorUnits(tax, currency)]))
+        keys,
+        new Map([...goodsTaxByRow].map(([key, tax]) => [key, toMinorUnits(tax, currency)]))
     );
     return grossByLine.map((gross, index) => ({
         taxAmount: toDecimalString(taxes[index], currency),
@@ -238,6 +279,119 @@ export const lineTaxFromRateTotals = (
         grossAmount: toDecimalString(gross, currency)
     }));
 };
+
+/**
+ * The totals, the per-row summary and shipping's slice of it, from rows whose tax is figured.
+ * @param groups - the completed rows
+ * @param currency - the ISO-4217 code the amounts are in
+ */
+const assemble = (
+    groups: ReadonlyMap<string, RateGroup>,
+    currency: string
+): Omit<OrderTaxBreakdown, 'lines'> => {
+    const sortedGroups = [...groups.values()].toSorted(
+        (left, right) =>
+            left.rate - right.rate ||
+            CATEGORY_ORDER.indexOf(left.category) - CATEGORY_ORDER.indexOf(right.category)
+    );
+    const sumOf = (pick: (group: RateGroup) => Money): Money =>
+        addMoney(...sortedGroups.map((group) => pick(group)));
+
+    const netOf = (gross: Money, tax: Money) => subtractMoney(gross, tax);
+    const rowOf = (
+        category: OrderVatCategory,
+        rate: number,
+        net: Money,
+        tax: Money
+    ): TaxRateSummary => ({
+        category,
+        rate,
+        netAmount: toDecimalString(net, currency),
+        taxAmount: toDecimalString(tax, currency),
+        grossAmount: toDecimalString(addMoney(net, tax), currency)
+    });
+
+    const taxSummary = sortedGroups.map((group) =>
+        rowOf(
+            group.category,
+            group.rate,
+            netOf(addMoney(group.goodsGross, group.shippingGross), group.tax),
+            group.tax
+        )
+    );
+    // A rate with no shipping apportioned to it is left out, not printed as an empty row.
+    const shippingByRate = sortedGroups
+        .map((group) =>
+            rowOf(
+                group.category,
+                group.rate,
+                netOf(group.shippingGross, group.shippingTax),
+                group.shippingTax
+            )
+        )
+        .filter(
+            (row) =>
+                toMinorUnits(row.netAmount, currency) > NO_MONEY ||
+                toMinorUnits(row.taxAmount, currency) > NO_MONEY
+        );
+
+    const shippingNetTotal = subtractMoney(
+        sumOf((g) => g.shippingGross),
+        sumOf((g) => g.shippingTax)
+    );
+    const netTotal = subtractMoney(
+        sumOf((g) => g.goodsGross),
+        sumOf((g) => g.goodsTax)
+    );
+
+    return {
+        netTotal: toDecimalString(netTotal, currency),
+        taxTotal: toDecimalString(
+            sumOf((g) => g.tax),
+            currency
+        ),
+        shippingNetAmount: toDecimalString(shippingNetTotal, currency),
+        shippingTaxAmount: toDecimalString(
+            sumOf((g) => g.shippingTax),
+            currency
+        ),
+        taxSummary,
+        shippingByRate
+    };
+};
+
+/** One VAT row to figure: its category, rate and the gross amounts that fall in it. */
+export interface TaxRowInput {
+    category: OrderVatCategory;
+    rate: number;
+    /** Gross of the goods in the row, signed (an adjustment line may be negative). */
+    goodsGross: Money;
+    /** Gross of shipping in the row. */
+    shippingGross: Money;
+}
+
+/**
+ * The VAT figures of a document whose rows are known directly — a credit note, a reissued invoice:
+ * the same one-rounding-per-row rule as an order's, from per-row goods and shipping gross instead
+ * of from lines.
+ * @param rows - the rows, one per (category, rate)
+ * @param currency - the ISO-4217 code the amounts are in
+ */
+export const taxBreakdownOfRows = (
+    rows: readonly TaxRowInput[],
+    currency: string
+): Omit<OrderTaxBreakdown, 'lines'> =>
+    assemble(
+        completeGroups(
+            new Map(
+                rows.map((row) => [
+                    rowKey(row.category, row.rate),
+                    { ...row, tax: NO_MONEY, goodsTax: NO_MONEY, shippingTax: NO_MONEY }
+                ])
+            )
+        ),
+        currency
+    );
 
 /**
  * Every VAT figure an order's response and invoice need, derived from each line's FROZEN price,
@@ -251,7 +405,10 @@ export const orderTaxBreakdown = ({
     standardRate,
     currency
 }: OrderTaxInput): OrderTaxBreakdown => {
-    const rates = items.map((item) => frozenRate(item));
+    const lineRows = items.map((item) => ({
+        category: frozenCategory(item),
+        rate: frozenRate(item)
+    }));
 
     const grossAmounts = items.map((item) => lineGross(item, currency));
     /**
@@ -275,11 +432,11 @@ export const orderTaxBreakdown = ({
             ? { rate: standardRate, gross: shippingMinor }
             : undefined;
 
-    const groups = groupByRate(grossAmounts, shippingShares, rates, ownService);
+    const groups = groupByRate(grossAmounts, shippingShares, lineRows, ownService);
     const lineTaxes = allocateLineTax(
         grossAmounts,
-        rates,
-        new Map([...groups].map(([rate, group]) => [rate, group.goodsTax]))
+        lineRows.map(({ category, rate }) => rowKey(category, rate)),
+        new Map([...groups].map(([key, group]) => [key, group.goodsTax]))
     );
 
     const lines = items.map((item, index) => ({
@@ -288,54 +445,5 @@ export const orderTaxBreakdown = ({
         grossAmount: toDecimalString(grossAmounts[index], currency)
     }));
 
-    const sortedGroups = [...groups].toSorted(([left], [right]) => left - right);
-    const sumOf = (pick: (group: RateGroup) => Money): Money =>
-        addMoney(...sortedGroups.map(([, group]) => pick(group)));
-
-    const netOf = (gross: Money, tax: Money) => subtractMoney(gross, tax);
-    const rowOf = (rate: number, net: Money, tax: Money): TaxRateSummary => ({
-        rate,
-        netAmount: toDecimalString(net, currency),
-        taxAmount: toDecimalString(tax, currency),
-        grossAmount: toDecimalString(addMoney(net, tax), currency)
-    });
-
-    const taxSummary = sortedGroups.map(([rate, group]) =>
-        rowOf(rate, netOf(addMoney(group.goodsGross, group.shippingGross), group.tax), group.tax)
-    );
-    // A rate with no shipping apportioned to it is left out, not printed as an empty row.
-    const shippingByRate = sortedGroups
-        .map(([rate, group]) =>
-            rowOf(rate, netOf(group.shippingGross, group.shippingTax), group.shippingTax)
-        )
-        .filter(
-            (row) =>
-                toMinorUnits(row.netAmount, currency) > NO_MONEY ||
-                toMinorUnits(row.taxAmount, currency) > NO_MONEY
-        );
-
-    const shippingNetTotal = subtractMoney(
-        sumOf((g) => g.shippingGross),
-        sumOf((g) => g.shippingTax)
-    );
-    const netTotal = subtractMoney(
-        sumOf((g) => g.goodsGross),
-        sumOf((g) => g.goodsTax)
-    );
-
-    return {
-        lines,
-        netTotal: toDecimalString(netTotal, currency),
-        taxTotal: toDecimalString(
-            sumOf((g) => g.tax),
-            currency
-        ),
-        shippingNetAmount: toDecimalString(shippingNetTotal, currency),
-        shippingTaxAmount: toDecimalString(
-            sumOf((g) => g.shippingTax),
-            currency
-        ),
-        taxSummary,
-        shippingByRate
-    };
+    return { lines, ...assemble(groups, currency) };
 };

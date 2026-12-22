@@ -27,28 +27,39 @@ graph cannot see._
 flowchart LR
     invoicing["invoicing<br/><i>this module</i>"]
     browser["browser"]
+    cart["cart"]
     orders["orders"]
     payments["payments"]
     shop["shop"]
+    shop_tasks["shop-tasks"]
     site["site"]
     stats["stats"]
+    tax_rules["tax-rules"]
 
+    cart --> invoicing
+    shop_tasks --> invoicing
     stats --> invoicing
     invoicing --> browser
     invoicing --> orders
     invoicing --> payments
     invoicing --> shop
     invoicing --> site
+    invoicing --> tax_rules
     orders -. "order.billing_corrected" .-> invoicing
     orders -. "order.status_changed" .-> invoicing
     payments -. "payment.refunded" .-> invoicing
+    invoicing -. "invoicing.credit_note_short" .-> shop_tasks
+    invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
+    invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
+    invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
+    invoicing -. "invoicing.stamp_outside_sdi" .-> shop_tasks
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
     classDef supporting fill:#fef3c7,stroke:#d97706,color:#111827;
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
-    class orders core;
-    class payments,shop,stats supporting;
+    class cart,orders core;
+    class payments,shop,shop_tasks,stats,tax_rules supporting;
     class browser,site generic;
     class invoicing centre;
 ```
@@ -82,9 +93,11 @@ hard-delete refusal read instead of asking this module whether the freeze actual
 
 ## Issuing a document
 
-Three domain-event listeners, `module.ts`'s whole `subscribe()`, are the ONLY way either document is
-ever created. No route requests one into existence. The third, `order.billing_corrected`, cancels
-and reissues an invoice: see [Correcting the buyer](#correcting-the-buyer). An order with no lines gets no invoice: there is
+Three domain-event listeners, `module.ts`'s whole `subscribe()`, create the documents of the ordinary
+flow; no route requests an invoice into existence. The third, `order.billing_corrected`, cancels
+and reissues an invoice: see [Correcting the buyer](#correcting-the-buyer). Two staff routes write too,
+each behind `create:CreditNote` and a fresh sign-in: [a credit note by hand](#credit-note-by-hand) and
+[a line's VAT category](#line-category). An order with no lines gets no invoice: there is
 nothing to invoice, and `issueInvoice` answers nothing for it.
 
 ```mermaid
@@ -122,7 +135,7 @@ The wait ends when the invoice event succeeds or is parked as `dead`. With the r
 `NODE_OUTBOX_MAX_ATTEMPTS` is changed.
 
 `issueInvoice` (`services/issue-invoice.ts`) freezes: the order's own lines (title, quantity,
-frozen unit price, frozen VAT rate, frozen rate type), the VAT breakdown `orderTaxBreakdown`
+frozen unit price, frozen VAT rate, the VAT category and, for an exempt line, the reason's key, wording, VATEX and Natura codes and legal reference), the VAT breakdown `orderTaxBreakdown`
 computes from them, the order's own `billingAddress` as the Art. 226 buyer address (every checkout
 order carries one, chosen at checkout — "same as shipping" by default, so a digital-only order,
 which has no ship-to address at all, is still invoiced to someone), the seller's own identity (`operatorIdentity()` from the [`site`](./site.md#operator-identity) module), and the order's own frozen
@@ -131,14 +144,14 @@ which has no ship-to address at all, is still invoiced to someone), the seller's
 (`PAYMENT_REFUNDED` carries `refundId`, this refund's `amount`, `full`, and — for a return — the
 `goods` it pays back). A full refund mirrors the invoice it corrects wholesale. A partial one
 carries only the refunded share: `src/modules/invoicing/domain/credit-shares.ts` spreads the
-amount over the invoice's VAT rates, one line per rate, and the VAT is extracted the way the
+amount over the invoice's rows, one line per returned product (a goodwill refund: one per category and rate), and the VAT is extracted the way the
 invoice's own was — so the credit note reconciles to the cent and only ever names rates the
 invoice charged. What each rate weighs depends on the refund:
 
-| Refund                                              | Weights                                                                                                                  | Why                                                                                                     |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| For specific goods (a return)                       | the returned lines at their own rates (matched by `productId`), plus the refunded delivery split as the invoice split it | VAT Directive Art. 90: the goods that came back reduce the taxable amount at the rate they were sold at |
-| Tied to no goods (goodwill, cancellation remainder) | every rate, by what it collected                                                                                         | the pro-rata rule for a price reduction across a mixed-rate invoice                                     |
+| Refund                                              | Weights                                                                                                                  | Why                                                                                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| For specific goods (a return)                       | the returned lines at their own rates (matched by `productId`), plus the refunded delivery split as the invoice split it | VAT Directive Art. 90: the goods that came back reduce the taxable amount at the rate they were sold at                |
+| Tied to no goods (goodwill, cancellation remainder) | every row, by what it has left                                                                                           | the pro-rata rule for a price reduction across a mixed-rate invoice, taken from what is left so no row goes below zero |
 
 A handling deduction, or an earlier partial refund that left less to return, makes the refund
 smaller than its goods: the weights then split what was actually refunded. An order
@@ -171,6 +184,109 @@ A listener failure is logged by `emitDomainEvent` and never rolls back the write
 it: an order that reached `paid` stays `paid` whether or not its invoice freeze succeeded, so an
 invoice can be missing, but a number is never skipped.
 
+## Invoice or sale record {#kinds}
+
+Every paid order keeps a frozen record built like an invoice. It is one of four **kinds**:
+
+| Kind            | What it is                                                                                                                                                               | Numbered                             | Sent to the network |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ------------------- |
+| `invoice`       | The fiscal invoice                                                                                                                                                       | yes, gap-free, its own yearly series | yes                 |
+| `sale_record`   | A non-fiscal record of a sale the shop does not invoice                                                                                                                  | yes, its own series                  | no                  |
+| `credit_note`   | The fiscal reversal of an invoice                                                                                                                                        | yes, its own series                  | yes                 |
+| `credit_record` | The non-fiscal reversal of a sale record; its number is the sale record's number plus a sequence (its return code, unique: two issued together cannot take the same one) | no                                   | no                  |
+
+A paid order gets an `invoice` when the shop's consumer policy says `always`, when the buyer gave a VAT number,
+or when the buyer ticked "I want an invoice" at checkout (a consumer who asks gets one even where the policy says
+`never`). Otherwise it gets a `sale_record`. The choice is `documentKindFor` (`src/modules/invoicing/domain/document-kind.ts`); the policy is
+the newest [settings](#settings) entry, and `never` when there is none. A sale record and a credit record carry no stamp.
+Whether either is a "conto o simile documento" for the stamp is a question for the shop's accountant:
+[Ask your commercialista](../use-the-shop/before-you-sell.md#ask-your-commercialista).
+
+The documents freeze the buyer's IDs the billing address carried at checkout: the tax code, the VAT number and the e-invoice address.
+
+## Settings {#settings}
+
+`GET /invoicing/settings` (staff, `display:InvoicingSetting`), `POST /invoicing/settings` (`create:InvoicingSetting`,
+fresh sign-in) and `GET /invoicing/settings/current` (open to guests: checkout asks before sign-in). An entry holds
+the consumer policy (`always`, `on_request`, `never`), the buyer IDs checkout asks for (`askedIds`: `tax_code`,
+`vat_number`, `network_address`), the **stop mark** for cross-border digital sales and the PDF's title and notice.
+Entries are **dated and add-only**: the newest is in force, who added it and when is the log. `current` never shows the stop mark.
+
+**The starting entry.** `npm run tool -- invoicing:bootstrap` writes the shop country's entry while the store is empty
+(Italy: `on_request`, a stop mark of EUR 9,000, the tax code, the VAT number and the e-invoice address asked; the data is `defaults.countries.yaml`); a rerun adds nothing. It runs in `npm run deploy:setup`,
+chained after `tax-rules:bootstrap` in the production compose command and the Kubernetes setup Job, and the scenarios seed it
+(`blank` too: paying an order reads the policy). Without an entry every sale is a sale record.
+
+## Credit notes: caps, goods and goodwill {#issuing-a-credit-note}
+
+A credit note never takes more than the invoice has left **per VAT row** (category and rate): the invoice's gross there minus
+every earlier note's.
+
+- **Goods** (a return): one line per returned product, copied from its invoice line at the row it was sold in, plus the delivery it
+  refunds, split the way the invoice split it (VAT Directive Art. 90). A refund below the goods' value spreads the shortfall by value.
+  Over a row's room, the rest moves to the rows with room, as a line labelled with the product that was cut; only what no row can take is
+  `uncovered`, and then the note is capped and `invoicing.credit_note_short` tells staff (outbox).
+- **Goodwill** (tied to no goods): every row weighs what it collected; over a row's room, the rest moves to the rows with room.
+- **"Full" means what is left**, not the invoice's total.
+
+### A credit note by hand {#credit-note-by-hand}
+
+`POST /orders/{id}/credit-notes` (`create:CreditNote`, fresh sign-in): either the returned `goods` (product and quantity) or a
+`goodwillAmount`, plus a reason. **No money moves**; a refund, when there is one, is made on the payment. A request over what the
+invoice has left is refused (422), never capped. The page for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
+
+### Fix a line's VAT category {#line-category}
+
+`POST /orders/{id}/invoice/line-category` (`create:CreditNote`, fresh sign-in) is the fix for `tax_category_review`: a line taxed at
+checkout became 0 % before the money arrived, and the shop must say which kind of 0 %. One step cancels the invoice and issues a new
+one with the line at 0 % under the picked category (its gross kept, net and VAT re-split), and the order's own line follows in the
+same transaction. `E` and its reason are for whoever holds `read:TaxRule` (today the administrator); anybody else may pick `Z` only.
+The server checks the reason against the invoice's own day: reasons never end, so today's list holds every key in force on it.
+
+### A reissue with an adjustment {#reissue-adjustment}
+
+When a credit note took more or less than the returned units were worth, the reissue keeps the books exact with **one adjustment line
+per VAT row** that makes the row come out at its room (negative where a deduction took more, positive where a credited unit was worth
+less). `invoicing.invoice_reissued_adjusted` (outbox) opens a to-do for the staff who issue credit notes: have the accountant check it.
+
+## Stamp duty {#stamp-duty}
+
+A document freezes the stamp duty when the VAT-free amount of the lines whose Natura code the country's stamp rule names reaches
+its threshold (`src/modules/invoicing/domain/stamp.ts`; the rule is the country's data in `tax-rules`). N3.1 and N3.2 are in no default rule.
+
+- **It prints only once SdI accepted the invoice.** A PDF downloaded before then shows no stamp line and no "copy of the e-invoice" line, and keeps
+  neither until the nightly PDF reaper removes it (`NODE_INVOICE_PDF_RETENTION_DAYS`, 30 by default).
+- **A stamp that did not go through SdI** (an invoice, credit note or reissue to a buyer abroad, or a provider that does not send through
+  SdI) opens the `stamp_outside_sdi` to-do for the staff who issue credit notes (`invoicing.stamp_outside_sdi`, outbox). How such a stamp
+  is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant or lawyer. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+- **`GET /stats/stamp-duty?year=YYYY`** (`read:Stats`) answers the year's four quarters, each with two figures: "via SdI" (accepted by
+  the network, a credit note's own stamp added) and "frozen, not sent" (every other frozen stamp). The module [`stats`](./stats.md) owns the read.
+
+## Cross-border digital sales {#digital}
+
+A sale counts toward the EU-wide threshold of EUR 10 000 when it carries digital content (a line that ships nothing) to a consumer
+(no buyer VAT number) in another EU member state than the seller's. Goods never count today: they ship inside the shop's own country
+by default. the module's own cases pin the rule (`src/modules/invoicing/cases/`); the EU list and the threshold
+are `shared/rules/vat.yaml`. Widening ship-to changes what counts: [LEGAL TEXT NEEDED: what then counts toward the threshold. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+
+`invoicing` publishes the count; `cart` asks it at checkout (`CART_DIGITAL_CROSS_BORDER_PAUSED`, in [cart-checkout](./cart-checkout.md#digital-sales-across-a-border)).
+At issue, a count at or over 90 % of the stop mark emits `invoicing.digital_cross_border_near_pause` (outbox, in the issuing transaction;
+the open to-do's dedupe stops repeats).
+
+## To-dos and who is told {#who-is-told}
+
+| To-do kind                        | Opened by                                   | Routed to                    |
+| --------------------------------- | ------------------------------------------- | ---------------------------- |
+| `credit_note_review`              | `invoicing.credit_note_short`               | `CreditNoteIssuing`          |
+| `einvoice_rejected`               | `invoicing.einvoice_rejected`               | `OrderEditing`               |
+| `digital_cross_border_near_pause` | `invoicing.digital_cross_border_near_pause` | `InvoicingSettingManagement` |
+| `invoice_reissue_review`          | `invoicing.invoice_reissued_adjusted`       | `CreditNoteIssuing`          |
+| `stamp_outside_sdi`               | `invoicing.stamp_outside_sdi`               | `CreditNoteIssuing`          |
+
+`tax_category_review` is opened by the orders event `order.line_category_unresolved` and closed by [the line-category fix](#line-category)
+(routed to `CreditNoteIssuing`). The two digital to-dos that other modules open (`digital_cross_border_paused`, `digital_country_unverified`)
+are on [cart-checkout](./cart-checkout.md) and [payments](./payments-settlement.md). Mails: none added or changed.
+
 ## Correcting the buyer {#correcting-the-buyer}
 
 An invoice is a numbered legal record and is never edited. When staff correct who an order is
@@ -188,15 +304,15 @@ transaction. `correctInvoice` (`services/correct-invoice.ts`) reacts, in one tra
 3. a new invoice with the same figures, the corrected buyer (and VAT number) and today's seller;
 4. an `invoice_corrected` row on the order's timeline.
 
-| Situation                                 | What happens                                                                                                                                                                                                                                                                                                      |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No invoice yet (an unpaid order)          | Nothing. The future invoice freezes the corrected address.                                                                                                                                                                                                                                                        |
-| Nothing credited yet                      | The credit note and the new invoice copy the invoice exactly.                                                                                                                                                                                                                                                     |
-| Partly refunded already                   | Only what is still invoiced is cancelled and reissued: the invoice minus its credit notes, per VAT rate (`domain/remainder.ts`). The new invoice is one line per rate, titled "Remainder of invoice N (goods as listed there), after credit notes M1, M2", since a line must say what was supplied (Art. 226(6)). |
-| Already fully credited                    | Nothing is issued: there is nothing left to cancel. The order's address still changes.                                                                                                                                                                                                                            |
-| A later refund                            | Credits the LIVE invoice (`findInvoiceForOrder` reads `status: issued`).                                                                                                                                                                                                                                          |
-| Two corrections                           | Two pairs of documents; only the last invoice is live.                                                                                                                                                                                                                                                            |
-| Order with no billing address (a walk-in) | The credit note has no buyer block; the new invoice gets one.                                                                                                                                                                                                                                                     |
+| Situation                                 | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No invoice yet (an unpaid order)          | Nothing. The future invoice freezes the corrected address.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Nothing credited yet                      | The credit note and the new invoice copy the invoice exactly.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Partly refunded already                   | Only what is still invoiced is cancelled and reissued: the invoice minus its credit notes, per VAT row (`domain/remainder.ts`). The new invoice keeps the goods lines that are left, with the units still invoiced, and delivery per row; where a credit note took more or less from a row than its returned units were worth, **one adjustment line per row** (titled "Remainder of invoice N (goods as listed there), after credit notes M1, M2"; negative or positive) brings the row to its room, since a line must say what was supplied (Art. 226(6)). `replacesInvoiceId` names the invoice it replaces (EN 16931 BT-25). |
+| Already fully credited                    | Nothing is issued: there is nothing left to cancel. The order's address still changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| A later refund                            | Credits the LIVE invoice (`findInvoiceForOrder` reads `status: issued`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Two corrections                           | Two pairs of documents; only the last invoice is live.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Order with no billing address (a walk-in) | The credit note has no buyer block; the new invoice gets one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **One live invoice per order.** The unique index on `orderId` is partial, on `status: 'issued'`. A
 partial index accepts only positive filters, which is why the live invoice is marked `issued` and
@@ -224,6 +340,26 @@ The index on `invoices.orderId` changed from unique to partial-unique, and two c
 became partial: run `npm run db:sync` on each database. Invoices issued before this change have no
 `status`: reseed pre-release databases.
 :::
+
+## Who can do what
+
+Every rule this module declares and who holds it, role by role.
+
+<!-- permissions:start -->
+
+| Rule                       | Set                          | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                   |
+| -------------------------- | ---------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | -------------------------------------------------------------------------------------- |
+| `create:CreditNote`        | `CreditNoteIssuing`          | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Issue a credit note by hand, or fix a line's VAT category on an invoice.               |
+| `read:InvoicingSetting`    | `InvoicingSettingStorefront` | ✅      | ✅           | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Read what checkout needs of the invoicing settings (the policy and the IDs asked for). |
+| `display:InvoicingSetting` | `InvoicingSettingDisplay`    | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | List the invoicing settings, the stop mark included.                                   |
+| `create:InvoicingSetting`  | `InvoicingSettingManagement` | —       | —            | —          | —         | —           | —         | —        | —           | ✅ ⚡c  | —          | —          | Add an invoicing setting entry.                                                        |
+
+✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
+Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
+`src/modules/*/authorization.yaml` and the roles in `shared/rules/authorization-roles.generated.yaml`, asked of the
+evaluator — [Authorization](../understand/authorization.md) explains the model.
+
+<!-- permissions:end -->
 
 ## Downloading a document
 
@@ -282,6 +418,13 @@ One template prints both documents (`templates/documents/invoicing.document.ejs`
 `invoicing.document.vat-table.ejs` for the two rate-grouped breakdowns). The design is the
 Material look the PHP twin prints: the guebbit logo, `#00838f` for text and `#00bcd4` for bars only.
 
+- **Rows by category and rate.** The VAT table has one row per (category, rate), so a zero-rated and an exempt line
+  never share a 0 % row; an `E` row prints the reason's wording, its Natura code and its legal reference under it.
+- **"Totale imponibile"** is the taxable total with the delivery in it (the net of goods and shipping), not goods alone.
+- **The stamp line and the "copy of the e-invoice" line print only once SdI accepted the invoice**, never on an unsent,
+  rejected or sale-record PDF. Their words are [LEGAL TEXT NEEDED: the stamp line and the "copy of the e-invoice" line, IT + EN. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+- **A sale record and a credit record** print under their own titles, with a "not an invoice" line:
+  [LEGAL TEXT NEEDED: the sale record's and the credit record's PDF titles and any line printed on them, IT + EN. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
 - **Portable on purpose.** CSS 2.1, tables for layout, no web fonts, no script. It prints the same in
   Chromium here and in Dompdf in the twin.
 - **The logo travels inside the HTML.** `templates/documents/logo.svg` is read once and passed as a
@@ -301,17 +444,49 @@ Material look the PHP twin prints: the guebbit logo, `#00838f` for text and `#00
 - **Old files keep the old look.** A stored PDF is not re-rendered until it is reaped after
   `NODE_INVOICE_PDF_RETENTION_DAYS`; a regenerated one follows the new template.
 
-## The e-invoicing port
+## The e-invoicing port {#the-e-invoicing-port}
 
 `providers/index.ts` declares `EInvoicingProvider`, shaped after `payments/providers` (one
 interface, one shipped implementation, an env var choosing between them): `pdf`
 (`providers/pdf.ts`) is the only one this boilerplate ships, rendering through the
-EJS + Puppeteer pipeline (`renderHtmlToPdf`, from [`browser`](./browser.md)). `render` returns the PDF bytes the buyer downloads,
-and must be a pure render: it runs again on every download that finds no stored copy (always, with
-`NODE_INVOICE_PDF_RETENTION_DAYS=0`). The contract, the routes and the controllers are PDF-only.
-Italy's SdI and the EU's Peppol network are integrations, not built here: both transmit a
-structured document to a third party and get back a delivery outcome. That is a separate one-time
-step at issue (`services/issue-invoice.ts`, `issue-credit-note.ts`), designed by the first adapter.
+EJS + Puppeteer pipeline (`renderHtmlToPdf`, from [`browser`](./browser.md)). The port has three
+calls:
+
+| Call                | What it does                                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `render(document)`  | The PDF bytes the buyer downloads. A pure render: it runs again on every download that finds no stored copy (always, with `NODE_INVOICE_PDF_RETENTION_DAYS=0`). |
+| `send(document)`    | Hands a fiscal document to the network and answers its state: `accepted`, `pending`, `rejected` (with a kind) or `not_sent` (the PDF provider sends nothing).   |
+| `status(networkId)` | Asks the network where a sent document stands.                                                                                                                  |
+
+An adapter also says `sendsThroughSdi`: whether its network is Italy's SdI. That decides whether a
+stamp counts as paid through SdI (see [Stamp duty](#stamp-duty)).
+
+**Only a fiscal document is sent.** An invoice and a credit note carry a `transmission` (status,
+attempts, the network's id and, on a rejection, its kind and words). A sale record and a credit
+record carry none.
+
+**The sweep.** `sweep:einvoices` (every 15 minutes) sends what has no answer yet and asks the network again about
+what it is still deciding. It is not sent inline at issue: a slow network never holds a payment. One document that fails never stops the rest, but a run in which any send or check failed **ends failed** (the job's red streak alerts) and the document stays pending for the next run.
+
+**A rejection** opens a to-do for staff (`invoicing.einvoice_rejected`, outbox, written with the
+rejection in one transaction). Its kind decides what staff do:
+
+- `never_issued`: a data problem the network refused to take. Fix it, then **send again** from the order page
+  (`POST /orders/{id}/documents/{documentId}/send`): the same number and date go out again.
+  Any other document answers `409 ORDER_DOCUMENT_NOT_SENDABLE`.
+- `refused_by_buyer`: the buyer's side said no. Correct the billing address; the invoice is cancelled and reissued
+  ([Correcting the buyer](#correcting-the-buyer)).
+
+**Writing a national adapter.** An adapter for SdI implements the three calls over the provider's API, registers
+itself in `providers/registry.ts`, and sets `sendsThroughSdi: true`. It maps the provider's status words onto
+`TransmissionOutcome` and puts the provider's own wording in `rejectionReason`. It never writes to Mongo: the module
+keeps the state. The development double (`scenarios/support/doubles/invoicing/levers.ts`) answers what a test told it.
+
+### Reading the documents {#documents}
+
+`GET /orders/{id}/documents` lists every document of an order for staff
+(`display:Payment`): kind, number, date, total, transmission and whether sending again would work. The item
+route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes are unchanged.
 
 ## The order timeline
 
@@ -387,7 +562,7 @@ field.
 
 Credit notes follow the same rule: a full refund mirrors the invoice's frozen figures; a partial
 one is split across the rates of what it pays back, and each rate's share has its VAT extracted and rounded
-once (`services/credit-breakdown.ts`). Several partial notes each round their own share, so their
+once (`services/figures.ts`). Several partial notes each round their own share, so their
 VAT can differ from the invoice's by a minor unit in total; every document is self-consistent.
 
 ## Per-rate VAT, and where shipping's own split goes
@@ -442,32 +617,31 @@ reading is best-effort research that no accountant has reviewed: see the alert o
 The invoice needs a fourth shape `orderTaxBreakdown` also returns but the wire contract never
 sees: `shippingByRate`, shipping's slice of `taxSummary` broken back OUT per rate — "shipping,
 taxed at 22%: €4.10 net, €0.90 tax" as its own printed row. `model.ts` does not copy it onto a
-serialized order. `invoicing`'s `issue-invoice.ts` and `services/credit-breakdown.ts` call
+serialized order. `invoicing`'s `issue-invoice.ts` and `services/figures.ts` call
 `orderTaxBreakdown` and freeze `shippingByRate` onto the invoicing document; `emails.ts`, `render.ts`
 and `domain/credit-shares.ts` read it from there.
 
-## VAT category codes
+## VAT category codes {#vat-category-codes}
 
 EN 16931's category codes distinguish a 0%-rated line (`Z`) from an exempt one (`E`) — a
 distinction `products`' `taxClass` enum (`reduced`/`zero`) alone cannot make, since `zero` covers
-both reasons. `products`' `rateType` (`standard`/`zero_rated`/`exempt`) says which, frozen onto the
-order line the same way `taxClass` resolves into `taxRate` — but copied AS IS rather than resolved,
-since there is no numeric form for a reason code to become.
+both reasons. A product at 0 % names its own `vatCategory` (`Z` or `E`) and, for `E`, a
+`vatExemptionReason` (a key of the country's reasons); checkout freezes both onto the order line,
+and the invoice copies them. A taxed line is `S` and carries neither.
 
-- **Where it lives.** `taxCategoryCode()`, `emails.ts` — the only place a code is decided.
-- **Rule.** `taxRate !== 0` → `S`. Otherwise `rateType === 'exempt'` → `E`, else `Z`.
-- **Printed.** The per-line VAT table only (`invoicing.document.vat-table.ejs`'s `category`
-  column). The shipping and per-rate summary tables stay grouped by rate alone — see the
-  per-category summary gap below.
+- **Where it lives.** The order line's frozen `vatCategory` and reason; `taxCategoryCode()` in
+  `emails.ts` only turns it into the EN 16931 code.
+- **At payment.** The category follows the rate (`src/modules/orders/services/tax-point.ts`): a line that was
+  taxed at checkout and is 0 % on the day the money arrived is `Z` or `E` only once staff say which
+  (`order.line_category_unresolved`, below); a line that was 0 % and is taxed on that day becomes `S`
+  and drops its reason.
+- **Printed.** The per-line table, and the VAT summary: one row per (category, rate), with the
+  reason's wording, its Natura code and its legal reference under every `E` row.
 - **Not covered.** A reduced, non-zero rate always prints `S`. EN 16931 has its own code for that
   too, out of scope here.
 
 ## What this module deliberately does not do
 
-- **A per-category VAT summary.** The summary and shipping tables above group by decimal rate
-  alone, so a rate carrying both a zero-rated and an exempt line folds into one 0% row instead of
-  two. Splitting those tables by (rate, category) is a bigger rework than adding the per-line code
-  above — left for later.
 - **A render cache.** The PDF store above already keeps the rendered file. The document is
   immutable once issued, so there is no correctness reason for a shorter-lived cache on top.
 

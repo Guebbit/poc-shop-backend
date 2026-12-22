@@ -44,7 +44,15 @@
             "consent_due": "Buyer consent to the delay due",
             "refund_unrecorded": "Refund made at the provider, not recorded",
             "return_refund_short": "Return refund smaller than owed",
-            "tax_rate_missing": "Sales blocked: no VAT rate"
+            "tax_rate_missing": "Sales blocked: no VAT rate",
+            "credit_note_review": "Credit note smaller than the refund",
+            "einvoice_rejected": "E-invoice rejected",
+            "digital_cross_border_paused": "Digital sales to other EU countries paused",
+            "digital_cross_border_near_pause": "Digital sales close to the stop mark",
+            "digital_country_unverified": "Digital sale: card country not verified",
+            "invoice_reissue_review": "Reissued invoice to check",
+            "tax_category_review": "Invoice line needs a VAT category",
+            "stamp_outside_sdi": "Stamp duty to settle outside SdI"
         },
         "task-category": {
             "order": "Order",

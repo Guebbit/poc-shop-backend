@@ -37,6 +37,8 @@ import { invoicingService, type CreditNoteDocument } from '@modules/invoicing';
 import { eventually } from '@tests/eventually';
 import { settleOutboxNudges } from '@kernel/outbox';
 import { seedMembership } from '@modules/access/tests/factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -52,6 +54,8 @@ jest.mock('@infrastructure/observability/audit', () =>
 );
 
 setupTestDb();
+beforeEach(seedStartingRates);
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule, invoicingModule, returnsModule]);

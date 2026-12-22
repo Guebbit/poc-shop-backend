@@ -481,6 +481,11 @@ export const driveShopHistory = async (
     // ── The named rows, each a branch the storefront or the admin actually has a screen for ────
     subjects['order.paid'] = dated(await checkoutAndPay(customer, DOG_FOOD(2)));
 
+    // Paid with "I want an invoice" ticked: the shop invoices on request, so this one is a numbered invoice, not a sale record.
+    subjects['order.paidInvoiced'] = dated(
+        await checkoutAndPay(customer, DOG_FOOD(1), { invoiceRequested: true })
+    );
+
     /**
      * Paid and waiting for the warehouse, by EXPRESS: a tracked method, so shipping it needs a
      * tracking code — the one thing the pickup `order.paid` above can never ask for.

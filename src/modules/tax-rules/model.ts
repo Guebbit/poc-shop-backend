@@ -96,6 +96,12 @@ const stampRuleSchema = new Schema(
     { _id: false }
 );
 
+/** How long after the sale a goodwill refund still carries its VAT back, inside a country setting. */
+const goodwillVatWindowSchema = new Schema(
+    { months: { type: Number, required: true, min: 1 } },
+    { _id: false }
+);
+
 /** The country-setting entries. */
 export const countrySettingSchema = new Schema<
     CountrySettingDocument,
@@ -103,6 +109,7 @@ export const countrySettingSchema = new Schema<
 >({
     allowedCategories: { type: [String], required: true },
     stamp: { type: stampRuleSchema },
+    goodwillVatWindow: { type: goodwillVatWindowSchema },
     ...stamp
 });
 

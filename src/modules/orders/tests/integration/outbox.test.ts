@@ -69,7 +69,7 @@ describe('a status move reported to orders', () => {
     it('writes order.status_changed with the move, keyed by the order', async () => {
         const order = await seedOrder(OrderStatus.pending);
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await settleOutboxNudges();
 
         const rows = await rowsNamed(ORDER_STATUS_CHANGED);
@@ -83,14 +83,14 @@ describe('a status move reported to orders', () => {
     it('writes no event for a move that lost its race', async () => {
         const order = await seedOrder(OrderStatus.canceled);
 
-        expect(await markPaid(String(order._id))).toBeNull();
+        expect(await markPaid(String(order._id), undefined, new Date())).toBeNull();
         await settleOutboxNudges();
 
         expect(await outboxEventModel.countDocuments()).toBe(0);
     });
 
     it.each([
-        ['markPaid', OrderStatus.pending, (id: string) => markPaid(id)],
+        ['markPaid', OrderStatus.pending, (id: string) => markPaid(id, undefined, new Date())],
         ['markProcessing', OrderStatus.paid, (id: string) => orderService.markProcessing(id)],
         ['markShipped', OrderStatus.processing, (id: string) => markShipped(id)],
         ['markDelivered', OrderStatus.shipped, (id: string) => markDelivered(id, new Date())],

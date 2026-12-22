@@ -78,6 +78,17 @@ The rows above assume the demo as shipped. Re-check them if you add any of these
 | Hosted analytics such as PostHog, or an advertising pixel                  | A "do not sell or share" opt-out (CCPA) and a processor agreement |
 | Promotional content in a mail, or a mail sent more than once               | An unsubscribe link and ePrivacy Art. 13 consent                  |
 
+## Ask your commercialista {#ask-your-commercialista}
+
+::: warning These are questions, not answers
+Nothing below is advice. Each point is a question for the accountant who knows your shop; the app does not decide any of them for you.
+:::
+
+- Is a **sale record** (the non-fiscal record of a sale you do not invoice) or its **credit record** a "conto o simile documento" for the stamp duty?
+- What does the full text of **Ris. 274/E/2009** say about refunds when no invoice was issued?
+- A reissued invoice can carry a **positive adjustment line** (the money kept on a returned item). Is that right for your books?
+- The **goodwill-VAT window**: for how many months after the sale may a goodwill refund carry its VAT back, and what do you do after it?
+
 ## What the demo already does, and what it does not
 
 - It asks for analytics consent and measures nothing before the answer

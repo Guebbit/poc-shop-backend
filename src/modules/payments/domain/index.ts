@@ -8,6 +8,8 @@
  * @see docs/understand/domain-layer.md#_1-the-folder
  */
 
+export { addMonthsToDay } from './goodwill';
+
 export {
     CONFIRMABLE_PAYMENT_STATUSES,
     IN_FLIGHT_PAYMENT_STATUSES,

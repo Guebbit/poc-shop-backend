@@ -8,6 +8,7 @@
  * door sibling modules read and cache through.
  */
 
+import { taxOptions } from '../tax';
 import { zodProductCreateSchema, zodProductReplaceSchema, zodProductUpdateSchema } from '../model';
 import { search, searchForCaller, facets } from './search';
 import { callerScope, getById, getByIdForCaller, presentForCaller } from './read';
@@ -36,6 +37,7 @@ export const productService = {
     search,
     searchForCaller,
     facets,
+    taxOptions,
     getById,
     getByIdForCaller,
     create,

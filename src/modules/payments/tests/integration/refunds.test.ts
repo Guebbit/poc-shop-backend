@@ -37,6 +37,7 @@ import {
     storedRefundStamps
 } from '@modules/payments/tests/factories';
 import { withdrawalRefundDueBy } from '@modules/orders';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 /* Replaced, not spied on — see `tests/support/ports.ts` for why. */
 jest.mock('@infrastructure/observability/audit', () =>
@@ -44,6 +45,7 @@ jest.mock('@infrastructure/observability/audit', () =>
 );
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule]);

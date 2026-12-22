@@ -50,7 +50,7 @@ import {
     type RefundRow
 } from '../repository';
 import { callerScope } from './scope';
-import { withActions } from './view';
+import { withActions, withGoodwillWindow } from './view';
 import { MINUTE_MS } from '@domain-primitives/time';
 
 /** A provider refund open since before this is stale: the attention list shows it. */
@@ -114,12 +114,15 @@ export const listPayments = (
         .then(({ items, meta }) =>
             orderService.findManyByIds(items.map((item) => String(item.orderId))).then((orders) => {
                 const byId = new Map(orders.map((order) => [order.id, order]));
-                return {
-                    items: items.map((item) =>
-                        staffRow(item, byId.get(String(item.orderId)), authContext)
-                    ),
-                    meta
-                };
+                return Promise.all(
+                    items.map((item) =>
+                        withGoodwillWindow(
+                            staffRow(item, byId.get(String(item.orderId)), authContext),
+                            item,
+                            authContext
+                        )
+                    )
+                ).then((rows) => ({ items: rows, meta }));
             })
         );
 };

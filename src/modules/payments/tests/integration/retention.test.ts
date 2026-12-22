@@ -22,8 +22,10 @@ import type { ResponseSuccess } from '@infrastructure/http/response';
 import type { Payment } from '@types';
 import { asCustomer, callerContextAs, testCallerContext } from '@tests/callers';
 import { setEnvironment } from '@tests/environment';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 describe('payments — detach on account erasure', () => {
     beforeEach(() => {

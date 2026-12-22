@@ -24,7 +24,8 @@ import { deleteProducts } from './controllers/delete-products';
 import { restoreProducts } from './controllers/post-product-restore';
 import { getProductItem } from './controllers/get-product';
 import { getCatalogFacets } from './controllers/get-catalog-facets';
-import { invalidateCache, setCache } from '@infrastructure/http/middlewares/cache';
+import { getProductTaxOptions } from './controllers/get-product-tax-options';
+import { invalidateCache, privateNoCache, setCache } from '@infrastructure/http/middlewares/cache';
 import { routeFlag } from '@infrastructure/http/middlewares/route-flag';
 import { hasAnonymousReadScope } from '@kernel/access/query';
 import { productService } from './services';
@@ -121,6 +122,19 @@ router.get(
         scopeKey: () => true
     }),
     getCatalogFacets
+);
+
+/**
+ * GET /products/tax-options — the VAT choices a product form offers; a static segment, so before
+ * /:id. Staff only (`update:Product`, which every `create:Product` holder also holds) and never
+ * shared-cached: it follows the staff's own VAT entries.
+ */
+router.get(
+    '/tax-options',
+    isAuthOrCredential,
+    requirePermission('update', 'Product'),
+    privateNoCache,
+    getProductTaxOptions
 );
 
 // GET /products/:id — public; a holder of `read:Translation` also gets every language

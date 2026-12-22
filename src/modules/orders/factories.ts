@@ -137,7 +137,9 @@ export const makeOrder = ({
     notes,
     deletedAt,
     orderNumber,
-    standardTaxRate
+    standardTaxRate,
+    invoiceRequested,
+    billingCountryConfirmed
 }: OrderOverrides = {}): OrderFixture => ({
     ...identityOf({ id, createdAt, updatedAt }),
     userId: new Types.ObjectId(userId),
@@ -180,6 +182,8 @@ export const makeOrder = ({
         termsVersion,
         notes,
         deletedAt: toDate(deletedAt),
-        standardTaxRate
+        standardTaxRate,
+        invoiceRequested,
+        billingCountryConfirmed
     })
 });

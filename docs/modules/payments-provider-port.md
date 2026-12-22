@@ -94,6 +94,21 @@ a request that names no method, which defaults to it) with `CART_PAYMENT_METHOD_
 With a bank transfer configured, checkout still works.
 :::
 
+### The two facts VAT needs of a `succeeded` {#chargedat-and-cardcountry}
+
+`ProviderPaymentState` carries two fields beyond the money, and an adapter fills them from its own wording:
+
+- **`chargedAt`** — when the provider counts the money as collected (Stripe: the `charge.succeeded` time, never the intent's or the charge's creation).
+  Required of every `succeeded`; settlement stores it as the payment's `receivedAt`, **the day VAT is rated on** and the date the invoice carries.
+  A provider `succeeded` without it is a **mismatch**, treated like a wrong amount: the order is canceled and staff are told.
+- **`cardCountry`** — the ISO-3166 country the card was issued in, when the provider knows it (Stripe: `card.country` on the payment method). An adapter
+  may also implement `cardCountryOf(paymentMethodRef)` to read it **before** the charge, so a digital order paid by a non-EU card, or by an EU card whose
+  country differs from the billing country, is refused (`PAYMENT_CARD_COUNTRY_NOT_SUPPORTED`, `PAYMENT_CARD_COUNTRY_MISMATCH`, both 422) with no charge made.
+  The buyer lifts the second one by ticking "I confirm I live in X" (`confirmCardCountry`, at checkout or on `POST /payments/{id}/confirm`); the first one stays.
+  An adapter that cannot tell leaves both out: a digital order paid that way settles and `payment.digital_country_unverified` tells staff.
+
+The double (`scenarios/support/doubles/payments/fake.ts`) fills `chargedAt` from the clock and a `cardCountry` from the card.
+
 ## The raw body is load-bearing
 
 `parseWebhook` verifies an HMAC over the bytes the provider transmitted. `JSON.stringify` of a

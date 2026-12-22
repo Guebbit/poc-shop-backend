@@ -24,12 +24,18 @@ graph cannot see._
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 60}}}%%
 flowchart LR
     tax_rules["tax-rules<br/><i>this module</i>"]
+    cart["cart"]
+    invoicing["invoicing"]
     orders["orders"]
+    payments["payments"]
     products["products"]
     shop["shop"]
     shop_tasks["shop-tasks"]
 
+    cart --> tax_rules
+    invoicing --> tax_rules
     orders --> tax_rules
+    payments --> tax_rules
     products --> tax_rules
     shop_tasks --> tax_rules
     tax_rules --> shop
@@ -39,8 +45,8 @@ flowchart LR
     classDef supporting fill:#fef3c7,stroke:#d97706,color:#111827;
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
-    class orders,products core;
-    class shop,shop_tasks supporting;
+    class cart,orders,products core;
+    class invoicing,payments,shop,shop_tasks supporting;
     class tax_rules centre;
 ```
 
@@ -97,7 +103,7 @@ flowchart LR
 
 - `rateFor(taxClass, at)` answers the rate, `0` for the zero class, or nothing when no entry of the class has started.
 - `countryRulesAt(at)` answers the newest country setting started by then, and of each exemption reason `key` its newest entry started by then.
-- A start day before today (on the shop's calendar, `Shop.timeZone`) is a 422. Today is allowed, so a same-day correction also changes what `rateFor` answers for the earlier hours of today: a document issued before the correction kept the old figure, one issued after has the new.
+- A start day before today (on the shop's calendar, `Shop.timeZone`) is a 422, except for the first entry of a rate class or an exemption reason key, which may start earlier ([before the first entry](#before-the-first-entry)); a country setting keeps the rule. Today is allowed, so a same-day correction also changes what `rateFor` answers for the earlier hours of today: a document issued before the correction kept the old figure, one issued after has the new.
 
 ### When a class has no rate
 
@@ -114,6 +120,26 @@ Checkout and a staff order refuse a line whose class has no rate in force, befor
 - a country the file does not start gets a warning in the log and nothing else: the admin adds every entry before the first sale.
 
 The Italian figures in the file are best-effort research that no accountant has reviewed (see the alert in the repository README and on [the docs home](../index.md)).
+
+### Starting a rate or a reason before its first entry {#before-the-first-entry}
+
+A rate or an exemption reason may start **before today** when nothing earlier exists for its class (or its key): the shop can say what was in
+force before it began using the app, and a payment recorded for that earlier day then finds its rate. Every later period is still refused ("not
+before today"). A country setting keeps "not before today" in every case. A day with nothing in force is refused when a payment is recorded: see
+[payments-offline](./payments-offline.md#the-received-day).
+
+### The goodwill window {#goodwill-window}
+
+A country setting may carry `goodwillVatWindow` (months): how long after the money arrived a goodwill refund still carries its VAT back.
+Italy's starting entry holds 12. `payments` reads it and publishes `goodwillVatUntil` on the payment (the day the money arrived plus the window), staff-only;
+the refund screens warn past it and never block. The words of the warning are [LEGAL TEXT NEEDED: the late-goodwill refund warning, EN + IT. Who writes it: the shop's lawyer. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+
+### What a line freezes, and what is published {#line-freezes}
+
+A line freezes the exemption reason's key, wording, VATEX code, Natura code and legal reference at checkout. The module publishes `vatRules`
+(the Directive's class names, the EU member list and the EU-wide threshold: `shared/rules/vat.yaml`). The country's allowed categories are a
+filter for the product form only; payment never reads them. The to-do kind `tax_category_review` is opened from `order.line_category_unresolved` and
+closed by the line-category fix on the order ([invoicing](./invoicing.md#line-category)).
 
 ## Who is told
 

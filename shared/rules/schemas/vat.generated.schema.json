@@ -24,12 +24,27 @@
             "type": "string",
             "pattern": "^[A-Z]$"
           }
+        },
+        "euMembers": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          }
+        },
+        "euThresholdMinor": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
         "ratedClasses",
         "zeroClass",
-        "categories"
+        "categories",
+        "euMembers",
+        "euThresholdMinor"
       ],
       "additionalProperties": false
     }

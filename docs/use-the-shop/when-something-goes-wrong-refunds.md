@@ -10,6 +10,9 @@ audience: [staff, owner]
 | Something odd happened                                              | Go to                                                                                                  |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | A refund is owed and the money must be paid back by hand            | [A refund owed by hand](#refund-owed-by-hand)                                                          |
+| A refund went out but its credit note is smaller                    | [A refund only partly on a credit note](#refund-partly-credited)                                       |
+| A credit note is owed with no refund behind it                      | [Issue a credit note yourself](#issue-credit-note)                                                     |
+| A warning says the goodwill-VAT window has passed                   | [A late goodwill refund](#late-goodwill)                                                               |
 | I already paid the buyer back myself (cash, transfer)               | [Paid the buyer back already](#paid-outside)                                                           |
 | The provider emailed a dispute the order does not show              | [A card dispute](#card-dispute)                                                                        |
 | The card refused to take a refund back                              | [A card refund the card refused](#card-refund-refused)                                                 |
@@ -86,6 +89,30 @@ nothing left to refund. **Cancel and refund** still goes to the card.
 If a refund was also made in the provider's dashboard on top, the order appears on **Needs attention**
 as **Refunded more than was paid**. The money really moved, so nothing is held and the row does not
 clear by itself: check the books.
+
+## A refund only partly on a credit note {#refund-partly-credited}
+
+**What you see.** A to-do "Credit note smaller than the refund". The refund went out in full, but its credit note stops short: the invoice had less left than the refund (an earlier credit note, a deduction).
+
+**What to do.** The money is not the problem. Ask your accountant how the rest is documented, issue it with **Issue credit note** on the order page, then resolve the to-do.
+
+## Issue a credit note yourself {#issue-credit-note}
+
+**What you see.** A credit note is owed with no refund behind it: goods came back and the money is settled another way, or you give a goodwill amount.
+
+**What to do.** On the order page, under **Tax documents**, press **Issue credit note**. Pick **Returned goods** and give the quantity of each line, or **Goodwill amount** and the amount (VAT included), then a reason, and send. No money moves:
+if a refund is owed, make it on the payment. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
+
+**Whose job.** Whoever issues credit notes. → [A credit note by hand](../modules/invoicing.md#credit-note-by-hand)
+
+## A late goodwill refund {#late-goodwill}
+
+**What you see.** A yellow warning above the refund on the order page or the payment drawer: the goodwill-VAT window of this payment has passed.
+
+**What to do.** The refund is still allowed; the warning only says the VAT may no longer come back with it. [LEGAL TEXT NEEDED: the late-goodwill refund rule and what staff do about it, EN. Who writes it: the shop's lawyer. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+A refund paid outside the shop misses the shop's records and stats.
+
+**Whose job.** Whoever refunds. → [The goodwill window](../modules/tax-rules.md#goodwill-window)
 
 ## A card refund the card refused {#card-refund-refused}
 

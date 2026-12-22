@@ -11,6 +11,7 @@ audience: [staff, owner]
 | ------------------------------------------------------------------ | ---------------------------------------------------------------- |
 | A return was received but its refund will never come the usual way | [A return that cannot finish](#return-cannot-finish)             |
 | A return was received but the payment had less to give than owed   | [A return whose refund came up short](#refund-short)             |
+| The goods came back after the bank took the money back             | [Goods back after a lost chargeback](#goods-after-chargeback)    |
 | A return was approved but the buyer never sent the goods           | [The buyer never sent it back](#buyer-never-sent-it)             |
 | A return parcel was lost on its way back to the shop               | [The return parcel was lost](#return-parcel-lost)                |
 | A return for a faulty or wrong item needs a decision               | [A faulty item: repair, replace, refund or reduce](#faulty-item) |
@@ -72,6 +73,14 @@ A cancelled remainder has no return to close by hand (it is born closed): close 
 
 **Whose job.** Whoever receives returns: the [warehouse](./warehouse.md) or the manager.
 → [Shop to-dos](../modules/shop-tasks-todos.md)
+
+## Goods back after a lost chargeback {#goods-after-chargeback}
+
+**What you see.** A "Return refund smaller than owed" to-do whose cause is a lost chargeback: the buyer's bank already took the money back, and then the goods came.
+
+**What to do.** Do not refund the card again. Decide with the buyer whether any money is still owed; if so pay it by hand and note it on the return, then resolve the to-do.
+
+**Whose job.** Whoever works returns. → [A card dispute](./when-something-goes-wrong-refunds.md#card-dispute)
 
 ## The buyer never sent it back {#buyer-never-sent-it}
 

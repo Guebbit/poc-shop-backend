@@ -485,6 +485,7 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
     pageOverRefunded: (pagination: PaginationResult) => Promise<AttentionPage<OverRefundedRow>>;
     pageDisputes: (pagination: PaginationResult) => Promise<AttentionPage<DisputeRow>>;
     countAttention: (kind: PaymentAttentionKind, openBefore: Date) => Promise<number>;
+    isOverRefunded: (paymentId: string) => Promise<boolean>;
     markReconciled: (
         paymentId: string,
         staffId: string,
@@ -1133,6 +1134,18 @@ export const paymentRepository: Repository<PaymentDocument, PaymentWire> & {
      */
     pageDisputes: (pagination) =>
         pageOf<DisputeRow>(DISPUTE_STAGES, DISPUTE_SORT, DISPUTE_PROJECT, pagination),
+
+    /**
+     * Whether one payment is refunded past what it took: the same stages as the over-refunded list.
+     *
+     * @param paymentId - the payment asked about
+     */
+    isOverRefunded: (paymentId) =>
+        aggregatePayments<{ _id: unknown }>([
+            { $match: { _id: toObjectId(paymentId) } },
+            ...OVER_REFUNDED_STAGES,
+            { $limit: 1 }
+        ]).then((rows) => rows.length > 0),
 
     /**
      * How many rows `GET /payments/attention` lists for a kind: the same stages as its pages.

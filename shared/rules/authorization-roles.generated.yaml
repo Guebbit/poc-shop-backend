@@ -165,6 +165,7 @@ roles:
           Accounts, and what happens to an order once it is placed. May ban an account and reverse a
           bad charge. Touches customers' accounts only, and never a credential.
       sets:
+          - CreditNoteIssuing
           - NoteAuthoring
           # Other people's notes are readable, never editable: the demo's read-only persona.
           - NoteDisplay
@@ -209,6 +210,9 @@ roles:
           - InventoryDisplay
           - InventoryManagement
           - InventorySweep
+          - CreditNoteIssuing
+          - InvoicingSettingDisplay
+          - InvoicingSettingManagement
           - LocaleDisplay
           - LocaleManagement
           - NoteAuthoring
@@ -294,6 +298,7 @@ audience:
         description: >-
             Nobody is signed in. Holds only what the storefront needs to render.
         sets:
+            - InvoicingSettingStorefront
             - LocaleStorefront
             - ProductStorefront
 
@@ -305,6 +310,7 @@ audience:
             What `customer` is minus the ability to spend. The account becomes `customer` the moment
             `verifiedAt` is set, with nothing to grant or promote.
         sets:
+            - InvoicingSettingStorefront
             - LocaleStorefront
             - OrderOwn
             - PaymentOwn
@@ -320,6 +326,7 @@ audience:
             spend a basket.
         sets:
             - CartCheckout
+            - InvoicingSettingStorefront
             - LocaleStorefront
             - OrderOwn
             - PaymentOwn

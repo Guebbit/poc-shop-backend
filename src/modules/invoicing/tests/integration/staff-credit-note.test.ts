@@ -1,0 +1,301 @@
+/**
+ * @module
+ * `POST /orders/{id}/credit-notes` — staff issue a credit note by hand: goods that came back, or a
+ * goodwill amount. No money moves here; the note stays inside what each VAT row has left, a request
+ * over it is refused, and the door needs a recent re-authentication.
+ */
+import '@tests/contract';
+import { setupTestDb } from '@tests/setup-test-db';
+import { api, authenticateAs, staleBearerFor } from '@tests/http';
+import { markPaid } from '@modules/orders/friends/payments';
+import { createProduct } from '@modules/products/tests/factories';
+import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { createAdminUser } from '@modules/users/tests/factories';
+import { observePort } from '@tests/ports';
+import * as auditPort from '@infrastructure/observability/audit';
+import { invoicingRepository, invoicingSettingRepository } from '../../repository';
+import { invoicingAuditActions } from '../../audit';
+import { seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
+
+jest.mock('@infrastructure/observability/audit', () =>
+    jest.requireActual<typeof import('@tests/ports')>('@tests/ports').auditPortMock()
+);
+
+setupTestDb();
+beforeEach(seedStartingRates);
+beforeEach(seedInvoicingSetting);
+afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+});
+
+/** A paid order of `quantity` 25.00 lamps at the standard rate, invoiced. */
+const invoicedOrder = async (quantity = 2) => {
+    const user = await buyer();
+    const lamp = await createProduct({ price: '25.00' });
+    const order = await createOrder(user, [toOrderItem(lamp, quantity)]);
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    await waitForInvoice(orderId);
+    return { orderId, productId: String(lamp._id) };
+};
+
+/** A paid, invoiced order of a 100.00 lamp at the standard rate and a 100.00 book at the reduced one. */
+const invoicedTwoRates = async () => {
+    const user = await buyer();
+    const lamp = await createProduct({ price: '100.00', taxClass: 'standard' });
+    const book = await createProduct({ price: '100.00', taxClass: 'reduced' });
+    const order = await createOrder(user, [toOrderItem(lamp, 1), toOrderItem(book, 1)]);
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    await waitForInvoice(orderId);
+    return { orderId, lampId: String(lamp._id), bookId: String(book._id) };
+};
+
+describe('POST /orders/{id}/credit-notes', () => {
+    it('issues a credit note for returned goods, taking the units back', async () => {
+        const { orderId, productId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Came back damaged', goods: [{ productId, quantity: 1 }] });
+
+        expect(response.status).toBe(201);
+        expect(response.headers.location).toBe(`/orders/${orderId}/credit-notes`);
+        const [note] = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(note.kind).toBe('credit_note');
+        expect(note.grandTotal).toBe('25.00');
+        expect(note.lines[0]).toMatchObject({ returnedUnits: 1 });
+    });
+
+    it('puts each returned product on its own line, at the rate it was sold at', async () => {
+        const { orderId, lampId, bookId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({
+                reason: 'Both came back',
+                goods: [
+                    { productId: lampId, quantity: 1 },
+                    { productId: bookId, quantity: 1 }
+                ]
+            });
+
+        expect(response.status).toBe(201);
+        const [note] = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(note.grandTotal).toBe('200.00');
+        expect(
+            note.lines.map((line) => [String(line.productId), line.taxRate, line.returnedUnits])
+        ).toEqual(
+            expect.arrayContaining([
+                [lampId, 0.22, 1],
+                [bookId, 0.1, 1]
+            ])
+        );
+        expect(note.lines).toHaveLength(2);
+    });
+
+    it('weighs a goodwill note by what each row has left after an earlier one', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+        const post = (body: object) =>
+            api().post(`/orders/${orderId}/credit-notes`).set('Authorization', bearer).send(body);
+        // Takes the whole standard row (100.00) and nothing of the reduced one.
+        await post({ reason: 'Lamp back', goods: [{ productId: lampId, quantity: 1 }] });
+
+        const response = await post({ reason: 'Late parcel', goodwillAmount: '30.00' });
+
+        expect(response.status).toBe(201);
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        const goodwill = notes.at(-1);
+        expect(goodwill?.grandTotal).toBe('30.00');
+        // The standard row is used up, so all of it comes off the reduced row.
+        expect(goodwill?.lines.map((line) => [line.taxRate, line.unitPrice])).toEqual([
+            [0.1, '30.00']
+        ]);
+    });
+
+    it('issues a goodwill credit note spread over the invoice’s rows', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '10.00' });
+
+        expect(response.status).toBe(201);
+        const [note] = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(note.grandTotal).toBe('10.00');
+    });
+
+    it('refuses a note over what the invoice has left, and writes nothing', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Too much', goodwillAmount: '60.00' });
+
+        expect(response.status).toBe(422);
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+    });
+
+    it('refuses two units of a product the invoice has one of, though the invoice has the money', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Came back', goods: [{ productId: lampId, quantity: 2 }] });
+
+        expect(response.status).toBe(422);
+        expect(response.body.errors[0].details.field).toBe('goods');
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+    });
+
+    it('refuses the same product named twice in one request when together they pass what the invoice has', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({
+                reason: 'Came back',
+                goods: [
+                    { productId: lampId, quantity: 1 },
+                    { productId: lampId, quantity: 1 }
+                ]
+            });
+
+        expect(response.status).toBe(422);
+        expect(response.body.errors[0].details.field).toBe('goods');
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+    });
+
+    it('refuses units a first note already took back, and keeps the one note', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+        const post = () =>
+            api()
+                .post(`/orders/${orderId}/credit-notes`)
+                .set('Authorization', bearer)
+                .send({ reason: 'Came back', goods: [{ productId: lampId, quantity: 1 }] });
+
+        const first = await post();
+        const second = await post();
+
+        expect([first.status, second.status]).toEqual([201, 422]);
+        expect(second.body.errors[0].details.field).toBe('goods');
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(notes).toHaveLength(1);
+        expect(notes[0].lines[0]).toMatchObject({ returnedUnits: 1 });
+    });
+
+    it('refuses goods and a goodwill amount together, and neither', async () => {
+        const { orderId, productId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const post = (body: object) =>
+            api().post(`/orders/${orderId}/credit-notes`).set('Authorization', bearer).send(body);
+
+        const both = await post({
+            reason: 'x',
+            goodwillAmount: '1.00',
+            goods: [{ productId, quantity: 1 }]
+        });
+        const neither = await post({ reason: 'x' });
+
+        expect([both.status, neither.status]).toEqual([422, 422]);
+    });
+
+    it('writes one audit row naming the order and the reason', async () => {
+        const auditSpy = observePort(auditPort.emitAuditEvent);
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+
+        const rows = auditSpy.mock.calls
+            .map(([entry]) => entry)
+            .filter((entry) => entry.action === invoicingAuditActions.ADMIN_CREDIT_NOTE_CREATED);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].metadata).toEqual({ orderId, reason: 'Late parcel' });
+    });
+
+    it('issues one note for the same Idempotency-Key sent twice, and replays the first answer', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const key = crypto.randomUUID();
+        const send = () =>
+            api()
+                .post(`/orders/${orderId}/credit-notes`)
+                .set('Authorization', bearer)
+                .set('Idempotency-Key', key)
+                .send({ reason: 'Late parcel', goodwillAmount: '10.00' });
+
+        const first = await send();
+        const again = await send();
+
+        expect([first.status, again.status]).toEqual([201, 201]);
+        expect(again.headers['idempotent-replayed']).toBe('true');
+        expect(again.body).toEqual(first.body);
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(1);
+    });
+
+    it('answers a stale session 401 REAUTH_REQUIRED and writes no note', async () => {
+        const { orderId } = await invoicedOrder();
+        const admin = await createAdminUser();
+        const bearer = await staleBearerFor(admin, 'critical');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'x', goodwillAmount: '5.00' });
+
+        expect(response.status).toBe(401);
+        expect(response.body.errors[0].code).toBe('REAUTH_REQUIRED');
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+    });
+
+    it('writes a credit record on an order that has only a sale record', async () => {
+        await invoicingSettingRepository.create({
+            consumerInvoicePolicy: 'never',
+            askedIds: [],
+            stopMark: '9000.00',
+            createdAt: new Date(Date.now() + 60_000),
+            createdBy: 'test'
+        });
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const first = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+        const second = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late again', goodwillAmount: '5.00' });
+
+        expect([first.status, second.status]).toEqual([201, 201]);
+        const sale = await invoicingRepository.findInvoiceByOrderId(orderId);
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(notes.map((note) => note.kind)).toEqual(['credit_record', 'credit_record']);
+        expect(notes.map((note) => note.returnCode)).toEqual([
+            `${sale?.number}-1`,
+            `${sale?.number}-2`
+        ]);
+        expect(notes[0].stampDuty).toBeUndefined();
+    });
+});

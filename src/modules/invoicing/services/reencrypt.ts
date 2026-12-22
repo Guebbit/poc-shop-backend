@@ -9,14 +9,14 @@ import { mergeReports, type EncryptedField } from '@infrastructure/security/reen
 import { getPiiEncryptionKeyRing, piiBinding } from '@infrastructure/security/pii-encryption';
 import type { FrozenTaxDocument } from '../model';
 import { invoicingRepository } from '../repository';
-import { PARTY_FIELDS, partyAad, type InvoiceDocumentKind } from '../pii';
+import { NETWORK_ADDRESS, PARTY_FIELDS, partyAad, type InvoiceDocumentKind } from '../pii';
 
 /** The encrypted values of one document's `billingAddress`, bound to the document's own `_id`. */
 const partyFields = (
     kind: InvoiceDocumentKind,
     document: FrozenTaxDocument & { _id: unknown }
-): EncryptedField[] =>
-    PARTY_FIELDS.flatMap((field) => {
+): EncryptedField[] => [
+    ...PARTY_FIELDS.flatMap((field) => {
         const stored = document.billingAddress?.[field];
         return stored === undefined
             ? []
@@ -28,7 +28,18 @@ const partyFields = (
                       label: `${kind}.billingAddress.${field}`
                   }
               ];
-    });
+    }),
+    ...(document.billingAddress?.networkAddress
+        ? [
+              {
+                  path: 'billingAddress.networkAddress.value',
+                  stored: document.billingAddress.networkAddress.value,
+                  binding: piiBinding(partyAad(kind, NETWORK_ADDRESS, String(document._id))),
+                  label: `${kind}.billingAddress.networkAddress.value`
+              }
+          ]
+        : [])
+];
 
 /**
  * Re-encrypts every invoice's and credit note's buyer address onto the newest PII key.

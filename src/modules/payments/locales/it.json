@@ -2,6 +2,8 @@
     "payments": {
         "order-not-found": "L'ordine da pagare non è stato trovato",
         "card-not-available": "I pagamenti con carta non sono offerti da questo negozio.",
+        "card-country-not-supported": "Questo negozio vende contenuti digitali solo ad acquirenti nell'UE: la carta è stata emessa altrove. Usa un'altra carta.",
+        "card-country-mismatch": "La carta è stata emessa in un altro paese dell'UE rispetto al paese di fatturazione ({{country}}). Conferma di vivere in {{country}} per pagare con questa carta, oppure usa un'altra carta.",
         "order-not-payable": "Questo ordine non può essere pagato nel suo stato attuale.",
         "not-found": "Nessun pagamento trovato",
         "not-confirmable": "Questo pagamento non è in attesa di conferma.",
@@ -13,6 +15,8 @@
         "not-reconcilable": "Questo pagamento non è rimborsato oltre quanto pagato, oppure l'eccedenza è già riconciliata.",
         "refund-in-flight": "Il gestore della carta non ha ancora dato una risposta definitiva su questo rimborso, quindi non si può ancora segnare come restituito a mano né annullare. Viene ritentato automaticamente.",
         "in-flight": "Per questo ordine è già in corso un pagamento con carta — attendi che si concluda prima di registrare un pagamento a mano.",
+        "received-at-unpriced": "Nessuna aliquota IVA o motivo di legge \"{{name}}\" era in vigore quel giorno: la prima voce inizia il {{day}}. Aggiungi prima una voce precedente nelle regole IVA.",
+        "received-at-unpriced-none": "Nessuna aliquota IVA o motivo di legge \"{{name}}\" è mai stato inserito. Aggiungilo prima nelle regole IVA.",
         "received-at-future": "La data di arrivo del pagamento non può essere nel futuro.",
         "webhook-not-configured": "Nessun gestore di pagamento è installato con questo nome.",
         "webhook-unverified": "Non è stato possibile verificare questa notifica.",

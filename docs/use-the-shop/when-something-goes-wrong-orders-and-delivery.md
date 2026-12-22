@@ -10,6 +10,9 @@ audience: [staff, owner]
 | Something odd happened                                                 | Go to                                                |
 | ---------------------------------------------------------------------- | ---------------------------------------------------- |
 | Money arrived by bank transfer for an order that was already cancelled | [A transfer for a cancelled order](#late-transfer)   |
+| An order was cancelled with no refund after it was invoiced            | [Cancelled without refund](#cancelled-no-refund)     |
+| Digital sales to other EU countries are paused                         | [Foreign digital sales paused](#digital-paused)      |
+| A digital buyer's country could not be checked                         | [A digital buyer's country](#digital-unverified)     |
 | A card was charged in the provider's own dashboard for an order        | [A card charged in the dashboard](#dashboard-charge) |
 | The shelf holds fewer units than the orders promised                   | [Fewer on the shelf than promised](#fewer-on-shelf)  |
 | An order stays in "being prepared" and nothing moves                   | [An order stuck in processing](#stuck-in-processing) |
@@ -31,6 +34,8 @@ too long, or somebody cancelled it). The money is real, the order is not payable
 2. The order **stays cancelled** and a refund for the full amount opens, owed by hand.
 3. Send the money back, then press **Mark returned** (as in the entry above).
 
+Record a bank transfer **on the day it arrives**: the invoice takes that date, and the VAT rate with it. How late a transfer may be recorded, and why: [LEGAL TEXT NEEDED: how late a transfer may be recorded, and why. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+
 If the buyer still wants the goods, they order again. A cancelled order is never brought back.
 
 ```mermaid
@@ -51,6 +56,30 @@ flowchart LR
 
 **Whose job.** The [moderator](./moderator.md) or the admin: both record payments and refunds.
 → [Payments](../modules/payments.md#offline-payments)
+
+## Cancelled without refund: a credit note may be owed {#cancelled-no-refund}
+
+**What you see.** An order was cancelled by staff with **no refund**, and it had been paid and invoiced.
+
+**What to do.** The invoice stands. If no money goes back, ask your accountant whether a credit note is owed, and issue it with **Issue credit note** on the order page.
+
+**Whose job.** Whoever cancels and whoever issues credit notes.
+
+## Foreign digital sales paused {#digital-paused}
+
+**What you see.** Buyers in other EU countries are told digital goods cannot be sold to them right now, and a to-do "Digital sales to other EU countries paused" is open. An earlier to-do warned at 90 % of the stop mark.
+
+**What to do.** See [Digital sales to other EU countries](./when-something-goes-wrong-invoices-and-vat.md#digital-cross-border).
+
+**Whose job.** The admin.
+
+## A digital buyer's country could not be checked {#digital-unverified}
+
+**What you see.** A to-do "Digital sale: card country not verified": the order was paid by transfer, or by a provider that does not report where the card came from.
+
+**What to do.** Check the buyer's country from what you know of them and note it on the order. The sale stands either way.
+
+**Whose job.** Whoever edits orders.
 
 ## A card charged in the provider's dashboard {#dashboard-charge}
 

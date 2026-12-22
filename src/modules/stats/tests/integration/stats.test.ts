@@ -19,15 +19,20 @@ import inventoryModule from '@modules/inventory/module';
 import ordersModule from '@modules/orders/module';
 import invoicingModule from '@modules/invoicing/module';
 import { invoicingService } from '@modules/invoicing';
+import { orderService } from '@modules/orders';
+import { callerContextAs } from '@tests/callers';
+import { settleOutboxNudges } from '@kernel/outbox';
 import { createUser } from '@modules/users/tests/factories';
-import { createProduct } from '@modules/products/tests/factories';
+import { createProduct, saveProduct } from '@modules/products/tests/factories';
 import { createOrder, detachOrderUserId, toOrderItem } from '@modules/orders/tests/factories';
 import type { OrderDocument } from '@modules/orders';
 import { statsService } from '../../services';
 import { resolvePeriod, type Period } from '../../services/range';
 import { issueCreditNote } from '@modules/invoicing/tests/factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);
@@ -123,6 +128,7 @@ const seedScenario = async () => {
         issueCreditNote({
             orderId: String(a._id),
             refundId: 'refund-a',
+            paymentId: 'payment-x',
             amount: '122.00',
             full: true
         })
@@ -284,7 +290,7 @@ describe('getSalesStats', () => {
 });
 
 describe('the breakdowns', () => {
-    it('ranks products and categories by net sales, VAT out', async () => {
+    it('ranks products and categories by net sales, VAT out, less the one full refund the scenario holds', async () => {
         const { product } = await seedScenario();
         const period = periodOf('2026-03-09', '2026-03-13');
 
@@ -297,14 +303,280 @@ describe('the breakdowns', () => {
                 title: product.title,
                 currency: 'EUR',
                 unitsOrdered: 3,
-                unitsReversed: 0,
-                netUnits: 3,
-                netSales: '300.00'
+                unitsReversed: 1,
+                netUnits: 2,
+                netSales: '200.00'
             }
         ]);
         expect(categories.categories).toEqual([
-            { category: 'shoes', currency: 'EUR', unitsOrdered: 3, netSales: '300.00' }
+            {
+                category: 'shoes',
+                currency: 'EUR',
+                unitsOrdered: 3,
+                unitsReversed: 1,
+                netSales: '200.00'
+            }
         ]);
+    });
+
+    it('counts the units a goods credit note took back, on the note’s date, never those of a plain refund', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const user = await customer();
+        const order = await paidOrder({
+            user,
+            product,
+            quantity: 3,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-goods',
+                paymentId: 'payment-x',
+                amount: '122.00',
+                full: false,
+                goods: {
+                    lines: [{ productId: String(product._id), quantity: 1 }],
+                    shipping: '0.00'
+                }
+            })
+        );
+        await issuedAt('2026-03-12T11:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-money',
+                paymentId: 'payment-x',
+                amount: '10.00',
+                full: false
+            })
+        );
+
+        const inside = await statsService.getProductStats(periodOf('2026-03-09', '2026-03-13'), 10);
+        const before = await statsService.getProductStats(periodOf('2026-03-09', '2026-03-11'), 10);
+
+        expect(inside.products[0]).toMatchObject({
+            unitsOrdered: 3,
+            unitsReversed: 1,
+            netUnits: 2
+        });
+        expect(before.products[0]).toMatchObject({ unitsReversed: 0 });
+    });
+
+    it('takes a goods credit note’s net off the product and the categories its order line froze, on the note’s date', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes', 'sale'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 3,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        product.categories = ['clearance'];
+        await saveProduct(product);
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-goods',
+                paymentId: 'payment-x',
+                amount: '122.00',
+                full: false,
+                goods: {
+                    lines: [{ productId: String(product._id), quantity: 1 }],
+                    shipping: '0.00'
+                }
+            })
+        );
+        const period = periodOf('2026-03-09', '2026-03-13');
+
+        const products = await statsService.getProductStats(period, 10);
+        const categories = await statsService.getCategoryStats(period);
+
+        expect(products.products[0]).toMatchObject({ unitsReversed: 1, netSales: '200.00' });
+        expect(
+            categories.categories
+                .map(({ category, unitsReversed, netSales }) => [category, unitsReversed, netSales])
+                .toSorted()
+        ).toEqual([
+            ['sale', 1, '200.00'],
+            ['shoes', 1, '200.00']
+        ]);
+    });
+
+    it('counts the units of a full refund, which names no goods list, and leaves a goodwill refund out', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 2,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-goodwill',
+                paymentId: 'payment-x',
+                amount: '10.00',
+                full: false
+            })
+        );
+        await issuedAt('2026-03-12T11:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-full',
+                paymentId: 'payment-x',
+                amount: '234.00',
+                full: true
+            })
+        );
+
+        const { products } = await statsService.getProductStats(
+            periodOf('2026-03-09', '2026-03-13'),
+            10
+        );
+        const sales = await statsService.getSalesStats(periodOf('2026-03-09', '2026-03-13'));
+
+        expect(products[0]).toMatchObject({ unitsOrdered: 2, unitsReversed: 2, netUnits: 0 });
+        expect(sales.currencies[0].totals).toMatchObject({ unitsReversed: 2 });
+    });
+
+    it('gives a product refunded in a later period its own row, ranked after the merge', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 1,
+            paidAt: '2026-03-01T10:00:00Z'
+        });
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-later',
+                paymentId: 'payment-x',
+                amount: '122.00',
+                full: false,
+                goods: {
+                    lines: [{ productId: String(product._id), quantity: 1 }],
+                    shipping: '0.00'
+                }
+            })
+        );
+
+        const { products } = await statsService.getProductStats(
+            periodOf('2026-03-09', '2026-03-13'),
+            10
+        );
+
+        expect(products).toEqual([
+            expect.objectContaining({
+                productId: String(product._id),
+                unitsOrdered: 0,
+                unitsReversed: 1,
+                netUnits: -1,
+                netSales: '-100.00'
+            })
+        ]);
+    });
+
+    it('puts a product’s refunded units in the bucket of the note, not of the sale', async () => {
+        const product = await createProduct({ price: '122.00' });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 2,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-series',
+                paymentId: 'payment-x',
+                amount: '122.00',
+                full: false,
+                goods: {
+                    lines: [{ productId: String(product._id), quantity: 1 }],
+                    shipping: '0.00'
+                }
+            })
+        );
+
+        const series = await statsService.getProductSeries(
+            periodOf('2026-03-10', '2026-03-12'),
+            String(product._id)
+        );
+
+        expect(series.buckets.map((bucket) => [bucket.unitsOrdered, bucket.unitsReversed])).toEqual(
+            [
+                [2, 0],
+                [0, 0],
+                [0, 1]
+            ]
+        );
+    });
+
+    it('counts sale records as sales and credit records as reversals, like invoices and credit notes', async () => {
+        await seedInvoicingSetting({
+            consumerInvoicePolicy: 'never',
+            createdAt: new Date(Date.now() + 60_000)
+        });
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 1,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditNote({
+                orderId: String(order._id),
+                refundId: 'refund-record',
+                paymentId: 'payment-x',
+                amount: '61.00',
+                full: false
+            })
+        );
+        const notes = await invoicingService.findCreditNotesForOrder(String(order._id));
+
+        const sales = await statsService.getSalesStats(periodOf('2026-03-09', '2026-03-13'));
+
+        expect(notes.map((note) => note.kind)).toEqual(['credit_record']);
+        expect(sales.currencies[0].totals).toMatchObject({
+            grossSales: '100.00',
+            reversals: '50.00',
+            netSales: '50.00',
+            refunds: '61.00'
+        });
+    });
+
+    it('moves nothing when staff correct an invoice: the cancelling note and the replacement are left out', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 1,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        const period = periodOf('2026-03-09', '2026-03-13');
+        const before = await statsService.getSalesStats(period);
+
+        await issuedAt('2026-03-11T10:00:00Z', async () => {
+            await orderService.correctBillingAddress(
+                String(order._id),
+                {
+                    fullName: 'Rossi Srl',
+                    street: 'Via Roma 1',
+                    city: 'Milano',
+                    zip: '20100',
+                    country: 'IT',
+                    vatNumber: 'IT01234567890'
+                },
+                callerContextAs('admin')
+            );
+            await settleOutboxNudges();
+        });
+        const corrected = await invoicingService.findCreditNotesForOrder(String(order._id));
+        const after = await statsService.getSalesStats(period);
+
+        expect(corrected.map((note) => note.reason)).toEqual(['correction']);
+        expect(after.currencies[0].totals).toEqual(before.currencies[0].totals);
     });
 
     it("gives one product's units per shop day, every bucket present", async () => {

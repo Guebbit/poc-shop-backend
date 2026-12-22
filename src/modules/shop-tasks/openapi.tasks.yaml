@@ -23,6 +23,14 @@ x-extends:
         - refund_unrecorded
         - return_refund_short
         - tax_rate_missing
+        - credit_note_review
+        - einvoice_rejected
+        - digital_cross_border_paused
+        - digital_cross_border_near_pause
+        - digital_country_unverified
+        - invoice_reissue_review
+        - tax_category_review
+        - stamp_outside_sdi
     TaskLinkType:
         - order
         - payment

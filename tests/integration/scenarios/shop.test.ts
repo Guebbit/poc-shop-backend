@@ -29,6 +29,7 @@ import { assertScenarioGuarantees } from '@scenarios/check';
 import { productModel } from '@modules/products/model';
 import { countersOf } from '@modules/products/tests/factories';
 import { orderModel } from '@modules/orders/model';
+import { invoiceModel } from '@modules/invoicing/model';
 import { orderService } from '@modules/orders';
 import { asCustomer, callerContextAs } from '@tests/callers';
 import { paymentModel } from '@modules/payments/model';
@@ -212,11 +213,13 @@ describe('each subject names a row that really has the property', () => {
 
     it('the catalogue carries the VAT and shipping data the journeys need', async () => {
         const reduced = await productModel.countDocuments({ taxClass: 'reduced' }).exec();
-        const zeroRated = await productModel
-            .countDocuments({ taxClass: 'zero', rateType: 'zero_rated' })
-            .exec();
+        // Italy allows no zero-rated sale of goods: the 0 % products are exempt, each with its reason.
         const exempt = await productModel
-            .countDocuments({ taxClass: 'zero', rateType: 'exempt' })
+            .countDocuments({
+                taxClass: 'zero',
+                vatCategory: 'E',
+                vatExemptionReason: { $exists: true }
+            })
             .exec();
         const weighed = await productModel.countDocuments({ weight: { $gt: 0 } }).exec();
         const digital = await productModel
@@ -224,7 +227,6 @@ describe('each subject names a row that really has the property', () => {
             .exec();
 
         expect(reduced).toBeGreaterThan(0);
-        expect(zeroRated).toBeGreaterThan(0);
         expect(exempt).toBeGreaterThan(0);
         expect(weighed).toBeGreaterThan(100);
         // The hand-written course plus the two downloadable guides.
@@ -334,6 +336,17 @@ describe('each subject names a row that really has the property', () => {
     ])('%s is in status %s', async (subject, status) => {
         const order = await orderModel.findById(subjects[subject]).exec();
         expect(order?.status).toBe(status);
+    });
+
+    it('order.paidInvoiced is paid, asked for an invoice, and carries a numbered invoice', async () => {
+        const order = await orderModel.findById(subjects['order.paidInvoiced']).exec();
+        expect(order?.status).toBe('paid');
+        expect(order?.invoiceRequested).toBe(true);
+
+        const invoice = await invoiceModel
+            .findOne({ orderId: subjects['order.paidInvoiced'] })
+            .exec();
+        expect(invoice?.kind).toBe('invoice');
     });
 
     it('order.paidExpress is paid, tracked, unshipped, and sits on the non-admin account', async () => {

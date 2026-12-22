@@ -19,6 +19,7 @@ import { emptyFileSandbox } from '@tests/file-sandbox';
 import { invoicingRepository } from '../../repository';
 import { eventually } from '@tests/eventually';
 import { issueCreditNote } from '../../services/issue-credit-note';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 /**
  * A second, distinctly-addressed customer — `authenticateAs('user')` always mints the same
@@ -44,6 +45,7 @@ jest.mock('@modules/browser', () => ({
 }));
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 // A downloaded invoice is stored on first render; sweep what the case left in the sandbox.
 afterEach(emptyFileSandbox);
@@ -76,7 +78,7 @@ describe('GET /orders/{id}/invoice', () => {
         const product = await createProduct();
         const order = await createOrder(user, [toOrderItem(product, 1)]);
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), bearer);
 
         const response = await api()
@@ -102,7 +104,7 @@ describe('GET /orders/{id}/invoice', () => {
         });
         jest.mocked(renderHtmlToPdf).mockClear();
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), bearer);
 
         const html = jest.mocked(renderHtmlToPdf).mock.calls.map(([page]) => page);
@@ -117,7 +119,7 @@ describe('GET /orders/{id}/invoice', () => {
         const { bearer, user } = await authenticateAs('user');
         const product = await createProduct();
         const order = await createOrder(user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), bearer);
 
         setEnvironment({ NODE_LEGAL_NAME: 'Renamed Holding Srl' });
@@ -137,7 +139,7 @@ describe('GET /orders/{id}/invoice', () => {
         const { bearer, user } = await authenticateAs('user');
         const product = await createProduct();
         const order = await createOrder(user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), bearer);
 
         jest.mocked(renderHtmlToPdf).mockClear();
@@ -157,7 +159,7 @@ describe('GET /orders/{id}/invoice', () => {
         const stranger = await authenticateAnotherUser();
         const product = await createProduct();
         const order = await createOrder(owner.user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), owner.bearer);
 
         const response = await api()
@@ -172,7 +174,7 @@ describe('GET /orders/{id}/invoice', () => {
         const admin = await authenticateAs('admin');
         const product = await createProduct();
         const order = await createOrder(owner.user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), owner.bearer);
 
         const response = await api()
@@ -187,7 +189,7 @@ describe('GET /orders/{id}/invoice', () => {
         const admin = await authenticateAs('admin');
         const product = await createProduct();
         const order = await createOrder(owner.user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await waitUntilInvoiced(String(order._id), owner.bearer);
         const auditSpy = jest.spyOn(auditLogger, 'log').mockImplementation(() => auditLogger);
         const viewedActions = () =>
@@ -218,7 +220,7 @@ describe('GET /orders/{id}/invoice — when the render queue is full', () => {
             const { bearer, user } = await authenticateAs('user');
             const product = await createProduct();
             const order = await createOrder(user, [toOrderItem(product, 1)]);
-            await markPaid(String(order._id));
+            await markPaid(String(order._id), undefined, new Date());
             await waitUntilInvoiced(String(order._id), bearer);
             jest.mocked(renderHtmlToPdf).mockRejectedValueOnce(new ServiceBusyError('queue full'));
 
@@ -237,7 +239,7 @@ describe('GET /orders/{id}/invoice — the stored copy', () => {
         const { bearer, user } = await authenticateAs('user');
         const product = await createProduct();
         const order = await createOrder(user, [toOrderItem(product, 1)]);
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         // The polling helper downloads (and so renders and stores) until the invoice exists.
         await waitUntilInvoiced(String(order._id), bearer);
         jest.mocked(renderHtmlToPdf).mockClear();
@@ -267,7 +269,7 @@ describe('GET /orders/{id} — the actions.invoice flag', () => {
             .set('Authorization', bearer);
         expect(before.body.actions.invoice).toBe(false);
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
 
         const after = await api()
             .get(`/orders/${String(order._id)}`)
@@ -305,28 +307,31 @@ describe('GET /orders/{id}/credit-notes', () => {
 });
 
 /** An order refunded in full, with the credit note issued, and the buyer's bearer. */
-const refundedOrder = async () => {
+const refundedOrder = async (full = true) => {
     const owner = await authenticateAs('user');
     const product = await createProduct();
     const order = await createOrder(owner.user, [toOrderItem(product, 1)]);
     const orderId = String(order._id);
-    await markPaid(orderId);
+    await markPaid(orderId, undefined, new Date());
     await waitUntilInvoiced(orderId, owner.bearer);
     const creditNote = await issueCreditNote({
         orderId,
         refundId: 'refund-2',
+        paymentId: 'payment-1',
         amount: '1.00',
-        full: true
+        full
     });
     return { orderId, creditNoteId: String(creditNote?._id), owner };
 };
 
 describe('credit notes of an order refunded more than once', () => {
     it('lists them oldest first', async () => {
-        const { orderId, creditNoteId, owner } = await refundedOrder();
+        // The first refund is partial: a full one would leave nothing for a second note to credit.
+        const { orderId, creditNoteId, owner } = await refundedOrder(false);
         const second = await issueCreditNote({
             orderId,
             refundId: 'refund-3',
+            paymentId: 'payment-1',
             amount: '1.00',
             full: false
         });
@@ -468,11 +473,12 @@ describe('GET /orders/{id}/credit-notes/{creditNoteId}', () => {
         const product = await createProduct();
         const order = await createOrder(owner.user, [toOrderItem(product, 1)]);
         const orderId = String(order._id);
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
         await waitUntilInvoiced(orderId, owner.bearer);
         const creditNote = await issueCreditNote({
             orderId,
             refundId: 'refund-1',
+            paymentId: 'payment-1',
             amount: '1.00',
             full: true
         });

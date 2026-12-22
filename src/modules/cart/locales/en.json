@@ -19,19 +19,24 @@
         "shipping-method-weight": "The chosen shipping method does not carry a basket this heavy.",
         "shipping-method-required": "Your cart contains physical products — choose a shipping method to continue.",
         "address-required": "The chosen shipping method needs a delivery address — choose or add one to continue.",
+        "buyer-tax-code-required": "This order gets an invoice, and the invoice needs a tax code: add one to the billing address, or give a VAT number.",
         "billing-address-required": "Every order needs a billing address for its invoice — choose or add one to continue.",
         "address-not-applicable": "Nothing in this order ships to an address — remove the shipping address and try again.",
         "ship-to-country-not-supported": "This shop does not ship to the selected address's country.",
         "payment-method-not-available": "The chosen payment method is not offered by this shop.",
         "open-order-limit": "You already have unpaid orders open. Pay or cancel one of them before placing another.",
         "purchase-hold": "Checkout is paused for this account. Your existing orders are not affected, and you can still pay for them. If you think this is a mistake, contact us through the contact form.",
-        "tax-rate-missing": "Some items cannot be sold right now because the shop has no VAT rate set for them — see `details.lines`. Remove them to buy the rest."
+        "tax-rate-missing": "Some items cannot be sold right now because the shop has no VAT rate set for them — see `details.lines`. Remove them to buy the rest.",
+        "digital-country-not-supported": "We sell digital content to countries of the European Union only. Change the billing address to an EU country.",
+        "digital-cross-border-paused": "Digital content cannot be sold to this country right now. Please contact the shop."
     },
     "validation": {
         "attributes": {
             "addressId": "Address",
             "billingAddressId": "Billing address",
+            "confirmCardCountry": "Card country confirmation",
             "expectedTotal": "Expected total",
+            "invoiceRequested": "Invoice request",
             "notes": "Notes",
             "shippingMethodId": "Shipping method"
         }

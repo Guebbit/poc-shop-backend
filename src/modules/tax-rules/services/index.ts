@@ -17,7 +17,11 @@ import {
     listExemptionReasons,
     listTaxRates
 } from './entries';
-import { countryRulesAt, rateFor } from './reads';
+import { countryRulesAt, firstRateDay, firstReasonDay, rateFor, rateStartedOn } from './reads';
+
+/** The generated VAT vocabulary: classes, categories, EU members and the digital-sales threshold. */
+export { vatRules } from '../vat.generated';
+export { isEuMember } from './reads';
 
 export type { VatClass, CountryRules } from './reads';
 export type { BootstrapReport } from './bootstrap';
@@ -31,6 +35,9 @@ export const taxRulesService = {
     addCountrySetting,
     listCountrySettings,
     rateFor,
+    rateStartedOn,
     countryRulesAt,
+    firstRateDay,
+    firstReasonDay,
     bootstrap
 };

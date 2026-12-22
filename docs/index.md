@@ -39,7 +39,10 @@ The VAT handling in this shop is best-effort research that no commercialista (ac
 before you sell. The points that are least sure:
 
 - shipping VAT when every shipped item is free: the shipping is taxed as a service of its own at the standard rate;
-- the Italian figures in the starting values (`src/modules/tax-rules/defaults.countries.yaml`): the rates, the exemption reasons and the stamp rule.
+- the Italian figures in the starting values (`src/modules/tax-rules/defaults.countries.yaml`): the rates, the exemption reasons and the stamp rule;
+- the €2 stamp, absorbed by the shop and also put on credit notes (the demo prints no stamp on any PDF: it shows the stamp in the stamp-duty view's "frozen, not sent" column);
+- the payment day as the tax point;
+- a corrected invoice may carry a positive adjustment line (money kept on a returned item).
   :::
 
 ## I want to…

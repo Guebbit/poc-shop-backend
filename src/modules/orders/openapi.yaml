@@ -1271,9 +1271,9 @@ components:
         OrderTimelineDataCreditNoteIssued:
             type: object
             additionalProperties: false
-            required: [creditNoteId, number, refundId]
+            required: [creditNoteId, number]
             description: >-
-                A credit note corrected the invoice for a refund.
+                A credit note corrected the invoice, for a refund or by staff's own decision.
             properties:
                 creditNoteId:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
@@ -1283,6 +1283,7 @@ components:
                         The credit note number.
                 refundId:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                    description: The refund it is for. Absent on a note staff issued with no money moving.
 
         OrderTimelineDataInvoiceCorrected:
             type: object
@@ -2487,6 +2488,27 @@ components:
                         The buyer's VAT identification number, country prefix first (`IT01234567890`), printed
                         on the invoice as the buyer's (Art. 226(4)). Not checked against VIES. Absent for a
                         private buyer.
+                taxCode:
+                    type: string
+                    minLength: 4
+                    maxLength: 20
+                    description: The buyer's tax code (Italian `codice fiscale`). Absent when the shop does not ask for it.
+                networkAddress:
+                    $ref: '#/components/schemas/OrderNetworkAddress'
+
+        # Where the e-invoice network delivers an invoice to the buyer.
+        OrderNetworkAddress:
+            type: object
+            additionalProperties: false
+            required: [kind, value]
+            properties:
+                kind:
+                    type: string
+                    enum: [sdi_code, pec, peppol_id]
+                value:
+                    type: string
+                    minLength: 1
+                    maxLength: 254
 
         OrderAddress:
             type: object
@@ -2579,14 +2601,21 @@ components:
                     maximum: 1
                     description: >-
                         The VAT rate this line was actually charged, as a decimal (0.22 for 22%).
-                        Frozen at checkout, same reasoning as `price`.
-                # Unlike `taxClass` — resolved into `taxRate` and then discarded — `rateType` is
-                # copied here AS IS, same as `sku`/`weight`: there is no numeric rate for it to
-                # resolve into, and an invoice needs the category (Z vs E) the order was actually
-                # placed under, not whatever the product's config says today. See
+                        Frozen at checkout, then re-rated on the day the money arrived (the
+                        tax point): the gross stays, the net and the VAT are split again.
+                # The line's `taxClass` is kept on the stored line (never published) so the payment
+                # day can re-rate it. The category is copied here: it says WHY a 0 % line is 0 % (`Z` or `E`), or `S` for a taxed line,
+                # as the order was placed under or re-rated at payment. The reason's key, wording and
+                # codes are stored beside it, never published. See
                 # `orders/services/snapshot.ts#freezeOrderLines`.
-                rateType:
-                    $ref: '../products/openapi.yaml#/components/schemas/RateType'
+                vatCategory:
+                    $ref: '#/components/schemas/OrderVatCategory'
+
+        # EN 16931's VAT category of a line or of a summary row: standard, zero-rated, exempt.
+        OrderVatCategory:
+            type: string
+            enum: [S, Z, E]
+            description: '`S` a taxed line, `Z` zero-rated, `E` exempt. Absent on a line means `S`.'
 
         # The picture, resolved LIVE from the catalogue product `OrderItem.product.id` still
         # names — never frozen, so a hard-deleted or replaced image can never leak through order
@@ -2853,13 +2882,15 @@ components:
         OrderTaxSummaryRow:
             type: object
             additionalProperties: false
-            required: [rate, netAmount, taxAmount, grossAmount]
+            required: [category, rate, netAmount, taxAmount, grossAmount]
             properties:
+                category:
+                    $ref: '#/components/schemas/OrderVatCategory'
                 rate:
                     type: number
                     format: double
                     minimum: 0
-                    description: The decimal rate this row is for (`0.22` for 22%) — never repeated across rows.
+                    description: The decimal rate this row is for (`0.22` for 22%) — one row per (category, rate), never repeated.
                 netAmount:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
                 taxAmount:
@@ -2974,7 +3005,7 @@ components:
                     items:
                         $ref: '#/components/schemas/OrderTaxSummaryRow'
                     description: >-
-                        One row per distinct VAT rate charged on this order, sorted ascending.
+                        One row per distinct VAT category and rate charged on this order, sorted ascending.
                         Reconciles exactly: summed `netAmount` is `netTotal` + `shippingNetAmount`,
                         summed `taxAmount` is `taxTotal`, and summed `grossAmount` is `totalPrice`.
                         Empty on an order with no lines.
@@ -3004,6 +3035,15 @@ components:
                 # (`POST /orders` runs no checkout), and once the order is anonymised.
                 billingAddress:
                     $ref: '#/components/schemas/OrderBillingAddress'
+                # Whether the buyer ticked "I want an invoice" at checkout. Decides, under the
+                # shop's invoicing policy, whether the paid order gets a numbered invoice or a
+                # sale record. Absent on an order placed by staff (no checkout).
+                invoiceRequested:
+                    type: boolean
+                # "I confirm I live in X", ticked at checkout: lets a digital order be paid by an
+                # EU card issued in another country than the billing country. Absent on staff orders.
+                billingCountryConfirmed:
+                    type: boolean
                 # Absent on order creation that isn't a checkout (the admin `POST /orders` path
                 # names no method).
                 paymentMethod:
@@ -3186,7 +3226,7 @@ components:
                     items:
                         $ref: '#/components/schemas/OrderTaxSummaryRow'
                     description: >-
-                        One row per distinct VAT rate charged on this order, sorted ascending.
+                        One row per distinct VAT category and rate charged on this order, sorted ascending.
                         Reconciles exactly: summed `netAmount` is `netTotal` + `shippingNetAmount`,
                         summed `taxAmount` is `taxTotal`, and summed `grossAmount` is `totalPrice`.
                         Empty on an order with no lines.
@@ -3216,6 +3256,15 @@ components:
                 # (`POST /orders` runs no checkout), and once the order is anonymised.
                 billingAddress:
                     $ref: '#/components/schemas/OrderBillingAddress'
+                # Whether the buyer ticked "I want an invoice" at checkout. Decides, under the
+                # shop's invoicing policy, whether the paid order gets a numbered invoice or a
+                # sale record. Absent on an order placed by staff (no checkout).
+                invoiceRequested:
+                    type: boolean
+                # "I confirm I live in X", ticked at checkout: lets a digital order be paid by an
+                # EU card issued in another country than the billing country. Absent on staff orders.
+                billingCountryConfirmed:
+                    type: boolean
                 # Absent on order creation that isn't a checkout (the admin `POST /orders` path
                 # names no method).
                 paymentMethod:

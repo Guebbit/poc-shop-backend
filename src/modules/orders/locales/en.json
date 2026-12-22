@@ -115,6 +115,7 @@
             "fulfillmentStatus": "Fulfillment status",
             "held": "Purchase hold",
             "items": "Items",
+            "networkAddress": "E-invoice address",
             "orderNumber": "Order number",
             "paidFrom": "Paid from",
             "paidTo": "Paid to",
@@ -122,6 +123,7 @@
             "refund": "Refund",
             "returnStatus": "Return status",
             "review": "Needs review",
+            "taxCode": "Tax code",
             "vatNumber": "VAT number"
         }
     }

@@ -1,48 +1,156 @@
 /**
  * @module
- * `remainderLines` — what an invoice still stands for after credit notes took part of it. Pure
- * data in, lines out; `src/modules/invoicing/tests/integration/correct-invoice.test.ts` covers it through a real correction.
+ * `remainderParts` — what an invoice still stands for after credit notes took part of it: the
+ * products with units left, the delivery not yet taken back, and one adjustment line per VAT row that
+ * makes the row come out exactly. Pure data in, lines out;
+ * `src/modules/invoicing/tests/integration/correct-invoice.test.ts` covers it through a real correction.
  */
-import { remainderLines } from '../../domain';
+import { remainderParts, type CreditableInvoice, type GrossRow } from '../../domain';
 
-/** An invoice of 110.00 at 10% and 122.00 at 22%. */
-const INVOICE = [
-    { rate: 0.1, grossAmount: '110.00' },
-    { rate: 0.22, grossAmount: '122.00' }
-];
+/** An S row of a summary. */
+const row = (rate: number, grossAmount: string): GrossRow => ({ category: 'S', rate, grossAmount });
 
-describe('remainderLines', () => {
-    it('is the whole invoice, one line per rate, when nothing was credited', () => {
-        expect(remainderLines(INVOICE, [], 'EUR', 'Rest')).toEqual([
-            { title: 'Rest', quantity: 1, unitPrice: '110.00', taxRate: 0.1 },
-            { title: 'Rest', quantity: 1, unitPrice: '122.00', taxRate: 0.22 }
+/** One order id. */
+const X = '64b64c4f4f4f4f4f4f4f4f01';
+
+/** Another order id. */
+const Y = '64b64c4f4f4f4f4f4f4f4f02';
+
+/** X, 100.00 at 22%, and Y, 100.00 at 10%. */
+const invoice: CreditableInvoice = {
+    currency: 'EUR',
+    lines: [
+        { productId: X, title: 'X', quantity: 1, unitPrice: '100.00', taxRate: 0.22 },
+        { productId: Y, title: 'Y', quantity: 1, unitPrice: '100.00', taxRate: 0.1 }
+    ],
+    shippingByRate: [],
+    taxSummary: [row(0.1, '100.00'), row(0.22, '100.00')]
+};
+
+describe('remainderParts', () => {
+    it('is the whole invoice, line by line, when nothing was credited', () => {
+        const parts = remainderParts(invoice, [], 'Adjusts');
+
+        expect(parts?.lines.map((line) => [line.title, line.quantity])).toEqual([
+            ['X', 1],
+            ['Y', 1]
         ]);
+        expect(parts?.adjustments).toEqual([]);
     });
 
-    it('takes each credit note off the rate it credited, never off another', () => {
-        const lines = remainderLines(
-            INVOICE,
-            [[{ rate: 0.22, grossAmount: '22.00' }], [{ rate: 0.22, grossAmount: '0.50' }]],
-            'EUR',
-            'Rest'
-        );
+    it('lets a returned product go and nets the money a goodwill took with one negative line', () => {
+        // 50.00 goodwill (25.00 at each row), then X returned and capped at the 75.00 left at 22%.
+        const notes = [
+            { taxSummary: [row(0.1, '25.00'), row(0.22, '25.00')], shippingByRate: [], lines: [] },
+            {
+                taxSummary: [row(0.22, '75.00')],
+                shippingByRate: [],
+                lines: [
+                    {
+                        productId: X,
+                        title: 'X',
+                        quantity: 1,
+                        unitPrice: '75.00',
+                        taxRate: 0.22,
+                        returnedUnits: 1
+                    }
+                ]
+            }
+        ];
 
-        expect(lines.map((line) => [line.taxRate, line.unitPrice])).toEqual([
-            [0.1, '110.00'],
-            [0.22, '99.50']
+        const parts = remainderParts(invoice, notes, 'Adjusts');
+
+        expect(parts?.lines.map((line) => [line.title, line.quantity, line.unitPrice])).toEqual([
+            ['Y', 1, '100.00'],
+            // BR-27: the price stays positive, the quantity carries the sign.
+            ['Adjusts', -1, '25.00']
         ]);
+        expect(parts?.lines[1]).toMatchObject({ taxRate: 0.1, vatCategory: 'S' });
+        expect(parts?.adjustments).toEqual([{ category: 'S', rate: 0.1, amount: -2500 }]);
     });
 
-    it('leaves out a rate that was credited in full, and is empty once everything was', () => {
-        const oneRate = remainderLines(
-            INVOICE,
-            [[{ rate: 0.1, grossAmount: '110.00' }]],
-            'EUR',
-            'x'
-        );
-        const everything = remainderLines(INVOICE, [INVOICE], 'EUR', 'x');
+    it('comes out Y €100 @10 % and an adjustment of −€50 @10 % for the capped-return example, nothing at 22 %', () => {
+        // €50 goodwill (25 + 25), then X returned: 75 fits at 22 %, the 25 that does not goes to 10 %.
+        const notes = [
+            { taxSummary: [row(0.1, '25.00'), row(0.22, '25.00')], shippingByRate: [], lines: [] },
+            {
+                taxSummary: [row(0.1, '25.00'), row(0.22, '75.00')],
+                shippingByRate: [],
+                lines: [
+                    {
+                        productId: X,
+                        title: 'X',
+                        quantity: 1,
+                        unitPrice: '75.00',
+                        taxRate: 0.22,
+                        returnedUnits: 1
+                    },
+                    { title: 'X', quantity: 1, unitPrice: '25.00', taxRate: 0.1 }
+                ]
+            }
+        ];
 
-        expect(oneRate.map((line) => line.taxRate)).toEqual([0.22]);
-        expect(everything).toEqual([]);
+        const parts = remainderParts(invoice, notes, 'Adjusts');
+
+        expect(
+            parts?.lines.map((line) => [line.title, line.taxRate, line.quantity, line.unitPrice])
+        ).toEqual([
+            ['Y', 0.1, 1, '100.00'],
+            ['Adjusts', 0.1, -1, '50.00']
+        ]);
+        expect(parts?.adjustments).toEqual([{ category: 'S', rate: 0.1, amount: -5000 }]);
+    });
+
+    it('adds a positive line when the units that came back were credited for less than they cost', () => {
+        const twoOfX: CreditableInvoice = {
+            ...invoice,
+            lines: [{ productId: X, title: 'X', quantity: 2, unitPrice: '50.00', taxRate: 0.22 }],
+            taxSummary: [row(0.22, '100.00')]
+        };
+        const notes = [
+            {
+                taxSummary: [row(0.22, '30.00')],
+                shippingByRate: [],
+                lines: [
+                    {
+                        productId: X,
+                        title: 'X',
+                        quantity: 1,
+                        unitPrice: '30.00',
+                        taxRate: 0.22,
+                        returnedUnits: 1
+                    }
+                ]
+            }
+        ];
+
+        const parts = remainderParts(twoOfX, notes, 'Adjusts');
+
+        expect(parts?.lines.map((line) => [line.title, line.quantity, line.unitPrice])).toEqual([
+            ['X', 1, '50.00'],
+            ['Adjusts', 1, '20.00']
+        ]);
+        expect(parts?.adjustments[0]?.amount).toBe(2000);
+    });
+
+    it('keeps the delivery no credit note took back, per row', () => {
+        const shipped: CreditableInvoice = {
+            ...invoice,
+            shippingByRate: [row(0.1, '2.20'), row(0.22, '10.00')],
+            taxSummary: [row(0.1, '102.20'), row(0.22, '110.00')]
+        };
+        const notes = [
+            { taxSummary: [row(0.1, '2.20')], shippingByRate: [row(0.1, '2.20')], lines: [] }
+        ];
+
+        const parts = remainderParts(shipped, notes, 'Adjusts');
+
+        expect(parts?.shipping.map((share) => [share.rate, share.gross])).toEqual([[0.22, 1000]]);
+    });
+
+    it('is nothing once every row was credited', () => {
+        const everything = [{ taxSummary: invoice.taxSummary, shippingByRate: [], lines: [] }];
+
+        expect(remainderParts(invoice, everything, 'Adjusts')).toBeUndefined();
     });
 });

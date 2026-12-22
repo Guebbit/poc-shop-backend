@@ -213,6 +213,16 @@ channels:
         messages:
             PaymentReturnRefundShortDomainEvent:
                 $ref: '#/components/messages/PaymentReturnRefundShortDomainEvent'
+    domain.payment.digital_country_unverified:
+        address: payment.digital_country_unverified
+        description: >-
+            A payment settled on an order of digital lines by a bank transfer, or by a provider that reports no card
+            country, so the buyer's country could not be checked. Written with the settlement; `shop-tasks`
+            opens a to-do for the staff who edit orders.
+        x-transport: outbox
+        messages:
+            PaymentDigitalCountryUnverifiedDomainEvent:
+                $ref: '#/components/messages/PaymentDigitalCountryUnverifiedDomainEvent'
 operations:
     domainPaymentSucceeded:
         action: send
@@ -313,6 +323,13 @@ operations:
         summary: A return asked for money and the payment could not give all of it.
         messages:
             - $ref: '#/channels/domain.payment.return_refund_short/messages/PaymentReturnRefundShortDomainEvent'
+    domainPaymentDigitalCountryUnverified:
+        action: send
+        channel:
+            $ref: '#/channels/domain.payment.digital_country_unverified'
+        summary: A digital order was paid without a card country to check the buyer against.
+        messages:
+            - $ref: '#/channels/domain.payment.digital_country_unverified/messages/PaymentDigitalCountryUnverifiedDomainEvent'
 components:
     messages:
         PaymentSucceededDomainEvent:
@@ -380,6 +397,11 @@ components:
             title: Payment return refund short
             payload:
                 $ref: '#/components/schemas/PaymentReturnRefundShortDomainEventPayload'
+        PaymentDigitalCountryUnverifiedDomainEvent:
+            name: PaymentDigitalCountryUnverifiedDomainEvent
+            title: Digital buyer country unverified
+            payload:
+                $ref: '#/components/schemas/PaymentDigitalCountryUnverifiedDomainEventPayload'
     schemas:
         PaymentSucceededDomainEventPayload:
             type: object
@@ -751,8 +773,20 @@ components:
                     enum:
                         - no_payment
                         - used_up
+                        - chargeback_lost
                     description:
-                        'Why it came up short: `no_payment` when no succeeded payment stands behind the order,
+                        "Why it came up short: `no_payment` when no succeeded payment stands behind the order,
                         `used_up` when the payment had less left than asked (it went back another
-                        way).'
+                        way), `chargeback_lost` when the buyer's bank already took the money back."
+            additionalProperties: false
+        PaymentDigitalCountryUnverifiedDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - paymentId
+            properties:
+                orderId:
+                    type: string
+                paymentId:
+                    type: string
             additionalProperties: false

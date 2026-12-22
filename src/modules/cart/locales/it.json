@@ -19,19 +19,24 @@
         "shipping-method-weight": "Il metodo di spedizione scelto non gestisce un carrello così pesante.",
         "shipping-method-required": "Il tuo carrello contiene prodotti fisici — scegli un metodo di spedizione per continuare.",
         "address-required": "Il metodo di spedizione scelto richiede un indirizzo di consegna — scegline o aggiungine uno per continuare.",
+        "buyer-tax-code-required": "Per questo ordine viene emessa una fattura e la fattura richiede il codice fiscale: aggiungilo all'indirizzo di fatturazione, oppure indica una partita IVA.",
         "billing-address-required": "Ogni ordine richiede un indirizzo di fatturazione per la fattura — scegline o aggiungine uno per continuare.",
         "address-not-applicable": "Nulla in questo ordine viene spedito a un indirizzo — rimuovi l'indirizzo di spedizione e riprova.",
         "ship-to-country-not-supported": "Questo negozio non spedisce nel paese dell'indirizzo selezionato.",
         "payment-method-not-available": "Il metodo di pagamento scelto non è offerto da questo negozio.",
         "open-order-limit": "Hai già ordini non pagati aperti. Paga o annulla uno di questi prima di piazzarne un altro.",
         "purchase-hold": "Il checkout è in pausa per questo account. I tuoi ordini esistenti non sono toccati e puoi ancora pagarli. Se pensi sia un errore, scrivici dal modulo di contatto.",
-        "tax-rate-missing": "Alcuni articoli non possono essere venduti ora perché il negozio non ha un'aliquota IVA impostata per essi — vedi `details.lines`. Rimuovili per acquistare il resto."
+        "tax-rate-missing": "Alcuni articoli non possono essere venduti ora perché il negozio non ha un'aliquota IVA impostata per essi — vedi `details.lines`. Rimuovili per acquistare il resto.",
+        "digital-country-not-supported": "Vendiamo contenuti digitali solo ai Paesi dell'Unione europea. Cambia l'indirizzo di fatturazione con uno di un Paese UE.",
+        "digital-cross-border-paused": "Al momento non è possibile vendere contenuti digitali a questo Paese. Contatta il negozio."
     },
     "validation": {
         "attributes": {
             "addressId": "indirizzo",
             "billingAddressId": "indirizzo di fatturazione",
+            "confirmCardCountry": "conferma del paese della carta",
             "expectedTotal": "totale previsto",
+            "invoiceRequested": "richiesta di fattura",
             "notes": "note",
             "shippingMethodId": "metodo di spedizione"
         }

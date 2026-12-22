@@ -6,7 +6,7 @@
  */
 
 import { padDecimal } from '@domain-primitives/money';
-import type { CreditNoteSummary } from '@types';
+import type { CreditNoteSummary, OrderDocument } from '@types';
 import type { InvoiceDocument, CreditNoteDocument } from './model';
 
 /** One issued document, in export-wire shape — never the full internal document. */
@@ -36,6 +36,26 @@ export const presentCreditNoteSummary = (creditNote: CreditNoteDocument): Credit
     issuedAt: creditNote.issuedAt.toISOString(),
     currency: creditNote.currency,
     grandTotal: padDecimal(creditNote.grandTotal, creditNote.currency),
+    kind: creditNote.kind,
     reason: creditNote.reason,
     ...(creditNote.refundId === undefined ? {} : { refundId: creditNote.refundId })
+});
+
+/** Formats a freshly issued invoice as the staff document row the line-category route answers. */
+export const presentInvoiceRow = (invoice: InvoiceDocument): OrderDocument => ({
+    id: String(invoice._id),
+    kind: invoice.kind,
+    number: invoice.number,
+    issuedAt: invoice.issuedAt.toISOString(),
+    currency: invoice.currency,
+    grandTotal: padDecimal(invoice.grandTotal, invoice.currency),
+    ...(invoice.transmission
+        ? {
+              transmission: {
+                  status: invoice.transmission.status,
+                  attempts: invoice.transmission.attempts
+              }
+          }
+        : {}),
+    sendable: false
 });

@@ -41,6 +41,7 @@ describe('product routes — what is mounted', () => {
             'GET /',
             'POST /',
             'GET /facets',
+            'GET /tax-options',
             'GET /:id',
             'PUT /:id',
             'PATCH /:id',
@@ -56,6 +57,7 @@ describe('product routes — what is mounted', () => {
         // Express matches in mount order: the first `/:id` shadows every later literal segment.
         expect(paths.indexOf('/search')).toBeLessThan(paths.indexOf('/:id'));
         expect(paths.indexOf('/facets')).toBeLessThan(paths.indexOf('/:id'));
+        expect(paths.indexOf('/tax-options')).toBeLessThan(paths.indexOf('/:id'));
     });
 
     it('runs getAuth for every route, so admins get the wider scope', () => {

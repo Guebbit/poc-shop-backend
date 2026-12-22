@@ -33,10 +33,12 @@ import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
 import { correctInvoice } from '../../services/correct-invoice';
 import { collectPersonalData } from '../../services/personal-data';
-import { issueCreditNote, waitForInvoice } from '../factories';
-import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { issueCreditNote, waitForInvoice, buyer } from '../factories';
+import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 beforeEach(seedStartingRates);
 
 beforeEach(() => {
@@ -63,7 +65,7 @@ const paidAndInvoiced = async () => {
     const product = await createProduct({ price: '25.00' });
     const order = await createOrder(user, [toOrderItem(product, 1)], { billingAddress: BEFORE });
     const orderId = String(order._id);
-    await markPaid(orderId);
+    await markPaid(orderId, undefined, new Date());
     return { orderId, userId: user.id, invoice: await waitForInvoice(orderId) };
 };
 
@@ -144,6 +146,7 @@ describe('correcting the buyer of an invoiced order', () => {
         const refund = await issueCreditNote({
             orderId,
             refundId: 'refund-1',
+            paymentId: 'payment-1',
             amount: '5.00',
             full: false
         });
@@ -156,9 +159,10 @@ describe('correcting the buyer of an invoiced order', () => {
         expect(correction.grandTotal).toBe('20.00');
         const live = await invoicingService.findInvoiceForOrder(orderId);
         expect(live?.grandTotal).toBe('20.00');
-        // Art. 226(6): the line names the invoice and the credit notes it is the remainder of.
-        expect(live?.lines[0].title).toContain(invoice.number);
-        expect(live?.lines[0].title).toContain(refund!.number);
+        // Art. 226(6): the adjustment line names the invoice and the credit notes it is the remainder of.
+        const adjustment = live?.lines.find((line) => line.quantity < 0);
+        expect(adjustment?.title).toContain(invoice.number);
+        expect(adjustment?.title).toContain(refund!.number);
     });
 
     it('credits a later refund against the live invoice', async () => {
@@ -171,6 +175,7 @@ describe('correcting the buyer of an invoiced order', () => {
         const note = await issueCreditNote({
             orderId,
             refundId: 'refund-after',
+            paymentId: 'payment-1',
             amount: '25.00',
             full: true
         });
@@ -191,7 +196,7 @@ describe('correcting the buyer of an invoiced order', () => {
         await settleOutboxNudges();
         expect(await invoicingRepository.findInvoicesByOrderId(orderId)).toHaveLength(0);
 
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
         const invoice = await waitForInvoice(orderId);
 
         expect(buyerOf(invoice)).toMatchObject({
@@ -283,6 +288,7 @@ describe('correcting the buyer of an invoiced order', () => {
                     await issueCreditNote({
                         orderId,
                         refundId: 'refund-race',
+                        paymentId: 'payment-1',
                         amount: '5.00',
                         full: false
                     });
@@ -313,7 +319,13 @@ describe('correcting the buyer of an invoiced order', () => {
             .mockResolvedValueOnce(stale);
 
         await expect(
-            issueCreditNote({ orderId, refundId: 'refund-late', amount: '5.00', full: false })
+            issueCreditNote({
+                orderId,
+                refundId: 'refund-late',
+                paymentId: 'payment-1',
+                amount: '5.00',
+                full: false
+            })
         ).rejects.toThrow('no longer the live invoice');
         spy.mockRestore();
 
@@ -323,6 +335,7 @@ describe('correcting the buyer of an invoiced order', () => {
         const retried = await issueCreditNote({
             orderId,
             refundId: 'refund-late',
+            paymentId: 'payment-1',
             amount: '5.00',
             full: false
         });
@@ -347,7 +360,13 @@ describe('correcting the buyer of an invoiced order', () => {
 
     it('issues nothing when the invoice is already fully credited, though the address still changes', async () => {
         const { orderId } = await paidAndInvoiced();
-        await issueCreditNote({ orderId, refundId: 'refund-all', amount: '25.00', full: true });
+        await issueCreditNote({
+            orderId,
+            refundId: 'refund-all',
+            paymentId: 'payment-1',
+            amount: '25.00',
+            full: true
+        });
 
         await correct(orderId);
         await settleOutboxNudges();
@@ -368,7 +387,7 @@ describe('correcting the buyer of an invoiced order', () => {
             callerContextAs('admin')
         );
         const orderId = String(asSuccess(placed).data._id);
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
         const invoice = await waitForInvoice(orderId);
         expect(invoice.billingAddress).toBeUndefined();
 
@@ -379,5 +398,244 @@ describe('correcting the buyer of an invoiced order', () => {
         expect(note.billingAddress).toBeUndefined();
         const live = await invoicingService.findInvoiceForOrder(orderId);
         expect(buyerOf(live!)).toMatchObject({ fullName: 'Rossi Srl' });
+    });
+});
+
+/** The `invoicing.invoice_reissued_adjusted` payloads written so far. */
+const adjustedEvents = () =>
+    outboxEventModel
+        .find({ name: 'invoicing.invoice_reissued_adjusted' })
+        .lean()
+        .then((rows) => rows.map(({ payload }) => payload));
+
+/** A paid and invoiced order of `lines` (price, quantity, class), billed to {@link BEFORE}. */
+const invoicedLines = async (
+    lines: { price: string; quantity: number; taxClass?: 'standard' | 'reduced' }[],
+    extras: Parameters<typeof createOrder>[2] = {}
+) => {
+    const user = await buyer();
+    const products = await Promise.all(
+        lines.map(({ price, taxClass }) =>
+            createProduct({ price, ...(taxClass ? { taxClass } : {}) })
+        )
+    );
+    const order = await createOrder(
+        user,
+        products.map((product, index) => toOrderItem(product, lines[index].quantity)),
+        { billingAddress: BEFORE, ...extras }
+    );
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    return {
+        orderId,
+        invoice: await waitForInvoice(orderId),
+        productIds: products.map((product) => String(product._id))
+    };
+};
+
+/** One credit note of `amount`, for the goods given or as goodwill. */
+const credit = (
+    orderId: string,
+    amount: string,
+    goods?: { productId: string; quantity: number }[],
+    shipping = '0.00'
+) =>
+    issueCreditNote({
+        orderId,
+        refundId: `refund-${String(Math.random())}`,
+        paymentId: 'payment-1',
+        amount,
+        full: false,
+        ...(goods ? { goods: { lines: goods, shipping } } : {})
+    });
+
+/** The live invoice's per-row gross, as `category:rate` → gross. */
+const rowsOf = (invoice: InvoiceDocument) =>
+    Object.fromEntries(
+        invoice.taxSummary.map((row) => [`${row.category}:${String(row.rate)}`, row.grossAmount])
+    );
+
+describe('the reissue shows the products again', () => {
+    it('copies each product, its price and its units, when nothing was credited', async () => {
+        const { orderId, invoice } = await invoicedLines([
+            { price: '30.00', quantity: 2, taxClass: 'standard' },
+            { price: '11.00', quantity: 1, taxClass: 'reduced' }
+        ]);
+
+        await correct(orderId);
+        await waitForNotes(orderId, 1);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(live?.lines.map((line) => [line.title, line.quantity, line.unitPrice])).toEqual(
+            invoice.lines.map((line) => [line.title, line.quantity, line.unitPrice])
+        );
+        expect(String(live?.replacesInvoiceId)).toBe(String(invoice._id));
+        expect(await adjustedEvents()).toEqual([]);
+    });
+
+    it('drops the units that came back and keeps every row equal to what is left', async () => {
+        const { orderId, invoice, productIds } = await invoicedLines([
+            { price: '40.00', quantity: 2, taxClass: 'standard' },
+            { price: '11.00', quantity: 1, taxClass: 'reduced' }
+        ]);
+        await credit(orderId, '40.00', [{ productId: productIds[0], quantity: 1 }]);
+
+        await correct(orderId);
+        await waitForNotes(orderId, 2);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(live?.lines.map((line) => [line.title, line.quantity])).toEqual(
+            expect.arrayContaining([[invoice.lines[0].title, 1]])
+        );
+        expect(rowsOf(live!)).toEqual({ 'S:0.22': '40.00', 'S:0.1': '11.00' });
+        expect(await adjustedEvents()).toEqual([]);
+    });
+
+    it('nets a goodwill refund with one negative adjustment line per row, and tells staff', async () => {
+        const { orderId } = await invoicedLines([
+            { price: '100.00', quantity: 1, taxClass: 'standard' },
+            { price: '100.00', quantity: 1, taxClass: 'reduced' }
+        ]);
+        await credit(orderId, '50.00');
+
+        await correct(orderId);
+        await waitForNotes(orderId, 2);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(rowsOf(live!)).toEqual({ 'S:0.22': '75.00', 'S:0.1': '75.00' });
+        const adjustments = live?.lines.filter((line) => line.quantity < 0);
+        expect(adjustments).toHaveLength(2);
+        // BR-27: the price stays positive, the quantity carries the sign.
+        expect(adjustments?.every((line) => Number(line.unitPrice) > 0)).toBe(true);
+        const [event] = await adjustedEvents();
+        expect(event).toMatchObject({ orderId, invoiceId: String(live?._id) });
+    });
+
+    it('keeps the delivery each rate was issued with, minus what a note took back', async () => {
+        const { orderId } = await invoicedLines(
+            [
+                { price: '50.00', quantity: 1, taxClass: 'standard' },
+                { price: '50.00', quantity: 1, taxClass: 'reduced' }
+            ],
+            { shippingCost: '10.00' }
+        );
+        const before = (await invoicingRepository.findInvoiceByOrderId(orderId))!.shippingByRate;
+
+        await correct(orderId);
+        await waitForNotes(orderId, 1);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(live?.shippingByRate.map((row) => [row.rate, row.grossAmount])).toEqual(
+            before.map((row) => [row.rate, row.grossAmount])
+        );
+    });
+
+    it('takes a note’s delivery off the reissue, row by row', async () => {
+        const { orderId, productIds } = await invoicedLines(
+            [
+                { price: '50.00', quantity: 1, taxClass: 'standard' },
+                { price: '50.00', quantity: 1, taxClass: 'reduced' }
+            ],
+            { shippingCost: '10.00' }
+        );
+        const before = (await invoicingRepository.findInvoiceByOrderId(orderId))!.shippingByRate;
+        const note = await credit(
+            orderId,
+            '60.00',
+            [{ productId: productIds[0], quantity: 1 }],
+            '10.00'
+        );
+        const taken = note?.shippingByRate ?? [];
+        expect(taken.length).toBeGreaterThan(0);
+
+        await correct(orderId);
+        await waitForNotes(orderId, 2);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        const left = (rows: readonly { category: string; rate: number; grossAmount: string }[]) =>
+            Object.fromEntries(
+                rows.map((row) => [`${row.category}:${String(row.rate)}`, row.grossAmount])
+            );
+        const expected = Object.fromEntries(
+            before.map((row) => {
+                const gone = taken.find((t) => t.category === row.category && t.rate === row.rate);
+                return [
+                    `${row.category}:${String(row.rate)}`,
+                    (Number(row.grossAmount) - Number(gone?.grossAmount ?? 0)).toFixed(2)
+                ];
+            })
+        );
+        // Rows with nothing of the delivery left are not carried at all.
+        expect(left(live?.shippingByRate ?? [])).toEqual(
+            Object.fromEntries(Object.entries(expected).filter(([, gross]) => Number(gross) > 0))
+        );
+    });
+
+    it('issues nothing when the invoice is fully credited', async () => {
+        const { orderId } = await invoicedLines([{ price: '25.00', quantity: 1 }]);
+        await issueCreditNote({
+            orderId,
+            refundId: 'refund-all',
+            paymentId: 'payment-1',
+            amount: '25.00',
+            full: true
+        });
+
+        await correct(orderId);
+        await settleOutboxNudges();
+
+        expect(await invoicingRepository.findInvoicesByOrderId(orderId)).toHaveLength(1);
+    });
+});
+
+/** An invoice of one exempt 100.00 line billed to `country`. */
+const exemptInvoice = async (country: string) => {
+    const user = await buyer();
+    const course = await createProduct({
+        price: '100.00',
+        taxClass: 'zero',
+        vatCategory: 'E',
+        vatExemptionReason: 'art_10'
+    });
+    const order = await createOrder(user, [toOrderItem(course, 1)], {
+        billingAddress: { ...BEFORE, country }
+    });
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    await waitForInvoice(orderId);
+    return orderId;
+};
+
+describe('the reissue’s stamp and its outside-SdI warning', () => {
+    beforeEach(seedStartingRules);
+
+    it('stamps the new invoice by the stamp rule, and writes stamp_outside_sdi for a buyer outside Italy under pdf', async () => {
+        const abroad = await exemptInvoice('DE');
+        const home = await exemptInvoice('IT');
+
+        await correct(abroad, { ...BEFORE, country: 'DE', fullName: 'Hans' });
+        await correct(home, { ...BEFORE, fullName: 'Rossi Srl' });
+        await waitForNotes(abroad, 1);
+        await waitForNotes(home, 1);
+        await settleOutboxNudges();
+
+        const abroadLive = await invoicingService.findInvoiceForOrder(abroad);
+        const homeLive = await invoicingService.findInvoiceForOrder(home);
+        expect(abroadLive?.stampDuty?.amount).toBe('2.00');
+        expect(homeLive?.stampDuty?.amount).toBe('2.00');
+        const rows = await outboxEventModel
+            .find({ name: 'invoicing.stamp_outside_sdi', 'payload.documentKind': 'invoice' })
+            .lean();
+        expect(rows.map((row) => (row.payload as { documentId: string }).documentId)).toContain(
+            String(abroadLive?._id)
+        );
+        expect(rows.map((row) => (row.payload as { documentId: string }).documentId)).not.toContain(
+            String(homeLive?._id)
+        );
     });
 });

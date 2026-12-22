@@ -124,7 +124,7 @@ describe('fakePaymentProvider.retrieve', () => {
     it('answers a lever-set outcome nobody confirmed, which is how a webhook finds one', async () => {
         setFakeOutcome('fake_pi_lever', { status: 'succeeded', cardLast4: '4242' });
 
-        await expect(fakePaymentProvider.retrieve('fake_pi_lever')).resolves.toEqual({
+        await expect(fakePaymentProvider.retrieve('fake_pi_lever')).resolves.toMatchObject({
             status: 'succeeded',
             cardLast4: '4242'
         });
@@ -413,5 +413,40 @@ describe('fakePaymentProvider — what a success reports it collected', () => {
         expect(state.status).toBe('succeeded');
         expect(state.amountReceived).toBeUndefined();
         expect(state.paymentId).toBeUndefined();
+    });
+});
+
+describe('fakePaymentProvider — when the money was collected, and where the card is from', () => {
+    it('reports the same chargedAt on the confirm and on every later read', async () => {
+        const providerRef = await prepared('d');
+
+        const confirmed = await fakePaymentProvider.confirm(providerRef, FAKE_SUCCESS_METHOD);
+        const read = await fakePaymentProvider.retrieve(providerRef);
+
+        expect(confirmed.chargedAt).toBeInstanceOf(Date);
+        expect(read.chargedAt).toEqual(confirmed.chargedAt);
+    });
+
+    it('lets a receipt override name the day', async () => {
+        const providerRef = await prepared('e');
+        const chargedAt = new Date('2026-01-02T03:04:05Z');
+        setFakeReceipt(providerRef, { chargedAt });
+
+        await expect(
+            fakePaymentProvider.confirm(providerRef, FAKE_SUCCESS_METHOD)
+        ).resolves.toEqual(expect.objectContaining({ chargedAt }));
+    });
+
+    it('reads the card country from a pm_card_country_xx reference, and says nothing for any other', async () => {
+        await expect(fakePaymentProvider.cardCountryOf?.('pm_card_country_de')).resolves.toBe('DE');
+        await expect(fakePaymentProvider.cardCountryOf?.('pm_card_visa')).resolves.toBeUndefined();
+    });
+
+    it('reports the card country on a success made with such a card', async () => {
+        const providerRef = await prepared('f');
+
+        await expect(
+            fakePaymentProvider.confirm(providerRef, 'pm_card_country_fr')
+        ).resolves.toEqual(expect.objectContaining({ cardCountry: 'FR' }));
     });
 });

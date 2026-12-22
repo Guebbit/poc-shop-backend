@@ -22,7 +22,7 @@ export { productPagePath } from './config';
  * `orders/services/snapshot.ts`.
  */
 export { resolveTaxRate } from './tax';
-export type { TaxClass, RateType } from './tax';
+export type { TaxClass, VatCategory } from './tax';
 
 export * from './domain';
 

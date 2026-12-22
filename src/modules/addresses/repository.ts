@@ -23,6 +23,8 @@ import {
     REQUIRED_PII_FIELDS,
     encryptAddressItem,
     encryptAddressField,
+    BUYER_ID_FIELDS,
+    NETWORK_ADDRESS,
     decryptAddressItem
 } from './pii';
 import { clearedOrValue } from '@infrastructure/persistence/changes';
@@ -239,6 +241,25 @@ export const addressBookRepository: Repository<AddressBookDocument, Wire<Address
                 changes.phone === null
                     ? undefined
                     : encryptAddressField('phone', changes.phone, addressId);
+        // The buyer's IDs are nullable like the phone: `null` clears them.
+        for (const field of BUYER_ID_FIELDS) {
+            const value = changes[field];
+            if (value !== undefined)
+                entry[field] =
+                    value === null ? undefined : encryptAddressField(field, value, addressId);
+        }
+        if (changes.networkAddress !== undefined)
+            entry.networkAddress =
+                changes.networkAddress === null
+                    ? undefined
+                    : {
+                          kind: changes.networkAddress.kind,
+                          value: encryptAddressField(
+                              NETWORK_ADDRESS,
+                              changes.networkAddress.value,
+                              addressId
+                          )
+                      };
 
         return book.save().then(decryptBook);
     },

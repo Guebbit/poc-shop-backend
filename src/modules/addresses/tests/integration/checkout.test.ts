@@ -257,11 +257,16 @@ describe('checkout and the billing address', () => {
 
     it('is not held to the ship-to countries, unlike the shipping address', async () => {
         const user = await createUser();
-        await addressService.create(user.id, { ...HOME, country: 'JP' });
-        const digital = await createProduct({ requiresShipping: false });
-        await cartService.addItemById(user.id, String(digital._id), 1);
+        await addressService.create(user.id, HOME);
+        await addressService.create(user.id, { ...OFFICE, label: 'abroad', country: 'JP' });
+        await cartWith(user.id);
+        const book = await addressService.list(user.id);
+        const abroad = book.addresses.find(({ label }) => label === 'abroad');
 
-        const result = await cartService.orderConfirm(user.id, testCallerContext);
+        await cartService.setShippingMethod(user.id, 'standard');
+        const result = await cartService.orderConfirm(user.id, testCallerContext, {
+            billingAddressId: abroad!.id
+        });
 
         expect(result.success && result.data?.toJSON().billingAddress?.country).toBe('JP');
     });

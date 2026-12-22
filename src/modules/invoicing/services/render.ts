@@ -13,19 +13,34 @@ import { readDocument, writeDocument } from '../providers/document-store';
 import { invoicingConfig } from '../config';
 import { decryptInvoiceParty, type InvoiceDocumentKind } from '../pii';
 import { resolveEInvoicingProvider } from '../providers';
-import type { EInvoicingDocument } from '../providers';
+import type { EInvoicingDocument, EInvoicingDocumentKind } from '../providers';
 import type { InvoiceDocument, CreditNoteDocument } from '../model';
 
 /**
- * The fields both documents share, as the provider port needs them — see `FrozenTaxDocument`.
- * The one place the stored address is decrypted: a render is the only reader of its plaintext.
+ * A frozen document as the provider port needs it — see `FrozenTaxDocument`. The one place the
+ * stored address is decrypted: a render or a send is the only reader of its plaintext.
  *
+ * @param document - the stored invoice, sale record, credit note or credit record
  * @param kind - which collection holds `document`, for the address's AAD
  */
-const sharedFields = (
+export const einvoicingDocumentOf = (
     document: InvoiceDocument | CreditNoteDocument,
     kind: InvoiceDocumentKind
-): Omit<EInvoicingDocument, 'kind' | 'reversalOf'> => ({
+): EInvoicingDocument => ({
+    id: String(document._id),
+    kind: ((): EInvoicingDocumentKind => {
+        if (kind === 'invoice') return document.kind === 'sale_record' ? 'saleRecord' : 'invoice';
+        return document.kind === 'credit_record' ? 'creditRecord' : 'creditNote';
+    })(),
+    ...(kind === 'credit-note' && 'invoiceNumber' in document
+        ? {
+              reversalOf: {
+                  number: document.invoiceNumber,
+                  reason: document.reason,
+                  ...(document.returnCode === undefined ? {} : { returnCode: document.returnCode })
+              }
+          }
+        : {}),
     number: document.number,
     issuedAt: document.issuedAt,
     timezone: document.timezone,
@@ -45,7 +60,10 @@ const sharedFields = (
     shippingTaxAmount: document.shippingTaxAmount,
     taxSummary: document.taxSummary,
     shippingByRate: document.shippingByRate,
-    grandTotal: document.grandTotal
+    grandTotal: document.grandTotal,
+    stampDuty: document.stampDuty,
+    digitalSale: document.digitalSale,
+    transmission: document.transmission
 });
 
 /**
@@ -114,19 +132,15 @@ export const storedDocumentName = (kind: InvoiceDocumentKind, id: unknown): stri
  */
 export const renderInvoicePdf = (invoice: InvoiceDocument): Promise<Buffer> =>
     storedOrRendered(storedDocumentName('invoice', invoice._id), () =>
-        resolveEInvoicingProvider().render({ kind: 'invoice', ...sharedFields(invoice, 'invoice') })
+        resolveEInvoicingProvider().render(einvoicingDocumentOf(invoice, 'invoice'))
     );
 
 /**
- * Renders one issued credit note's PDF, printing which invoice it reverses.
+ * Renders one issued credit note's (or credit record's) PDF, printing which invoice it reverses.
  * @param creditNote - the credit note to render
  * @returns the rendered artefact's bytes
  */
 export const renderCreditNotePdf = (creditNote: CreditNoteDocument): Promise<Buffer> =>
     storedOrRendered(storedDocumentName('credit-note', creditNote._id), () =>
-        resolveEInvoicingProvider().render({
-            kind: 'creditNote',
-            ...sharedFields(creditNote, 'credit-note'),
-            reversalOf: { number: creditNote.invoiceNumber, reason: creditNote.reason }
-        })
+        resolveEInvoicingProvider().render(einvoicingDocumentOf(creditNote, 'credit-note'))
     );

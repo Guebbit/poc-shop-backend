@@ -78,6 +78,30 @@ export const recordOfflinePayment = async (
     if (!isPayable(order.status) && !lateTransfer) return notPayable();
 
     /**
+     * The day the money arrived decides the VAT rate and the invoice date: refused when a rate, or
+     * an exemption reason, the order needs has no entry in force that day. Staff add the earlier
+     * entry first. Asked before the card intent is closed, so a refusal leaves it alive. The
+     * category is never asked here: the payment re-rates it.
+     */
+    const receivedOn = input.receivedAt ? new Date(input.receivedAt) : new Date();
+    const gap = await orderService.pricingGapOn(order, receivedOn);
+    if (gap)
+        return generateReject(422, [
+            fieldError(
+                'receivedAt',
+                t(
+                    gap.startsOn
+                        ? 'payments.received-at-unpriced'
+                        : 'payments.received-at-unpriced-none',
+                    {
+                        name: gap.name,
+                        day: gap.startsOn ?? ''
+                    }
+                )
+            )
+        ]);
+
+    /**
      * A card intent still open at the provider: tell IT the customer is paying another way now,
      * rather than overwriting this row out from under it — an intent nobody closes can
      * still resolve there days later, with no local row left to catch the charge it makes.

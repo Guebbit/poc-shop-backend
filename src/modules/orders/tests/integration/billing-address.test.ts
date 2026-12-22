@@ -119,6 +119,35 @@ describe('PUT /orders/{id}/billing-address', () => {
         ).toHaveLength(0);
     });
 
+    it('writes a correction that changes only the tax code or the network address', async () => {
+        const { order } = await seedPaidOrder();
+        const { bearer } = await authenticateAsRole('admin');
+
+        const withCode = await putBilling(order._id, bearer, {
+            ...BEFORE,
+            taxCode: 'RSSMRA80A01H501U'
+        });
+        const withNetwork = await putBilling(order._id, bearer, {
+            ...BEFORE,
+            taxCode: 'RSSMRA80A01H501U',
+            networkAddress: { kind: 'sdi_code', value: 'ABC1234' }
+        });
+        const repeated = await putBilling(order._id, bearer, {
+            ...BEFORE,
+            taxCode: 'RSSMRA80A01H501U',
+            networkAddress: { kind: 'sdi_code', value: 'ABC1234' }
+        });
+
+        expect(withCode.body.billingAddress.taxCode).toBe('RSSMRA80A01H501U');
+        expect(withNetwork.body.billingAddress.networkAddress).toEqual({
+            kind: 'sdi_code',
+            value: 'ABC1234'
+        });
+        // Two writes, and the repeat of the second is the idempotent no-op.
+        expect(repeated.status).toBe(200);
+        expect(await outboxEventModel.countDocuments({ name: 'order.billing_corrected' })).toBe(2);
+    });
+
     it('audits the correction once, naming the order and never the address or the VAT number', async () => {
         const { order } = await seedPaidOrder();
         const { bearer } = await authenticateAsRole('admin');

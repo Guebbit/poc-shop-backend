@@ -70,6 +70,21 @@ const refusePast = (validFrom: string): ResponseReject | undefined =>
         : undefined;
 
 /**
+ * As {@link refusePast}, except that a day before today is allowed while it is before the first
+ * entry of its class or key: that stretch of the calendar has no entry yet, so nothing issued
+ * can change. Every period that had an entry stays closed.
+ * @param validFrom - the start day asked for
+ * @param firstStart - the start day of the class's or key's first entry; none when it has none
+ */
+const refusePastAfterFirst = (
+    validFrom: string,
+    firstStart: Promise<Date | undefined>
+): Promise<ResponseReject | undefined> =>
+    firstStart.then((first) =>
+        first === undefined || validFrom < shopDayOf(first) ? undefined : refusePast(validFrom)
+    );
+
+/**
  * Write one VAT rate, with its audit row. No date check: see the module header. Every entry
  * announces `tax_rate.added` in the same transaction, so a missing-rate to-do for the class closes,
  * a future start included; if the class still has no rate in force, the next refusal opens it again.
@@ -165,46 +180,51 @@ export const insertCountrySetting = (
 };
 
 /**
- * The shared shape of an add: refuse a start day before today, else write and answer 201.
- * @param validFrom - the start day asked for
+ * The shared shape of an add: refuse a start day that is not allowed, else write and answer 201.
+ * @param refusal - the refusal of the start day asked for, if any
  * @param insert - writes the entry
  * @param present - the stored row as the contract's shape
  */
 const addChecked = <TRow, TWire>(
-    validFrom: string,
+    refusal: ResponseReject | undefined | Promise<ResponseReject | undefined>,
     insert: () => Promise<TRow>,
     present: (row: TRow) => TWire
-): Promise<ResponseSuccess<TWire> | ResponseReject> => {
-    const refusal = refusePast(validFrom);
-    return refusal
-        ? Promise.resolve(refusal)
-        : insert().then((row) => generateSuccess(present(row), 201));
-};
+): Promise<ResponseSuccess<TWire> | ResponseReject> =>
+    Promise.resolve(refusal).then(
+        (refused) => refused ?? insert().then((row) => generateSuccess(present(row), 201))
+    );
 
 /**
  * Add a VAT rate.
  * @param payload - the validated body
  * @param context - who acted
- * @returns the added entry, or a 422 for a start day before today
+ * @returns the added entry, or a 422 for a start day before today that follows an entry of the class
  */
 export const addTaxRate = (
     payload: CreateTaxRateRequest,
     context: CallerContext
 ): Promise<ResponseSuccess<TaxRate> | ResponseReject> =>
-    addChecked(payload.validFrom, () => insertTaxRate(payload, context), presentTaxRate);
+    addChecked(
+        refusePastAfterFirst(payload.validFrom, taxRateRepository.firstStartOf(payload.taxClass)),
+        () => insertTaxRate(payload, context),
+        presentTaxRate
+    );
 
 /**
  * Add an exemption reason, the wording a VAT-free line carries from its first day.
  * @param payload - the validated body
  * @param context - who acted
- * @returns the added entry, or a 422 for a start day before today
+ * @returns the added entry, or a 422 for a start day before today that follows an entry of the key
  */
 export const addExemptionReason = (
     payload: CreateExemptionReasonRequest,
     context: CallerContext
 ): Promise<ResponseSuccess<ExemptionReason> | ResponseReject> =>
     addChecked(
-        payload.validFrom,
+        refusePastAfterFirst(
+            payload.validFrom,
+            exemptionReasonRepository.firstStartOf(payload.key)
+        ),
         () => insertExemptionReason(payload, context),
         presentExemptionReason
     );
@@ -220,7 +240,7 @@ export const addCountrySetting = (
     context: CallerContext
 ): Promise<ResponseSuccess<CountrySetting> | ResponseReject> =>
     addChecked(
-        payload.validFrom,
+        refusePast(payload.validFrom),
         () => insertCountrySetting(payload, context),
         presentCountrySetting
     );

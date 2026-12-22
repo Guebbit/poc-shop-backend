@@ -5,7 +5,7 @@
  */
 
 import { t } from '@infrastructure/i18n';
-import type { Product, TaxClass, RateType, CallerContext } from '@types';
+import type { Product, CallerContext } from '@types';
 import {
     generateSuccess,
     generateReject,
@@ -37,7 +37,18 @@ import {
 } from '../events';
 import type { ProductDocument } from '../model';
 import { productRepository } from '../repository';
+import type { TaxClass, VatCategory } from '../tax';
+import { taxTermsRefusal } from '../tax';
 import { enqueueIfImagePending } from '@infrastructure/adapters/image.worker';
+
+/**
+ * A field's value once a change-set is applied: absent from the change keeps the stored one, `null`
+ * clears it.
+ * @param incoming - the change-set's value
+ * @param stored - the stored value
+ */
+const keptOrChanged = <T>(incoming: T | null | undefined, stored: T | undefined): T | undefined =>
+    incoming === undefined ? stored : (incoming ?? undefined);
 
 /** Trim, drop blanks, and de-duplicate a category/tag list; `null`/non-array input becomes empty. */
 const sanitizeStringArray = (values?: string[] | null): string[] => {
@@ -68,10 +79,10 @@ type ProductCreateData = Omit<
 /**
  * What `applyUpdate` accepts.
  *
- * `imageUrl`/`weight`/`taxClass`/`rateType`/`sku`/`description`/`releaseDate`/`restockDate` are
+ * `imageUrl`/`weight`/`taxClass`/`vatCategory`/`vatExemptionReason`/`sku`/`description`/`releaseDate`/`restockDate` are
  * widened to accept `null`, since the domain type `Product` states them as a real value or
  * absent-means-zero/standard/unset, never explicitly cleared. `imageUrl: null` unsets the image;
- * `weight`/`taxClass`/`rateType`/`sku: null` genuinely unset them.
+ * `weight`/`taxClass`/`vatCategory`/`vatExemptionReason`/`sku: null` genuinely unset them.
  */
 type ProductUpdateData = Partial<
     Omit<
@@ -81,7 +92,8 @@ type ProductUpdateData = Partial<
         | 'description'
         | 'weight'
         | 'taxClass'
-        | 'rateType'
+        | 'vatCategory'
+        | 'vatExemptionReason'
         | 'sku'
         | 'releaseDate'
         | 'restockDate'
@@ -94,7 +106,8 @@ type ProductUpdateData = Partial<
     description?: string | null;
     weight?: number | null;
     taxClass?: TaxClass | null;
-    rateType?: RateType | null;
+    vatCategory?: VatCategory | null;
+    vatExemptionReason?: string | null;
     sku?: string | null;
     /** ISO date-time; `null` clears it, so the product is no longer a preorder. */
     releaseDate?: string | null;
@@ -219,7 +232,8 @@ export const finishCreate = (
 const AUDITED_SCALARS = [
     'price',
     'taxClass',
-    'rateType',
+    'vatCategory',
+    'vatExemptionReason',
     'active',
     'purchasable',
     'allowBackorder',
@@ -394,8 +408,10 @@ const applyUpdate = (
     if (data.weight !== undefined) product.weight = clearedOrValue(data.weight);
     // `null` clears the class back to the shop's standard rate — $unset on save, same as weight.
     if (data.taxClass !== undefined) product.taxClass = clearedOrValue(data.taxClass);
-    // `null` clears it back to `standard` — $unset on save, same as taxClass.
-    if (data.rateType !== undefined) product.rateType = clearedOrValue(data.rateType);
+    // `null` clears them — $unset on save, same as taxClass.
+    if (data.vatCategory !== undefined) product.vatCategory = clearedOrValue(data.vatCategory);
+    if (data.vatExemptionReason !== undefined)
+        product.vatExemptionReason = clearedOrValue(data.vatExemptionReason);
     /**
      * `null` clears the SKU back to unset — $unset on save, same as weight/taxClass. The unique
      * sparse index (`products_sku` on `productSchema`) is what turns a collision into a 409, not
@@ -487,7 +503,14 @@ export const updateByIdInTransaction = (
          */
         if (!product) return generateReject(404, [t('products.not-found')]);
 
-        return applyUpdate(product, data, session);
+        // The terms the write leaves: a field the change-set does not name keeps its stored value.
+        return taxTermsRefusal({
+            taxClass: keptOrChanged(data.taxClass, product.taxClass),
+            vatCategory: keptOrChanged(data.vatCategory, product.vatCategory),
+            vatExemptionReason: keptOrChanged(data.vatExemptionReason, product.vatExemptionReason)
+        }).then<ProductUpdateOutcome | ResponseReject>(
+            (refusal) => refusal ?? applyUpdate(product, data, session)
+        );
     });
 };
 

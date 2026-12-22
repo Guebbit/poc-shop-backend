@@ -13,6 +13,7 @@ import * as auditPort from '@infrastructure/observability/audit';
 import { observePort } from '@tests/ports';
 import { startOfShopDay } from '@modules/shop';
 import { taxRulesAuditActions } from '../../audit';
+import { taxRateModel } from '../../model';
 import { taxRateRepository } from '../../repository';
 import { taxRulesService } from '../../services';
 import { addRate, dayFromToday, seedStartingRates, startingRate } from '../factories';
@@ -64,6 +65,27 @@ describe('POST /tax-rules/rates', () => {
         expect(response.body.errors[0].details.field).toBe('validFrom');
         const awaited = await taxRateRepository.search({}, {});
         expect(awaited.meta.totalItems).toBe(before.meta.totalItems);
+    });
+
+    it('accepts a start day before the class’s first entry, and refuses one after it', async () => {
+        await taxRateModel.deleteMany({ taxClass: 'standard' });
+        await addRate({
+            taxClass: 'standard',
+            rate: 0.22,
+            validFrom: startOfShopDay(dayFromToday(10))
+        });
+        const { bearer } = await authenticateAs('admin');
+        const add = (validFrom: string) =>
+            api()
+                .post('/tax-rules/rates')
+                .set('Authorization', bearer)
+                .send({ taxClass: 'standard', rate: 0.21, validFrom });
+
+        const before = await add(dayFromToday(-5));
+        const afterFirst = await add(dayFromToday(-1));
+
+        expect(before.status).toBe(201);
+        expect(afterFirst.status).toBe(422);
     });
 
     it('refuses the zero class, which has no rate of its own to set', async () => {
@@ -141,6 +163,7 @@ describe('a rate entry is never edited or removed', () => {
     it('offers the repository nothing but writing a new row and reading', () => {
         expect(Object.keys(taxRateRepository).toSorted()).toEqual([
             'create',
+            'firstStartOf',
             'isEmpty',
             'newestOf',
             'search'

@@ -26,6 +26,7 @@ import { asAdmin, asCustomer, callerContextAs } from '@tests/callers';
 import { asReject, asSuccess } from '@tests/response';
 import { eventually } from '@tests/eventually';
 import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 jest.mock('@infrastructure/adapters/mailer', () => ({
     __esModule: true,
@@ -36,6 +37,7 @@ jest.mock('@infrastructure/adapters/mailer', () => ({
 const mockEnqueueEmail = enqueueEmail as jest.MockedFunction<typeof enqueueEmail>;
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The audit rows written since the test began. */
 let audited: AuditEntry[] = [];

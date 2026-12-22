@@ -15,6 +15,7 @@ import * as auditPort from '@infrastructure/observability/audit';
 import { observePort } from '@tests/ports';
 import { callerContextAs } from '@tests/callers';
 import { startOfShopDay } from '@modules/shop';
+import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 
 /* The audit port is replaced, not spied on — see `delete-restore-audit.test.ts`. */
 jest.mock('@infrastructure/observability/audit', () =>
@@ -22,6 +23,7 @@ jest.mock('@infrastructure/observability/audit', () =>
 );
 
 setupTestDb();
+beforeEach(() => seedStartingRates().then(seedStartingRules));
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -32,17 +34,13 @@ const updatedRowMetadata = (spy: jest.SpiedFunction<typeof auditPort.emitAuditEv
         .find((entry) => entry.action === productsAuditActions.ADMIN_PRODUCT_UPDATED)?.metadata;
 
 describe('productService.updateById — the audit row of a money edit', () => {
-    it('carries from and to for each of price, taxClass and rateType that moved', async () => {
+    it('carries from and to for each of price, taxClass, category and reason that moved', async () => {
         const auditSpy = observePort(auditPort.emitAuditEvent);
-        const product = await createProduct({
-            price: '10.00',
-            taxClass: 'reduced',
-            rateType: 'standard'
-        });
+        const product = await createProduct({ price: '10.00', taxClass: 'reduced' });
 
         await productService.updateById(
             String(product._id),
-            { price: '4.50', taxClass: 'zero', rateType: 'exempt' },
+            { price: '4.50', taxClass: 'zero', vatCategory: 'E', vatExemptionReason: 'art_10' },
             callerContextAs('admin')
         );
 
@@ -50,25 +48,30 @@ describe('productService.updateById — the audit row of a money edit', () => {
             changes: {
                 price: { from: '10.00', to: '4.50' },
                 taxClass: { from: 'reduced', to: 'zero' },
-                rateType: { from: 'standard', to: 'exempt' }
+                vatCategory: { to: 'E' },
+                vatExemptionReason: { to: 'art_10' }
             }
         });
     });
 
     it('leaves out the side of a field that was unset or is cleared', async () => {
         const auditSpy = observePort(auditPort.emitAuditEvent);
-        const product = await createProduct({ price: '10.00', taxClass: 'reduced' });
+        const product = await createProduct({
+            price: '10.00',
+            taxClass: 'zero',
+            vatCategory: 'Z'
+        });
 
         await productService.updateById(
             String(product._id),
-            { taxClass: null, rateType: 'standard' },
+            { taxClass: null, vatCategory: null },
             callerContextAs('admin')
         );
 
         expect(updatedRowMetadata(auditSpy)).toEqual({
             changes: {
-                taxClass: { from: 'reduced' },
-                rateType: { to: 'standard' }
+                taxClass: { from: 'zero' },
+                vatCategory: { from: 'Z' }
             }
         });
     });

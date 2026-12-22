@@ -30,7 +30,13 @@ import { userService } from '@modules/users';
 import { addressService, type AddressItem } from '@modules/addresses';
 import { findShippingMethod, type StaticShippingMethod } from '@modules/delivery';
 import { paymentService, type PaymentMethodInfo } from '@modules/payments';
-import type { CallerContext, CheckoutRequest, ExpectedTotal, OrderAddress } from '@types';
+import type {
+    CallerContext,
+    CheckoutRequest,
+    ExpectedTotal,
+    OrderAddress,
+    OrderBillingAddress
+} from '@types';
 import { emitAnalyticsEvent, buildAnalyticsBase } from '@infrastructure/observability/analytics';
 import { cartAnalyticsEvents } from '../analytics';
 import { cartRepository } from '../repository';
@@ -53,8 +59,10 @@ import {
 } from './view';
 import { availabilityProductOf, backorderIdsOf, preorderIdsOf } from './preorder';
 import { shippingMethodNotFound } from './errors';
+import { refuseDigitalSale } from './digital-rules';
 import { ERROR_CODES } from '@api/error-codes';
-import { shipToCountries, shopCurrency } from '@modules/shop';
+import { shipToCountries, shopCountry, shopCurrency } from '@modules/shop';
+import { documentKindFor, invoicingService } from '@modules/invoicing';
 
 /**
  * The snapshot an order embeds, from a book entry — as its shipping or its billing address: the
@@ -74,6 +82,19 @@ const toOrderAddress = (address: AddressItem): OrderAddress => {
     // One cast: the book guarantees the five required fields, which the loop cannot see.
     return copy as OrderAddress;
 };
+
+/**
+ * The snapshot an order's billing address embeds: the postal fields and the buyer's IDs the entry
+ * carries, which the invoice issued at payment freezes from the order.
+ *
+ * @param address - the book entry to invoice
+ */
+const toOrderBilling = (address: AddressItem): OrderBillingAddress => ({
+    ...toOrderAddress(address),
+    ...(address.taxCode === undefined ? {} : { taxCode: address.taxCode }),
+    ...(address.vatNumber === undefined ? {} : { vatNumber: address.vatNumber }),
+    ...(address.networkAddress === undefined ? {} : { networkAddress: address.networkAddress })
+});
 
 /**
  * What the buyer chose in the checkout request, every field optional.
@@ -298,6 +319,44 @@ const resolveBilling = async (
 };
 
 /**
+ * The refusal for an invoice the shop could not issue: a buyer in the shop's own country, with no
+ * VAT number, whose tax code the shop's settings ask for and the billing address lacks. A foreign
+ * buyer is never refused, and neither is a receipt-only order; the VAT number, the SdI code and
+ * the PEC are never required.
+ *
+ * @param billingAddress - the book entry the order is invoiced to
+ * @param invoiceRequested - the buyer ticked "I want an invoice"
+ * @returns a 422 on `billingAddressId`, or `undefined` when the invoice can be issued
+ */
+const refuseMissingTaxCode = (
+    billingAddress: AddressItem,
+    invoiceRequested: boolean | undefined
+): Promise<ResponseReject | undefined> => {
+    if (
+        billingAddress.country !== shopCountry() ||
+        billingAddress.vatNumber !== undefined ||
+        billingAddress.taxCode !== undefined
+    )
+        return Promise.resolve(undefined);
+    return invoicingService.currentSetting().then((setting) => {
+        const invoice =
+            documentKindFor(
+                setting?.consumerInvoicePolicy ?? 'never',
+                invoiceRequested === true,
+                false
+            ) === 'invoice';
+        if (!invoice || !setting?.askedIds.includes('tax_code')) return undefined;
+        return generateReject(422, [
+            fieldError(
+                'billingAddressId',
+                t('cart.buyer-tax-code-required'),
+                ERROR_CODES.CART_BUYER_TAX_CODE_REQUIRED
+            )
+        ]);
+    });
+};
+
+/**
  * The refusal for a shortfall in what the basket can actually buy — one shape whether
  * `evaluateCheckout`'s pre-flight verdict caught it or `placeOrder`'s write did, so a customer
  * sees identical wording regardless of which check refused.
@@ -485,6 +544,8 @@ interface CheckoutPlacement {
     joined: readonly JoinedCartLine[];
     requestedMethod: string;
     billingAddress: AddressItem;
+    invoiceRequested: boolean | undefined;
+    billingCountryConfirmed: boolean | undefined;
     address: AddressItem | undefined;
     shippingMethod: StaticShippingMethod | undefined;
     holdMinutes: number | undefined;
@@ -508,6 +569,8 @@ const placeOrderInputOf = ({
     joined,
     requestedMethod,
     billingAddress,
+    invoiceRequested,
+    billingCountryConfirmed,
     address,
     shippingMethod,
     holdMinutes,
@@ -522,7 +585,9 @@ const placeOrderInputOf = ({
     termsAccepted: true,
     lines: placeLinesOf(joined),
     paymentMethod: requestedMethod,
-    billingAddress: toOrderAddress(billingAddress),
+    billingAddress: toOrderBilling(billingAddress),
+    ...(invoiceRequested === undefined ? {} : { invoiceRequested }),
+    ...(billingCountryConfirmed === undefined ? {} : { billingCountryConfirmed }),
     shipping: {
         ...(address ? { address: toOrderAddress(address) } : {}),
         ...(shippingMethod
@@ -600,7 +665,15 @@ const refusalForPlaceOrder = (
  */
 const runCheckout = async (
     userId: string,
-    { addressId, billingAddressId, paymentMethod, notes, expectedTotal }: CheckoutChoices
+    {
+        addressId,
+        billingAddressId,
+        paymentMethod,
+        notes,
+        expectedTotal,
+        invoiceRequested,
+        confirmCardCountry
+    }: CheckoutChoices
 ): Promise<ResponseSuccess<OrderDocument> | ResponseReject> => {
     const user = await userService.getById(userId);
     if (!user) return generateReject(404, []);
@@ -694,6 +767,13 @@ const runCheckout = async (
     if (!billingResolution.ok) return billingResolution.reject;
     const { billingAddress } = billingResolution;
 
+    // Digital content to another EU country: the country must be an EU one, and the sales not paused.
+    const digitalRefusal = await refuseDigitalSale(joined, billingAddress);
+    if (digitalRefusal) return digitalRefusal;
+
+    const taxCodeRefusal = await refuseMissingTaxCode(billingAddress, invoiceRequested);
+    if (taxCodeRefusal) return taxCodeRefusal;
+
     /**
      * The price check, last of the refusals: every fixable problem above is the buyer's to fix
      * first, and nothing is held until the total they were shown is the total they would pay.
@@ -723,6 +803,8 @@ const runCheckout = async (
             joined,
             requestedMethod,
             billingAddress,
+            invoiceRequested,
+            billingCountryConfirmed: confirmCardCountry,
             address,
             shippingMethod,
             holdMinutes,

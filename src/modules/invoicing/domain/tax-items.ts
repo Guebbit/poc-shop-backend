@@ -7,12 +7,21 @@
 
 /**
  * A frozen document line, mapped to the shape `orderTaxBreakdown` and `lineTaxFromRateTotals` take.
- * @param lines - the document's lines, each with its gross unit price and the rate it was charged at
+ * @param lines - the document's lines, each with its gross unit price, the rate it was charged at and its VAT category
  */
 export const asTaxItems = (
-    lines: readonly { quantity: number; unitPrice: string; taxRate: number }[]
-): { quantity: number; product: { price: string; taxRate: number } }[] =>
+    lines: readonly {
+        quantity: number;
+        unitPrice: string;
+        taxRate: number;
+        vatCategory?: string | undefined;
+    }[]
+): { quantity: number; product: { price: string; taxRate: number; vatCategory?: string } }[] =>
     lines.map((line) => ({
         quantity: line.quantity,
-        product: { price: line.unitPrice, taxRate: line.taxRate }
+        product: {
+            price: line.unitPrice,
+            taxRate: line.taxRate,
+            ...(line.vatCategory === undefined ? {} : { vatCategory: line.vatCategory })
+        }
     }));

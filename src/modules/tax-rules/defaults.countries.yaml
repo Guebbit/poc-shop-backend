@@ -35,4 +35,6 @@ IT:
               threshold: '77.47'
               amount: '2.00'
               naturaCodes: [N2.1, N2.2, N3.5, N4]
+          # How long after the sale a goodwill refund still carries its VAT back, in months.
+          goodwillVatWindow: { months: 12 }
           validFrom: 2013-10-01

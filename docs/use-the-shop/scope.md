@@ -67,13 +67,13 @@ Decided, or partly built, but not the whole story yet:
 Not "not yet" — these would change what kind of shop this is, and aren't planned:
 
 - Multiple currencies, price lists or regions, or running more than one shop from one deployment.
-- A marketplace with several sellers, or B2B-specific VAT handling (reverse charge, VIES checks,
-  the EU's distance-selling threshold).
+- A marketplace with several sellers, or B2B-specific VAT handling (reverse charge, VIES checks).
+  The EU-wide threshold of EUR 10 000 for digital sales to other EU countries is counted and pauses those sales at the shop's stop mark; what then counts, if the shop ships abroad, is [LEGAL TEXT NEEDED: what counts toward the threshold when ship-to widens. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
 - More than one warehouse.
 - Subscriptions or recurring billing.
 - Sending evidence for a chargeback from the shop itself: that is done in the provider's dashboard.
 - Country-specific e-invoicing formats (Italy's SdI, the EU's Peppol network) — the
-  shop makes a PDF invoice and has a slot for one of these to plug into, not the plug itself.
+  shop makes a PDF invoice and has a slot, a send and a status check for one of these to plug into, not the plug itself.
 
 Every one of these is a real, well-understood shop feature — they're absent because this is a
 _demonstration_ of the patterns underneath a shop, not a bid to be every kind of shop at once.

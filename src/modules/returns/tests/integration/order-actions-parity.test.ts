@@ -29,8 +29,10 @@ import paymentsModule from '@modules/payments/module';
 import returnsModule from '../../module';
 import { OrderStatus } from '@types';
 import type { OrderActions } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule, returnsModule]);

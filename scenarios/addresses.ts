@@ -42,6 +42,7 @@ const addressBookFixtures = [
                 zip: '41121',
                 country: 'IT',
                 phone: '+39 059 000001',
+                taxCode: 'RSSRTT80A01F257X',
                 default: true
             },
             /* The second entry, and the one a "set as default" demo moves the flag onto. */
@@ -73,6 +74,7 @@ const addressBookFixtures = [
                 city: 'Napoli',
                 zip: '80121',
                 country: 'IT',
+                taxCode: 'PNIGNO80A01F839Y',
                 default: true
             }
         ]
@@ -88,6 +90,7 @@ const addressBookFixtures = [
                 city: 'Parma',
                 zip: '43121',
                 country: 'IT',
+                taxCode: 'SCNSMA80A01G337Z',
                 default: true
             }
         ]

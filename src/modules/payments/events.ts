@@ -16,6 +16,10 @@ export type DisputeEventPayload = DomainEventMap['payment.dispute_opened'];
 /** See the `payment.succeeded` channel in `asyncapi.domain-events.yaml`. */
 export const PAYMENT_SUCCEEDED = 'payment.succeeded' satisfies DomainEventName;
 
+/** See the `payment.digital_country_unverified` channel in `asyncapi.domain-events.yaml`. */
+export const PAYMENT_DIGITAL_COUNTRY_UNVERIFIED =
+    'payment.digital_country_unverified' satisfies DomainEventName;
+
 /** See the `payment.failed` channel in `asyncapi.domain-events.yaml`. */
 export const PAYMENT_FAILED = 'payment.failed' satisfies DomainEventName;
 

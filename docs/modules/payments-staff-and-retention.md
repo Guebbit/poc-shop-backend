@@ -46,7 +46,7 @@ every label both ways.
 | `canceled`           | `canceled`                                                               |
 
 **What staff see that a payer does not.** `providerRef`, each refund's `providerRefundRef` and a
-failed refund's `failureReason`, and a refund's `paidOutside.reference`. The reason is a closed code (`declined`, `insufficient_funds`,
+failed refund's `failureReason`, a refund's `paidOutside.reference`, and the payment's `goodwillVatUntil` (the last day a goodwill refund carries its VAT back: [the goodwill window](./tax-rules.md#goodwill-window); readers of `display:Payment` only). The reason is a closed code (`declined`, `insufficient_funds`,
 `expired_or_canceled_card`, `lost_or_stolen_card`, `provider_unavailable`, `unknown`, and `canceled`, which is not a refusal but a void by staff), Stripe's
 `failure_reason` shape. A provider adapter throws `PaymentProviderError(code, message)`; anything
 else is `unknown`. The provider's own wording goes to the log and is never stored. The fake

@@ -36,5 +36,9 @@ export const PURCHASE_HOLD_REVIEW_CLEARED =
 /** See the `order.purchase_hold_placed` channel in `asyncapi.domain-events.yaml`. */
 export const ORDER_PURCHASE_HOLD_PLACED = 'order.purchase_hold_placed' satisfies DomainEventName;
 
+/** See the `order.line_category_unresolved` channel in `asyncapi.domain-events.yaml`. */
+export const ORDER_LINE_CATEGORY_UNRESOLVED =
+    'order.line_category_unresolved' satisfies DomainEventName;
+
 /** See the `order.tax_rate_missing` channel in `asyncapi.domain-events.yaml`. */
 export const ORDER_TAX_RATE_MISSING = 'order.tax_rate_missing' satisfies DomainEventName;

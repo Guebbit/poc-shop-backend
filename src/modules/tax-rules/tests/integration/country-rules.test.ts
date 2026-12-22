@@ -88,6 +88,61 @@ describe('POST /tax-rules/country-settings', () => {
         expect(awaited.allowedCategories).toEqual([]);
     });
 
+    it('stores the goodwill VAT window, and countryRulesAt returns it on its days', async () => {
+        const { bearer } = await authenticateAs('admin');
+        const later = dayFromToday(4);
+
+        const response = await api()
+            .post('/tax-rules/country-settings')
+            .set('Authorization', bearer)
+            .send({
+                allowedCategories: ['S'],
+                goodwillVatWindow: { months: 12 },
+                validFrom: later
+            });
+
+        expect(response.status).toBe(201);
+        expect(response.body.goodwillVatWindow).toEqual({ months: 12 });
+        const today = await taxRulesService.countryRulesAt(new Date());
+        expect(today.goodwillVatWindow).toBeUndefined();
+        const afterwards = await taxRulesService.countryRulesAt(noonOf(later));
+        expect(afterwards.goodwillVatWindow).toEqual({ months: 12 });
+    });
+
+    it('refuses a country setting before today, even before its first entry', async () => {
+        const { bearer } = await authenticateAs('admin');
+        await taxRulesService.addCountrySetting(
+            { allowedCategories: ['S'], validFrom: dayFromToday(10) },
+            testCallerContext
+        );
+
+        const response = await api()
+            .post('/tax-rules/country-settings')
+            .set('Authorization', bearer)
+            .send({ allowedCategories: ['S'], validFrom: dayFromToday(-3) });
+
+        expect(response.status).toBe(422);
+    });
+
+    it('accepts a reason starting before its key’s first entry, and refuses one after it', async () => {
+        const { bearer } = await authenticateAs('admin');
+        await taxRulesService.addExemptionReason(
+            reason({ validFrom: dayFromToday(10) }),
+            testCallerContext
+        );
+        const add = (validFrom: string) =>
+            api()
+                .post('/tax-rules/exemption-reasons')
+                .set('Authorization', bearer)
+                .send(reason({ validFrom }));
+
+        const before = await add(dayFromToday(-5));
+        const afterFirst = await add(dayFromToday(-1));
+
+        expect(before.status).toBe(201);
+        expect(afterFirst.status).toBe(422);
+    });
+
     it('records one audit row per entry added', async () => {
         const { bearer } = await authenticateAs('admin');
         const auditSpy = observePort(auditPort.emitAuditEvent);
@@ -127,8 +182,7 @@ describe('POST /tax-rules/exemption-reasons', () => {
 
     it.each([
         ['a key with spaces', { key: 'art 10' }],
-        ['a missing legal reference', { legalReference: undefined }],
-        ['a start day before today', { validFrom: dayFromToday(-1) }]
+        ['a missing legal reference', { legalReference: undefined }]
     ])('refuses %s and stores nothing', async (_name, overrides) => {
         const { bearer } = await authenticateAs('admin');
 

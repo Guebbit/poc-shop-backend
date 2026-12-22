@@ -13,8 +13,10 @@ import { readOrder } from '@modules/orders/tests/factories';
 import { paymentService } from '@modules/payments/services';
 import { buildReference } from '../../domain';
 import { transferOrder } from '../factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /**
  * The order ids of the payments a staff list holds for one `transferReference`. The rows carry the

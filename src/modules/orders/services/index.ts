@@ -58,6 +58,7 @@ import {
     markMoneyReceived
 } from './status';
 import { extendGuarantee } from './guarantee';
+import { pricingGapOn } from './tax-point';
 import {
     readOrder,
     recordFulfillmentProgress,
@@ -86,6 +87,7 @@ import {
     paidBuckets,
     productTotals,
     categoryTotals,
+    categoriesOfLines,
     productSeries,
     customerCounts,
     cancellationCohort,
@@ -93,6 +95,7 @@ import {
 } from './stats';
 
 export type { OrderBrief } from './read';
+export type { PricingGap } from './tax-point';
 export type {
     PlaceOrderInput,
     PlaceOrderLine,
@@ -134,6 +137,7 @@ export const orderService = {
     findOwnOrders,
     orderBriefsByIds,
     freezeOrderLines,
+    pricingGapOn,
     reencryptOrders,
     create,
     placeOrder,
@@ -155,6 +159,7 @@ export const orderService = {
     paidBuckets,
     productTotals,
     categoryTotals,
+    categoriesOfLines,
     productSeries,
     customerCounts,
     cancellationCohort,

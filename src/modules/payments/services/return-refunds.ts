@@ -20,7 +20,13 @@ import { auditForbidden } from '@infrastructure/observability/forbidden';
 import { paymentRepository } from '../repository';
 import { PAYMENT_RETURN_REFUND_SHORT } from '../events';
 import type { PaymentDocument, RefundLine } from '../model';
-import { isHandRecorded, REFUNDABLE_PAYMENT_STATUS, remainingOf, type RefundDue } from '../domain';
+import {
+    isHandRecorded,
+    lostToChargebacks,
+    REFUNDABLE_PAYMENT_STATUS,
+    remainingOf,
+    type RefundDue
+} from '../domain';
 import { announceRefund } from './refund-settlement';
 import {
     attemptKeepingGoing,
@@ -72,6 +78,14 @@ export interface OpenedReturnRefund {
 }
 
 /**
+ * Why a payment has nothing (more) to give back: the buyer's bank already took the money back in a
+ * lost chargeback, or it went back another way. The first wins: staff must not refund it again.
+ * @param payment - the payment the return asked money of
+ */
+const usedUpCause = (payment: PaymentDocument): 'used_up' | 'chargeback_lost' =>
+    lostToChargebacks(payment, payment.currency) > 0 ? 'chargeback_lost' : 'used_up';
+
+/**
  * Write the fact that a return asked for more than its payment could give, in the return's own
  * transaction. Returns `null` so a caller with no record to open can hand it straight back.
  *
@@ -84,7 +98,7 @@ const announceShort = (
     orderId: string,
     input: { returnId: string; amount: string; currency: string },
     opened: string | undefined,
-    cause: 'no_payment' | 'used_up',
+    cause: 'no_payment' | 'used_up' | 'chargeback_lost',
     session: ClientSession
 ): Promise<null> =>
     enqueueOutboxEvent(
@@ -158,7 +172,7 @@ export const openReturnRefund = (
         }
 
         if (remainingOf(payment) <= 0)
-            return announceShort(orderId, input, undefined, 'used_up', session);
+            return announceShort(orderId, input, undefined, usedUpCause(payment), session);
 
         // Saying the money already went back is a refund: `receive:Return` alone does not carry it.
         if (input.paidOutside && !mayRefundOutside(context)) {
@@ -198,7 +212,7 @@ export const openReturnRefund = (
             // Less than asked: the rest already went back another way. The record stands, a person is told.
             return (
                 gave < asked
-                    ? announceShort(orderId, input, record.amount, 'used_up', session)
+                    ? announceShort(orderId, input, record.amount, usedUpCause(payment), session)
                     : Promise.resolve(null)
             ).then(() => ({
                 refundId: String(record._id),

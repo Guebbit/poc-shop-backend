@@ -169,8 +169,13 @@ helper that takes the target as a runtime parameter.
 | `inventory`      | `ADMIN_RESERVATIONS_SWEPT`                   | `admin.reservations.swept`                   | `reservation`          |
 | `inventory`      | `ADMIN_STOCK_ADJUSTED`                       | `admin.stock.adjusted`                       | —                      |
 | `inventory`      | `ADMIN_STOCK_RECEIVED`                       | `admin.stock.received`                       | —                      |
+| `invoicing`      | `ADMIN_CREDIT_NOTE_CREATED`                  | `admin.credit_note.created`                  | `credit_note`          |
 | `invoicing`      | `ADMIN_CREDIT_NOTE_VIEWED`                   | `admin.credit_note.viewed`                   | `credit_note`          |
+| `invoicing`      | `ADMIN_DOCUMENT_SENT`                        | `admin.document.sent`                        | —                      |
+| `invoicing`      | `ADMIN_INVOICE_LINE_CATEGORY_FIXED`          | `admin.invoice.line_category_fixed`          | `invoice`              |
 | `invoicing`      | `ADMIN_INVOICE_VIEWED`                       | `admin.invoice.viewed`                       | `invoice`              |
+| `invoicing`      | `ADMIN_INVOICING_SETTING_CREATED`            | `admin.invoicing_setting.created`            | `invoicing_setting`    |
+| `invoicing`      | `ADMIN_INVOICING_SETTING_VIEWED`             | `admin.invoicing_setting.viewed`             | —                      |
 | `locales`        | `ADMIN_LOCALE_ACTIVATED`                     | `admin.locale.activated`                     | `locale`               |
 | `locales`        | `ADMIN_LOCALE_CREATED`                       | `admin.locale.created`                       | `locale`               |
 | `locales`        | `ADMIN_LOCALE_DEACTIVATED`                   | `admin.locale.deactivated`                   | `locale`               |

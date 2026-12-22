@@ -16,6 +16,7 @@ describe('stats routes', () => {
     it('mounts exactly the documented reads, all GET', () => {
         expect(routeSignatures(router)).toEqual([
             'GET /sales',
+            'GET /stamp-duty',
             'GET /products',
             'GET /products/:productId',
             'GET /categories',
@@ -35,6 +36,6 @@ describe('stats routes', () => {
             routeTable(router).map(({ permissions }) =>
                 permissions.map(({ action, subject }) => `${action}:${subject}`).join(',')
             )
-        ).toEqual(Array.from({ length: 8 }, () => 'read:Stats'));
+        ).toEqual(Array.from({ length: 9 }, () => 'read:Stats'));
     });
 });

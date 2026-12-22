@@ -34,6 +34,17 @@ channels:
         messages:
             CartMergeRefusedDomainEvent:
                 $ref: '#/components/messages/CartMergeRefusedDomainEvent'
+    domain.cart.digital_cross_border_paused:
+        address: cart.digital_cross_border_paused
+        description: >-
+            A checkout was refused (`CART_DIGITAL_CROSS_BORDER_PAUSED`) because last year's cross-border digital sales passed
+            the EU-wide threshold of EUR 10 000, or this year's count plus the basket passes the stop mark. Nothing
+            is committed by a refused checkout, so this is in-process; each refusal re-sends it and the open
+            to-do is only touched. `shop-tasks` opens a to-do for the staff who manage invoicing settings.
+        x-transport: in-process
+        messages:
+            CartDigitalCrossBorderPausedDomainEvent:
+                $ref: '#/components/messages/CartDigitalCrossBorderPausedDomainEvent'
 operations:
     domainCartLinesRemoved:
         action: send
@@ -49,6 +60,13 @@ operations:
         summary: A guest-cart merge could not add some lines at all, and says which.
         messages:
             - $ref: '#/channels/domain.cart.merge_refused/messages/CartMergeRefusedDomainEvent'
+    domainCartDigitalCrossBorderPaused:
+        action: send
+        channel:
+            $ref: '#/channels/domain.cart.digital_cross_border_paused'
+        summary: A checkout was refused because cross-border digital sales are paused.
+        messages:
+            - $ref: '#/channels/domain.cart.digital_cross_border_paused/messages/CartDigitalCrossBorderPausedDomainEvent'
 components:
     messages:
         CartLinesRemovedDomainEvent:
@@ -61,6 +79,11 @@ components:
             title: Cart merge refused
             payload:
                 $ref: '#/components/schemas/CartMergeRefusedDomainEventPayload'
+        CartDigitalCrossBorderPausedDomainEvent:
+            name: CartDigitalCrossBorderPausedDomainEvent
+            title: Digital cross-border sales paused
+            payload:
+                $ref: '#/components/schemas/CartDigitalCrossBorderPausedDomainEventPayload'
     schemas:
         CartLinesRemovedDomainEventPayload:
             type: object
@@ -106,4 +129,16 @@ components:
                                 additionalProperties:
                                     type: string
                         additionalProperties: false
+            additionalProperties: false
+        CartDigitalCrossBorderPausedDomainEventPayload:
+            type: object
+            required:
+                - year
+                - reason
+            properties:
+                year:
+                    type: integer
+                reason:
+                    type: string
+                    enum: [last_year_over_threshold, stop_mark]
             additionalProperties: false

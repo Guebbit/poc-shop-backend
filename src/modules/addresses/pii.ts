@@ -27,7 +27,16 @@ export const REQUIRED_PII_FIELDS = [
  * Entry keys that are not personal data. Anything else on `AddressItem` must be in the shared
  * postal-address list, or {@link ADDRESS_PII_FIELDS} stops compiling.
  */
-type NonPiiItemKeys = '_id' | 'label' | 'default';
+type NonPiiItemKeys = '_id' | 'label' | 'default' | BuyerIdField | 'networkAddress';
+
+/** The buyer's IDs an entry may carry beyond the postal fields; each one is encrypted too. */
+export const BUYER_ID_FIELDS = ['taxCode', 'vatNumber'] as const;
+
+/** One of {@link BUYER_ID_FIELDS}. */
+type BuyerIdField = (typeof BUYER_ID_FIELDS)[number];
+
+/** The field name binding the network address's value, which sits one level down. */
+export const NETWORK_ADDRESS = 'networkAddress';
 
 /**
  * Every PII field of an entry — the one list encrypt, decrypt, update and re-encrypt all walk, so a
@@ -45,7 +54,14 @@ export const ADDRESS_PII_FIELDS: [
  * The PII fields shared by a stored entry and an incoming write — `AddressItem` and the
  * contract's `CreateAddressRequest` alike carry these under the same names.
  */
-type AddressPiiFields = Pick<AddressItem, (typeof ADDRESS_PII_FIELDS)[number]>;
+type AddressPiiFields = Pick<AddressItem, (typeof ADDRESS_PII_FIELDS)[number]> &
+    Pick<AddressItem, BuyerIdField | 'networkAddress'>;
+
+/** Every field the codec walks: the postal ones, then the buyer's IDs. */
+export const ITEM_PII_FIELDS: readonly (keyof AddressPiiFields)[] = [
+    ...ADDRESS_PII_FIELDS,
+    ...BUYER_ID_FIELDS
+];
 
 /**
  * `item` with each PII field it holds passed through `transform` — a new object, the rest of the
@@ -53,15 +69,23 @@ type AddressPiiFields = Pick<AddressItem, (typeof ADDRESS_PII_FIELDS)[number]>;
  */
 const mapPiiFields = <T extends AddressPiiFields>(
     item: T,
-    transform: (field: keyof AddressPiiFields, value: string) => string
+    transform: (field: keyof AddressPiiFields | typeof NETWORK_ADDRESS, value: string) => string
 ): T => ({
     ...item,
     ...Object.fromEntries(
-        ADDRESS_PII_FIELDS.flatMap((field) => {
+        ITEM_PII_FIELDS.flatMap((field) => {
             const value = item[field];
-            return value === undefined ? [] : [[field, transform(field, value)]];
+            return typeof value === 'string' ? [[field, transform(field, value)]] : [];
         })
-    )
+    ),
+    ...(item.networkAddress
+        ? {
+              networkAddress: {
+                  kind: item.networkAddress.kind,
+                  value: transform(NETWORK_ADDRESS, item.networkAddress.value)
+              }
+          }
+        : {})
 });
 
 /**
@@ -69,7 +93,7 @@ const mapPiiFields = <T extends AddressPiiFields>(
  * another field fails its auth tag.
  */
 export const addressAad = (
-    field: keyof AddressPiiFields,
+    field: keyof AddressPiiFields | typeof NETWORK_ADDRESS,
     entryId: Types.ObjectId | string
 ): string => `addressbooks:items.${field}:${String(entryId)}`;
 
@@ -93,7 +117,7 @@ export const encryptAddressItem = <T extends AddressPiiFields>(
  * changed.
  */
 export const encryptAddressField = (
-    field: keyof AddressPiiFields,
+    field: keyof AddressPiiFields | typeof NETWORK_ADDRESS,
     plaintext: string,
     entryId: Types.ObjectId | string
 ): string => encryptPii(plaintext, addressAad(field, entryId));

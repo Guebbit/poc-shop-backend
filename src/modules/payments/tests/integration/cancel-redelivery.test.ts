@@ -27,8 +27,10 @@ import {
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { asAdmin, asCustomer, callerContextAs } from '@tests/callers';
 import { withEnvironmentOverrides } from '@tests/environment';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerCheckoutModules([paymentsModule]);

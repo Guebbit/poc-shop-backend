@@ -15,7 +15,8 @@ import {
 } from '@infrastructure/http/response';
 import type { PaymentStatus, AuthContext } from '@types';
 import { toMinorUnits } from '@domain-primitives/money';
-import { orderService, paymentSettled } from '@modules/orders';
+import { isShippedItem, orderService, paymentSettled } from '@modules/orders';
+import { isEuMember } from '@modules/tax-rules';
 import { markPaid } from '@modules/orders/friends/payments';
 import { bankTransferHoldHours } from '../config';
 import { ReceivePaymentWebhookBody } from '@api/schemas.zod';
@@ -58,7 +59,11 @@ import {
 import { syncProviderRefunds } from './external-refunds';
 import { applyDisputeDelivery } from './disputes';
 import { recordDecline } from './announce';
-import { PAYMENT_AMOUNT_MISMATCH, PAYMENT_SUCCEEDED } from '../events';
+import {
+    PAYMENT_AMOUNT_MISMATCH,
+    PAYMENT_DIGITAL_COUNTRY_UNVERIFIED,
+    PAYMENT_SUCCEEDED
+} from '../events';
 import { notPayable, paymentNotFound, WebhookProviderUnknownError } from './errors';
 import { ERROR_CODES } from '@api/error-codes';
 
@@ -83,8 +88,8 @@ interface Settlement {
 }
 
 /**
- * Which of amount, currency and payment id the provider's `succeeded` disagrees with the payment
- * on. Empty means it matches. A field the provider did not report counts as differing: money that
+ * Which of amount, currency, payment id and capture time the provider's `succeeded` disagrees with
+ * the payment on or leaves out. Empty means it matches. A field the provider did not report counts as differing: money that
  * cannot be verified is not accepted.
  *
  * Amounts are compared in minor units, so a float's noise is not a mismatch.
@@ -102,6 +107,8 @@ const receiptMismatch = (payment: PaymentDocument, state: ProviderPaymentState):
     )
         fields.push('amount');
     if (state.paymentId !== String(payment._id)) fields.push('paymentId');
+    // The capture time is the payment's money date (`receivedAt`), the day VAT is rated on.
+    if (state.chargedAt === undefined) fields.push('chargedAt');
     return fields;
 };
 
@@ -290,7 +297,14 @@ type SettlementOutcome =
 const settleWithin = async (
     payment: PaymentDocument,
     extra: Partial<PaymentDocument>,
-    paid: { paidBy: 'card' | undefined; actor: string | null | undefined },
+    paid: {
+        paidBy: 'card' | undefined;
+        actor: string | null | undefined;
+        /** When the money arrived: the day the order's VAT is rated on. */
+        receivedAt: Date;
+        /** The order has digital lines and nothing says where the buyer's card was issued. */
+        countryUnverified: boolean;
+    },
     session: ClientSession
 ): Promise<SettlementOutcome> => {
     const orderId = String(payment.orderId);
@@ -306,6 +320,7 @@ const settleWithin = async (
     const moved = await markPaid(
         orderId,
         paid.paidBy,
+        paid.receivedAt,
         { actor: paid.actor, method: payment.method },
         session
     );
@@ -322,6 +337,14 @@ const settleWithin = async (
             return { kind: 'lost', payment: succeeded, refund: opened?.refund };
         }
     }
+
+    if (paid.countryUnverified)
+        await enqueueOutboxEvent(
+            PAYMENT_DIGITAL_COUNTRY_UNVERIFIED,
+            { orderId, paymentId: String(succeeded._id) },
+            orderId,
+            session
+        );
 
     await enqueueOutboxEvent(
         PAYMENT_SUCCEEDED,
@@ -421,7 +444,10 @@ export const settlePayment = (
     context?: CallerContext
 ): Promise<Settlement> => {
     const orderId = String(payment.orderId);
-    const extra = state.cardLast4 ? { cardLast4: state.cardLast4 } : {};
+    const extra = {
+        ...(state.cardLast4 ? { cardLast4: state.cardLast4 } : {}),
+        ...(state.cardCountry ? { cardCountry: state.cardCountry } : {})
+    };
 
     /**
      * No attempt on record at the provider: nothing happened, so nothing is written. The row stays
@@ -483,9 +509,34 @@ export const settlePayment = (
      * its payment method beside "Paid, card ending …", and the two must agree.
      */
     const paidBy = payment.method === 'card' ? 'card' : undefined;
-    return withTransaction((session) =>
-        settleWithin(payment, extra, { paidBy, actor: context?.caller.id }, session)
-    ).then((outcome) => afterSettlement(payment, outcome, context));
+    /**
+     * The money date is stored on `succeeded` only: a provider's capture time, or, for money
+     * recorded by hand, the arrival day staff typed, which is already on the row and wins.
+     */
+    const handRecorded = isHandRecorded(payment);
+    const receivedAt = handRecorded
+        ? (payment.receivedAt ?? new Date())
+        : (state.chargedAt ?? new Date());
+    return orderService
+        .getById(orderId)
+        .then((order) => order?.items.some((item) => !isShippedItem(item)) ?? false)
+        .then((hasDigitalLines) =>
+            withTransaction((session) =>
+                settleWithin(
+                    payment,
+                    handRecorded ? extra : { ...extra, receivedAt },
+                    {
+                        paidBy,
+                        actor: context?.caller.id,
+                        receivedAt,
+                        countryUnverified:
+                            hasDigitalLines && (handRecorded || state.cardCountry === undefined)
+                    },
+                    session
+                )
+            )
+        )
+        .then((outcome) => afterSettlement(payment, outcome, context));
 };
 
 /**
@@ -607,6 +658,50 @@ const confirmableOrder = (orderId: string): Promise<ResponseReject | null> =>
     orderService.isPayableNow(orderId).then((payable) => (payable ? null : notPayable()));
 
 /**
+ * Whether the card may pay an order of digital content: a shop sells it to buyers inside the EU,
+ * so a card issued elsewhere is refused, and an EU card of another country than the billing one is
+ * refused unless the buyer confirmed the billing country, at checkout or with this confirm. Checked before the charge,
+ * from the provider's own word on the card. A provider that cannot say, or an order with no digital
+ * line, is never refused here: the settlement flags the first for staff.
+ *
+ * @param payment - the payment being confirmed
+ * @param paymentMethodRef - the provider's handle for the card
+ * @param confirmCardCountry - the buyer ticked "I confirm I live in X" on this confirm
+ * @returns the refusal, or `null`
+ */
+const cardCountryRefusal = (
+    payment: ConfirmablePayment,
+    paymentMethodRef: string,
+    confirmCardCountry: boolean
+): Promise<ResponseReject | null> =>
+    Promise.all([
+        providerNamed(payment.provider).cardCountryOf?.(paymentMethodRef),
+        orderService.getById(String(payment.orderId))
+    ]).then(([cardCountry, order]) => {
+        if (!cardCountry || !order || order.items.every((item) => isShippedItem(item))) return null;
+        if (!isEuMember(cardCountry))
+            return generateReject(422, [
+                {
+                    code: ERROR_CODES.PAYMENT_CARD_COUNTRY_NOT_SUPPORTED,
+                    message: t('payments.card-country-not-supported')
+                }
+            ]);
+        const billingCountry = orderService.billingAddressOf(order)?.country;
+        if (
+            billingCountry === cardCountry ||
+            order.billingCountryConfirmed === true ||
+            confirmCardCountry
+        )
+            return null;
+        return generateReject(422, [
+            {
+                code: ERROR_CODES.PAYMENT_CARD_COUNTRY_MISMATCH,
+                message: t('payments.card-country-mismatch', { country: billingCountry ?? '' })
+            }
+        ]);
+    });
+
+/**
  * Settle an already-fetched, already-scoped payment via the provider, gated on it currently
  * sitting in one of `allowed` — the part {@link confirmPayment} and {@link syncPayment} do
  * identically once each has decided the call may proceed at all. Split from the read so
@@ -665,12 +760,16 @@ const settleFound = (
  * @param paymentId - the intent being confirmed
  * @param paymentMethodRef - the provider's opaque handle for the method. NOT a card number
  * @param authContext - the caller; the payment must be theirs
+ * @param context - the caller the attempt is reported against
+ * @param confirmCardCountry - "I confirm I live in X", same meaning as at checkout: lets an EU card
+ *   of another country than the billing one pay digital content
  */
 export const confirmPayment = (
     paymentId: string,
     paymentMethodRef: string,
     authContext: AuthContext | undefined,
-    context: CallerContext
+    context: CallerContext,
+    confirmCardCountry = false
 ): Promise<ResponseSuccess<PaymentDocument> | ResponseReject> =>
     paymentRepository.findByIdScoped(paymentId, payerScope(authContext)).then((payment) => {
         if (!payment) return paymentNotFound();
@@ -698,7 +797,12 @@ export const confirmPayment = (
                 ),
             context,
             {
-                precheck: (confirmable) => confirmableOrder(String(confirmable.orderId)),
+                precheck: (confirmable) =>
+                    confirmableOrder(String(confirmable.orderId)).then(
+                        (refusal) =>
+                            refusal ??
+                            cardCountryRefusal(confirmable, paymentMethodRef, confirmCardCountry)
+                    ),
                 newAttempt: true
             }
         );

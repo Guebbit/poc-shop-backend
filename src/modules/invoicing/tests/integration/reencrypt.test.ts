@@ -21,8 +21,10 @@ import { decryptInvoiceParty } from '../../pii';
 import { withEnvironmentOverrides } from '@tests/environment';
 import { keyVersionOf, parseVersionedKeyRing } from '@infrastructure/security/versioned-secret';
 import { waitForInvoice } from '../factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);
@@ -44,7 +46,7 @@ describe('invoicing reencrypt', () => {
                 vatNumber: 'GB123456789'
             }
         });
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
         const rotation = 'new-pii-key-material,test-pii-encryption-key';
         const [newKey] = parseVersionedKeyRing(rotation);

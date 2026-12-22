@@ -77,8 +77,35 @@ const outcomes = new Map<string, ProviderPaymentState>();
  */
 const intents = new Map<string, { amount: string; currency: string; paymentId: string }>();
 
+/** The country of the card each intent was confirmed with, when its method reference said one. */
+const cardCountries = new Map<string, string>();
+
+/** When each intent first reported `succeeded`: a capture time that does not move on a re-read. */
+const captures = new Map<string, Date>();
+
+/**
+ * The capture time of an intent, fixed the first time it is asked.
+ * @param providerRef - the intent
+ */
+const capturedAt = (providerRef: string): Date => {
+    const known = captures.get(providerRef) ?? new Date();
+    captures.set(providerRef, known);
+    return known;
+};
+
+/**
+ * The country a payment-method reference implies: `pm_card_country_de` is a card issued in Germany.
+ * Any other reference carries none, like a provider that does not say.
+ * @param paymentMethodRef - the browser's handle for the card
+ */
+const countryOfMethod = (paymentMethodRef: string): string | undefined =>
+    /^pm_card_country_([a-z]{2})$/iu.exec(paymentMethodRef)?.[1]?.toUpperCase();
+
 /** What {@link setFakeReceipt} may override in a `succeeded` answer, per intent. */
-type ReceiptOverride = Pick<ProviderPaymentState, 'amountReceived' | 'currency' | 'paymentId'>;
+type ReceiptOverride = Pick<
+    ProviderPaymentState,
+    'amountReceived' | 'currency' | 'paymentId' | 'chargedAt' | 'cardCountry'
+>;
 
 /** Receipts a test has told the provider to report differently from what was prepared. */
 const receiptOverrides = new Map<string, ReceiptOverride>();
@@ -94,11 +121,16 @@ const withReceipt = (providerRef: string, state: ProviderPaymentState): Provider
     if (state.status !== 'succeeded') return state;
     const prepared = intents.get(providerRef);
     const override = receiptOverrides.get(providerRef);
+    const cardCountry =
+        override?.cardCountry ?? state.cardCountry ?? cardCountries.get(providerRef);
     return {
         ...state,
         amountReceived: override?.amountReceived ?? state.amountReceived ?? prepared?.amount,
         currency: override?.currency ?? state.currency ?? prepared?.currency,
-        paymentId: override?.paymentId ?? state.paymentId ?? prepared?.paymentId
+        paymentId: override?.paymentId ?? state.paymentId ?? prepared?.paymentId,
+        // When the provider counts the money as collected: the moment it first answered `succeeded`.
+        chargedAt: override?.chargedAt ?? state.chargedAt ?? capturedAt(providerRef),
+        ...(cardCountry ? { cardCountry } : {})
     };
 };
 
@@ -421,6 +453,8 @@ export const fakePaymentProvider: PaymentProvider = {
         }
         const { settlesTo, ...state } = outcomeFor(paymentMethodRef);
         outcomes.set(providerRef, settlesTo);
+        const country = countryOfMethod(paymentMethodRef);
+        if (country) cardCountries.set(providerRef, country);
         // Stryker disable all
         logger.info(
             `[fake-psp] confirm ${providerRef} with ****${state.cardLast4} → ${state.status}`
@@ -428,6 +462,8 @@ export const fakePaymentProvider: PaymentProvider = {
         // Stryker restore all
         return Promise.resolve(withReceipt(providerRef, state));
     },
+
+    cardCountryOf: (paymentMethodRef) => Promise.resolve(countryOfMethod(paymentMethodRef)),
 
     retrieve: (providerRef) => {
         /**

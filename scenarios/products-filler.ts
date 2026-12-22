@@ -13,7 +13,7 @@
  * only means more rows share the ones `npm run tool -- scenario:images` already fetched.
  */
 
-import type { RateType, TaxClass } from '@types';
+import type { ProductVatCategory, TaxClass } from '@types';
 
 /**
  * The image roles `npm run tool -- scenario:images` populated under this key — see
@@ -61,7 +61,7 @@ interface ProductType {
     /** Shipping weight in grams — what the delivery methods' weight ranges are checked against. */
     weight: number;
     /** VAT treatment other than the shop's standard rate, when this line has one. */
-    tax?: Pick<FillerProduct, 'taxClass' | 'rateType'>;
+    tax?: Pick<FillerProduct, 'taxClass' | 'vatCategory' | 'vatExemptionReason'>;
     /**
      * The Italian catalogue's counterpart — `name` is gender-neutral in how {@link TIERS}
      * combines it in a title, `blurb` completes "...proprietari di {animali}: {blurb}.".
@@ -99,7 +99,7 @@ const PRODUCT_TYPES: ProductType[] = [
         blurb: 'a stable, easy-to-clean feeding solution',
         basePrice: 15,
         weight: 400,
-        tax: { taxClass: 'zero', rateType: 'zero_rated' },
+        tax: { taxClass: 'zero', vatCategory: 'E', vatExemptionReason: 'art_7_septies' },
         it: {
             name: 'Ciotola per Alimenti',
             blurb: "una soluzione per l'alimentazione stabile e facile da pulire"
@@ -111,7 +111,7 @@ const PRODUCT_TYPES: ProductType[] = [
         blurb: 'a leak-resistant system for a constant water supply',
         basePrice: 20,
         weight: 700,
-        tax: { taxClass: 'zero', rateType: 'exempt' },
+        tax: { taxClass: 'zero', vatCategory: 'E', vatExemptionReason: 'art_10' },
         it: {
             name: "Erogatore d'Acqua",
             blurb: "un sistema resistente alle perdite per un rifornimento d'acqua costante"
@@ -239,8 +239,10 @@ export interface FillerProduct {
     weight?: number;
     /** `reduced` or `zero`; absent means the shop's standard rate. */
     taxClass?: TaxClass;
-    /** Why the rate is zero — meaningful only with `taxClass: 'zero'`. */
-    rateType?: Exclude<RateType, 'standard'>;
+    /** Why the rate is zero — meaningful only with `taxClass: 'zero'`; `E` needs a reason key. */
+    vatCategory?: ProductVatCategory;
+    /** The exemption reason's key, one the Italian starting values define. */
+    vatExemptionReason?: string;
     /** `false` marks a digital good. Absent means physical. */
     requiresShipping?: false;
     /**

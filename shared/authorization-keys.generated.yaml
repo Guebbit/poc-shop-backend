@@ -574,6 +574,32 @@ rules:
       scope: platform
       description: Read health, metrics overview and the operational audit.
 
+    - action: create
+      subject: CreditNote
+      module: invoicing
+      scope: tenant
+      description: Issue a credit note by hand, or fix a line's VAT category on an invoice.
+      # A numbered legal document, issued without a refund behind it: a stolen token proves nothing
+      # about how recently its holder typed their password.
+      stepUp: critical
+    - action: read
+      subject: InvoicingSetting
+      module: invoicing
+      scope: tenant
+      description: Read what checkout needs of the invoicing settings (the policy and the IDs asked for).
+    - action: display
+      subject: InvoicingSetting
+      module: invoicing
+      scope: tenant
+      description: List the invoicing settings, the stop mark included.
+    - action: create
+      subject: InvoicingSetting
+      module: invoicing
+      scope: tenant
+      description: Add an invoicing setting entry.
+      # Decides which buyers get a numbered invoice and when cross-border digital sales pause.
+      stepUp: critical
+
     # -- notes ------------------------------------------------------------------------------
     # The plain actions are the caller's own rows (the condition rides into the query). `display`
     # and `admin` are the staff doors: every row, whoever owns it. An admin holds both; delete this
@@ -896,6 +922,27 @@ sets:
       description: Read health, metrics and the operational audit.
       rules:
           - read:ObservabilitySnapshot
+
+    - name: CreditNoteIssuing
+      module: invoicing
+      description: Issue a credit note by hand and fix a line's VAT category.
+      rules:
+          - create:CreditNote
+    - name: InvoicingSettingStorefront
+      module: invoicing
+      description: Read what checkout needs of the invoicing settings.
+      rules:
+          - read:InvoicingSetting
+    - name: InvoicingSettingDisplay
+      module: invoicing
+      description: See the invoicing settings, the stop mark included.
+      rules:
+          - display:InvoicingSetting
+    - name: InvoicingSettingManagement
+      module: invoicing
+      description: Add invoicing setting entries; entries are never edited or removed.
+      rules:
+          - create:InvoicingSetting
 
     - name: NoteAuthoring
       module: notes

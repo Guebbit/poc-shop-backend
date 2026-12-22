@@ -42,8 +42,10 @@ import { mailsTo, useOutboxMail, waitForMail } from '@tests/journey-mail';
 import { invoicingService } from '@modules/invoicing';
 import { paymentOf, stockOf } from '@tests/journey-orders';
 import { createProduct } from '@modules/products/tests/factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(useOutboxMail);
 

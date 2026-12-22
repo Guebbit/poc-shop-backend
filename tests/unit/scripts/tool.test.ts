@@ -66,12 +66,13 @@ describe('npm run tool', () => {
         const listing = String(mockLog.mock.calls[0]?.[0]);
         expect(listing).toMatch(/config:check\s+Judge the environment and exit/u);
         // One line per tool: a wrong path in the map would drop its line without any other symptom.
-        expect(listing.split('\n').slice(1)).toHaveLength(12);
+        expect(listing.split('\n').slice(1)).toHaveLength(13);
         for (const name of [
             'reencrypt',
             'config:check',
             'access:bootstrap',
             'tax-rules:bootstrap',
+            'invoicing:bootstrap',
             'zammad:setup',
             'zammad:replay-erasures',
             'ops:reapply-erasures',

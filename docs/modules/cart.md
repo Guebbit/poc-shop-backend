@@ -27,11 +27,13 @@ flowchart LR
     addresses["addresses"]
     delivery["delivery"]
     inventory["inventory"]
+    invoicing["invoicing"]
     orders["orders"]
     payments["payments"]
     products["products"]
     shop["shop"]
     shop_tasks["shop-tasks"]
+    tax_rules["tax-rules"]
     users["users"]
     wishlist["wishlist"]
 
@@ -40,12 +42,15 @@ flowchart LR
     cart --> addresses
     cart --> delivery
     cart --> inventory
+    cart --> invoicing
     cart --> orders
     cart --> payments
     cart --> products
     cart --> shop
+    cart --> tax_rules
     cart --> users
     products -. "product.deleted" .-> cart
+    cart -. "cart.digital_cross_border_paused" .-> shop_tasks
     cart -. "cart.lines_removed" .-> shop_tasks
     cart -. "cart.merge_refused" .-> shop_tasks
 
@@ -54,7 +59,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class orders,products core;
-    class addresses,delivery,inventory,payments,shop,shop_tasks,wishlist supporting;
+    class addresses,delivery,inventory,invoicing,payments,shop,shop_tasks,tax_rules,wishlist supporting;
     class users generic;
     class cart centre;
 ```
@@ -323,6 +328,13 @@ flowchart LR
     class H done;
     class R,I bad;
 ```
+
+## Who is told {#who-is-told}
+
+A checkout refused because digital goods would pass the stop mark or the EU-wide threshold announces `cart.digital_cross_border_paused`
+**in-process** (a refusal commits nothing for an outbox row to join). `shop-tasks` opens `digital_cross_border_paused` for the holders of
+`InvoicingSettingManagement`; the open to-do is touched, not doubled, by the next refusal. The buyer is told the refusal only: see
+[cart-checkout](./cart-checkout.md#digital-sales-across-a-border).
 
 ## Configuration
 

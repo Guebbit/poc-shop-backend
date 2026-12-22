@@ -1,0 +1,17 @@
+# The starting invoicing settings of each country, written into the database once by
+# `invoicing:bootstrap` (run by `deploy:setup`): only while the store holds no entry at all, so a
+# later edit here changes nothing on a database that already has one. After that the staff's
+# screen owns them; this file is only where a new deployment begins. Without an entry every sale
+# is kept as a sale record, never a numbered invoice.
+#
+# `consumerInvoicePolicy`: `always`, `on_request` or `never`.
+# `askedIds`: which buyer IDs checkout asks for when an invoice will be issued.
+# `stopMark`: the yearly cross-border digital sales (net, shop currency) at which checkout pauses
+# those sales, a margin under the EU-wide threshold of EUR 10 000.
+#
+# Read by `src/modules/invoicing/defaults.ts`, which checks it.
+IT:
+    pdfTitle: Fattura
+    consumerInvoicePolicy: on_request
+    askedIds: [tax_code, vat_number, network_address]
+    stopMark: '9000.00'

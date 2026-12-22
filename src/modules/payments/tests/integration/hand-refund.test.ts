@@ -22,8 +22,10 @@ import { registerAuditSink, type AuditEntry } from '@infrastructure/observabilit
 import { asAdmin, asModerator, callerContextAs } from '@tests/callers';
 import { asReject } from '@tests/response';
 import { payByCard, refundForOrder } from '@modules/payments/tests/factories';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The audit rows written since the test began. */
 let audited: AuditEntry[] = [];

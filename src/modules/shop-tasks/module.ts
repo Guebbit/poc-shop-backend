@@ -16,7 +16,11 @@ import path from 'node:path';
 import type { AppModule } from '@kernel/registry';
 import { onDomainEvent } from '@kernel/events';
 import { registerOutcomeUnknownSink } from '@infrastructure/http/middlewares/idempotency';
-import { CART_LINES_REMOVED, CART_MERGE_REFUSED } from '@modules/cart';
+import {
+    CART_DIGITAL_CROSS_BORDER_PAUSED,
+    CART_LINES_REMOVED,
+    CART_MERGE_REFUSED
+} from '@modules/cart';
 import {
     FULFILLMENT_ORDER_CANCELED,
     FULFILLMENT_ORDER_DELAYED,
@@ -26,7 +30,15 @@ import {
 } from '@modules/delivery';
 import { HOLD_ORPHANED } from '@modules/inventory';
 import {
+    INVOICING_CREDIT_NOTE_SHORT,
+    INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE,
+    INVOICING_EINVOICE_REJECTED,
+    INVOICING_INVOICE_REISSUED_ADJUSTED,
+    INVOICING_STAMP_OUTSIDE_SDI
+} from '@modules/invoicing';
+import {
     ORDER_CANCELED,
+    ORDER_LINE_CATEGORY_UNRESOLVED,
     ORDER_PURCHASE_HOLD_PLACED,
     ORDER_TAX_RATE_MISSING,
     PURCHASE_HOLD_REVIEW_CLEARED,
@@ -34,6 +46,7 @@ import {
 } from '@modules/orders';
 import {
     PAYMENT_AMOUNT_MISMATCH,
+    PAYMENT_DIGITAL_COUNTRY_UNVERIFIED,
     PAYMENT_REFUND_UNRECORDED,
     PAYMENT_RETURN_REFUND_SHORT,
     PAYMENT_DISPUTE_OPENED,
@@ -93,6 +106,24 @@ export default {
         onDomainEvent(ORDER_TAX_RATE_MISSING, shopTasksService.onTaxRateMissing);
         onDomainEvent(TAX_RATE_ADDED, shopTasksService.onTaxRateAdded);
         onDomainEvent(ORDER_CANCELED, shopTasksService.onOrderCanceled);
+        // The VAT and invoicing to-dos.
+        onDomainEvent(INVOICING_CREDIT_NOTE_SHORT, shopTasksService.onCreditNoteShort);
+        onDomainEvent(INVOICING_EINVOICE_REJECTED, shopTasksService.onEinvoiceRejected);
+        onDomainEvent(CART_DIGITAL_CROSS_BORDER_PAUSED, shopTasksService.onDigitalPaused);
+        onDomainEvent(
+            INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE,
+            shopTasksService.onDigitalNearPause
+        );
+        onDomainEvent(
+            PAYMENT_DIGITAL_COUNTRY_UNVERIFIED,
+            shopTasksService.onDigitalCountryUnverified
+        );
+        onDomainEvent(
+            INVOICING_INVOICE_REISSUED_ADJUSTED,
+            shopTasksService.onInvoiceReissuedAdjusted
+        );
+        onDomainEvent(ORDER_LINE_CATEGORY_UNRESOLVED, shopTasksService.onLineCategoryUnresolved);
+        onDomainEvent(INVOICING_STAMP_OUTSIDE_SDI, shopTasksService.onStampOutsideSdi);
         onDomainEvent(SHIPMENT_SHIPPED, shopTasksService.onShipped);
         onDomainEvent(FULFILLMENT_ORDER_CANCELED, shopTasksService.onFulfillmentOrderCanceled);
         // Both a to-do and a buyer's message: one handler runs the two in order.

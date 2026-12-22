@@ -312,12 +312,70 @@ const markPaid = (
     id: string,
     from: OrderStatus,
     paymentMethod?: 'card',
-    session?: ClientSession
+    session?: ClientSession,
+    taxPoint?: { set: Record<string, unknown>; unset: string[] }
 ): Promise<OrderDocument | null> =>
-    sharedUpdateStatusIfIn(orderModel, { _id: toObjectId(id) }, [from], OrderStatus.paid, {
-        set: { paidAt: new Date(), ...(paymentMethod ? { paymentMethod } : {}) },
-        session
-    });
+    orderModel
+        .findOneAndUpdate(
+            { _id: toObjectId(id), status: from },
+            {
+                $set: {
+                    status: OrderStatus.paid,
+                    paidAt: new Date(),
+                    ...(paymentMethod ? { paymentMethod } : {}),
+                    // The lines re-rated on the day the money arrived, in the same write as the move.
+                    ...taxPoint?.set
+                },
+                ...(taxPoint && taxPoint.unset.length > 0
+                    ? { $unset: Object.fromEntries(taxPoint.unset.map((path) => [path, ''])) }
+                    : {})
+            },
+            { returnDocument: 'after', ...(session ? { session } : {}) }
+        )
+        .exec();
+
+/**
+ * Retag one line of an order: the frozen category, rate and exemption reason it is taxed under, the
+ * old reason fields cleared first. The gross never moves; net and VAT re-split from the new rate.
+ *
+ * @param id - the order
+ * @param productId - the line, named by its product
+ * @param fix - the new frozen fields
+ * @param session - joins the write to the caller's transaction
+ * @returns whether a line of that product was found
+ */
+const fixLineCategory = (
+    id: string,
+    productId: string,
+    fix: Record<string, unknown>,
+    session: ClientSession
+): Promise<boolean> =>
+    orderModel
+        .updateOne(
+            { _id: toObjectId(id) },
+            {
+                $set: Object.fromEntries(
+                    Object.entries(fix).map(([field, value]) => [
+                        `items.$[line].product.${field}`,
+                        value
+                    ])
+                ),
+                $unset: Object.fromEntries(
+                    [
+                        'vatExemptionReason',
+                        'vatexCode',
+                        'exemptionText',
+                        'naturaCode',
+                        'legalReference'
+                    ]
+                        .filter((field) => !(field in fix))
+                        .map((field) => [`items.$[line].product.${field}`, ''])
+                )
+            },
+            { session, arrayFilters: [{ 'line.product._id': toObjectId(productId) }] }
+        )
+        .exec()
+        .then((result) => result.matchedCount > 0 && result.modifiedCount > 0);
 
 /**
  * Move an order to `delivered` and freeze its withdrawal deadline in the SAME write — the deadline
@@ -947,7 +1005,8 @@ export const orderRepository: Omit<Repository<OrderDocument, Order>, 'search'> &
         id: string,
         from: OrderStatus,
         paymentMethod?: 'card',
-        session?: ClientSession
+        session?: ClientSession,
+        taxPoint?: { set: Record<string, unknown>; unset: string[] }
     ) => Promise<OrderDocument | null>;
     setProjection: (
         id: string,
@@ -963,6 +1022,7 @@ export const orderRepository: Omit<Repository<OrderDocument, Order>, 'search'> &
         clock: DeliveryClock,
         session?: ClientSession
     ) => Promise<OrderDocument | null>;
+    fixLineCategory: typeof fixLineCategory;
     extendConformity: typeof extendConformity;
     replaceShippingAddress: typeof replaceShippingAddress;
     replaceBillingAddress: typeof replaceBillingAddress;
@@ -1001,6 +1061,7 @@ export const orderRepository: Omit<Repository<OrderDocument, Order>, 'search'> &
     updateStatusIfIn,
     markPaid,
     markDelivered,
+    fixLineCategory,
     extendConformity,
     replaceShippingAddress,
     replaceBillingAddress,

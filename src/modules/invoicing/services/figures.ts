@@ -1,17 +1,33 @@
 /**
  * @module
- * The money a document stands for, derived from an invoice: what a full credit note mirrors, and
- * what a correction cancels and reissues. Two callers share it (`issue-credit-note.ts`,
- * `correct-invoice`), so a cancelled invoice and its replacement can never disagree on a cent.
+ * The money a document stands for, derived from an invoice: what a full credit note mirrors, what
+ * a partial one carries, and what a correction cancels and reissues. The callers share it
+ * (`issue-credit-note.ts`, `correct-invoice.ts`), so a cancelled invoice and its replacement can
+ * never disagree on a cent.
  *
  * @see docs/modules/invoicing.md#correcting-the-buyer
  */
 
+import { Types } from 'mongoose';
+import {
+    addMoney,
+    NO_MONEY,
+    scaleMoney,
+    toDecimalString,
+    toMinorUnits,
+    type Money
+} from '@domain-primitives/money';
+import { taxBreakdownOfRows, type TaxRowInput } from '@modules/orders';
 import { translator } from '@infrastructure/i18n';
-import { orderTotal } from '@modules/orders';
-import { asTaxItems, remainderLines, type CreditLine } from '../domain';
-import { creditBreakdownOf } from './credit-breakdown';
-import type { CreditNoteDocument, FrozenTaxDocument, InvoiceDocument } from '../model';
+import {
+    keyOfRow,
+    remainderParts,
+    type Adjustment,
+    type CreditableInvoice,
+    type DocumentParts,
+    type FrozenLine
+} from '../domain';
+import type { CreditNoteDocument, FrozenTaxDocument, InvoiceDocument, InvoiceLine } from '../model';
 
 /** The figures one document freezes: its lines and every total, shipping included. */
 export type DocumentFigures = Pick<
@@ -28,12 +44,50 @@ export type DocumentFigures = Pick<
 >;
 
 /**
- * An invoice's own figures, wholesale: a full credit note reverses exactly these, and a correction
- * with nothing credited yet reissues exactly these.
+ * A stored line as the domain reads it: the product id as text.
+ * @param line - the stored line
+ */
+const frozenLineOf = (line: InvoiceLine): FrozenLine => ({
+    ...line,
+    productId: line.productId === undefined ? undefined : String(line.productId)
+});
+
+/**
+ * A stored document's lines as the domain reads them. Through `toObject()`: the lines of a hydrated
+ * document are subdocuments, and spreading one copies none of its fields.
+ * @param document - the stored invoice or credit document
+ */
+export const frozenLinesOf = (document: InvoiceDocument | CreditNoteDocument): FrozenLine[] =>
+    document.toObject<{ lines: InvoiceLine[] }>().lines.map((line) => frozenLineOf(line));
+
+/**
+ * A domain line as stored: the product id back to an `ObjectId`.
+ * @param line - the line the domain built
+ */
+const storedLineOf = ({ productId, ...line }: FrozenLine): InvoiceLine => ({
+    ...line,
+    ...(productId === undefined ? {} : { productId: new Types.ObjectId(productId) })
+});
+
+/**
+ * The invoice as the domain's credit arithmetic reads it: plain data, ids as strings.
+ * @param invoice - the invoice being reversed
+ */
+export const creditableOf = (invoice: InvoiceDocument): CreditableInvoice => ({
+    currency: invoice.currency,
+    lines: frozenLinesOf(invoice),
+    shippingByRate: invoice.shippingByRate,
+    taxSummary: invoice.taxSummary
+});
+
+/**
+ * An invoice's own figures, wholesale: a full credit note of an untouched invoice reverses exactly
+ * these, and a correction with nothing credited yet reissues exactly these.
  * @param invoice - the invoice being mirrored
  */
 export const mirrorOf = (invoice: InvoiceDocument): DocumentFigures => ({
-    lines: invoice.lines,
+    // Plain lines, not subdocuments: a caller may spread one to add a field.
+    lines: invoice.toObject<{ lines: InvoiceLine[] }>().lines,
     ...(invoice.shippingCost === undefined ? {} : { shippingCost: invoice.shippingCost }),
     netTotal: invoice.netTotal,
     taxTotal: invoice.taxTotal,
@@ -45,52 +99,120 @@ export const mirrorOf = (invoice: InvoiceDocument): DocumentFigures => ({
 });
 
 /**
- * The figures of a document made of per-rate gross lines: VAT is extracted from the lines the way
- * the invoice itself did it, so the figures reconcile exactly.
- * @param lines - the per-rate lines (a refund's shares, or a remainder)
+ * The same figures with every goods line counting its units as taken back: what a full credit note
+ * does, so the stats' "refunded units" see a refund made with no goods list.
+ * @param figures - the figures of a full credit note
+ */
+export const countingUnitsReturned = (figures: DocumentFigures): DocumentFigures => ({
+    ...figures,
+    lines: figures.lines.map((line) =>
+        line.productId === undefined ? line : { ...line, returnedUnits: line.quantity }
+    )
+});
+
+/**
+ * The figures of a document made of goods lines and delivery shares: one row per (category, rate),
+ * its VAT extracted once from the row's whole taxable total, so the figures reconcile exactly
+ * (BR-CO-17). A negative line (an adjustment) lowers its row.
+ *
+ * @param parts - the lines and the delivery they carry, apart
  * @param currency - the invoice's currency
  */
-export const figuresOfLines = (lines: CreditLine[], currency: string): DocumentFigures => {
-    const breakdown = creditBreakdownOf(lines, currency);
+export const figuresOfParts = (parts: DocumentParts, currency: string): DocumentFigures => {
+    const rows = new Map<string, TaxRowInput>();
+    const rowOf = (category: TaxRowInput['category'], rate: number): TaxRowInput => {
+        const key = keyOfRow(category, rate);
+        const row = rows.get(key) ?? {
+            category,
+            rate,
+            goodsGross: NO_MONEY,
+            shippingGross: NO_MONEY
+        };
+        rows.set(key, row);
+        return row;
+    };
+    for (const line of parts.lines) {
+        const row = rowOf(line.vatCategory ?? 'S', line.taxRate);
+        row.goodsGross = addMoney(
+            row.goodsGross,
+            scaleMoney(toMinorUnits(line.unitPrice, currency), line.quantity)
+        );
+    }
+    for (const share of parts.shipping) {
+        const row = rowOf(share.category, share.rate);
+        row.shippingGross = addMoney(row.shippingGross, share.gross);
+    }
+
+    const gross: Money = addMoney(
+        NO_MONEY,
+        ...[...rows.values()].flatMap((row) => [row.goodsGross, row.shippingGross])
+    );
+    const shippingGross = addMoney(NO_MONEY, ...parts.shipping.map((share) => share.gross));
     return {
-        lines,
-        netTotal: breakdown.netTotal,
-        taxTotal: breakdown.taxTotal,
-        shippingNetAmount: breakdown.shippingNetAmount,
-        shippingTaxAmount: breakdown.shippingTaxAmount,
-        taxSummary: breakdown.taxSummary,
-        shippingByRate: breakdown.shippingByRate,
-        grandTotal: orderTotal({ items: asTaxItems(lines), shippingCost: undefined, currency })
+        lines: parts.lines.map((line) => storedLineOf(line)),
+        ...(shippingGross > NO_MONEY
+            ? { shippingCost: toDecimalString(shippingGross, currency) }
+            : {}),
+        ...taxBreakdownOfRows([...rows.values()], currency),
+        grandTotal: toDecimalString(gross, currency)
     };
 };
 
 /**
+ * An invoice's lines and delivery as parts: the invoice, taken apart again.
+ * @param invoice - the invoice to take apart
+ */
+const partsOfInvoice = (invoice: InvoiceDocument): DocumentParts => ({
+    lines: frozenLinesOf(invoice),
+    shipping: invoice.shippingByRate.map((row) => ({
+        category: row.category,
+        rate: row.rate,
+        gross: toMinorUnits(row.grossAmount, invoice.currency)
+    }))
+});
+
+/** What a reissue is made of: its figures, the parts they derive from, and what its adjustment lines net. */
+export interface ReissueFigures {
+    figures: DocumentFigures;
+    /** The same document as lines and delivery, so a line can be retagged before the figures are taken. */
+    parts: DocumentParts;
+    adjustments: Adjustment[];
+}
+
+/**
  * What an invoice still stands for once credit notes took part of it.
  *
- * No credit note: the invoice as it is. Otherwise one line per VAT rate with something left, titled
- * after its source (Art. 226(6): a line says what was supplied), with VAT derived the way a partial
- * credit note's is.
+ * No credit note: the invoice as it is. Otherwise its products with units left, copied frozen, the
+ * delivery not yet taken back, and one adjustment line per VAT row that makes the row exact.
  *
  * @param invoice - the live invoice
  * @param notes - every credit note already issued against it
- * @returns the figures, or `undefined` once nothing is left to cancel or reissue
+ * @returns the figures and the adjustments, or `undefined` once nothing is left to cancel or reissue
  */
 export const remainderOf = (
     invoice: InvoiceDocument,
     notes: readonly CreditNoteDocument[]
-): DocumentFigures | undefined => {
-    if (notes.length === 0) return mirrorOf(invoice);
+): ReissueFigures | undefined => {
+    if (notes.length === 0)
+        return { figures: mirrorOf(invoice), parts: partsOfInvoice(invoice), adjustments: [] };
 
-    const lines = remainderLines(
-        invoice.taxSummary,
-        notes.map((note) => note.taxSummary),
-        invoice.currency,
+    const remainder = remainderParts(
+        creditableOf(invoice),
+        notes.map((note) => ({
+            taxSummary: note.taxSummary,
+            shippingByRate: note.shippingByRate,
+            lines: frozenLinesOf(note)
+        })),
         translator(invoice.locale)('invoicing.document.remainder-line', {
             invoice: invoice.number,
             creditNotes: notes.map((note) => note.number).join(', ')
         })
     );
-    if (lines.length === 0) return undefined;
-
-    return figuresOfLines(lines, invoice.currency);
+    return remainder
+        ? {
+              figures: figuresOfParts(remainder, invoice.currency),
+              parts: remainder,
+              adjustments: remainder.adjustments
+          }
+        : undefined;
 };

@@ -79,6 +79,11 @@ const printOptions = (footer: string) =>
 export const pdfEInvoicingProvider: EInvoicingProvider = {
     name: 'pdf',
 
+    // The buyer's copy only: nothing is sent, so a stamped document abroad is for staff to settle.
+    sendsThroughSdi: false,
+    send: () => Promise.resolve({ status: 'not_sent' }),
+    status: () => Promise.resolve({ status: 'not_sent' }),
+
     render: (document) =>
         readLogo()
             .then((logo) =>

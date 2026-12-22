@@ -4,6 +4,7 @@ tags: [tier:shop]
 dependsOn:
     - cart # subscribes to its two events
     - delivery # subscribes to its events; the digest counts its parcels; names a fulfillment order's order
+    - invoicing # subscribes to its events, a credit note short, an e-invoice rejected, a stamp outside SdI; reads what an order cancel leaves to credit
     - inventory # subscribes to its event, a paid order with no stock set aside; the digest counts low stock
     - notifications # writes the buyer's messages and staff notices, and the digest rows
     - orders # subscribes to its events; the digest counts its orders

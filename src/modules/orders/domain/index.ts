@@ -55,8 +55,14 @@ export {
 export type { OrderActor, OrderEvent, OrderEventName } from './lifecycle';
 
 /** The VAT breakdown an order's response and invoice both derive from its frozen lines. */
-export { orderTaxBreakdown, lineTaxFromRateTotals } from './tax';
-export type { OrderTaxBreakdown, LineTaxBreakdown, TaxableLineItem, TaxRateSummary } from './tax';
+export { orderTaxBreakdown, lineTaxFromRateTotals, rowKey, taxBreakdownOfRows } from './tax';
+export type {
+    OrderTaxBreakdown,
+    LineTaxBreakdown,
+    TaxableLineItem,
+    TaxRateSummary,
+    TaxRowInput
+} from './tax';
 
 /** The billing-address correction: when it is allowed, and when a request changes nothing. */
 export { canCorrectBilling, isSameBillingAddress } from './billing';

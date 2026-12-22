@@ -25,8 +25,10 @@ import { creditNoteModel, invoiceModel } from '../../model';
 import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
 import { issueCreditNote, waitForInvoice } from '../factories';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 /** Temp directory the stored files land in; removed after the suite. */
 let root: string;
@@ -55,7 +57,7 @@ const invoiceIssuedAt = async (issuedAt: string, timezone = 'Europe/Rome') => {
             country: 'GB'
         }
     });
-    await markPaid(String(order._id));
+    await markPaid(String(order._id), undefined, new Date());
     const invoice = await waitForInvoice(String(order._id));
     await invoiceModel.updateOne({ _id: invoice._id }, { issuedAt: new Date(issuedAt), timezone });
     return { orderId: String(order._id), invoiceId: invoice._id };
@@ -131,6 +133,7 @@ describe('reap:invoices', () => {
         const note = await issueCreditNote({
             orderId,
             refundId: 'refund-1',
+            paymentId: 'payment-1',
             amount: '5.00',
             full: false
         });

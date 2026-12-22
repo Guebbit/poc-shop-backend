@@ -41,16 +41,49 @@ paths:
                 '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
                 '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
 
+    /stats/stamp-duty:
+        get:
+            x-cache: private-no-cache
+            tags: [Stats]
+            summary: Stamp duty by quarter (staff)
+            description: >-
+                The stamp duty frozen on the year's invoices and credit notes, four quarters of the shop's
+                calendar. Each quarter has two figures: "via SdI", the stamps of documents the e-invoice network
+                accepted (what the tax agency asks the shop to pay each quarter), and "frozen, not sent", every
+                other frozen stamp (unsent, pending or rejected documents). A stamp is never part of the buyer's
+                total. Credit notes count with a minus. Needs `read:Stats`. Never cached.
+            operationId: getStampDutyStats
+            security:
+                - bearerAuth: ['read:Stats']
+            parameters:
+                - name: year
+                  in: query
+                  required: true
+                  description: The shop-local calendar year.
+                  schema: { type: integer, minimum: 2000, maximum: 2999 }
+            responses:
+                '200':
+                    description: The four quarters
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/StampDutyStats'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
     /stats/products:
         get:
             x-cache: private-no-cache
             tags: [Stats]
             summary: Top products (staff)
             description: >-
-                The products that sold most in the period, by net sales: units ordered, units
-                reversed by returns received in the period, net units and net sales (VAT out).
-                Reads the order lines as they were frozen, so a deleted order drops out. Needs
-                `read:Stats`.
+                The products that sold most in the period, by net sales: units ordered, refunded units
+                (the units on the credit documents issued in the period, goodwill excluded), net units and
+                net sales (VAT out), less what those documents took back. A product with only refunds in the
+                period has a row too, and the ranking is made after the two are merged. A refund with no
+                product (goodwill) is in no row, so the rows may not add up to the headline reversals.
+                Reads the order lines as they were frozen, so a deleted order drops out. Needs `read:Stats`.
             operationId: getProductStats
             security:
                 - bearerAuth: ['read:Stats']
@@ -111,9 +144,10 @@ paths:
             tags: [Stats]
             summary: Sales by category (staff)
             description: >-
-                Net sales and units per category, from the categories each order line froze. A
-                product in two categories counts in both, so the rows do not add up to the total.
-                Needs `read:Stats`.
+                Net sales and units per category, from the categories each order line froze, less what the
+                credit documents issued in the period took back: each credit line goes to the categories its
+                own order line froze. A product in two categories counts in both, so the rows do not add up to
+                the total. Needs `read:Stats`.
             operationId: getCategoryStats
             security:
                 - bearerAuth: ['read:Stats']
@@ -254,6 +288,35 @@ components:
                 $ref: '#/components/schemas/StatsInterval'
 
     schemas:
+        StampDutyStats:
+            type: object
+            additionalProperties: false
+            required: [year, currency, quarters]
+            properties:
+                year:
+                    type: integer
+                currency:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode'
+                quarters:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [quarter, viaSdi, frozenNotSent]
+                        properties:
+                            quarter:
+                                type: integer
+                                minimum: 1
+                                maximum: 4
+                            viaSdi:
+                                $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
+                                description: Stamps of documents SdI accepted, credit notes' own stamps included.
+                            frozenNotSent:
+                                $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
+                                description: Every other frozen stamp, credit notes' own stamps included.
+
         StatsInterval:
             type: string
             enum: [day, week, month]
@@ -291,7 +354,7 @@ components:
                 unitsReversed:
                     type: integer
                     minimum: 0
-                    description: Units of returns received in the period. A cancellation is not counted, since it has no date.
+                    description: Refunded units - the units on the credit documents issued in the period, dated by the document. A refund that names no product (goodwill) adds none.
                 netUnits:
                     type: integer
                     description: '`unitsOrdered` minus `unitsReversed`.'
@@ -381,7 +444,7 @@ components:
                 netUnits: { type: integer }
                 netSales:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
-                    description: Net of VAT, from the frozen line price and rate.
+                    description: Net of VAT, from the frozen line price and rate, less the credit documents' net for the product.
 
         ProductStats:
             type: object
@@ -428,13 +491,15 @@ components:
         CategorySalesRow:
             type: object
             additionalProperties: false
-            required: [category, currency, unitsOrdered, netSales]
+            required: [category, currency, unitsOrdered, unitsReversed, netSales]
             properties:
                 category: { type: string }
                 currency: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }
                 unitsOrdered: { type: integer, minimum: 0 }
+                unitsReversed: { type: integer, minimum: 0 }
                 netSales:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
+                    description: Net of VAT, less the credit documents' net for the category.
 
         CategoryStats:
             type: object

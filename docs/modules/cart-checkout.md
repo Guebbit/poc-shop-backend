@@ -139,6 +139,26 @@ line outranks the rest: one hidden line answers `CART_PRODUCT_UNAVAILABLE` even 
 
 `CART_TAX_RATE_MISSING` is judged before anything is held, so it moves no stock: it lists every line whose class has no rate in force, and the standard class is checked too, because shipping can fall back on it. The same refusal tells the shop's staff, once per class, through a to-do ([`orders`](./orders.md), [`shop-tasks`](./shop-tasks-todos.md)); adding a rate for the class closes it.
 
+## Digital sales across a border {#digital-sales-across-a-border}
+
+A basket with digital lines (a line that ships nothing) sold to a consumer in another EU country counts toward the EU-wide threshold of EUR 10 000.
+Right after the billing address is resolved, checkout asks `invoicing` ([the digital count](./invoicing.md#digital)) and refuses:
+
+- **`422 CART_DIGITAL_COUNTRY_NOT_SUPPORTED`** — the billing country is outside the EU: the shop does not sell digital content there. The buyer picks another billing address.
+- **`409 CART_DIGITAL_CROSS_BORDER_PAUSED`** — last year's count went over the threshold, or this year's count plus this basket would pass the shop's stop mark.
+  Nothing the buyer can fix. The refusal commits nothing, so no outbox row can join it: `cart.digital_cross_border_paused` is **in-process**, re-sent by every
+  refusal, and the `digital_cross_border_paused` to-do it opens is only touched again. Who is told: the holders of `InvoicingSettingManagement`.
+
+The 90 % warning is not here: it fires at issue (`invoicing.digital_cross_border_near_pause`). **Staff-placed orders (`POST /orders`) are not checked:** they have no billing country at placing and are
+paid by a hand-recorded payment, which the after-payment `payment.digital_country_unverified` to-do ([payments](./payments-settlement.md#digital-country)) covers.
+
+**The card's country.** A payment on digital lines also checks the card: a non-EU card is refused, and an EU card that disagrees with the billing country is refused
+unless the buyer ticked "I confirm I live in X" at checkout (`confirmCardCountry`, stored on the order as `billingCountryConfirmed`) or sends the same `confirmCardCountry` on `POST /payments/{id}/confirm`, which the frontend offers after a `PAYMENT_CARD_COUNTRY_MISMATCH` and retries with a new idempotency key (a non-EU card is refused whatever it says).
+
+**The invoice request and the IDs.** The checkout body also takes `invoiceRequested` (the "I want an invoice" box, shown only when the shop invoices on request; stored on the order). The buyer IDs
+(`taxCode`, `vatNumber`, `networkAddress`) are fields of the **address-book entry** the billing address resolves from: the app asks only the ones the shop's setting asks for
+(`GET /invoicing/settings/current`), and checkout stores what it gets. One refusal: when an invoice will be issued (`documentKindFor`), the billing country is the shop's, the buyer gave no VAT number and the setting asks for `tax_code`, a missing tax code is refused with 422 `CART_BUYER_TAX_CODE_REQUIRED`, a field error on `billingAddressId`, before the price check. The VAT number, the SdI code and the PEC are never required, and a foreign buyer is never refused. Under the `always` policy this refuses every Italian consumer with no codice fiscale.
+
 ## The price check
 
 The request names `expectedTotal`, the total the buyer was shown right before the press (EU Directive

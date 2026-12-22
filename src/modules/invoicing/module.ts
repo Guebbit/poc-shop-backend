@@ -27,6 +27,7 @@ import { orderService, ORDER_BILLING_CORRECTED, ORDER_STATUS_CHANGED } from '@mo
 import { PAYMENT_REFUNDED } from '@modules/payments';
 import { OrderStatus } from '@types';
 import { router } from './routes';
+import { settingsRouter } from './settings-routes';
 import { invoicingService } from './services';
 import { correctInvoice } from './services/correct-invoice';
 import { creditSettledRefunds, issueCreditNote } from './services/issue-credit-note';
@@ -40,7 +41,10 @@ import { invoicingAuditActions } from './audit';
 /** This module's manifest entry: routes, the two issuing subscriptions, and locales. */
 export default {
     name: 'invoicing',
-    mounts: [{ basePath: '/orders', routes: router }],
+    mounts: [
+        { basePath: '/orders', routes: router },
+        { basePath: '/invoicing', routes: settingsRouter }
+    ],
     jobs: invoicingJobs,
     config: [invoicingConfig.slice, documentStoreConfig.slice, invoicingProviderProbe.slice],
     rateLimits: invoicingRateLimits,
@@ -86,9 +90,10 @@ export default {
         onDomainEvent(ORDER_BILLING_CORRECTED, ({ orderId }, { eventId }) =>
             correctInvoice(orderId, eventId)
         );
-        onDomainEvent(PAYMENT_REFUNDED, ({ orderId, refundId, amount, full, goods }) =>
+        onDomainEvent(PAYMENT_REFUNDED, ({ orderId, paymentId, refundId, amount, full, goods }) =>
             issueCreditNote({
                 orderId,
+                paymentId,
                 refundId,
                 amount,
                 full,

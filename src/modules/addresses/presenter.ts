@@ -23,6 +23,9 @@ export const presentAddress = (item: AddressItem): Address => ({
     zip: item.zip,
     country: item.country,
     ...(item.phone === undefined ? {} : { phone: item.phone }),
+    ...(item.taxCode === undefined ? {} : { taxCode: item.taxCode }),
+    ...(item.vatNumber === undefined ? {} : { vatNumber: item.vatNumber }),
+    ...(item.networkAddress === undefined ? {} : { networkAddress: item.networkAddress }),
     default: item.default
 });
 

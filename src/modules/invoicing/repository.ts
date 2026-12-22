@@ -7,21 +7,33 @@
  */
 
 import { reencryptOf } from '@infrastructure/security/reencrypt';
+import {
+    createRepository,
+    type AppendOnlyLedger
+} from '@infrastructure/persistence/create-repository';
 import { bucketOf, type ReportWindow } from '@infrastructure/persistence/report';
 import { incrementYearlyCounter } from '@infrastructure/persistence/yearly-counter';
 import { Types } from 'mongoose';
 import type { ClientSession, Document, Model } from 'mongoose';
 import {
+    applyInvoicingSettingTransform,
     invoiceModel,
+    invoicingSettingModel,
     creditNoteModel,
     invoiceNumberCounterModel,
-    creditNoteNumberCounterModel
+    creditNoteNumberCounterModel,
+    saleRecordNumberCounterModel
 } from './model';
 import type {
+    CreditKind,
     FrozenTaxDocument,
     InvoiceDocument,
+    InvoiceKind,
+    InvoicingSettingDocument,
+    InvoicingSettingRow,
     CreditNoteDocument,
-    CreditNoteReason
+    CreditNoteReason,
+    Transmission
 } from './model';
 import type { InvoiceDocumentKind } from './pii';
 
@@ -75,15 +87,19 @@ export interface DocumentBucketRow {
 }
 
 /**
- * Documents issued in a window, summed per currency and bucket. Goods are `netTotal` minus the
- * shipping net it includes, subtracted as stored Decimal128, so cents do not drift.
+ * Documents issued in a window, summed per currency and bucket. Goods are `netTotal`, which is
+ * goods only: shipping's net is stored beside it. The documents of a correction (the cancelling
+ * credit note and the replacing invoice) are left out: together they net to nothing, and the
+ * cancelled original stays counted.
  *
  * @param model - the invoice or credit-note collection
  * @param window - the half-open window and the bucket size
+ * @param notCorrection - the filter that drops the collection's correction documents
  */
 const sumDocuments = <TDocument extends Document>(
     model: Model<TDocument>,
-    window: ReportWindow
+    window: ReportWindow,
+    notCorrection: Record<string, unknown>
 ): Promise<DocumentBucketRow[]> =>
     model
         .aggregate<{
@@ -94,14 +110,12 @@ const sumDocuments = <TDocument extends Document>(
             tax: unknown;
             gross: unknown;
         }>([
-            { $match: { issuedAt: { $gte: window.from, $lt: window.to } } },
+            { $match: { issuedAt: { $gte: window.from, $lt: window.to }, ...notCorrection } },
             {
                 $group: {
                     _id: { currency: '$currency', bucket: bucketOf('$issuedAt', window) },
                     documents: { $sum: 1 },
-                    goodsNet: {
-                        $sum: { $subtract: ['$netTotal', '$shippingNetAmount'] }
-                    },
+                    goodsNet: { $sum: '$netTotal' },
                     shippingNet: { $sum: '$shippingNetAmount' },
                     tax: { $sum: '$taxTotal' },
                     gross: { $sum: '$grandTotal' }
@@ -134,7 +148,7 @@ interface WithId {
  * @returns the inserted invoice
  */
 const insertInvoice = (
-    fields: FrozenTaxDocument & WithId,
+    fields: FrozenTaxDocument & WithId & { kind: InvoiceKind; replacesInvoiceId?: Types.ObjectId },
     session: ClientSession
 ): Promise<InvoiceDocument> =>
     /**
@@ -194,9 +208,16 @@ const findCreditNoteByCorrectionKey = (correctionKey: string): Promise<CreditNot
 /**
  * The credit note issued for one refund, if any.
  * @param refundId - the `payments` refund record
+ * @param session - the reading transaction, when the read must see its own writes
  */
-const findCreditNoteByRefundId = (refundId: string): Promise<CreditNoteDocument | null> =>
-    creditNoteModel.findOne({ refundId }).exec();
+const findCreditNoteByRefundId = (
+    refundId: string,
+    session?: ClientSession
+): Promise<CreditNoteDocument | null> =>
+    creditNoteModel
+        .findOne({ refundId })
+        .session(session ?? null)
+        .exec();
 
 /**
  * Insert a new credit note. A second one for one refund is refused by the unique `refundId` index,
@@ -212,6 +233,8 @@ const insertCreditNote = (
         WithId & {
             invoiceId: Types.ObjectId;
             invoiceNumber: string;
+            kind: CreditKind;
+            returnCode?: string;
             reason: CreditNoteReason;
             refundId?: string;
             correctionKey?: string;
@@ -219,6 +242,287 @@ const insertCreditNote = (
     session: ClientSession
 ): Promise<CreditNoteDocument> =>
     creditNoteModel.create([fields], { session }).then(([creditNote]) => creditNote);
+
+/**
+ * The credit records already written against one sale record: what the next one's return code
+ * sequence counts from.
+ * @param invoiceId - the sale record's `_id`
+ * @param session - the issuing transaction
+ */
+const countCreditRecords = (invoiceId: Types.ObjectId, session: ClientSession): Promise<number> =>
+    creditNoteModel.countDocuments({ invoiceId, kind: 'credit_record' }).session(session).exec();
+
+/**
+ * One document of an order, looked up across invoices (sale records included) and credit notes
+ * (credit records included): what `GET /orders/{id}/documents/{documentId}` and the send route read.
+ * @param orderId - the order the document must belong to
+ * @param documentId - the document's `_id`
+ * @returns the document with the collection it was found in, or `null`
+ */
+const findDocumentOfOrder = (
+    orderId: string,
+    documentId: string
+): Promise<
+    | { collection: 'invoice'; document: InvoiceDocument }
+    | { collection: 'credit-note'; document: CreditNoteDocument }
+    | null
+> => {
+    const match = {
+        _id: new Types.ObjectId(documentId),
+        orderId: new Types.ObjectId(orderId)
+    };
+    return invoiceModel
+        .findOne(match)
+        .exec()
+        .then((invoice) =>
+            invoice
+                ? { collection: 'invoice' as const, document: invoice }
+                : creditNoteModel
+                      .findOne(match)
+                      .exec()
+                      .then((note) =>
+                          note ? { collection: 'credit-note' as const, document: note } : null
+                      )
+        );
+};
+
+/**
+ * Write a document's e-invoice delivery state.
+ * @param kind - which collection
+ * @param id - the document's `_id`
+ * @param transmission - the new state
+ * @param session - joins the write to the caller's transaction, so an outbox row rides with it
+ */
+const writeTransmission = (
+    kind: InvoiceDocumentKind,
+    id: Types.ObjectId,
+    transmission: Transmission,
+    session?: ClientSession
+): Promise<void> =>
+    (kind === 'invoice'
+        ? invoiceModel.updateOne({ _id: id }, { $set: { transmission } }, { session }).exec()
+        : creditNoteModel.updateOne({ _id: id }, { $set: { transmission } }, { session }).exec()
+    ).then(() => undefined);
+
+/**
+ * The documents whose delivery the network has not decided yet, oldest attempt first.
+ * @param limit - how many of each collection a sweep takes
+ */
+const findPendingTransmissions = (
+    limit: number
+): Promise<{ invoices: InvoiceDocument[]; creditNotes: CreditNoteDocument[] }> =>
+    Promise.all([
+        invoiceModel
+            .find({ 'transmission.status': 'pending' })
+            .sort({ 'transmission.lastAttemptAt': 1 })
+            .limit(limit)
+            .exec(),
+        creditNoteModel
+            .find({ 'transmission.status': 'pending' })
+            .sort({ 'transmission.lastAttemptAt': 1 })
+            .limit(limit)
+            .exec()
+    ]).then(([invoices, creditNotes]) => ({ invoices, creditNotes }));
+
+/**
+ * The net amount of cross-border digital sales, as the documents froze it: invoices and sale
+ * records issued in the window, less the credit notes and credit records issued in it.
+ * @param window - the half-open window of `issuedAt`
+ * @returns the two sums as stored decimals, `null` when nothing was issued in the window
+ */
+const sumDigitalSales = (window: {
+    from: Date;
+    to: Date;
+}): Promise<{ issued: unknown; credited: unknown }> => {
+    const sumOf = <TDocument extends Document>(model: Model<TDocument>): Promise<unknown> =>
+        model
+            .aggregate<{ net: unknown }>([
+                {
+                    $match: {
+                        issuedAt: { $gte: window.from, $lt: window.to },
+                        digitalSale: { $exists: true }
+                    }
+                },
+                { $group: { _id: null, net: { $sum: '$digitalSale.net' } } }
+            ])
+            .exec()
+            .then((rows) => rows.at(0)?.net ?? '0');
+    return Promise.all([sumOf(invoiceModel), sumOf(creditNoteModel)]).then(
+        ([issued, credited]) => ({ issued, credited })
+    );
+};
+
+/** One quarter's frozen stamps, split by whether SdI accepted the document. */
+export interface StampQuarterRow {
+    quarter: number;
+    accepted: unknown;
+    other: unknown;
+}
+
+/**
+ * The stamps frozen on documents issued in a year window, per calendar quarter of the shop's zone,
+ * split by the document's delivery status. A document with no `transmission` is "other".
+ *
+ * @param model - the invoice or credit-note collection
+ * @param window - the year, as a half-open window
+ * @param timezone - the shop's zone, whose calendar the quarters follow
+ */
+const sumStamps = <TDocument extends Document>(
+    model: Model<TDocument>,
+    window: { from: Date; to: Date },
+    timezone: string
+): Promise<StampQuarterRow[]> =>
+    model
+        .aggregate<{ _id: number; accepted: unknown; other: unknown }>([
+            {
+                $match: {
+                    issuedAt: { $gte: window.from, $lt: window.to },
+                    stampDuty: { $exists: true }
+                }
+            },
+            {
+                $group: {
+                    _id: { $ceil: { $divide: [{ $month: { date: '$issuedAt', timezone } }, 3] } },
+                    accepted: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ['$transmission.status', 'accepted'] },
+                                '$stampDuty.amount',
+                                0
+                            ]
+                        }
+                    },
+                    other: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ['$transmission.status', 'accepted'] },
+                                0,
+                                '$stampDuty.amount'
+                            ]
+                        }
+                    }
+                }
+            }
+        ])
+        .exec()
+        .then((rows) =>
+            rows.map(({ _id, accepted, other }) => ({ quarter: _id, accepted, other }))
+        );
+
+/** What the credit documents took back of one product on one order in a window. */
+export interface CreditedLineRow {
+    orderId: string;
+    productId: string;
+    title: string;
+    currency: string;
+    /** Units taken back; a goodwill line names no product, so it adds none. */
+    units: number;
+    /** Gross of the goods lines, divided by their own VAT rate: the net the note took off. */
+    net: unknown;
+}
+
+/** One line's net-of-VAT amount as a decimal: quantity × gross unit price ÷ (1 + the line's rate). */
+const CREDIT_LINE_NET = {
+    $multiply: [
+        { $toDecimal: '$lines.quantity' },
+        {
+            $divide: [
+                '$lines.unitPrice',
+                { $add: [{ $toDecimal: 1 }, { $toDecimal: '$lines.taxRate' }] }
+            ]
+        }
+    ]
+};
+
+/**
+ * What credit documents took back per order and product in a window: the product lines of every
+ * credit note and credit record, a correction's cancelling note left out. A line with no product
+ * (a goodwill share) belongs to no product and is not here.
+ *
+ * @param window - the half-open window
+ */
+const sumCreditedLines = (window: { from: Date; to: Date }): Promise<CreditedLineRow[]> =>
+    creditNoteModel
+        .aggregate<{
+            _id: { orderId: Types.ObjectId; productId: Types.ObjectId; currency: string };
+            title: string;
+            units: number;
+            net: unknown;
+        }>([
+            {
+                $match: {
+                    issuedAt: { $gte: window.from, $lt: window.to },
+                    reason: { $ne: 'correction' }
+                }
+            },
+            { $unwind: '$lines' },
+            { $match: { 'lines.productId': { $exists: true } } },
+            {
+                $group: {
+                    _id: {
+                        orderId: '$orderId',
+                        productId: '$lines.productId',
+                        currency: '$currency'
+                    },
+                    title: { $first: '$lines.title' },
+                    units: { $sum: { $ifNull: ['$lines.returnedUnits', 0] } },
+                    net: { $sum: CREDIT_LINE_NET }
+                }
+            }
+        ])
+        .exec()
+        .then((rows) =>
+            rows.map((row) => ({
+                orderId: String(row._id.orderId),
+                productId: String(row._id.productId),
+                title: row.title,
+                currency: row._id.currency,
+                units: row.units,
+                net: row.net
+            }))
+        );
+
+/** The units credit documents took back in one bucket of one currency. */
+export interface CreditedUnitsRow {
+    currency: string;
+    bucket: Date;
+    units: number;
+}
+
+/**
+ * The units credit documents took back per currency and bucket, dated by the note's own
+ * `issuedAt`, a correction's cancelling note left out. One product, or every one.
+ *
+ * @param window - the half-open window and the bucket size
+ * @param productId - narrow to one product
+ */
+const sumCreditedUnits = (window: ReportWindow, productId?: string): Promise<CreditedUnitsRow[]> =>
+    creditNoteModel
+        .aggregate<{ _id: { currency: string; bucket: Date }; units: number }>([
+            {
+                $match: {
+                    issuedAt: { $gte: window.from, $lt: window.to },
+                    reason: { $ne: 'correction' }
+                }
+            },
+            { $unwind: '$lines' },
+            {
+                $match: {
+                    'lines.returnedUnits': { $gt: 0 },
+                    ...(productId === undefined
+                        ? {}
+                        : { 'lines.productId': new Types.ObjectId(productId) })
+                }
+            },
+            {
+                $group: {
+                    _id: { currency: '$currency', bucket: bucketOf('$issuedAt', window) },
+                    units: { $sum: '$lines.returnedUnits' }
+                }
+            }
+        ])
+        .exec()
+        .then((rows) => rows.map(({ _id, units }) => ({ ..._id, units })));
 
 /** What the retention rule reads from a document that still holds a buyer block. */
 export interface BuyerBearingDocument {
@@ -291,8 +595,12 @@ export const invoicingRepository = {
     findCreditNoteByCorrectionKey,
     findBuyerBearingBefore,
     eraseBuyers,
-    sumInvoices: (window: ReportWindow) => sumDocuments(invoiceModel, window),
-    sumCreditNotes: (window: ReportWindow) => sumDocuments(creditNoteModel, window),
+    sumInvoices: (window: ReportWindow) =>
+        sumDocuments(invoiceModel, window, { replacesInvoiceId: { $exists: false } }),
+    sumCreditNotes: (window: ReportWindow) =>
+        sumDocuments(creditNoteModel, window, { reason: { $ne: 'correction' } }),
+    sumCreditedLines,
+    sumCreditedUnits,
     insertInvoice,
     findCreditNotesByOrderId,
     findCreditNoteById,
@@ -305,5 +613,44 @@ export const invoicingRepository = {
     incrementInvoiceNumberCounter: (year: number, session: ClientSession): Promise<number> =>
         incrementYearlyCounter(invoiceNumberCounterModel, year, session),
     incrementCreditNoteNumberCounter: (year: number, session: ClientSession): Promise<number> =>
-        incrementYearlyCounter(creditNoteNumberCounterModel, year, session)
+        incrementYearlyCounter(creditNoteNumberCounterModel, year, session),
+    incrementSaleRecordNumberCounter: (year: number, session: ClientSession): Promise<number> =>
+        incrementYearlyCounter(saleRecordNumberCounterModel, year, session),
+    countCreditRecords,
+    findDocumentOfOrder,
+    writeTransmission,
+    findPendingTransmissions,
+    sumDigitalSales,
+    sumInvoiceStamps: (window: { from: Date; to: Date }, timezone: string) =>
+        sumStamps(invoiceModel, window, timezone),
+    sumCreditNoteStamps: (window: { from: Date; to: Date }, timezone: string) =>
+        sumStamps(creditNoteModel, window, timezone)
 };
+
+/** The invoicing settings: dated, add-only entries, the newest in force. */
+export const invoicingSettingRepository: AppendOnlyLedger<
+    InvoicingSettingDocument,
+    InvoicingSettingRow
+> & {
+    /** Whether no entry was ever added. */
+    isEmpty: () => Promise<boolean>;
+    /** The newest entry, or none. */
+    newest: () => Promise<InvoicingSettingRow | undefined>;
+} = (() => {
+    const base = createRepository<InvoicingSettingDocument, InvoicingSettingRow>(
+        invoicingSettingModel,
+        { transform: applyInvoicingSettingTransform }
+    );
+    return {
+        create: base.create,
+        search: base.search,
+        isEmpty: () => invoicingSettingModel.exists({}).then((found) => found === null),
+        newest: () =>
+            invoicingSettingModel
+                .findOne({})
+                .sort({ createdAt: -1, _id: -1 })
+                .lean()
+                .exec()
+                .then((row) => base.normalize(row ? [row] : []).at(0))
+    };
+})();

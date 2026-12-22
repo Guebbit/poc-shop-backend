@@ -47,6 +47,8 @@ import {
     reapAbandonedPayments
 } from './retention';
 import { listPayments, listRefunds, listAttention, attentionCounts } from './list';
+import { isOverRefunded } from './over-refunded';
+import { settledReceiptOf } from './receipt';
 import { methodMix } from './stats';
 import { listPaymentMethods } from '../config';
 import { refundLegalDue } from './deadline';
@@ -112,7 +114,10 @@ export const paymentService = {
     callerScope,
     payerScope,
     buyerOrderScope,
-    readsAllPayments
+    readsAllPayments,
+    settledReceiptOf,
+    isOverRefunded
 };
 
+export type { SettledReceipt } from './receipt';
 export { paymentAttentionMinutes } from '../config';

@@ -7,13 +7,14 @@
  * @see docs/modules/tax-rules.md#what-is-in-force-on-a-day
  */
 
-import type { StampRule, VatCategory } from '@types';
+import type { GoodwillVatWindow, StampRule, VatCategory } from '@types';
 import {
     countrySettingRepository,
     exemptionReasonRepository,
     taxRateRepository
 } from '../repository';
 import type { ExemptionReasonRow } from '../model';
+import { shopDayOf } from '@modules/shop';
 import { vatRules } from '../vat.generated';
 
 /** A tax class a product may carry: a rated one, or the zero class. */
@@ -25,6 +26,8 @@ export interface CountryRules {
     allowedCategories: VatCategory[];
     /** The stamp-duty rule; absent where it does not apply. */
     stamp?: StampRule;
+    /** How long a goodwill refund still carries its VAT back; absent where there is no window. */
+    goodwillVatWindow?: GoodwillVatWindow;
     /** The exemption reasons in force, one per key. */
     exemptionReasons: ExemptionReasonRow[];
 }
@@ -39,6 +42,41 @@ export const rateFor = (taxClass: VatClass, at: Date): Promise<number | undefine
     taxClass === vatRules.zeroClass
         ? Promise.resolve(0)
         : taxRateRepository.newestOf(taxClass, at).then((row) => row?.rate);
+
+/**
+ * The day (a shop day, `YYYY-MM-DD`) the entry in force for a class on a day started.
+ * @param taxClass - the class, `zero` having no entry
+ * @param at - the instant asked about
+ * @returns the start day of that entry; `undefined` for the zero class or a class with none in force
+ */
+export const rateStartedOn = (taxClass: VatClass, at: Date): Promise<string | undefined> =>
+    taxClass === vatRules.zeroClass
+        ? Promise.resolve(undefined)
+        : taxRateRepository
+              .newestOf(taxClass, at)
+              .then((row) => (row === undefined ? undefined : shopDayOf(row.validFrom)));
+
+/**
+ * The day (a shop day, `YYYY-MM-DD`) a rate class first has an entry.
+ * @param taxClass - the class, `zero` having none
+ * @returns the day of its first entry; `undefined` for the zero class or a class with none
+ */
+export const firstRateDay = (taxClass: VatClass): Promise<string | undefined> =>
+    taxClass === vatRules.zeroClass
+        ? Promise.resolve(undefined)
+        : taxRateRepository
+              .firstStartOf(taxClass)
+              .then((start) => (start === undefined ? undefined : shopDayOf(start)));
+
+/**
+ * The day (a shop day, `YYYY-MM-DD`) an exemption reason key first has an entry.
+ * @param key - the reason's key as the country's list names it
+ * @returns the day of its first entry; `undefined` when there is none
+ */
+export const firstReasonDay = (key: string): Promise<string | undefined> =>
+    exemptionReasonRepository
+        .firstStartOf(key)
+        .then((start) => (start === undefined ? undefined : shopDayOf(start)));
 
 /**
  * The country's rules on a day: the newest setting started by then, and of each exemption reason
@@ -56,6 +94,14 @@ export const countryRulesAt = (at: Date): Promise<CountryRules> =>
         return {
             allowedCategories: setting?.allowedCategories ?? [],
             ...(setting?.stamp ? { stamp: setting.stamp } : {}),
+            ...(setting?.goodwillVatWindow ? { goodwillVatWindow: setting.goodwillVatWindow } : {}),
             exemptionReasons: [...winners.values()]
         };
     });
+
+/**
+ * Whether a country is a member state of the European Union, by the list in `shared/rules/vat.yaml`.
+ * @param country - an ISO 3166-1 alpha-2 code
+ */
+export const isEuMember = (country: string): boolean =>
+    vatRules.euMembers.some((member) => member === country);

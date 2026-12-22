@@ -11,8 +11,13 @@
 
 import { shopCountry, shopDayOf, startOfShopDay } from '@modules/shop';
 import { defaultsFor } from '../defaults';
-import { taxRateRepository } from '../repository';
-import type { TaxRateDocument } from '../model';
+import { taxRulesService } from '../services';
+import {
+    countrySettingRepository,
+    exemptionReasonRepository,
+    taxRateRepository
+} from '../repository';
+import { taxRateModel, type TaxRateDocument } from '../model';
 import type { VatClass } from '../services';
 
 /**
@@ -62,6 +67,23 @@ export const seedStartingRates = (): Promise<void> =>
         ).then(() => undefined);
     });
 
+/**
+ * Write the starting exemption reasons and country rule (stamp rule, goodwill window) when none
+ * exist, as `tax-rules:bootstrap` writes them. {@link seedStartingRates} leaves them out, so a
+ * flow that needs an exempt line's reason, or the country's stamp rule, calls this too.
+ * @returns when they are in place
+ */
+export const seedStartingRules = (): Promise<void> =>
+    taxRulesService.bootstrap(shopCountry()).then(() => undefined);
+
+/**
+ * A starting exemption reason of the shop's country, as `tax-rules:bootstrap` stores it.
+ * @param key - the reason's key, e.g. `art_10`
+ * @returns the reason, or `undefined` when the country starts none by that key
+ */
+export const startingReason = (key: string) =>
+    defaultsFor(shopCountry())?.exemptionReasons.find((entry) => entry.key === key);
+
 /** What a test may state of a rate entry; the rest takes a default. */
 export interface RateOverrides {
     /** The class the entry is for. */
@@ -93,3 +115,55 @@ export const addRate = ({
         createdAt: createdAt ?? new Date(),
         createdBy: 'system'
     });
+
+/**
+ * Remove every rate of a class, so a test can build its own history for it.
+ * @param taxClass - the class to clear
+ */
+export const clearRates = (taxClass: RateOverrides['taxClass']): Promise<void> =>
+    taxRateModel.deleteMany({ taxClass }).then(() => undefined);
+
+/**
+ * Let the country's products carry these VAT categories from today on, as a newer country-setting
+ * entry (it replaces the starting entry whole, stamp rule included).
+ * @param allowedCategories - the categories a product may carry
+ * @returns when the entry is stored
+ */
+export const allowCategories = (
+    allowedCategories: Parameters<typeof countrySettingRepository.create>[0]['allowedCategories']
+): Promise<void> =>
+    countrySettingRepository
+        .create({
+            allowedCategories,
+            validFrom: startOfShopDay(shopDayOf(new Date())),
+            createdAt: new Date(),
+            createdBy: 'system'
+        })
+        .then(() => undefined);
+
+/**
+ * Add an exemption reason, in force from today unless told otherwise: one the starting values do not
+ * carry, so a test can give a line the Natura code it needs.
+ * @param reason - the reason's key, the Natura code it prints and, optionally, its first day
+ * @returns when the entry is stored
+ */
+export const addExemptionReason = ({
+    key,
+    naturaCode,
+    validFrom
+}: {
+    key: string;
+    naturaCode: string;
+    validFrom?: Date;
+}): Promise<void> =>
+    exemptionReasonRepository
+        .create({
+            key,
+            text: `Reason ${key}`,
+            naturaCode,
+            legalReference: `Law of ${key}`,
+            validFrom: validFrom ?? startOfShopDay(shopDayOf(new Date())),
+            createdAt: new Date(),
+            createdBy: 'system'
+        })
+        .then(() => undefined);

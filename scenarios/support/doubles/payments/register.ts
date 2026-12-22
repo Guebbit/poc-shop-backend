@@ -33,6 +33,8 @@ const lazyFakePaymentProvider: PaymentProvider = {
         loadFakePaymentProvider().then((provider) =>
             provider.confirm(providerRef, paymentMethodRef)
         ),
+    cardCountryOf: (paymentMethodRef) =>
+        loadFakePaymentProvider().then((provider) => provider.cardCountryOf?.(paymentMethodRef)),
     retrieve: (providerRef) =>
         loadFakePaymentProvider().then((provider) => provider.retrieve(providerRef)),
     refund: (providerRef, charge, idempotency) =>

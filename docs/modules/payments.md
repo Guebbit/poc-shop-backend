@@ -31,6 +31,7 @@ flowchart LR
     shop["shop"]
     shop_tasks["shop-tasks"]
     stats["stats"]
+    tax_rules["tax-rules"]
 
     cart --> payments
     invoicing --> payments
@@ -39,11 +40,13 @@ flowchart LR
     stats --> payments
     payments --> orders
     payments --> shop
+    payments --> tax_rules
     orders -. "order.canceled" .-> payments
     orders -. "order.created" .-> payments
     payments -. "payment.refunded" .-> invoicing
     payments -. "payment.refunded" .-> returns
     payments -. "payment.amount_mismatch" .-> shop_tasks
+    payments -. "payment.digital_country_unverified" .-> shop_tasks
     payments -. "payment.dispute_opened" .-> shop_tasks
     payments -. "payment.dispute_updated" .-> shop_tasks
     payments -. "payment.refund_canceled" .-> shop_tasks
@@ -60,7 +63,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders core;
-    class invoicing,returns,shop,shop_tasks,stats supporting;
+    class invoicing,returns,shop,shop_tasks,stats,tax_rules supporting;
     class payments centre;
 ```
 
@@ -315,6 +318,17 @@ Payments feeds the order's [timeline](./orders.md#the-timeline) through `orderSe
 in the transaction of the fact each row describes, so a write that lost its race leaves no row.
 
 Full detail: [The staff Payments page, mails and retention](./payments-staff-and-retention.md#the-order-timeline).
+
+## Who is told {#who-is-told}
+
+Two events this module writes tell staff, both through `shop-tasks` ([the to-dos](./shop-tasks-todos.md)):
+
+| Event                                                                                                | To-do                                                                                                      | Who                              |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `payment.digital_country_unverified` (outbox, with the settlement)                                   | `digital_country_unverified`: a digital order paid by transfer, or by a provider that gave no card country | the holders of `OrderEditing`    |
+| `payment.return_refund_short` with the cause `chargeback_lost` (outbox, in the return's transaction) | `return_refund_short`: the bank already took the money back; do not refund it again                        | the holders of `ReturnReceiving` |
+
+The buyer is told nothing by either. Staff guide: [Goods back after a lost chargeback](../use-the-shop/when-something-goes-wrong-returns.md#goods-after-chargeback).
 
 ## Configuration
 

@@ -214,11 +214,16 @@ export interface PaymentDocument extends Document {
     providerRef?: string;
     /** The only card digits a payment system may remember. */
     cardLast4?: string;
+    /** The ISO-3166 country the card was issued in, when the provider reported it. Stored, never published. */
+    cardCountry?: string;
     /** How the money moved. `card` for the intent path; the other three only from recording by hand. */
     method: PaymentMethod;
     /** A bank transaction id, a receipt number — set only by recording a payment by hand. */
     reference?: string;
-    /** When the money actually arrived, as the admin reported it — set only by recording by hand. */
+    /**
+     * The one money date, for every method: a card's capture time (the provider's `chargedAt`,
+     * set when it succeeds), or the arrival day staff typed when recording by hand.
+     */
     receivedAt?: Date;
     /**
      * The RF creditor reference the buyer writes into a bank transfer, minted when the transfer
@@ -375,12 +380,15 @@ export const paymentSchema = new Schema<PaymentDocument>(
         cardLast4: {
             type: String
         },
+        cardCountry: {
+            type: String
+        },
         method: {
             type: String,
             enum: Object.values(PaymentMethod),
             required: true
         },
-        /** Offline-only. Not `required`: a card payment has neither. */
+        /** Offline-only. Not `required`: a card payment has none. */
         reference: {
             type: String,
             maxlength: 120
@@ -482,14 +490,15 @@ const wireRefund = (refund: Record<string, unknown>): Record<string, unknown> =>
  * repository factory for its lean reads (see `normalize` in
  * @infrastructure/persistence/create-repository).
  *
- * `providerRef` is omitted here rather than left to each caller: it is internal bookkeeping (a
- * provider handle) no client operation reads, and the contract declares
+ * `providerRef` (and `cardCountry`, kept only for the settlement's own checks) is omitted here rather
+ * than left to each caller: it is internal bookkeeping no client operation reads, and the contract declares
  * `additionalProperties: false`, so a serializer that let it through would fail the spec as well
  * as publish it.
  */
 export const applyPaymentTransform = applySerialization(paymentSchema, {
     omit: [
         'providerRef',
+        'cardCountry',
         'transferReference',
         'payBy',
         'handledCancelEvents',

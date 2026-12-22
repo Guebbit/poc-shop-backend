@@ -4,6 +4,7 @@ tags: [tier:shop]
 dependsOn:
     - orders # a payment freezes an order's total; a refunding cancel opens the refund
     - shop # the zone a transfer's pay-by deadline is printed in
+    - tax-rules # the goodwill refund window of the country in force on the sale day
 rateLimits:
     paymentWebhook:
         name: Payment webhook deliveries

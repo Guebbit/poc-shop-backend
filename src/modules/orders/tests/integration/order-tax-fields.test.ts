@@ -10,7 +10,7 @@ import { api, authenticateAs } from '@tests/http';
 import { callerContextAs } from '@tests/callers';
 import { asSuccess } from '@tests/response';
 import { createProduct } from '@modules/products/tests/factories';
-import { addRate, dayFromToday } from '@modules/tax-rules/tests/factories';
+import { addRate, dayFromToday, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { startOfShopDay } from '@modules/shop';
 import { createOrder, orderRepository, toOrderItem } from '@modules/orders/tests/factories';
 import { orderService } from '../../services';
@@ -44,6 +44,38 @@ describe('GET /orders/{id} — the VAT fields on the response', () => {
         expect(response.body.taxTotal).toBe('7.18');
     });
 
+    it('publishes an exempt line’s category and no reason, which stays stored on the order', async () => {
+        await seedStartingRules();
+        const { bearer, user } = await authenticateAs('admin');
+        const course = await createProduct({
+            price: '40.00',
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+        const order = await createOrder(user, [toOrderItem(course, 1)]);
+
+        const response = await api()
+            .get(`/orders/${String(order._id)}`)
+            .set('Authorization', bearer);
+
+        expect(response.status).toBe(200);
+        const { product } = response.body.items[0];
+        expect(product.vatCategory).toBe('E');
+        for (const hidden of ['taxClass', 'vatExemptionReason', 'naturaCode', 'legalReference'])
+            expect(product).not.toHaveProperty(hidden);
+        expect(response.body.taxSummary.map((row: { category: string }) => row.category)).toEqual([
+            'E'
+        ]);
+        const reloaded = await orderRepository.findById(String(order._id));
+        const stored = reloaded?.items[0].product;
+        expect(stored).toMatchObject({
+            vatExemptionReason: 'art_10',
+            naturaCode: 'N4',
+            legalReference: 'art. 10 DPR 633/72'
+        });
+    });
+
     /**
      * With every shipped item free, the shipping is a service of its own at the standard rate the
      * order froze: its VAT lands in that rate's row and in the shipping split.
@@ -64,7 +96,7 @@ describe('GET /orders/{id} — the VAT fields on the response', () => {
         expect(response.body.taxTotal).toBe('0.90');
         expect(response.body.shippingTaxAmount).toBe('0.90');
         expect(response.body.taxSummary).toEqual([
-            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+            { category: 'S', rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
         ]);
         // The frozen rate only feeds the breakdown; it is not a field of the contract.
         expect(response.body).not.toHaveProperty('standardTaxRate');
@@ -90,7 +122,7 @@ describe('GET /orders/{id} — the VAT fields on the response', () => {
 
         expect(response.body.shippingTaxAmount).toBe('0.90');
         expect(response.body.taxSummary).toEqual([
-            { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
+            { category: 'S', rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' }
         ]);
     });
 

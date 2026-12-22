@@ -35,7 +35,7 @@ import { appendTimeline } from './timeline';
 import { toObjectId } from '@infrastructure/persistence/create-repository';
 import { BACKORDER_PROMISE_DAYS, shopCurrency } from '@modules/shop';
 import { termsVersion } from '@modules/account';
-import type { OrderAddress } from '@types';
+import type { OrderAddress, OrderBillingAddress } from '@types';
 
 /**
  * One line ready to be written: the request's own `{productId, quantity}` plus its resolved
@@ -81,7 +81,11 @@ export interface PlaceOrderInput {
     paymentMethod?: string;
     shipping?: PlaceOrderShipping;
     /** Who the order is invoiced to; `undefined` writes no `billingAddress` (the admin's own `POST /orders`). */
-    billingAddress?: OrderAddress;
+    billingAddress?: OrderBillingAddress;
+    /** Checkout only: the buyer ticked "I want an invoice"; the invoice issued at payment reads it from the order. */
+    invoiceRequested?: boolean;
+    /** Checkout only: the buyer confirmed the billing country the card's country disagreed with. */
+    billingCountryConfirmed?: boolean;
     /** Free-text notes the buyer left at checkout — `undefined` writes no `notes` field at all. */
     notes?: string;
     /** Checkout only: the buyer accepted the Terms, so the order freezes the version in force. */
@@ -289,6 +293,12 @@ export const placeOrder = async (input: PlaceOrderInput): Promise<PlaceOrderOutc
             ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
             ...(input.shipping?.address ? { shippingAddress: input.shipping.address } : {}),
             ...(input.billingAddress ? { billingAddress: input.billingAddress } : {}),
+            ...(input.invoiceRequested === undefined
+                ? {}
+                : { invoiceRequested: input.invoiceRequested }),
+            ...(input.billingCountryConfirmed === undefined
+                ? {}
+                : { billingCountryConfirmed: input.billingCountryConfirmed }),
             /**
              * Priced off THESE frozen lines' total — the free-above rule prices the basket being
              * bought, not a later edit of it. See `PlaceOrderShipping.priceFor`'s own docblock.

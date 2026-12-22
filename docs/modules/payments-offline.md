@@ -76,6 +76,20 @@ whatever the order says, so they read nothing.
 
 <a id="refund-records"></a>
 
+## The received day {#the-received-day}
+
+Recording an offline payment names the day the money arrived (`receivedAt`, optional: the moment of recording when absent). **That day, not the
+day it was typed in, decides the VAT rate and the invoice's date** ([the tax point](./orders.md#the-tax-point)). A card payment fills the same
+field from its capture time, so `receivedAt` is one money date for every method.
+
+- It is a day on the shop's calendar; the staff form sends midnight in the shop's zone.
+- It cannot be in the future.
+- **A day with nothing in force is refused.** Before the payment row is written, orders is asked whether the order can be priced that day: a rate for
+  each line's class and for `standard`, and a reason key in force on the lines that stay at 0 %. Otherwise the answer is 422 on the field
+  `receivedAt`, naming the class or reason and the day its first entry starts. The fix is to add the earlier rate or reason entry (a rate or reason may start
+  before its first entry, see [tax-rules](./tax-rules.md#before-the-first-entry)), then record the payment.
+- Record a bank transfer **on the day it arrives**, because the invoice takes that date. How late a transfer may be recorded: see the staff guide.
+
 ## Bank transfer {#bank-transfer}
 
 At checkout the customer may choose `bank_transfer` instead of `card` — `GET /payments/methods`

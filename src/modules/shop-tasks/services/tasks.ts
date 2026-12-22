@@ -15,8 +15,17 @@ import type { DomainEventMap, DomainEventMeta } from '@kernel/events';
 import { paymentAttentionMinutes, paymentService, type RefundDue } from '@modules/payments';
 import { shopCountry, shopTimezone } from '@modules/shop';
 import { taskService } from '@modules/tasks';
+import { invoicingService } from '@modules/invoicing';
 import {
     accountReviewOpening,
+    creditNoteReviewOpening,
+    digitalCountryUnverifiedOpening,
+    digitalNearPauseOpening,
+    digitalPausedOpening,
+    einvoiceRejectedOpening,
+    invoiceReissueReviewOpening,
+    stampOutsideSdiOpening,
+    taxCategoryReviewOpening,
     amountMismatchOpening,
     consentDueOpening,
     disputeAwaitingBankOpening,
@@ -387,13 +396,141 @@ export const shopTasks = {
             })
         ),
 
-    /** `order.canceled`: nothing is owed stock for a canceled order. */
-    onOrderCanceled: (payload: { orderId: string }) =>
+    /**
+     * `order.canceled`: nothing is owed stock for a canceled order. An operator's cancel with no
+     * refund while the invoice still stands opens a credit-note review; a cancel by loss never does.
+     */
+    onOrderCanceled: (payload: DomainEventMap['order.canceled'], meta: DomainEventMeta) =>
         guarded('order.canceled', () =>
-            taskService.clearSystemTasks([TaskKind.paid_without_hold], {
-                type: 'order',
-                id: payload.orderId
-            })
+            taskService
+                .clearSystemTasks([TaskKind.paid_without_hold], {
+                    type: 'order',
+                    id: payload.orderId
+                })
+                .then(() =>
+                    payload.cause === 'operator' && !payload.refund
+                        ? invoicingService.hasCreditLeft(payload.orderId)
+                        : false
+                )
+                .then((left) =>
+                    left
+                        ? taskService.openSystemTask(
+                              {
+                                  ...creditNoteReviewOpening(
+                                      payload.orderId,
+                                      'the order was canceled by staff with no refund, and its invoice still stands.',
+                                      new Date()
+                                  ),
+                                  work: orderWork(payload.orderId)
+                              },
+                              meta
+                          )
+                        : undefined
+                )
+        ),
+
+    /** `invoicing.credit_note_short`: a refund asked for more than the invoice had left. */
+    onCreditNoteShort: (
+        payload: DomainEventMap['invoicing.credit_note_short'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.credit_note_short', () =>
+            paymentService
+                .isOverRefunded(payload.paymentId)
+                .then((over) =>
+                    open(
+                        creditNoteReviewOpening(
+                            payload.orderId,
+                            `a refund of ${payload.asked} was bigger than what the invoice had left: the credit note covers ${payload.credited}, ${payload.uncovered} has none.` +
+                                (over
+                                    ? ' The payment is also over-refunded: see it on the payments page.'
+                                    : ''),
+                            new Date(),
+                            payload.paymentId
+                        ),
+                        orderWork(payload.orderId),
+                        meta
+                    )
+                )
+        ),
+
+    /** `invoicing.einvoice_rejected`: the network refused an invoice. */
+    onEinvoiceRejected: (
+        payload: DomainEventMap['invoicing.einvoice_rejected'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.einvoice_rejected', () =>
+            open(einvoiceRejectedOpening(payload, new Date()), orderWork(payload.orderId), meta)
+        ),
+
+    /** `cart.digital_cross_border_paused`: checkout refused a digital sale to another EU country. */
+    onDigitalPaused: (
+        payload: DomainEventMap['cart.digital_cross_border_paused'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('cart.digital_cross_border_paused', () =>
+            open(digitalPausedOpening(payload, new Date()), PAGES.invoicingSettings, meta)
+        ),
+
+    /** `invoicing.digital_cross_border_near_pause`: this year's count is near the stop mark. */
+    onDigitalNearPause: (
+        payload: DomainEventMap['invoicing.digital_cross_border_near_pause'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.digital_cross_border_near_pause', () =>
+            open(digitalNearPauseOpening(payload, new Date()), PAGES.invoicingSettings, meta)
+        ),
+
+    /** `payment.digital_country_unverified`: digital goods paid with no card country to check. */
+    onDigitalCountryUnverified: (
+        payload: DomainEventMap['payment.digital_country_unverified'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('payment.digital_country_unverified', () =>
+            open(
+                digitalCountryUnverifiedOpening(payload.orderId, new Date()),
+                orderWork(payload.orderId),
+                meta
+            )
+        ),
+
+    /**
+     * `invoicing.invoice_reissued_adjusted`: a reissue carries adjustment lines. A later reissue
+     * replaces the open to-do, so it never names a cancelled invoice.
+     */
+    onInvoiceReissuedAdjusted: (
+        payload: DomainEventMap['invoicing.invoice_reissued_adjusted'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.invoice_reissued_adjusted', () =>
+            open(
+                invoiceReissueReviewOpening(payload, new Date()),
+                orderWork(payload.orderId),
+                meta,
+                {
+                    replaceOpen: {
+                        note: 'Replaced: the invoice was reissued again; see the new to-do.'
+                    }
+                }
+            )
+        ),
+
+    /** `order.line_category_unresolved`: lines kept a taxed rate after their class dropped to 0 %. */
+    onLineCategoryUnresolved: (
+        payload: DomainEventMap['order.line_category_unresolved'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('order.line_category_unresolved', () =>
+            open(taxCategoryReviewOpening(payload, new Date()), orderWork(payload.orderId), meta)
+        ),
+
+    /** `invoicing.stamp_outside_sdi`: a stamp that did not go through SdI. */
+    onStampOutsideSdi: (
+        payload: DomainEventMap['invoicing.stamp_outside_sdi'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.stamp_outside_sdi', () =>
+            open(stampOutsideSdiOpening(payload, new Date()), orderWork(payload.orderId), meta)
         ),
 
     /** `shipment.shipped`: the goods left, so the order has stock and the delay is over. */

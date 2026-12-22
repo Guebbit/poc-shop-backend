@@ -159,6 +159,54 @@ export const categoryTotals = (window: ReportWindow): Promise<CategoryTotal[]> =
             }))
         );
 
+/**
+ * The categories each named order line froze, for the refunds a credit note took off a category.
+ * @param lines - the (order, product) pairs a credit document refers to
+ * @returns the categories of each pair, keyed `orderId|productId`; a pair with none is absent
+ */
+export const categoriesOfLines = (
+    lines: readonly { orderId: string; productId: string }[]
+): Promise<Map<string, string[]>> =>
+    lines.length === 0
+        ? Promise.resolve(new Map<string, string[]>())
+        : orderRepository
+              .aggregate<{ _id: { orderId: unknown; productId: unknown }; categories: string[] }>([
+                  {
+                      $match: {
+                          _id: {
+                              $in: [...new Set(lines.map(({ orderId }) => orderId))].map((id) =>
+                                  toObjectId(id)
+                              )
+                          }
+                      }
+                  },
+                  { $unwind: '$items' },
+                  {
+                      $match: {
+                          'items.product._id': {
+                              $in: [...new Set(lines.map(({ productId }) => productId))].map((id) =>
+                                  toObjectId(id)
+                              )
+                          }
+                      }
+                  },
+                  {
+                      $project: {
+                          _id: { orderId: '$_id', productId: '$items.product._id' },
+                          categories: { $ifNull: ['$items.product.categories', []] }
+                      }
+                  }
+              ])
+              .then(
+                  (rows): Map<string, string[]> =>
+                      new Map(
+                          rows.map((row) => [
+                              `${String(row._id.orderId)}|${String(row._id.productId)}`,
+                              row.categories
+                          ])
+                      )
+              );
+
 /** One product's units per bucket, and its title as the orders froze it. */
 export interface ProductSeriesRead {
     title?: string;

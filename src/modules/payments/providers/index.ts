@@ -60,6 +60,15 @@ export interface ProviderPaymentState {
      * the money to THIS payment row, so an intent that belongs to another one is caught.
      */
     paymentId?: string;
+    /**
+     * When the provider counts the money as collected (Stripe: the `charge.succeeded` time, never
+     * the intent's or charge's creation). Required of every provider's `succeeded`: settlement
+     * stores it as the payment's `receivedAt`, the day VAT is rated on. Optional on the type only
+     * because a hand-recorded payment settles through the same shape with no provider.
+     */
+    chargedAt?: Date;
+    /** The ISO-3166 country the card was issued in, when the provider knows it; absent otherwise. */
+    cardCountry?: string;
 }
 
 /** What `prepare` hands back: the reference we persist, and the secret the browser finishes with. */
@@ -211,6 +220,16 @@ export interface PaymentProvider {
      * @returns the state the provider reached; a decline is an answer, only transport failures throw
      */
     confirm(providerRef: string, paymentMethodRef: string): Promise<ProviderPaymentState>;
+
+    /**
+     * The ISO-3166 country the card behind a payment method was issued in, read BEFORE the charge
+     * (Stripe: the payment method's `card.country`). Optional: an adapter that cannot tell does not
+     * implement it, and a digital order paid that way is flagged for staff instead of checked.
+     *
+     * @param paymentMethodRef - the provider's opaque handle for the card (`pm_…`)
+     * @returns the country, or `undefined` when the provider does not say
+     */
+    cardCountryOf?(paymentMethodRef: string): Promise<string | undefined>;
 
     /**
      * Read the authoritative state back. The reconciliation path, and what the browser's "I have

@@ -630,7 +630,7 @@ describe('GET /orders/{id}/timeline', () => {
         const buyer = await authenticateAs('user');
         const order = await seedOrderFor(buyer.user);
         const id = String(order._id);
-        await markPaid(id, 'card');
+        await markPaid(id, 'card', new Date());
         await api()
             .post(`/orders/${id}/override-status`)
             .set('Authorization', staff.bearer)

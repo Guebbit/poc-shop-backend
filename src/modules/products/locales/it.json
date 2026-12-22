@@ -1,5 +1,11 @@
 {
     "products": {
+        "vat-category-needs-zero-rate": "Una categoria IVA vale solo con la classe fiscale allo 0 %",
+        "vat-category-required": "Un prodotto allo 0 % di IVA richiede una categoria",
+        "vat-category-not-allowed": "Il paese non consente questa categoria IVA",
+        "vat-reason-required": "Un prodotto esente richiede un motivo di legge",
+        "vat-reason-not-allowed": "Un prodotto con aliquota zero non ha un motivo di legge",
+        "vat-reason-not-in-force": "Nessun motivo di legge di questo tipo è in vigore oggi",
         "not-found": "Il prodotto richiesto non è stato trovato.",
         "field-price-extra-decimals": "Il prezzo può avere al massimo {{places}} decimali in {{currency}}",
         "field-release-date-too-far": "La data di uscita può essere al massimo tra un anno",
@@ -15,7 +21,8 @@
             "priceMax": "prezzo massimo",
             "priceMin": "prezzo minimo",
             "purchasable": "acquistabile",
-            "rateType": "tipo di aliquota",
+            "vatCategory": "categoria IVA",
+            "vatExemptionReason": "motivo di legge",
             "requiresShipping": "richiede spedizione",
             "sku": "SKU",
             "tags": "tag",

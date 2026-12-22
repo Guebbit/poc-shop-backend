@@ -24,6 +24,7 @@ import { zodProductCreateSchema, zodProductUpdateSchema } from '../model';
 import type { ProductDocument } from '../model';
 import { withTransaction } from '@infrastructure/runtime/database';
 import { finishCreate, finishUpdateById, insertProduct, updateByIdInTransaction } from './crud';
+import { taxTermsRefusal } from '../tax';
 
 /**
  * `ProductTranslationsWrite` (this module's own flat write shape, `{ title, description? } | null`
@@ -90,6 +91,8 @@ export const create = async (
     const { translations = {}, ...productFields } = data;
     const plan = await planTranslations('product', toUpsertTranslationsRequest(translations));
     if (!isTranslationPlan(plan)) return prefixTranslationErrors(plan);
+    const taxRefusal = await taxTermsRefusal(productFields);
+    if (taxRefusal) return taxRefusal;
 
     const product = await withTransaction((session) =>
         insertProduct(

@@ -23,8 +23,10 @@ import { paymentService } from '@modules/payments';
 import returnsModule from '../../module';
 import { returnService } from '../../services';
 import { RETURN_CLOSED } from '../../events';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /** The audit rows written since the test began. */
 let audited: AuditEntry[] = [];

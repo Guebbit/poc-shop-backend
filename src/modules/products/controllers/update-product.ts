@@ -4,7 +4,7 @@
  * shared `createUpdateController` factory. Both verbs delegate the product write and the
  * translation rows to `productService.updateById`, which already owns the 404 check and the
  * audit emit. The verb difference is only what an omission means: a PUT clears an omitted
- * clearable field (`taxClass`/`rateType`/`sku`/`weight`) — never the image, which an upload owns —
+ * clearable field (`taxClass`/`vatCategory`/`vatExemptionReason`/`sku`/`weight`) — never the image, which an upload owns —
  * and deletes every stored locale its `translations` leaves out; a PATCH leaves both alone.
  */
 

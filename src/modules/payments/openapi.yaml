@@ -20,6 +20,8 @@ x-error-codes:
     PAYMENT_REFUND_NOT_OPEN: { status: 409, description: 'The refund was already settled (another operator confirmed it first).' }
     PAYMENT_REFUND_IN_FLIGHT: { status: 409, description: 'The card refund has no final answer yet (an attempt is running, or the provider did not say whether the money moved), so it cannot be marked returned by hand.' }
     PAYMENT_NOT_RECONCILABLE: { status: 409, description: 'The payment is not refunded past what was paid, or staff already marked that excess reconciled.' }
+    PAYMENT_CARD_COUNTRY_NOT_SUPPORTED: { status: 422, description: 'The order sells digital content and the card was issued outside the EU, which the shop does not sell digital content to.' }
+    PAYMENT_CARD_COUNTRY_MISMATCH: { status: 422, description: 'The order sells digital content and the card''s EU country differs from the billing country. The buyer confirms it with `confirmCardCountry` on the confirm ("I confirm I live in X"), or at checkout.' }
     PAYMENT_CARD_NOT_AVAILABLE: { status: 409, description: 'This deployment has no card payment provider, so a card payment cannot be started.' }
 
 # This module's section of the account data export (`POST /account/export`): the bundler
@@ -97,7 +99,7 @@ paths:
                   schema: { type: string, format: date-time }
                 - name: receivedFrom
                   in: query
-                  description: Offline payments only — when the money arrived.
+                  description: When the money arrived (a card's capture time, or the day staff recorded).
                   schema: { type: string, format: date-time }
                 - name: receivedTo
                   in: query
@@ -758,7 +760,7 @@ paths:
             x-error-codes:
                 '401': [REAUTH_REQUIRED]
                 '409': [IDEMPOTENCY_IN_FLIGHT, PAYMENT_DECLINED, PAYMENT_NOT_CONFIRMABLE, PAYMENT_ORDER_NOT_PAYABLE]
-                '422': [IDEMPOTENCY_KEY_MISMATCH]
+                '422': [IDEMPOTENCY_KEY_MISMATCH, PAYMENT_CARD_COUNTRY_NOT_SUPPORTED, PAYMENT_CARD_COUNTRY_MISMATCH]
             security:
                 - bearerAuth: ['checkout:Cart']
             parameters:
@@ -1002,6 +1004,15 @@ components:
                 nextAction:
                     $ref: '#/components/schemas/PaymentNextAction'
                 # Staff only (`display:Payment`): the handle that finds the payment at the provider.
+                goodwillVatUntil:
+                    type: string
+                    format: date
+                    description: >-
+                        The last day, in the shop's time zone, on which a goodwill refund of this payment
+                        still carries its VAT back: the day the money was received plus the country's
+                        window. Past it a refund is still allowed, with a warning. Sent only to a caller
+                        holding `display:Payment`; absent when the country has no window or the money
+                        was not received yet.
                 providerRef:
                     type: string
                     description: >-
@@ -1039,9 +1050,10 @@ components:
                     type: string
                     format: date-time
                     description: >-
-                        When the money actually arrived, as the admin recording it reported —
-                        possibly earlier than `createdAt`. Set only by `POST
-                        /orders/{id}/payments`; absent from a card payment.
+                        When the money arrived, the day VAT is rated on. A card payment: the
+                        provider's capture time, set once it succeeded. A payment recorded by
+                        hand with `POST /orders/{id}/payments`: the arrival day staff typed,
+                        possibly earlier than `createdAt`.
                 clientSecret:
                     type: string
                     description: >-
@@ -1770,6 +1782,14 @@ components:
                         bracket, which is the reason this field is shaped the way it is. Must
                         contain a letter, so a card number (digits, with or without dashes) is a
                         422, never forwarded.
+                confirmCardCountry:
+                    type: boolean
+                    description: >-
+                        "I confirm I live in X": the same field and meaning as at checkout
+                        (`POST /cart/checkout`). Lets an EU card issued in another country than the
+                        billing one pay an order with digital lines; the buyer ticks it after a
+                        `PAYMENT_CARD_COUNTRY_MISMATCH`. A card outside the EU is refused whatever
+                        it says.
 
         PaymentMethodOption:
             type: object
@@ -1838,7 +1858,10 @@ components:
                 receivedAt:
                     type: string
                     format: date-time
-                    description: When the money arrived. Must not be in the future. Defaults to now.
+                    description: >-
+                        When the money arrived. Must not be in the future. Defaults to now. Refused
+                        with a 422 on this field when no VAT rate, or exemption reason, that the
+                        order needs is in force on that day.
 
         # Used by `POST /account/export` (`shared/contracts/openapi.root.yaml`) — minus `userId`
         # and `actions`: `userId` is redundant (an export already scopes every payment to the

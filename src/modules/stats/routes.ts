@@ -18,7 +18,8 @@ import {
     getPipelineStats,
     getProductSalesSeries,
     getProductStats,
-    getSalesStats
+    getSalesStats,
+    getStampDutyStats
 } from './controllers/get-stats';
 
 /** Express router for the sales numbers. */
@@ -29,6 +30,7 @@ router.use(getAuth, isAuth, requirePermission('read', 'Stats'));
 
 // `privateNoCache`: the browser may keep its own copy, revalidated every time; never a shared cache.
 router.get('/sales', privateNoCache, getSalesStats);
+router.get('/stamp-duty', privateNoCache, getStampDutyStats);
 router.get('/products', privateNoCache, getProductStats);
 router.get('/products/:productId', privateNoCache, getProductSalesSeries);
 router.get('/categories', privateNoCache, getCategoryStats);

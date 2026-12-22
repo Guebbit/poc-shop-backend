@@ -182,6 +182,21 @@ Reviving a dead row re-runs every listener of its event, so a consumer must be i
 `relayOutbox` refuses to run in any process where no module has subscribed — otherwise it would
 mark rows published with nobody listening.
 
+## Which VAT and invoicing events use it {#vat-and-invoicing-events}
+
+The event names and payloads are each module's `asyncapi.domain-events.yaml`. These ones came with the VAT and invoicing work, and where each goes:
+
+| Event                                       | Door                                     | Why                                                                                                                        |
+| ------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `invoicing.credit_note_short`               | outbox, in the credit note's transaction | a refund's credit note stopped short; staff are told                                                                       |
+| `invoicing.einvoice_rejected`               | outbox, with the rejection               | the network refused an invoice                                                                                             |
+| `invoicing.digital_cross_border_near_pause` | outbox, in the issuing transaction       | this year's count reached 90 % of the stop mark                                                                            |
+| `invoicing.invoice_reissued_adjusted`       | outbox, in the correction's transaction  | a reissue carries an adjustment line                                                                                       |
+| `invoicing.stamp_outside_sdi`               | outbox, in the issuing transaction       | a stamp on a document that did not go through SdI                                                                          |
+| `order.line_category_unresolved`            | outbox, in `markPaid`'s transaction      | a taxed line is 0 % on the payment day                                                                                     |
+| `payment.digital_country_unverified`        | outbox, with the settlement              | digital goods paid with no card country to check                                                                           |
+| `cart.digital_cross_border_paused`          | **in-process**                           | a refused checkout commits nothing for an outbox row to join; every refusal re-sends it and the open to-do is only touched |
+
 ## Limits, on purpose
 
 - **Order across aggregates is not promised.** Per aggregate only.

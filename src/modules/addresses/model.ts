@@ -21,6 +21,11 @@ export interface AddressItem {
     zip: string;
     country: string;
     phone?: string;
+    /** The buyer's IDs for an invoice, each encrypted like the postal fields. */
+    taxCode?: string;
+    vatNumber?: string;
+    /** Where the e-invoice network delivers to the buyer; the value is encrypted, the kind is a plain label. */
+    networkAddress?: { kind: 'sdi_code' | 'pec' | 'peppol_id'; value: string };
     /**
      * Exactly one entry carries `true` whenever the book is non-empty — maintained by the
      * repository's writes, never trusted from the client. Named `default` because that is the
@@ -45,6 +50,17 @@ const addressItemSchema = new Schema(
     {
         label: { type: String },
         ...postalAddressPaths,
+        taxCode: { type: String },
+        vatNumber: { type: String },
+        networkAddress: {
+            type: new Schema(
+                {
+                    kind: { type: String, enum: ['sdi_code', 'pec', 'peppol_id'], required: true },
+                    value: { type: String, required: true }
+                },
+                { _id: false }
+            )
+        },
         default: { type: Boolean, default: false }
     },
     /**

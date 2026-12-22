@@ -18,9 +18,10 @@ import type { InvoiceParty } from './model';
 export type InvoiceDocumentKind = 'invoice' | 'credit-note';
 
 /**
- * The party's fields, walked by both directions. Its own five postal ones plus the VAT number, not
- * the shared postal-address list: an invoice carries no phone, on purpose (data minimisation,
- * GDPR Art. 5(1)(c)), and the VAT number is the one thing an order's billing address adds.
+ * The party's fields, walked by both directions. Its own five postal ones plus the VAT number and
+ * the tax code, not the shared postal-address list: an invoice carries no phone, on purpose (data
+ * minimisation, GDPR Art. 5(1)(c)). The network address's value is encrypted too, under the
+ * {@link NETWORK_ADDRESS} field name; its kind is a plain label.
  */
 export const PARTY_FIELDS = [
     'fullName',
@@ -28,32 +29,48 @@ export const PARTY_FIELDS = [
     'city',
     'zip',
     'country',
-    'vatNumber'
-] as const satisfies readonly (PostalAddressField | 'vatNumber')[];
+    'vatNumber',
+    'taxCode'
+] as const satisfies readonly (PostalAddressField | 'vatNumber' | 'taxCode')[];
+
+/** The field name binding the network address's value, which sits one level down. */
+export const NETWORK_ADDRESS = 'networkAddress';
 
 /** The associated data binding one field of one document's address. */
 export const partyAad = (
     kind: InvoiceDocumentKind,
-    field: (typeof PARTY_FIELDS)[number],
+    field: (typeof PARTY_FIELDS)[number] | typeof NETWORK_ADDRESS,
     documentId: string
 ): string => `invoicing:${kind}.billingAddress.${field}:${documentId}`;
 
 /**
- * Rewrites every field of one party with `convert`. The VAT number is optional: absent stays
+ * Rewrites every field of one party with `convert`. The VAT number, tax code and network address are optional: absent stays
  * absent, never the string `"undefined"`.
  *
  * @param convert - receives the stored value and its field name
  */
 const mapParty = (
     party: InvoiceParty,
-    convert: (value: string, field: (typeof PARTY_FIELDS)[number]) => string
+    convert: (
+        value: string,
+        field: (typeof PARTY_FIELDS)[number] | typeof NETWORK_ADDRESS
+    ) => string
 ): InvoiceParty => ({
     fullName: convert(party.fullName, 'fullName'),
     street: convert(party.street, 'street'),
     city: convert(party.city, 'city'),
     zip: convert(party.zip, 'zip'),
     country: convert(party.country, 'country'),
-    ...(party.vatNumber === undefined ? {} : { vatNumber: convert(party.vatNumber, 'vatNumber') })
+    ...(party.vatNumber === undefined ? {} : { vatNumber: convert(party.vatNumber, 'vatNumber') }),
+    ...(party.taxCode === undefined ? {} : { taxCode: convert(party.taxCode, 'taxCode') }),
+    ...(party.networkAddress === undefined
+        ? {}
+        : {
+              networkAddress: {
+                  kind: party.networkAddress.kind,
+                  value: convert(party.networkAddress.value, NETWORK_ADDRESS)
+              }
+          })
 });
 
 /**

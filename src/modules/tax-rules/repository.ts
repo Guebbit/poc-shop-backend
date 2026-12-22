@@ -36,6 +36,8 @@ export const taxRateRepository: AppendOnlyLedger<TaxRateDocument, TaxRateRow> & 
     isEmpty: () => Promise<boolean>;
     /** The newest entry of one class started on or before `at`, or none. */
     newestOf: (taxClass: TaxRateRow['taxClass'], at: Date) => Promise<TaxRateRow | undefined>;
+    /** The start day of the class's first entry, or none when it has no entry. */
+    firstStartOf: (taxClass: TaxRateRow['taxClass']) => Promise<Date | undefined>;
 } = (() => {
     const base = createRepository<TaxRateDocument, TaxRateRow>(taxRateModel, {
         transform: applyTaxRateTransform
@@ -50,7 +52,14 @@ export const taxRateRepository: AppendOnlyLedger<TaxRateDocument, TaxRateRow> & 
                 .sort(NEWEST_FIRST)
                 .lean()
                 .exec()
-                .then((row) => base.normalize(row ? [row] : []).at(0))
+                .then((row) => base.normalize(row ? [row] : []).at(0)),
+        firstStartOf: (taxClass) =>
+            taxRateModel
+                .findOne({ taxClass })
+                .sort({ validFrom: 1 })
+                .lean()
+                .exec()
+                .then((row) => row?.validFrom)
     };
 })();
 
@@ -63,6 +72,8 @@ export const exemptionReasonRepository: AppendOnlyLedger<
     isEmpty: () => Promise<boolean>;
     /** Every entry started on or before `at`, newest first: the caller keeps the first of each key. */
     startedBy: (at: Date) => Promise<ExemptionReasonRow[]>;
+    /** The start day of the key's first entry, or none when it has no entry. */
+    firstStartOf: (key: string) => Promise<Date | undefined>;
 } = (() => {
     const base = createRepository<ExemptionReasonDocument, ExemptionReasonRow>(
         exemptionReasonModel,
@@ -78,7 +89,14 @@ export const exemptionReasonRepository: AppendOnlyLedger<
                 .sort(NEWEST_FIRST)
                 .lean()
                 .exec()
-                .then((rows) => base.normalize(rows))
+                .then((rows) => base.normalize(rows)),
+        firstStartOf: (key) =>
+            exemptionReasonModel
+                .findOne({ key })
+                .sort({ validFrom: 1 })
+                .lean()
+                .exec()
+                .then((row) => row?.validFrom)
     };
 })();
 

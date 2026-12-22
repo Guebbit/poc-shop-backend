@@ -13,10 +13,18 @@
  */
 
 import { Router } from 'express';
-import { getAuth, isAuth } from '@kernel/middlewares/authorizations';
+import { getAuth, isAuth, requirePermission } from '@kernel/middlewares/authorizations';
+import { privateNoCache } from '@infrastructure/http/middlewares/cache';
 import { getOrderInvoice } from './controllers/get-order-invoice';
 import { getOrderCreditNote } from './controllers/get-order-credit-note';
 import { getOrderCreditNotes } from './controllers/get-order-credit-notes';
+import {
+    getOneOrderDocument,
+    getOrderDocuments,
+    postOrderDocumentSend
+} from './controllers/order-documents';
+import { postOrderCreditNote, postOrderLineCategory } from './controllers/order-credit-by-hand';
+import { idempotencyKey } from '@infrastructure/http/middlewares/idempotency';
 import { invoicingLimiter } from './rate-limits';
 
 /** Express router for invoicing's download routes. */
@@ -37,3 +45,40 @@ router.get('/:id/credit-notes', getOrderCreditNotes);
 
 // GET /orders/:id/credit-notes/:creditNoteId — same reasoning as the invoice route above.
 router.get('/:id/credit-notes/:creditNoteId', invoicingLimiter, getOrderCreditNote);
+
+// The staff routes: a session only. A credit note by hand and a line-category fix reissue a numbered legal
+// document, so a retry carries an `Idempotency-Key` and a repeat of the same key issues nothing twice.
+// `create:CreditNote` carries a critical step-up, enforced with the permission.
+router.post(
+    '/:id/credit-notes',
+    requirePermission('create', 'CreditNote'),
+    idempotencyKey,
+    postOrderCreditNote
+);
+router.post(
+    '/:id/invoice/line-category',
+    requirePermission('create', 'CreditNote'),
+    idempotencyKey,
+    postOrderLineCategory
+);
+
+// The documents of an order, for staff who may see payments.
+router.get(
+    '/:id/documents',
+    requirePermission('display', 'Payment'),
+    privateNoCache,
+    getOrderDocuments
+);
+router.get(
+    '/:id/documents/:documentId',
+    requirePermission('display', 'Payment'),
+    privateNoCache,
+    getOneOrderDocument
+);
+router.post(
+    '/:id/documents/:documentId/send',
+    requirePermission('update', 'Order'),
+    requirePermission('display', 'Payment'),
+    idempotencyKey,
+    postOrderDocumentSend
+);

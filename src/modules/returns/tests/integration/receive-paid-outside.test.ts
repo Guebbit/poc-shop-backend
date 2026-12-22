@@ -28,8 +28,10 @@ import { fakePaymentProvider } from '@scenarios/support/doubles/payments/fake';
 import returnsModule from '../../module';
 import { returnService } from '../../services';
 import { returnRepository } from '../../repository';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 /** The audit rows written since the test began. */
 let audited: AuditEntry[] = [];

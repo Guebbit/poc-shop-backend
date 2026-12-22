@@ -27,6 +27,7 @@ flowchart LR
     cart["cart"]
     delivery["delivery"]
     inventory["inventory"]
+    invoicing["invoicing"]
     notifications["notifications"]
     orders["orders"]
     payments["payments"]
@@ -41,6 +42,7 @@ flowchart LR
     shop_tasks --> cart
     shop_tasks --> delivery
     shop_tasks --> inventory
+    shop_tasks --> invoicing
     shop_tasks --> notifications
     shop_tasks --> orders
     shop_tasks --> payments
@@ -51,6 +53,7 @@ flowchart LR
     shop_tasks --> tasks
     shop_tasks --> tax_rules
     shop_tasks --> wishlist
+    cart -. "cart.digital_cross_border_paused" .-> shop_tasks
     cart -. "cart.lines_removed" .-> shop_tasks
     cart -. "cart.merge_refused" .-> shop_tasks
     delivery -. "fulfillment_order.canceled" .-> shop_tasks
@@ -59,12 +62,19 @@ flowchart LR
     delivery -. "shipment.lost" .-> shop_tasks
     delivery -. "shipment.shipped" .-> shop_tasks
     inventory -. "inventory.hold_orphaned" .-> shop_tasks
+    invoicing -. "invoicing.credit_note_short" .-> shop_tasks
+    invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
+    invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
+    invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
+    invoicing -. "invoicing.stamp_outside_sdi" .-> shop_tasks
     orders -. "order.canceled" .-> shop_tasks
+    orders -. "order.line_category_unresolved" .-> shop_tasks
     orders -. "order.purchase_hold_placed" .-> shop_tasks
     orders -. "order.tax_rate_missing" .-> shop_tasks
     orders -. "purchase_hold.review_cleared" .-> shop_tasks
     orders -. "purchase_hold.review_flagged" .-> shop_tasks
     payments -. "payment.amount_mismatch" .-> shop_tasks
+    payments -. "payment.digital_country_unverified" .-> shop_tasks
     payments -. "payment.dispute_opened" .-> shop_tasks
     payments -. "payment.dispute_updated" .-> shop_tasks
     payments -. "payment.refund_canceled" .-> shop_tasks
@@ -86,7 +96,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders,products core;
-    class delivery,inventory,notifications,payments,returns,shop,stock_alerts,tax_rules,wishlist supporting;
+    class delivery,inventory,invoicing,notifications,payments,returns,shop,stock_alerts,tax_rules,wishlist supporting;
     class tasks generic;
     class shop_tasks centre;
 ```

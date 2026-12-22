@@ -220,7 +220,7 @@ request the caller is waiting on, so the service sends them itself:
 - the tracking-code notice of `delivery.shipment-shipped` (`mailTrackingChanged` in `delivery/services/notify.ts`)
 - the account links
 
-**Events that skip the outbox.** `cart.lines_removed` and `cart.merge_refused` (`cart/services/cleanup.ts`, `merge.ts`),
+**Events that skip the outbox.** `cart.lines_removed`, `cart.merge_refused` (`cart/services/cleanup.ts`, `merge.ts`) and `cart.digital_cross_border_paused` (`cart/services/digital-rules.ts`: a refused checkout commits nothing for an outbox row to join),
 `wishlist.items_removed`, `order.purchase_hold_placed` and `order.tax_rate_missing` are emitted in-process: a crash between the commit and the emit loses them.
 
 Why: a listener covers every path that announces the fact (a request, a sweep, a recovery job), and
@@ -251,7 +251,7 @@ Your host process then connects to that same mongod and finds a furnished shop. 
 one database.
 
 A deployment never runs any of it: `docker/deploy.sh <client>` starts the stack and its one-shot
-`setup` runs `db:sync`, then `access:bootstrap`, then `tax-rules:bootstrap` (the same scripts as `npm run deploy:setup`, started with `node --import tsx` because the image has no npm), which upserts the shop row and
+`setup` runs `db:sync`, then `access:bootstrap`, then `tax-rules:bootstrap`, then `invoicing:bootstrap` (the same scripts as `npm run deploy:setup`, started with `node --import tsx` because the image has no npm), which upserts the shop row, writes the starting VAT rates and the starting invoicing settings into empty stores, and
 nothing else, and `scenario:apply` refuses outright unless `NODE_ENV` is `development` or `test`.
 See [Deploy and rollback](../operate/deploy-and-rollback.md).
 

@@ -230,8 +230,43 @@ components:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CountryCode'
                 phone:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/AddressPhone'
+                taxCode:
+                    $ref: '#/components/schemas/AddressTaxCode'
+                vatNumber:
+                    $ref: '#/components/schemas/AddressVatNumber'
+                networkAddress:
+                    $ref: '#/components/schemas/AddressNetworkAddress'
                 default:
                     type: boolean
+
+        # The buyer's IDs, kept on the book entry so a checkout can copy them onto the order's
+        # billing address; which of them the shop asks for follows `GET /invoicing/settings/current`.
+        AddressTaxCode:
+            type: string
+            minLength: 4
+            maxLength: 20
+            description: The buyer's tax code (Italian `codice fiscale`).
+
+        AddressVatNumber:
+            type: string
+            minLength: 4
+            maxLength: 20
+            pattern: '^[A-Z]{2}[A-Za-z0-9]{2,18}$'
+            description: The buyer's VAT identification number, country prefix first (`IT01234567890`). Not checked against VIES.
+
+        AddressNetworkAddress:
+            type: object
+            additionalProperties: false
+            required: [kind, value]
+            description: Where the e-invoice network delivers an invoice to the buyer.
+            properties:
+                kind:
+                    type: string
+                    enum: [sdi_code, pec, peppol_id]
+                value:
+                    type: string
+                    minLength: 1
+                    maxLength: 254
 
         CreateAddressRequest:
             type: object
@@ -254,6 +289,12 @@ components:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CountryCode'
                 phone:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/AddressPhone'
+                taxCode:
+                    $ref: '#/components/schemas/AddressTaxCode'
+                vatNumber:
+                    $ref: '#/components/schemas/AddressVatNumber'
+                networkAddress:
+                    $ref: '#/components/schemas/AddressNetworkAddress'
                 # `true` claims the default slot, absent means "first entry becomes default, later
                 # ones do not". Only a create names it — afterwards the default is the book's
                 # pointer, moved by `PUT /account/addresses/{addressId}/default`.
@@ -287,6 +328,18 @@ components:
                     oneOf:
                         - $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/AddressPhone'
                         - type: 'null'
+                taxCode:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressTaxCode'
+                        - type: 'null'
+                vatNumber:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressVatNumber'
+                        - type: 'null'
+                networkAddress:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressNetworkAddress'
+                        - type: 'null'
 
         # PUT /account/addresses/{addressId} — RFC 9110 §9.3.4: the body IS the new resource, so
         # every writable field this resource has must be nameable and the identity fields are
@@ -313,6 +366,18 @@ components:
                 phone:
                     oneOf:
                         - $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/AddressPhone'
+                        - type: 'null'
+                taxCode:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressTaxCode'
+                        - type: 'null'
+                vatNumber:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressVatNumber'
+                        - type: 'null'
+                networkAddress:
+                    oneOf:
+                        - $ref: '#/components/schemas/AddressNetworkAddress'
                         - type: 'null'
 
         AddressesResponse:

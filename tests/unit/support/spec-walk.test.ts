@@ -171,6 +171,16 @@ describe('arbitraryFor', () => {
             expect(value === null || typeof value === 'string').toBe(true);
     });
 
+    it('keeps a number below its exclusiveMaximum, as a rate below 1 must be', () => {
+        const draws = fc.sample(
+            arbitraryFor({ type: 'number', minimum: 0, exclusiveMaximum: 1 }),
+            400
+        ) as number[];
+
+        expect(draws.every((value) => value >= 0 && value < 1)).toBe(true);
+        expect(draws).not.toContain(1);
+    });
+
     it('draws a map of objects', () => {
         const draws = fc.sample(
             arbitraryFor({

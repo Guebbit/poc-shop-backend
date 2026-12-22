@@ -9,7 +9,7 @@
 
 import { Types } from 'mongoose';
 import { setupTestDb } from '@tests/setup-test-db';
-import { asRole } from '@tests/callers';
+import { asRole, callerContextAs } from '@tests/callers';
 import { setEnvironment } from '@tests/environment';
 import { createUser } from '@modules/users/tests/factories';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
@@ -21,9 +21,11 @@ import { settleOutboxNudges } from '@kernel/outbox';
 import { registerModules } from '@kernel/registry';
 import { notificationsService } from '@modules/notifications';
 import { paymentAttentionMinutes, paymentService } from '@modules/payments';
+import { invoicingService } from '@modules/invoicing';
 import { shopTimezone } from '@modules/shop';
 import { dayInZone } from '@domain-primitives/time';
 import { findAllTasks } from '@modules/tasks/tests/factories';
+import { taskService } from '@modules/tasks';
 import { RefundFailureReason, TaskKind, TaskResolution, TaskStatus } from '@types';
 import { enabledModules } from '../../../../modules';
 
@@ -118,6 +120,53 @@ const SHORT: DomainEventMap['payment.return_refund_short'] = {
     opened: '70.00',
     currency: 'EUR',
     cause: 'used_up'
+};
+
+/** An order canceled with the cause and refund the cases vary. */
+const CANCELED = { orderId: ORDER } as const;
+
+/** A refund the credit note could not cover in full. */
+const CREDIT_SHORT: DomainEventMap['invoicing.credit_note_short'] = {
+    orderId: ORDER,
+    paymentId: PAYMENT,
+    refundId: 'ref1',
+    asked: '30.00',
+    credited: '10.00',
+    uncovered: '20.00'
+};
+
+/** An invoice the e-invoice network refused. */
+const REJECTED: DomainEventMap['invoicing.einvoice_rejected'] = {
+    orderId: ORDER,
+    documentId: new Types.ObjectId().toString(),
+    number: '2031-000007',
+    rejection: 'never_issued'
+};
+
+/** A reissue that needed an adjustment line. */
+const REISSUED: DomainEventMap['invoicing.invoice_reissued_adjusted'] = {
+    orderId: ORDER,
+    replacedInvoiceId: new Types.ObjectId().toString(),
+    invoiceId: new Types.ObjectId().toString(),
+    number: '2031-000008',
+    adjustments: [{ category: 'S', rate: 0.1, amount: '-50.00' }]
+};
+
+/** A line paid as taxed whose class went to 0 %. */
+const UNRESOLVED: DomainEventMap['order.line_category_unresolved'] = {
+    orderId: ORDER,
+    lines: [
+        { productId: new Types.ObjectId().toString(), taxClass: 'reduced', zeroSince: '2030-12-01' }
+    ],
+    paidOn: '2031-01-02'
+};
+
+/** A stamped invoice to a buyer outside Italy that SdI will not carry. */
+const STAMPED: DomainEventMap['invoicing.stamp_outside_sdi'] = {
+    orderId: ORDER,
+    documentId: new Types.ObjectId().toString(),
+    number: '2031-000009',
+    documentKind: 'invoice'
 };
 
 /** The dispute-opened event payload the cases publish. */
@@ -228,6 +277,86 @@ const OPENERS = [
         TaskKind.tax_rate_missing,
         'TaxRuleManagement',
         'tax-rules'
+    ],
+    [
+        'invoicing.credit_note_short',
+        () =>
+            emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, {
+                eventId: nextEventId()
+            }),
+        TaskKind.credit_note_review,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
+    ],
+    [
+        'invoicing.einvoice_rejected',
+        () => emitDomainEvent('invoicing.einvoice_rejected', REJECTED, { eventId: nextEventId() }),
+        TaskKind.einvoice_rejected,
+        'OrderEditing',
+        `orders/${ORDER}`
+    ],
+    [
+        'cart.digital_cross_border_paused',
+        () =>
+            emitDomainEvent(
+                'cart.digital_cross_border_paused',
+                { year: 2031, reason: 'stop_mark' },
+                { eventId: nextEventId() }
+            ),
+        TaskKind.digital_cross_border_paused,
+        'InvoicingSettingManagement',
+        'invoicing/settings'
+    ],
+    [
+        'invoicing.digital_cross_border_near_pause',
+        () =>
+            emitDomainEvent(
+                'invoicing.digital_cross_border_near_pause',
+                { orderId: ORDER, year: 2031, count: '8100.00', stopMark: '9000.00' },
+                { eventId: nextEventId() }
+            ),
+        TaskKind.digital_cross_border_near_pause,
+        'InvoicingSettingManagement',
+        'invoicing/settings'
+    ],
+    [
+        'payment.digital_country_unverified',
+        () =>
+            emitDomainEvent(
+                'payment.digital_country_unverified',
+                { orderId: ORDER, paymentId: PAYMENT },
+                { eventId: nextEventId() }
+            ),
+        TaskKind.digital_country_unverified,
+        'OrderEditing',
+        `orders/${ORDER}`
+    ],
+    [
+        'invoicing.invoice_reissued_adjusted',
+        () =>
+            emitDomainEvent('invoicing.invoice_reissued_adjusted', REISSUED, {
+                eventId: nextEventId()
+            }),
+        TaskKind.invoice_reissue_review,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
+    ],
+    [
+        'order.line_category_unresolved',
+        () =>
+            emitDomainEvent('order.line_category_unresolved', UNRESOLVED, {
+                eventId: nextEventId()
+            }),
+        TaskKind.tax_category_review,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
+    ],
+    [
+        'invoicing.stamp_outside_sdi',
+        () => emitDomainEvent('invoicing.stamp_outside_sdi', STAMPED, { eventId: nextEventId() }),
+        TaskKind.stamp_outside_sdi,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
     ],
     [
         'fulfillment_order.delayed (US)',
@@ -1234,5 +1363,138 @@ describe('an account the shop flagged for review', () => {
         const task = await onlyTask();
         expect(task.status).toBe(TaskStatus.resolved);
         expect(task.resolution).toBe(TaskResolution.cleared);
+    });
+});
+
+describe('the invoicing to-dos', () => {
+    it('opens a credit-note review once for a redelivered event', async () => {
+        await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, { eventId: 'dup-1' });
+        await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, { eventId: 'dup-1' });
+
+        const task = await onlyTask();
+        expect(task.link).toMatchObject({ type: 'payment', id: PAYMENT });
+
+        expect(task.message).toContain('30.00');
+        expect(task.message).toContain('20.00');
+        expect(task.message).not.toContain('over-refunded');
+    });
+
+    it('says so, and points to the payments page, when the payment is also over-refunded', async () => {
+        jest.spyOn(paymentService, 'isOverRefunded').mockResolvedValue(true);
+
+        await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, {
+            eventId: nextEventId()
+        });
+
+        const task = await onlyTask();
+        expect(task.message).toContain('over-refunded');
+    });
+
+    it('tells staff the payment day, the day the 0 % entry started and to ask the accountant', async () => {
+        await emitDomainEvent('order.line_category_unresolved', UNRESOLVED, {
+            eventId: nextEventId()
+        });
+
+        const task = await onlyTask();
+
+        expect(task.message).toContain('paid on 2031-01-02');
+        expect(task.message).toContain('0% since 2030-12-01');
+        expect(task.message).toContain('Ask your accountant');
+    });
+
+    it.each([
+        ['order.line_category_unresolved', UNRESOLVED, TaskKind.tax_category_review],
+        ['invoicing.stamp_outside_sdi', STAMPED, TaskKind.stamp_outside_sdi]
+    ] as const)(
+        'lets staff note and resolve a %s to-do with the existing actions',
+        async (name, payload, kind) => {
+            await emitDomainEvent(name, payload, { eventId: nextEventId() });
+            const task = await onlyTask();
+            const staff = callerContextAs('admin');
+
+            const noted = await taskService.addNote(
+                String(task._id),
+                'asked the accountant',
+                staff
+            );
+            const resolved = await taskService.resolve(String(task._id), staff);
+
+            expect(task.kind).toBe(kind);
+            expect(noted.success).toBe(true);
+            expect(resolved.success).toBe(true);
+            const closed = await onlyTask();
+            expect(closed.status).toBe(TaskStatus.resolved);
+        }
+    );
+
+    it('opens one to-do per stamped document, and none twice for a redelivered event', async () => {
+        await emitDomainEvent('invoicing.stamp_outside_sdi', STAMPED, { eventId: 'dup-2' });
+        await emitDomainEvent('invoicing.stamp_outside_sdi', STAMPED, { eventId: 'dup-2' });
+
+        const task = await onlyTask();
+        expect(task.kind).toBe(TaskKind.stamp_outside_sdi);
+    });
+
+    it('replaces the open reissue review when the invoice is reissued again, naming the new one', async () => {
+        await emitDomainEvent('invoicing.invoice_reissued_adjusted', REISSUED, {
+            eventId: nextEventId()
+        });
+        await emitDomainEvent(
+            'invoicing.invoice_reissued_adjusted',
+            { ...REISSUED, number: '2031-000099' },
+            { eventId: nextEventId() }
+        );
+
+        const tasks = await allTasks();
+        const open = tasks.filter((task) => task.status === TaskStatus.new);
+        expect(open).toHaveLength(1);
+        expect(open[0].message).toContain('2031-000099');
+        expect(open[0].message).not.toContain('2031-000008');
+    });
+
+    it('leaves the tax-category review open when the invoice is reissued, and opens a reissue review beside it', async () => {
+        await emitDomainEvent('order.line_category_unresolved', UNRESOLVED, {
+            eventId: nextEventId()
+        });
+        await emitDomainEvent('invoicing.invoice_reissued_adjusted', REISSUED, {
+            eventId: nextEventId()
+        });
+
+        const tasks = await allTasks();
+        const open = tasks.filter((task) => task.status === TaskStatus.new);
+
+        expect(open.map((task) => task.kind).toSorted()).toEqual(
+            [TaskKind.invoice_reissue_review, TaskKind.tax_category_review].toSorted()
+        );
+    });
+
+    it('opens one pause to-do however many checkouts are refused', async () => {
+        for (const eventId of ['p1', 'p2', 'p3'])
+            await emitDomainEvent(
+                'cart.digital_cross_border_paused',
+                { year: 2031, reason: 'stop_mark' },
+                { eventId }
+            );
+
+        expect(await allTasks()).toHaveLength(1);
+    });
+
+    it.each([
+        ['an operator cancel with no refund, the invoice standing', 'operator', false, true, 1],
+        ['an operator cancel with a refund', 'operator', true, true, 0],
+        ['an operator cancel with nothing left to credit', 'operator', false, false, 0],
+        ['a cancel by loss', 'lost', false, true, 0]
+    ] as const)('%s opens %i credit-note review', async (_name, cause, refund, left, expected) => {
+        jest.spyOn(invoicingService, 'hasCreditLeft').mockResolvedValue(left);
+
+        await emitDomainEvent(
+            'order.canceled',
+            { ...CANCELED, cause, refund },
+            { eventId: nextEventId() }
+        );
+
+        const everyTask = await allTasks();
+        const reviews = everyTask.filter((task) => task.kind === TaskKind.credit_note_review);
+        expect(reviews).toHaveLength(expected);
     });
 });

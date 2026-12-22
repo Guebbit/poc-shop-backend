@@ -22,6 +22,7 @@ beforeEach(() => {
 
 /** A single-line document billed to a business, whose number and VAT number the HTML must carry. */
 const DOCUMENT: EInvoicingDocument = {
+    id: 'doc-1',
     kind: 'invoice',
     number: '2026-000042',
     issuedAt: new Date('2026-03-01T00:00:00Z'),
@@ -49,7 +50,9 @@ const DOCUMENT: EInvoicingDocument = {
     taxTotal: '2.20',
     shippingNetAmount: '0.00',
     shippingTaxAmount: '0.00',
-    taxSummary: [{ rate: 0.22, netAmount: '10.00', taxAmount: '2.20', grossAmount: '12.20' }],
+    taxSummary: [
+        { category: 'S', rate: 0.22, netAmount: '10.00', taxAmount: '2.20', grossAmount: '12.20' }
+    ],
     shippingByRate: [],
     grandTotal: '12.20'
 };
@@ -133,7 +136,13 @@ describe('the invoice template', () => {
         const withShipping = await htmlOf({
             ...DOCUMENT,
             shippingByRate: [
-                { rate: 0.22, netAmount: '8.11', taxAmount: '1.79', grossAmount: '9.90' }
+                {
+                    category: 'S',
+                    rate: 0.22,
+                    netAmount: '8.11',
+                    taxAmount: '1.79',
+                    grossAmount: '9.90'
+                }
             ]
         });
 
@@ -225,5 +234,44 @@ describe('the invoice template', () => {
             'src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="'
         );
         jest.dontMock('node:fs/promises');
+    });
+});
+
+describe('the shipped PDF provider sends nothing', () => {
+    it('answers not_sent to a send and to a status question, and says it does not reach SdI', async () => {
+        expect(pdfEInvoicingProvider.sendsThroughSdi).toBe(false);
+        expect(await pdfEInvoicingProvider.send(DOCUMENT)).toEqual({ status: 'not_sent' });
+        expect(await pdfEInvoicingProvider.status('anything')).toEqual({ status: 'not_sent' });
+    });
+
+    it('prints the exempt line’s reason beside the line and the stamp only once accepted', async () => {
+        const exempt = await htmlOf({
+            ...DOCUMENT,
+            lines: [
+                {
+                    title: 'Course',
+                    quantity: 1,
+                    unitPrice: '10.00',
+                    taxRate: 0,
+                    vatCategory: 'E',
+                    exemptionText: 'Exempt under art. 10',
+                    naturaCode: 'N4',
+                    legalReference: 'art. 10 DPR 633/72'
+                }
+            ],
+            taxSummary: [
+                {
+                    category: 'E',
+                    rate: 0,
+                    netAmount: '10.00',
+                    taxAmount: '0.00',
+                    grossAmount: '10.00'
+                }
+            ],
+            stampDuty: { amount: '2.00' }
+        });
+
+        expect(exempt).toContain('Exempt under art. 10 — Natura N4 — art. 10 DPR 633/72');
+        expect(exempt).not.toContain('LEGAL TEXT NEEDED: the stamp');
     });
 });

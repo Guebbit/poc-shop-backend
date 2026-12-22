@@ -18,24 +18,29 @@ import invoicingModule from '@modules/invoicing/module';
 import { yearInZone } from '@domain-primitives/time';
 import { paymentService } from '@modules/payments';
 import { refundForOrder, refundOrderPayment } from '@modules/payments/tests/factories';
+import { markPaid } from '@modules/orders/friends/payments';
 import { createProduct } from '@modules/products/tests/factories';
+import { outboxEventModel } from '@kernel/outbox';
+import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { createUser } from '@modules/users/tests/factories';
 import { createOrder, timelineOf, toOrderItem } from '@modules/orders/tests/factories';
 import { asCustomer, asAdmin, testCallerContext, callerContextAs } from '@tests/callers';
 import { eventually } from '@tests/eventually';
 import { setEnvironment } from '@tests/environment';
-import { creditNoteNumberCounterModel } from '../../model';
+import { creditNoteNumberCounterModel, invoicingSettingModel } from '../../model';
 import { decryptInvoiceParty } from '../../pii';
 import { invoicingRepository } from '../../repository';
 import { shopTimezone } from '@modules/shop';
 import { OrderStatus } from '@types';
-import { waitForInvoice } from '../factories';
+import { waitForInvoice, buyer } from '../factories';
 import { issueCreditNote } from '../../services/issue-credit-note';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 /** The fake PSP's "always succeeds" reference (`scenarios/support/doubles/payments/fake.ts`). */
 const FAKE_SUCCESS_METHOD = 'pm_card_visa';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
     registerModules([
@@ -173,6 +178,7 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
         const again = await issueCreditNote({
             orderId,
             refundId: String(note.refundId),
+            paymentId: 'payment-1',
             amount: '20.00',
             full: false
         });
@@ -190,6 +196,7 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
             const note = await issueCreditNote({
                 orderId,
                 refundId: 'refund-new-year',
+                paymentId: 'payment-1',
                 amount: '5.00',
                 full: false
             });
@@ -214,6 +221,7 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
         const note = await issueCreditNote({
             orderId,
             refundId: 'refund-after-rename',
+            paymentId: 'payment-1',
             amount: '5.00',
             full: false
         });
@@ -226,7 +234,13 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
     it('burns no number when two writers race to credit one refund', async () => {
         const { orderId } = await paidAndInvoiced();
         const year = yearInZone(new Date(), shopTimezone());
-        const input = { orderId, refundId: 'refund-race', amount: '5.00', full: false };
+        const input = {
+            orderId,
+            refundId: 'refund-race',
+            paymentId: 'payment-1',
+            amount: '5.00',
+            full: false
+        };
 
         const [first, second] = await Promise.all([issueCreditNote(input), issueCreditNote(input)]);
 
@@ -254,6 +268,7 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
             issueCreditNote({
                 orderId,
                 refundId: 'refund-fail',
+                paymentId: 'payment-1',
                 amount: '5.00',
                 full: false
             })
@@ -280,6 +295,7 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
         const note = await issueCreditNote({
             orderId,
             refundId: 'refund-uninvoiced',
+            paymentId: 'payment-1',
             amount: '25.00',
             full: true
         });
@@ -287,5 +303,301 @@ describe('issuing a credit note off PAYMENT_REFUNDED', () => {
         expect(note).toBeUndefined();
         await expect(invoicingRepository.findCreditNotesByOrderId(orderId)).resolves.toEqual([]);
         expect(await creditNoteNumberCounterModel.findById(year).lean().exec()).toBeNull();
+    });
+});
+
+/** The `invoicing.credit_note_short` payloads written so far. */
+const shortEvents = () =>
+    outboxEventModel
+        .find({ name: 'invoicing.credit_note_short' })
+        .sort({ _id: 1 })
+        .lean()
+        .then((rows) => rows.map(({ payload }) => payload));
+
+/** A paid and invoiced order of `lines` (product, quantity) at the product's own price. */
+const invoicedLines = async (
+    lines: { price: string; quantity: number; taxClass?: 'standard' | 'reduced' }[],
+    extras: Parameters<typeof createOrder>[2] = {}
+) => {
+    const user = await buyer();
+    const products = await Promise.all(
+        lines.map(({ price, taxClass }) =>
+            createProduct({ price, ...(taxClass ? { taxClass } : {}) })
+        )
+    );
+    const order = await createOrder(
+        user,
+        products.map((product, index) => toOrderItem(product, lines[index].quantity)),
+        extras
+    );
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    const invoice = await waitForInvoice(orderId);
+    return { orderId, invoice, productIds: products.map((product) => String(product._id)) };
+};
+
+/** Issue a credit note on the order, with the given fields over the defaults. */
+const credit = (orderId: string, over: Partial<Parameters<typeof issueCreditNote>[0]>) =>
+    issueCreditNote({
+        orderId,
+        refundId: `refund-${String(Math.random())}`,
+        paymentId: 'payment-1',
+        amount: '1.00',
+        full: false,
+        ...over
+    });
+
+describe('a credit note stays inside what each VAT row has left', () => {
+    beforeEach(seedStartingRates);
+
+    it('issues a €10 note and says €20 was not covered when €30 was asked on a €10 invoice', async () => {
+        const { orderId } = await invoicedLines([{ price: '10.00', quantity: 1 }]);
+
+        const note = await credit(orderId, { amount: '30.00' });
+
+        expect(note?.grandTotal).toBe('10.00');
+        expect(await shortEvents()).toEqual([
+            expect.objectContaining({ asked: '30.00', credited: '10.00', uncovered: '20.00' })
+        ]);
+    });
+
+    it('writes no note and credited 0.00 once the invoice is credited in full', async () => {
+        const { orderId } = await invoicedLines([{ price: '10.00', quantity: 1 }]);
+        await credit(orderId, { amount: '10.00' });
+
+        const second = await credit(orderId, { amount: '5.00' });
+
+        expect(second).toBeUndefined();
+        expect(await shortEvents()).toEqual([
+            expect.objectContaining({ asked: '5.00', credited: '0.00', uncovered: '5.00' })
+        ]);
+    });
+
+    it('returns the note a redelivered refund already has, and reports nothing short', async () => {
+        const { orderId, invoice } = await invoicedLines([{ price: '25.00', quantity: 2 }]);
+        const first = await credit(orderId, {
+            refundId: 'refund-twice',
+            amount: invoice.grandTotal,
+            full: true
+        });
+
+        const again = await credit(orderId, {
+            refundId: 'refund-twice',
+            amount: invoice.grandTotal,
+            full: true
+        });
+
+        expect(String(again?._id)).toBe(String(first?._id));
+        expect(await shortEvents()).toEqual([]);
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(1);
+    });
+
+    it('credits what is left, once, for a full refund after earlier notes', async () => {
+        const { orderId, invoice } = await invoicedLines([{ price: '25.00', quantity: 2 }]);
+        await credit(orderId, { amount: '20.00' });
+
+        const rest = await credit(orderId, { amount: invoice.grandTotal, full: true });
+
+        expect(rest?.grandTotal).toBe('30.00');
+        expect(await shortEvents()).toEqual([]);
+    });
+
+    it('takes goodwill off each row, then moves a capped return’s shortfall to the row with room', async () => {
+        const { orderId, productIds } = await invoicedLines([
+            { price: '100.00', quantity: 1, taxClass: 'standard' },
+            { price: '100.00', quantity: 1, taxClass: 'reduced' }
+        ]);
+        await credit(orderId, { amount: '100.00' });
+
+        const returned = await credit(orderId, {
+            amount: '100.00',
+            goods: { lines: [{ productId: productIds[0], quantity: 1 }], shipping: '0.00' }
+        });
+
+        // Goodwill took 50.00 from each row; the 22% row has 50.00 left, the other 50.00 goes to 10%.
+        expect(returned?.grandTotal).toBe('100.00');
+        expect(returned?.lines.map((line) => [line.taxRate, line.unitPrice])).toEqual(
+            expect.arrayContaining([
+                [0.22, '50.00'],
+                [0.1, '50.00']
+            ])
+        );
+        expect(returned?.lines.find((line) => line.taxRate === 0.22)).toMatchObject({
+            returnedUnits: 1
+        });
+        expect(await shortEvents()).toEqual([]);
+    });
+
+    it('credits a partial goods refund at the sold row only, and keeps the delivery apart on a partial note', async () => {
+        const { orderId, productIds } = await invoicedLines(
+            [
+                { price: '50.00', quantity: 2, taxClass: 'standard' },
+                { price: '11.00', quantity: 1, taxClass: 'reduced' }
+            ],
+            { shippingCost: '10.00' }
+        );
+
+        const note = await credit(orderId, {
+            amount: '50.00',
+            goods: { lines: [{ productId: productIds[0], quantity: 1 }], shipping: '0.00' }
+        });
+
+        expect(note?.lines).toHaveLength(1);
+        expect(note?.lines[0]).toMatchObject({ unitPrice: '50.00', taxRate: 0.22, quantity: 1 });
+        expect(note?.shippingByRate).toEqual([]);
+    });
+
+    it('takes the delivery back on the note that asks for it, split by the rows it was charged at', async () => {
+        const { orderId, productIds } = await invoicedLines(
+            [
+                { price: '50.00', quantity: 2, taxClass: 'standard' },
+                { price: '11.00', quantity: 1, taxClass: 'reduced' }
+            ],
+            { shippingCost: '10.00' }
+        );
+
+        const note = await credit(orderId, {
+            amount: '60.00',
+            goods: { lines: [{ productId: productIds[0], quantity: 1 }], shipping: '10.00' }
+        });
+
+        const shipping = note?.shippingByRate ?? [];
+        expect(shipping.length).toBeGreaterThan(0);
+        expect(shipping.reduce((sum, row) => sum + Number(row.grossAmount), 0).toFixed(2)).toBe(
+            '10.00'
+        );
+        expect(note?.grandTotal).toBe('60.00');
+    });
+});
+
+/** An invoice of one exempt line (100.00 unless `price` says otherwise), billed to `country`. */
+const exemptInvoice = (country: string, price = '100.00') =>
+    Promise.resolve().then(async () => {
+        const user = await buyer();
+        const course = await createProduct({
+            price,
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+        const order = await createOrder(user, [toOrderItem(course, 1)], {
+            billingAddress: {
+                fullName: 'Ada',
+                street: '1 Way',
+                city: 'Town',
+                zip: '10000',
+                country
+            }
+        });
+        const orderId = String(order._id);
+        await markPaid(orderId, undefined, new Date());
+        await waitForInvoice(orderId);
+        return orderId;
+    });
+
+describe('a credit note carries its documents’ terms', () => {
+    beforeEach(seedStartingRates);
+    beforeEach(seedStartingRules);
+
+    it('carries the Natura code and reason of the line it takes back', async () => {
+        const orderId = await exemptInvoice('IT');
+
+        const note = await credit(orderId, { amount: '100.00', full: true });
+
+        expect(note?.lines[0]).toMatchObject({
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10',
+            naturaCode: 'N4'
+        });
+    });
+
+    it('stamps no note below the threshold, abroad or at home', async () => {
+        const abroad = await exemptInvoice('DE', '50.00');
+        const home = await exemptInvoice('IT', '50.00');
+
+        const abroadNote = await credit(abroad, { amount: '50.00', full: true });
+        const homeNote = await credit(home, { amount: '50.00', full: true });
+
+        expect([abroadNote?.stampDuty, homeNote?.stampDuty]).toEqual([undefined, undefined]);
+        expect(
+            await outboxEventModel.countDocuments({
+                name: 'invoicing.stamp_outside_sdi',
+                'payload.documentKind': 'credit_note'
+            })
+        ).toBe(0);
+    });
+
+    it('stamps a note over the threshold, and tells staff when it goes to a buyer outside Italy under pdf', async () => {
+        const abroad = await exemptInvoice('DE');
+        const home = await exemptInvoice('IT');
+
+        const abroadNote = await credit(abroad, { amount: '100.00', full: true });
+        const homeNote = await credit(home, { amount: '100.00', full: true });
+
+        expect(abroadNote?.stampDuty?.amount).toBe('2.00');
+        expect(homeNote?.stampDuty?.amount).toBe('2.00');
+        const rows = await outboxEventModel
+            .find({ name: 'invoicing.stamp_outside_sdi', 'payload.documentKind': 'credit_note' })
+            .lean();
+        expect(rows.map((row) => row.payload)).toEqual([
+            expect.objectContaining({
+                documentId: String(abroadNote?._id),
+                documentKind: 'credit_note'
+            })
+        ]);
+    });
+});
+
+describe('a refund on a sale-record order writes a credit record', () => {
+    beforeEach(seedStartingRates);
+
+    it('numbers it by the sale record’s number and a sequence, with no stamp and no credit-note number', async () => {
+        await invoicingSettingModel.deleteMany({});
+        const { orderId, invoice } = await invoicedLines([{ price: '25.00', quantity: 2 }]);
+        expect(invoice.kind).toBe('sale_record');
+
+        const first = await credit(orderId, { amount: '10.00' });
+        const second = await credit(orderId, { amount: '5.00' });
+
+        expect([first?.kind, second?.kind]).toEqual(['credit_record', 'credit_record']);
+        expect([first?.returnCode, second?.returnCode]).toEqual([
+            `${invoice.number}-1`,
+            `${invoice.number}-2`
+        ]);
+        expect(first?.stampDuty).toBeUndefined();
+        expect(first?.transmission).toBeUndefined();
+    });
+
+    it('never gives two records of one sale record the same number, even when issued together', async () => {
+        await invoicingSettingModel.deleteMany({});
+        const { orderId } = await invoicedLines([{ price: '25.00', quantity: 2 }]);
+
+        const outcomes = await Promise.allSettled([
+            credit(orderId, { amount: '10.00' }),
+            credit(orderId, { amount: '5.00' })
+        ]);
+        // A loser of the race aborts and its event is retried: the retry takes the next number.
+        const retried = await Promise.all(
+            outcomes.map((outcome, index) =>
+                outcome.status === 'fulfilled'
+                    ? Promise.resolve(outcome.value)
+                    : credit(orderId, { amount: index === 0 ? '10.00' : '5.00' })
+            )
+        );
+
+        const codes = retried.map((note) => note?.returnCode);
+        expect(new Set(codes).size).toBe(2);
+        const stored = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(new Set(stored.map((note) => note.returnCode)).size).toBe(stored.length);
+    });
+
+    it('keeps the same caps', async () => {
+        await invoicingSettingModel.deleteMany({});
+        const { orderId } = await invoicedLines([{ price: '10.00', quantity: 1 }]);
+
+        const note = await credit(orderId, { amount: '30.00' });
+
+        expect(note?.grandTotal).toBe('10.00');
+        expect(await shortEvents()).toEqual([expect.objectContaining({ uncovered: '20.00' })]);
     });
 });

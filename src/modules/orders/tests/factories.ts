@@ -15,7 +15,7 @@ import { readTimeline } from '../services/timeline';
 import type { OrderDocument, PurchaseHoldDocument } from '../model';
 import type { UserDocument } from '@modules/users';
 import { isPreorder, type ProductDocument } from '@modules/products';
-import { startingRate } from '@modules/tax-rules/tests/factories';
+import { startingRate, startingReason } from '@modules/tax-rules/tests/factories';
 import { createUser } from '@modules/users/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { orderRepository } from '../repository';
@@ -32,11 +32,27 @@ import {
 type OrderExtras = Omit<OrderOverrides, 'userId' | 'email' | 'items'>;
 
 /**
+ * The reason a line freezes, worded as the shop country's starting rules word it.
+ * @param key - the reason's key, from the product
+ */
+const reasonFrozen = (key: string) => {
+    const reason = startingReason(key);
+    return reason
+        ? {
+              vatExemptionReason: reason.key,
+              exemptionText: reason.text,
+              naturaCode: reason.naturaCode,
+              legalReference: reason.legalReference
+          }
+        : { vatExemptionReason: key };
+};
+
+/**
  * Convert a persisted product document into an order line ready to embed.
  * Copies the whole document, minus Mongo's `_id`/`__v`/`taxClass`, so a newly added column isn't
  * silently missed the way naming fields individually would. `toObject()` keeps `Date`s as `Date`s.
- * `taxClass` is replaced by the `taxRate` it resolves to, same as `freezeOrderLines` itself — an
- * order line freezes the RESOLVED rate, never the class it came from.
+ * The line freezes the RESOLVED rate and the class it came from, with the category the rate implies,
+ * as `freezeOrderLines` does.
  *
  * @param locale - which locale the line claims its snapshot is resolved into; defaults (via
  *   `makeOrder`) to `getDefaultLocale()` when omitted, same as an untranslated order would freeze
@@ -46,12 +62,20 @@ export const toOrderItem = (
     quantity = 1,
     locale?: string
 ): OrderLineInput => {
-    const { _id, __v, taxClass, ...snapshot } = product.toObject();
+    const { _id, __v, taxClass, vatCategory, vatExemptionReason, ...snapshot } = product.toObject();
+    const taxRate = startingRate(taxClass ?? 'standard');
     return {
         product: {
             ...snapshot,
             id: String(_id),
-            taxRate: startingRate(taxClass ?? 'standard'),
+            taxRate,
+            // The class stays beside the rate (the payment day re-rates from it), and the category
+            // follows the rate as `freezeOrderLines` decides it; an exempt line names its reason.
+            taxClass: taxClass ?? 'standard',
+            vatCategory: taxRate > 0 ? 'S' : (vatCategory ?? 'Z'),
+            ...(taxRate === 0 && vatCategory === 'E' && vatExemptionReason
+                ? reasonFrozen(vatExemptionReason)
+                : {}),
             // Frozen the way `freezeOrderLines` freezes it: decided now, from the date alone.
             ...(isPreorder({ releaseDate: product.releaseDate }, new Date())
                 ? { preorder: true }

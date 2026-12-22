@@ -77,10 +77,10 @@ owner for a grouped answer (a few hundred rows at most) and merges the answers b
 ```mermaid
 flowchart LR
     D[Dashboard] --> S[stats]
-    S -->|money per bucket| I[invoicing]
+    S -->|money, refunded units,<br/>product and category refunds| I[invoicing]
     S -->|orders, units, products,<br/>customers, pipeline| O[orders]
     S -->|method mix| P[payments]
-    S -->|returned units| R[returns]
+    S -->|return rate| R[returns]
 ```
 
 Why not a precomputed table (WooCommerce, Magento): the one benefit of one, frozen and dated money
@@ -99,25 +99,25 @@ Shopify's metric names; the sale date and "paid orders only" are WooCommerce's d
 unpaid transfer that lapses has no reversal to offset it. Prices include VAT, so every "net" figure
 is the amount with VAT taken out.
 
-| Metric                   | Definition                                                                               | Source                                         |
-| ------------------------ | ---------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Orders                   | orders paid in the period                                                                | `orders`, by `paidAt`                          |
-| Gross sales              | goods net of VAT on invoices issued in the period, before shipping, discounts, reversals | invoices: `netTotal` minus `shippingNetAmount` |
-| Discounts                | none exist yet; kept in the formula at 0                                                 | none                                           |
-| Reversals                | goods net of VAT on credit notes issued in the period                                    | credit notes, same formula                     |
-| Net sales                | gross minus discounts minus reversals                                                    | computed                                       |
-| Shipping                 | shipping net charged minus refunded                                                      | `shippingNetAmount`                            |
-| Taxes                    | VAT charged minus VAT refunded                                                           | `taxTotal`                                     |
-| Total sales              | net sales plus shipping plus taxes                                                       | computed                                       |
-| Refunds                  | credit notes issued in the period, VAT included                                          | `grandTotal`                                   |
-| Average order value      | (gross minus discounts) divided by orders                                                | computed                                       |
-| Units                    | ordered, reversed, net                                                                   | order lines; returns received                  |
-| Top products, categories | net sales from the frozen line price and rate                                            | order lines                                    |
-| Payments mix             | payments that took money, by method and provider                                         | `payments`                                     |
-| Cancellation rate        | orders placed in the period that ended cancelled, lost-and-refunded ones too (a cohort)  | `orders`, by `createdAt`                       |
-| Return rate              | units received back divided by units ordered                                             | `returns`, `orders`                            |
-| Customers                | accounts that paid in the period; new = first paid order falls in it                     | `orders`, by `userId`                          |
-| Pipeline                 | transfers awaiting money (count, amount, nearest `payBy`), paid orders not shipped       | `orders`, a snapshot                           |
+| Metric                   | Definition                                                                               | Source                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Orders                   | orders paid in the period                                                                | `orders`, by `paidAt`                                                                        |
+| Gross sales              | goods net of VAT on invoices issued in the period, before shipping, discounts, reversals | invoices: `netTotal` (goods only; shipping's net is stored beside it as `shippingNetAmount`) |
+| Discounts                | none exist yet; kept in the formula at 0                                                 | none                                                                                         |
+| Reversals                | goods net of VAT on credit notes issued in the period                                    | credit notes, same formula                                                                   |
+| Net sales                | gross minus discounts minus reversals                                                    | computed                                                                                     |
+| Shipping                 | shipping net charged minus refunded                                                      | `shippingNetAmount`                                                                          |
+| Taxes                    | VAT charged minus VAT refunded                                                           | `taxTotal`                                                                                   |
+| Total sales              | net sales plus shipping plus taxes                                                       | computed                                                                                     |
+| Refunds                  | credit notes issued in the period, VAT included                                          | `grandTotal`                                                                                 |
+| Average order value      | (gross minus discounts) divided by orders                                                | computed                                                                                     |
+| Units                    | ordered, refunded, net; refunded units are the units on credit documents                 | order lines; credit-note lines                                                               |
+| Top products, categories | net sales from the frozen line price and rate, less the credit documents' net            | order lines; credit-note lines                                                               |
+| Payments mix             | payments that took money, by method and provider                                         | `payments`                                                                                   |
+| Cancellation rate        | orders placed in the period that ended cancelled, lost-and-refunded ones too (a cohort)  | `orders`, by `createdAt`                                                                     |
+| Return rate              | units received back divided by units ordered                                             | `returns`, `orders`                                                                          |
+| Customers                | accounts that paid in the period; new = first paid order falls in it                     | `orders`, by `userId`                                                                        |
+| Pipeline                 | transfers awaiting money (count, amount, nearest `payBy`), paid orders not shipped       | `orders`, a snapshot                                                                         |
 
 Money is grouped by currency and never converted. Every figure leaves as a decimal string at that currency's places (`toDecimalString`), computed averages included; only the rates stay numbers. One deployment has one currency
 (`NODE_DEFAULT_CURRENCY`), so a second group appears only after a config change. Money is stored as
@@ -135,16 +135,16 @@ flowchart TD
     M --> F["fill empty buckets in code"]
 ```
 
-| Question         | Rule                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| A sale's date    | `paidAt`, written in one place (`orders` `markPaid`), reached by card, sync, webhook and offline                       |
-| Money's date     | the document's `issuedAt`: an invoice follows its payment by seconds, a credit note its refund                         |
-| A refund's date  | its credit note's `issuedAt`                                                                                           |
-| The payments mix | a payment's own `createdAt`, for payments that took money — not `paidAt`                                               |
-| Whose days       | the shop's: `NODE_SHOP_TIMEZONE`, a named IANA zone (a fixed offset is refused, since it ignores summer time)          |
-| Week             | starts Monday                                                                                                          |
-| `from`, `to`     | shop-local calendar days, both inclusive, as `YYYY-MM-DD`                                                              |
-| Bounds           | at most 731 days and 400 buckets, else 422; every period answer carries both as `limits`, so a form never keeps a copy |
+| Question         | Rule                                                                                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A sale's date    | `paidAt`, written in one place (`orders` `markPaid`), reached by card, sync, webhook and offline                                                                                  |
+| Money's date     | the document's `issuedAt`: an invoice carries the day the money arrived (`receivedAt`: a card's capture time, or the day staff recorded for a transfer), a credit note its refund |
+| A refund's date  | its credit note's `issuedAt`                                                                                                                                                      |
+| The payments mix | a payment's own `createdAt`, for payments that took money — not `paidAt`                                                                                                          |
+| Whose days       | the shop's: `NODE_SHOP_TIMEZONE`, a named IANA zone (a fixed offset is refused, since it ignores summer time)                                                                     |
+| Week             | starts Monday                                                                                                                                                                     |
+| `from`, `to`     | shop-local calendar days, both inclusive, as `YYYY-MM-DD`                                                                                                                         |
+| Bounds           | at most 731 days and 400 buckets, else 422; every period answer carries both as `limits`, so a form never keeps a copy                                                            |
 
 Bucket edges and window bounds both come from the same zone: `$dateTrunc` cuts buckets with Mongo's
 own tz database, and the bounds use `Intl` through `zonedStartOfDay`. A test on the real binary
@@ -152,13 +152,13 @@ passes a real zone name through `$dateTrunc` so the two cannot silently disagree
 
 ## Known limits
 
-- **An offline payment's `paidAt` is when the admin recorded it**, not when the money arrived.
-  Moving it is unsafe: `paidAt` also starts the digital withdrawal clock. The dashboard figure is
-  money in, not IFRS 15 revenue.
 - **Partial credit notes fold shipping into goods**, so the shipping line is exact for full refunds
   only.
-- **A cancellation has no date**, so units on a cancelled order are not in "units reversed". The
-  cancellation rate is a cohort instead.
+- **A cancellation has no date of its own**, but every settled refund gets a credit document, and
+  refunded units count from it on the day it was issued. The cancellation rate is a cohort instead.
+- **A refund with no product (goodwill) is in no product or category row**, so those rows may not
+  add up to the headline reversals. A full refund copies the invoice's lines with their products, so it counts as units:
+  the label is "refunded units", not "returns". A correction's cancelling note and its replacement invoice are left out.
 - **A product in two categories counts in both**, so category rows do not add up to the total
   (WooCommerce's documented rule).
 - **Deleted orders**: the money stays (the invoice stays, which is right for accounting); counts and
@@ -168,6 +168,14 @@ passes a real zone name through `$dateTrunc` so the two cannot silently disagree
 - **Not built:** median hours from paid to first shipment (needs `delivery`, which this module does
   not depend on), preorders waiting (needs preorders), payment failure rate (a declined payment is
   re-confirmed in place, so only an in-memory counter remembers attempts).
+
+## Stamp duty by quarter {#stamp-duty}
+
+`GET /stats/stamp-duty?year=YYYY` (`read:Stats`, never cached) answers the year's four quarters of the shop's calendar, each with two figures: **via SdI**
+(the stamps frozen on documents the e-invoice network accepted, a credit note's own stamp added: what the tax agency asks the shop to pay each quarter)
+and **frozen, not sent** (every other frozen stamp: unsent, pending or rejected documents). A stamp is never part of the buyer's total. The owner's
+note on what the stamp is, when it applies and that the shop pays it by F24 each quarter is [LEGAL TEXT NEEDED: the stamp-duty notice, EN + IT. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+The page in the app is `StatsStampDuty`; [the documents](./invoicing.md#stamp-duty) say how a stamp is frozen.
 
 ## Caching
 

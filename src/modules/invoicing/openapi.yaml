@@ -10,6 +10,7 @@ tags:
       description: The frozen invoice and credit-note PDFs — issued at payment and at refund, never before.
 
 x-error-codes:
+    ORDER_DOCUMENT_NOT_SENDABLE: { status: 409, description: 'The document is not one that can be sent again: only an invoice the e-invoice network rejected as "never issued" can.' }
     ORDER_CREDIT_NOTE_NOT_ISSUED: { status: 404, description: 'The order exists but has no such credit note.' }
     ORDER_INVOICE_NOT_ISSUED: { status: 404, description: 'The order exists but no invoice has been issued for it yet.' }
 
@@ -84,15 +85,17 @@ paths:
             tags: [Invoicing]
             summary: List the order's credit notes
             description: >-
-                One entry per refund that has settled on this order's payment, oldest first — a
-                full refund and each part of a partial one each have their own credit note — plus
-                one per correction of the buyer's details (`reason: correction`, no refund). Empty
+                Every credit document of the order, oldest first: one per refund that has settled on
+                this order's payment (a credit note may be smaller than its refund when the invoice
+                had less left, and none is written when it had nothing left), one per correction of
+                the buyer's details (`reason: correction`, no refund) and one per note staff issued by
+                hand. On an order that has only a sale record they are credit records. Empty
                 for an order never refunded, with no invoice to reverse, or whose money the
                 caller may not read: the buyer sees their own, and staff need the payments staff
                 read (`display:Payment`), so the warehouse that packs the order sees none. `id` is
                 what `GET /orders/{id}/credit-notes/{creditNoteId}` downloads.
 
-                Unpaged: one per settled refund of this order.
+                Unpaged: at most one per refund, correction or staff note of this order.
             operationId: listOrderCreditNotes
             security:
                 - bearerAuth: []
@@ -107,6 +110,244 @@ paths:
                                 $ref: '#/components/schemas/CreditNotesResponse'
                 '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
                 '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+        post:
+            tags: [Invoicing]
+            summary: Issue a credit note by hand (staff)
+            description: >-
+                Issues a credit note for goods that came back, or for a goodwill amount, plus a reason. No money
+                moves: the refund, when there is one, is made on the payment. The note stays inside what the invoice
+                has left per VAT category and rate; a request over it is a 422. On an order that has only a sale
+                record it writes a credit record instead. Needs `create:CreditNote` and a recent re-authentication
+                (`REAUTH_REQUIRED`). Safe to retry with an `Idempotency-Key`: the same key answers with the same
+                note and issues no second one.
+            operationId: createOrderCreditNote
+            x-error-codes:
+                '401': [REAUTH_REQUIRED]
+                '404': [ORDER_INVOICE_NOT_ISSUED]
+                '409': [IDEMPOTENCY_IN_FLIGHT]
+                '422': [IDEMPOTENCY_KEY_MISMATCH]
+            security:
+                - bearerAuth: ['create:CreditNote']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateCreditNoteRequest'
+            responses:
+                '201':
+                    description: The credit note
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CreditNoteSummary'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /orders/{id}/invoice/line-category:
+        post:
+            tags: [Invoicing]
+            summary: Fix one line's VAT category (staff)
+            description: >-
+                The staff tool for a line the payment day left unresolved (`tax_category_review`): cancels the
+                live invoice and issues a new one in which the named line is at 0 % under the picked category,
+                its gross kept and net and VAT split again; the order's line and VAT summary follow in the same
+                step, so the order and the invoice never disagree. For `E` a reason key in force on the invoice's
+                day is required. `E` and its reason are for holders of `read:TaxRule` only. Needs `create:CreditNote`
+                and a recent re-authentication (`REAUTH_REQUIRED`). Safe to retry with an `Idempotency-Key`: the
+                same key answers with the same invoice and issues no second correction.
+            operationId: fixOrderLineCategory
+            x-error-codes:
+                '401': [REAUTH_REQUIRED]
+                '404': [ORDER_INVOICE_NOT_ISSUED]
+                '409': [IDEMPOTENCY_IN_FLIGHT]
+                '422': [IDEMPOTENCY_KEY_MISMATCH]
+            security:
+                - bearerAuth: ['create:CreditNote']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/FixLineCategoryRequest'
+            responses:
+                '200':
+                    description: The new invoice
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OrderDocument'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /invoicing/settings:
+        get:
+            x-cache: private-no-cache
+            tags: [Invoicing]
+            summary: List the invoicing settings (staff)
+            description: >-
+                The dated entries of the shop's invoicing settings, newest first. Entries are never edited or
+                deleted. Needs `display:InvoicingSetting` (admin).
+            operationId: listInvoicingSettings
+            security:
+                - bearerAuth: ['display:InvoicingSetting']
+            responses:
+                '200':
+                    description: The entries
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InvoicingSettingsResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+        post:
+            tags: [Invoicing]
+            summary: Add an invoicing setting entry (staff)
+            description: >-
+                Adds one entry; the newest wins from now on. 201 with `Location` set to the list: there is no item
+                route. Needs `create:InvoicingSetting` and a recent re-authentication (`REAUTH_REQUIRED`).
+            operationId: createInvoicingSetting
+            x-error-codes:
+                '401': [REAUTH_REQUIRED]
+            security:
+                - bearerAuth: ['create:InvoicingSetting']
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateInvoicingSettingRequest'
+            responses:
+                '201':
+                    description: The added entry
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InvoicingSetting'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /invoicing/settings/current:
+        get:
+            x-cache: private-no-cache
+            tags: [Invoicing]
+            summary: What checkout needs of the invoicing settings
+            description: >-
+                The newest entry's checkout fields: whether the shop invoices consumers (`always`, `on_request`,
+                `never`) and which IDs it asks for. Never the stop mark. Open to guests (`read:InvoicingSetting`),
+                so a checkout can ask before sign-in.
+            operationId: getCurrentInvoicingSetting
+            security:
+                - {}
+                - bearerAuth: []
+            responses:
+                '200':
+                    description: The checkout fields
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CurrentInvoicingSetting'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+
+    /orders/{id}/documents:
+        get:
+            x-cache: private-no-cache
+            tags: [Invoicing]
+            summary: List the order's tax documents (staff)
+            description: >-
+                Every document issued for the order, oldest first: its invoices (a corrected one stays beside
+                its replacement), its sale record, its credit notes and credit records. Each row carries the
+                number, the kind, the date, the total and, for an invoice, its sending status. Staff only:
+                needs `display:Payment`. `id` is what `GET /orders/{id}/documents/{documentId}` reads and
+                `POST /orders/{id}/documents/{documentId}/send` sends again.
+            operationId: listOrderDocuments
+            security:
+                - bearerAuth: ['display:Payment']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+            responses:
+                '200':
+                    description: The order's documents
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OrderDocumentsResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+
+    /orders/{id}/documents/{documentId}:
+        get:
+            x-cache: private-no-cache
+            tags: [Invoicing]
+            summary: Read one tax document of the order (staff)
+            description: >-
+                One row of `GET /orders/{id}/documents`, looked up across invoices, sale records and credit
+                notes. A document of another order is a 404. Needs `display:Payment`.
+            operationId: getOrderDocument
+            security:
+                - bearerAuth: ['display:Payment']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - $ref: '#/components/parameters/DocumentIdParam'
+            responses:
+                '200':
+                    description: The document
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OrderDocument'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+
+    /orders/{id}/documents/{documentId}/send:
+        post:
+            tags: [Invoicing]
+            summary: Send a rejected invoice to the e-invoice network again (staff)
+            description: >-
+                Sends the document again, with the same number and date. Allowed only for an invoice the network
+                rejected as "never issued" (a fixable data problem); a rejection by the buyer is corrected through
+                the billing address instead, and any other document answers 409 `ORDER_DOCUMENT_NOT_SENDABLE`.
+                Needs `update:Order` and `display:Payment`. Safe to retry with an `Idempotency-Key`.
+            operationId: sendOrderDocument
+            x-error-codes:
+                '409': [ORDER_DOCUMENT_NOT_SENDABLE]
+            security:
+                - bearerAuth: ['update:Order', 'display:Payment']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - $ref: '#/components/parameters/DocumentIdParam'
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
+            responses:
+                '200':
+                    description: The document, with its new sending status
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OrderDocument'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
 
     /orders/{id}/credit-notes/{creditNoteId}:
         get:
@@ -151,19 +392,228 @@ paths:
                 '503': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ServiceUnavailable' }
 
 components:
+    parameters:
+        DocumentIdParam:
+            name: documentId
+            in: path
+            required: true
+            schema:
+                $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+            description: The document, from `GET /orders/{id}/documents`
+
     schemas:
+        DocumentKind:
+            type: string
+            enum: [invoice, sale_record, credit_note, credit_record]
+            description: >-
+                `invoice` and `credit_note` are fiscal documents with their own gap-free numbers. `sale_record` is the
+                non-fiscal record of a sale the shop does not invoice; `credit_record` is its non-fiscal reversal,
+                numbered by the sale record's number plus a sequence.
+
+        TransmissionStatus:
+            type: string
+            enum: [not_sent, pending, accepted, rejected]
+            description: Where the e-invoice network has got to with the document. `not_sent` for a shop whose provider sends nothing.
+
+        # One row of `GET /orders/{id}/documents`.
+        OrderDocument:
+            type: object
+            additionalProperties: false
+            required: [id, kind, number, issuedAt, currency, grandTotal, sendable]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                kind:
+                    $ref: '#/components/schemas/DocumentKind'
+                number:
+                    type: string
+                issuedAt:
+                    type: string
+                    format: date-time
+                currency:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode'
+                grandTotal:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                transmission:
+                    type: object
+                    additionalProperties: false
+                    required: [status, attempts]
+                    properties:
+                        status:
+                            $ref: '#/components/schemas/TransmissionStatus'
+                        rejectionKind:
+                            type: string
+                            enum: [never_issued, refused_by_buyer]
+                            description: Why the network rejected it. Absent unless `status` is `rejected`.
+                        rejectionReason:
+                            type: string
+                        attempts:
+                            type: integer
+                            minimum: 0
+                sendable:
+                    type: boolean
+                    description: Whether `POST /orders/{id}/documents/{documentId}/send` would send it again.
+
+        OrderDocumentsResponse:
+            type: object
+            additionalProperties: false
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OrderDocument'
+
+        CreateCreditNoteRequest:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: >-
+                Either `goods` (the returned lines) or `goodwillAmount`, never both and never neither, plus a reason.
+            properties:
+                reason:
+                    type: string
+                    minLength: 1
+                    maxLength: 500
+                    description: Why the note is issued, for the order's history.
+                goods:
+                    type: array
+                    minItems: 1
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [productId, quantity]
+                        properties:
+                            productId:
+                                $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                            quantity:
+                                type: integer
+                                minimum: 1
+                goodwillAmount:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                    description: A gross amount credited with no goods coming back.
+
+        FixLineCategoryRequest:
+            type: object
+            additionalProperties: false
+            required: [productId, category]
+            properties:
+                productId:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                    description: The order line, named by its product.
+                category:
+                    type: string
+                    enum: [Z, E]
+                reasonKey:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                    description: The exemption reason's key. Required with `E`, refused with `Z`.
+
+        InvoicingPolicy:
+            type: string
+            enum: [always, on_request, never]
+            description: >-
+                Whether a consumer gets a numbered invoice: always, only when they ask, or never (a consumer who asks
+                still gets one). A buyer with a VAT number always does.
+
+        BuyerIdKind:
+            type: string
+            enum: [tax_code, vat_number, network_address]
+
+        InvoicingSetting:
+            type: object
+            additionalProperties: false
+            required: [id, consumerInvoicePolicy, askedIds, stopMark, createdAt, createdBy]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                pdfTitle:
+                    type: string
+                    maxLength: 200
+                pdfNotice:
+                    type: string
+                    maxLength: 1000
+                consumerInvoicePolicy:
+                    $ref: '#/components/schemas/InvoicingPolicy'
+                askedIds:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/BuyerIdKind'
+                    description: The buyer IDs checkout asks for when an invoice will be issued.
+                stopMark:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                    description: >-
+                        The yearly cross-border digital sales amount (net) at which checkout pauses those sales, a
+                        margin under the EU-wide threshold of EUR 10 000.
+                createdAt:
+                    type: string
+                    format: date-time
+                createdBy:
+                    type: string
+                    maxLength: 64
+
+        CreateInvoicingSettingRequest:
+            type: object
+            additionalProperties: false
+            required: [consumerInvoicePolicy, askedIds, stopMark]
+            properties:
+                pdfTitle:
+                    type: string
+                    maxLength: 200
+                pdfNotice:
+                    type: string
+                    maxLength: 1000
+                consumerInvoicePolicy:
+                    $ref: '#/components/schemas/InvoicingPolicy'
+                askedIds:
+                    type: array
+                    uniqueItems: true
+                    items:
+                        $ref: '#/components/schemas/BuyerIdKind'
+                stopMark:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+
+        InvoicingSettingsResponse:
+            type: object
+            additionalProperties: false
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/InvoicingSetting'
+
+        CurrentInvoicingSetting:
+            type: object
+            additionalProperties: false
+            required: [consumerInvoicePolicy, askedIds]
+            properties:
+                consumerInvoicePolicy:
+                    $ref: '#/components/schemas/InvoicingPolicy'
+                askedIds:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/BuyerIdKind'
+
         # One row of `GET /orders/{id}/credit-notes` — enough to list and to pick one to download,
         # never the frozen document itself (lines, seller identity, VAT), which stays in the PDF.
         CreditNoteSummary:
             type: object
             additionalProperties: false
-            required: [id, number, issuedAt, currency, grandTotal, reason]
+            required: [id, kind, number, issuedAt, currency, grandTotal, reason]
             properties:
                 id:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                kind:
+                    type: string
+                    enum: [credit_note, credit_record]
+                    description: >-
+                        `credit_note` is a fiscal credit note. `credit_record` is the non-fiscal reversal of a sale record:
+                        its `number` is its return code, the sale record's number plus a sequence.
                 number:
                     type: string
-                    description: The credit note's own number, in its own yearly series.
+                    description: The credit note's own number, in its own yearly series (a credit record's return code).
                 issuedAt:
                     type: string
                     format: date-time
@@ -175,9 +625,9 @@ components:
                     description: The gross amount this credit note reverses.
                 reason:
                     type: string
-                    enum: [refund, correction]
+                    enum: [refund, correction, goodwill, return]
                     description: >-
-                        Why it was issued. `refund`: it reverses a refund that settled. `correction`: staff
+                        Why it was issued. `goodwill` and `return`: staff issued it by hand (`POST /orders/{id}/credit-notes`), with no refund behind it. `refund`: it reverses a refund that settled. `correction`: staff
                         corrected the buyer's details on the order, so the old invoice was cancelled and
                         reissued; no money moved.
                 refundId:

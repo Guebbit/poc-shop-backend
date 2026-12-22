@@ -25,22 +25,34 @@ import { callerContextAs } from '@tests/callers';
 import { createProduct } from '@modules/products/tests/factories';
 import { createUser } from '@modules/users/tests/factories';
 import { createOrder, timelineOf, toOrderItem } from '@modules/orders/tests/factories';
-import { invoiceNumberCounterModel } from '../../model';
+import { invoiceNumberCounterModel, invoicingSettingModel } from '../../model';
 import { decryptInvoiceParty } from '../../pii';
 import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
 import { shopTimezone } from '@modules/shop';
 import { waitForInvoice } from '../factories';
-import { addRate, seedStartingRates } from '@modules/tax-rules/tests/factories';
+import {
+    addExemptionReason,
+    addRate,
+    seedStartingRates,
+    seedStartingRules
+} from '@modules/tax-rules/tests/factories';
+import { outboxEventModel } from '@kernel/outbox';
+import { buyer, issueCreditNote, seedInvoicingSetting } from '@modules/invoicing/tests/factories';
+import { paymentService } from '@modules/payments';
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 beforeEach(seedStartingRates);
 
 beforeEach(() => {
     registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);
 });
 
-afterEach(() => resetDomainEvents());
+afterEach(() => {
+    resetDomainEvents();
+    jest.restoreAllMocks();
+});
 
 describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
     it('freezes an invoice, numbered, the moment the order reaches paid', async () => {
@@ -56,7 +68,7 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
             }
         });
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
         expect(invoice.number).toMatch(/^\d{4}-\d{6}$/);
@@ -79,7 +91,7 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
         );
         const orderId = String(asSuccess(placed).data._id);
 
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
         const invoice = await waitForInvoice(orderId);
 
         expect(invoice.number).toMatch(/^\d{4}-\d{6}$/);
@@ -106,7 +118,7 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
             }
         });
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
         expect(decryptInvoiceParty(invoice.billingAddress!, 'invoice', invoice._id).fullName).toBe(
@@ -127,7 +139,7 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
             }
         });
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
         expect(invoice.billingAddress).toBeUndefined();
@@ -148,7 +160,7 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
             products.map((product) => toOrderItem(product, 1))
         );
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
         // Read field by field: a Mongoose array of subdocuments is not plain data, and `toEqual` trips on it.
@@ -165,35 +177,41 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
     });
 
     /**
-     * `rateType` rides frozen onto the order line at checkout (`orders/services/snapshot.ts`)
-     * and freezes again onto the invoice line here — the field a rendered PDF needs to tell a
-     * zero_rated line from an exempt one, neither of which `taxRate` alone can say.
+     * The category and the reason's key ride frozen onto the order line at checkout
+     * (`orders/services/snapshot.ts`) and freeze again onto the invoice line here: the fields a
+     * rendered PDF needs to tell a zero-rated line from an exempt one, neither of which `taxRate`
+     * alone can say.
      */
-    it('freezes the order line’s rateType onto the invoice line', async () => {
+    it('freezes the order line’s category and reason onto the invoice line', async () => {
         const user = await createUser();
         const zeroRated = await createProduct({
             price: '10.00',
             taxClass: 'zero',
-            rateType: 'zero_rated'
+            vatCategory: 'Z'
         });
         const exempt = await createProduct({
             price: '20.00',
             taxClass: 'zero',
-            rateType: 'exempt'
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
         });
         const order = await createOrder(user, [toOrderItem(zeroRated, 1), toOrderItem(exempt, 1)]);
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
-        expect(invoice.lines.map((line) => line.rateType)).toEqual(['zero_rated', 'exempt']);
+        expect(invoice.lines.map((line) => [line.vatCategory, line.vatExemptionReason])).toEqual([
+            ['Z', undefined],
+            ['E', 'art_10']
+        ]);
+        expect(invoice.taxSummary.map((row) => row.category)).toEqual(['Z', 'E']);
     });
 
     /**
      * Every shipped item free: the shipping follows no line, so it is a service of its own at the
-     * standard rate the order froze (0.22), not the one in force when the invoice is issued.
+     * standard rate in force the day the money arrived, which the payment re-froze onto the order.
      */
-    it('freezes the shipping VAT of a free-only order at the order’s own standard rate', async () => {
+    it('freezes the shipping VAT of a free-only order at the standard rate of the payment day', async () => {
         const user = await createUser();
         const sample = await createProduct({ price: '0.00' });
         const order = await createOrder(user, [toOrderItem(sample, 1)], {
@@ -202,21 +220,21 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
         });
         await addRate({ taxClass: 'standard', rate: 0.3 });
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         const invoice = await waitForInvoice(String(order._id));
 
         expect(invoice.taxSummary).toHaveLength(1);
         const [row] = invoice.taxSummary;
         expect([row.rate, row.netAmount, row.taxAmount, row.grossAmount]).toEqual([
-            0.22,
-            '4.10',
-            '0.90',
+            0.3,
+            '3.85',
+            '1.15',
             '5.00'
         ]);
-        expect(invoice.taxTotal).toBe('0.90');
+        expect(invoice.taxTotal).toBe('1.15');
         expect(invoice.shippingByRate).toHaveLength(1);
         const [shipping] = invoice.shippingByRate;
-        expect([shipping.rate, shipping.taxAmount]).toEqual([0.22, '0.90']);
+        expect([shipping.rate, shipping.taxAmount]).toEqual([0.3, '1.15']);
     });
 
     it('numbers two invoices in the same year one apart', async () => {
@@ -227,8 +245,8 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
             createOrder(user, [toOrderItem(product, 1)])
         ]);
 
-        await markPaid(String(orderA._id));
-        await markPaid(String(orderB._id));
+        await markPaid(String(orderA._id), undefined, new Date());
+        await markPaid(String(orderB._id), undefined, new Date());
         const [invoiceA, invoiceB] = await Promise.all([
             waitForInvoice(String(orderA._id)),
             waitForInvoice(String(orderB._id))
@@ -390,11 +408,291 @@ describe('issuing an invoice off ORDER_STATUS_CHANGED', () => {
         const user = await createUser();
         const order = await createOrder(user, []);
 
-        await markPaid(String(order._id));
+        await markPaid(String(order._id), undefined, new Date());
         await settleOutboxNudges();
 
         await expect(
             invoicingRepository.findInvoiceByOrderId(String(order._id))
         ).resolves.toBeNull();
+    });
+});
+
+/** A settings entry newer than the one the test started with, so it is the one in force. */
+const replaceSetting = (overrides: Parameters<typeof seedInvoicingSetting>[0]) =>
+    seedInvoicingSetting({ ...overrides, createdAt: new Date(Date.now() + 60_000) });
+
+/** The outbox rows of one event name, oldest first. */
+const eventsNamed = (name: string) => outboxEventModel.find({ name }).sort({ _id: 1 }).lean();
+
+/** An order of one exempt line (Natura N4 by default) at `price`, billed to `country`, then paid. */
+const paidExempt = async (price: string, country = 'IT', reason = 'art_10') => {
+    const user = await buyer();
+    const exempt = await createProduct({
+        price,
+        taxClass: 'zero',
+        vatCategory: 'E',
+        vatExemptionReason: reason
+    });
+    const order = await createOrder(user, [toOrderItem(exempt, 1)], {
+        billingAddress: { fullName: 'Ada', street: '1 Way', city: 'Town', zip: '10000', country }
+    });
+    await markPaid(String(order._id), undefined, new Date());
+    return waitForInvoice(String(order._id));
+};
+
+/** The document a paid order gets, by what the buyer asked and carried. */
+const invoiceWhen = async (invoiceRequested: boolean, vatNumber?: string) => {
+    const user = await buyer();
+    const product = await createProduct({ price: '10.00' });
+    const order = await createOrder(user, [toOrderItem(product, 1)], {
+        invoiceRequested,
+        billingAddress: {
+            fullName: 'Rossi Srl',
+            street: 'Via Roma 1',
+            city: 'Milano',
+            zip: '20100',
+            country: 'IT',
+            ...(vatNumber ? { vatNumber } : {})
+        }
+    });
+    await markPaid(String(order._id), undefined, new Date());
+    return waitForInvoice(String(order._id));
+};
+
+/** The kind of that document. */
+const kindWhen = (invoiceRequested: boolean, vatNumber?: string) =>
+    invoiceWhen(invoiceRequested, vatNumber).then((document) => document.kind);
+
+describe('issuing an invoice — what the document is', () => {
+    it('is an invoice under `always`, whatever the buyer asked', async () => {
+        expect(await kindWhen(false)).toBe('invoice');
+    });
+
+    it('is a sale record under `on_request` without the box, an invoice with it', async () => {
+        await replaceSetting({ consumerInvoicePolicy: 'on_request' });
+
+        expect(await kindWhen(false)).toBe('sale_record');
+        expect(await kindWhen(true)).toBe('invoice');
+    });
+
+    it('is an invoice for a buyer with a VAT number even under `never`, a sale record otherwise', async () => {
+        await replaceSetting({ consumerInvoicePolicy: 'never' });
+
+        expect(await kindWhen(false)).toBe('sale_record');
+        // A consumer who asks still gets one, and a buyer with a VAT number always does.
+        expect(await kindWhen(true)).toBe('invoice');
+        expect(await kindWhen(false, 'IT01234567890')).toBe('invoice');
+    });
+
+    it('is a sale record when no settings entry exists, and a sale record has no transmission', async () => {
+        await invoicingSettingModel.deleteMany({});
+
+        const record = await invoiceWhen(false);
+
+        expect(record.kind).toBe('sale_record');
+        expect(record.transmission).toBeUndefined();
+    });
+
+    it('numbers sale records in a series of their own', async () => {
+        await replaceSetting({ consumerInvoicePolicy: 'on_request' });
+
+        const first = await invoiceWhen(false);
+        const invoice = await invoiceWhen(true);
+        const second = await invoiceWhen(false);
+
+        expect([first.number, second.number]).toEqual(
+            expect.arrayContaining([
+                expect.stringMatching(/-000001$/),
+                expect.stringMatching(/-000002$/)
+            ])
+        );
+        // The invoice series did not move for the records.
+        expect(invoice.number).toMatch(/-000001$/);
+    });
+
+    it('dates the document, and its number’s year, from the day the money arrived', async () => {
+        const user = await buyer();
+        const product = await createProduct({ price: '10.00' });
+        const order = await createOrder(user, [toOrderItem(product, 1)]);
+        jest.spyOn(paymentService, 'settledReceiptOf').mockResolvedValue({
+            receivedAt: new Date('2025-12-31T10:00:00Z')
+        });
+
+        await markPaid(String(order._id), undefined, new Date());
+        const invoice = await waitForInvoice(String(order._id));
+
+        expect(invoice.number).toMatch(/^2025-/);
+        expect(invoice.issuedAt).toEqual(new Date('2025-12-31T10:00:00Z'));
+    });
+});
+
+describe('issuing an invoice — the stamp duty', () => {
+    beforeEach(seedStartingRules);
+
+    it('stamps a VAT-free amount over the threshold, by its Natura code', async () => {
+        const invoice = await paidExempt('100.00');
+
+        expect(invoice.stampDuty?.amount).toBe('2.00');
+    });
+
+    it('stamps nothing under the threshold, and counts only the VAT-free part of a mixed invoice', async () => {
+        const small = await paidExempt('10.00');
+
+        const user = await buyer();
+        const taxed = await createProduct({ price: '200.00' });
+        const exempt = await createProduct({
+            price: '10.00',
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+        const mixed = await createOrder(user, [toOrderItem(taxed, 1), toOrderItem(exempt, 1)]);
+        await markPaid(String(mixed._id), undefined, new Date());
+        const mixedInvoice = await waitForInvoice(String(mixed._id));
+
+        expect(small.stampDuty).toBeUndefined();
+        expect(mixedInvoice.stampDuty).toBeUndefined();
+    });
+
+    it('writes `stamp_outside_sdi` for a stamped invoice to a buyer outside Italy under the pdf provider, in the issue’s transaction', async () => {
+        const abroad = await paidExempt('100.00', 'DE');
+        const home = await paidExempt('100.00', 'IT');
+
+        const rows = await eventsNamed('invoicing.stamp_outside_sdi');
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0].payload).toMatchObject({
+            documentId: String(abroad._id),
+            documentKind: 'invoice'
+        });
+        expect(home.stampDuty).toBeDefined();
+    });
+
+    it('writes no `stamp_outside_sdi` for an unstamped invoice abroad', async () => {
+        await paidExempt('10.00', 'DE');
+
+        expect(await eventsNamed('invoicing.stamp_outside_sdi')).toHaveLength(0);
+    });
+
+    it('never stamps a line whose reason prints N3.1 or N3.2, however large', async () => {
+        await addExemptionReason({ key: 'export_n31', naturaCode: 'N3.1' });
+        await addExemptionReason({ key: 'export_n32', naturaCode: 'N3.2' });
+
+        const first = await paidExempt('500.00', 'IT', 'export_n31');
+        const second = await paidExempt('500.00', 'IT', 'export_n32');
+
+        expect(first.stampDuty).toBeUndefined();
+        expect(second.stampDuty).toBeUndefined();
+    });
+
+    it('writes no `stamp_outside_sdi` for a sale record, which carries no stamp', async () => {
+        await replaceSetting({ consumerInvoicePolicy: 'never' });
+
+        const record = await paidExempt('100.00', 'DE');
+
+        expect(record.kind).toBe('sale_record');
+        expect(record.stampDuty).toBeUndefined();
+        expect(await eventsNamed('invoicing.stamp_outside_sdi')).toHaveLength(0);
+    });
+
+    it('writes no `stamp_outside_sdi` when the provider sends through SdI', async () => {
+        setEnvironment({ NODE_EINVOICING_PROVIDER: 'fake' });
+
+        const abroad = await paidExempt('100.00', 'DE');
+
+        expect(abroad.stampDuty?.amount).toBe('2.00');
+        expect(await eventsNamed('invoicing.stamp_outside_sdi')).toHaveLength(0);
+    });
+});
+
+describe('issuing an invoice — the stamp rule is the country’s', () => {
+    it('stamps nothing when the country has no rules stored', async () => {
+        const invoice = await paidExempt('100.00');
+
+        expect(invoice.stampDuty).toBeUndefined();
+    });
+});
+
+/** One digital line of `price`, billed to `country`, paid. */
+const paidDigital = async (price: string, country: string, vatNumber?: string) => {
+    const user = await buyer();
+    const product = await createProduct({ price, requiresShipping: false });
+    const order = await createOrder(user, [toOrderItem(product, 1)], {
+        billingAddress: {
+            fullName: 'Hans',
+            street: '1 Str',
+            city: 'Berlin',
+            zip: '10115',
+            country,
+            ...(vatNumber ? { vatNumber } : {})
+        }
+    });
+    await markPaid(String(order._id), undefined, new Date());
+    return waitForInvoice(String(order._id));
+};
+
+describe('issuing an invoice — digital sales to another EU country', () => {
+    it('freezes the digital sale of an EU consumer, and not that of a VAT-number buyer or a domestic one', async () => {
+        const eu = await paidDigital('122.00', 'DE');
+        const business = await paidDigital('122.00', 'DE', 'DE123456789');
+        const home = await paidDigital('122.00', 'IT');
+
+        expect(eu.digitalSale).toMatchObject({ country: 'DE', net: '100.00' });
+        expect(business.digitalSale).toBeUndefined();
+        expect(home.digitalSale).toBeUndefined();
+    });
+
+    it('counts sale records, takes credit notes off, and keeps this year apart from last', async () => {
+        await replaceSetting({ consumerInvoicePolicy: 'never' });
+        const record = await paidDigital('122.00', 'DE');
+        expect(record.kind).toBe('sale_record');
+        await replaceSetting({ consumerInvoicePolicy: 'always' });
+        const invoice = await paidDigital('61.00', 'DE');
+        jest.spyOn(paymentService, 'settledReceiptOf').mockResolvedValue({
+            receivedAt: new Date(`${String(new Date().getFullYear() - 1)}-06-10T10:00:00Z`)
+        });
+        await paidDigital('244.00', 'DE');
+        jest.restoreAllMocks();
+
+        const counted = await invoicingService.digitalSalesCount();
+
+        expect(counted).toEqual({ thisYear: '150.00', lastYear: '200.00' });
+
+        await issueCreditNote({
+            orderId: String(invoice.orderId),
+            refundId: 'refund-digital',
+            paymentId: 'payment-d',
+            amount: '61.00',
+            full: true
+        });
+
+        const afterwards = await invoicingService.digitalSalesCount();
+        expect(afterwards.thisYear).toBe('100.00');
+    });
+
+    it('counts goods shipped to another country for nothing', async () => {
+        const user = await buyer();
+        const product = await createProduct({ price: '122.00' });
+        const order = await createOrder(user, [toOrderItem(product, 1)], {
+            billingAddress: { fullName: 'Hans', street: '1', city: 'B', zip: '1', country: 'DE' }
+        });
+        await markPaid(String(order._id), undefined, new Date());
+
+        const invoice = await waitForInvoice(String(order._id));
+        expect(invoice.digitalSale).toBeUndefined();
+    });
+
+    it('warns once the count reaches 90 % of the stop mark, also after the mark is lowered, and not below', async () => {
+        await replaceSetting({ stopMark: '1000.00' });
+
+        await paidDigital('610.00', 'DE');
+        expect(await eventsNamed('invoicing.digital_cross_border_near_pause')).toHaveLength(0);
+
+        await replaceSetting({ stopMark: '650.00' });
+        await paidDigital('122.00', 'DE');
+
+        const rows = await eventsNamed('invoicing.digital_cross_border_near_pause');
+        expect(rows).toHaveLength(1);
+        expect(rows[0].payload).toMatchObject({ count: '600.00', stopMark: '650.00' });
     });
 });

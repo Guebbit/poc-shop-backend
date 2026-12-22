@@ -6,6 +6,7 @@
  */
 
 import { getSalesStats } from './sales';
+import { getStampDutyStats } from './stamp-duty';
 import {
     getCategoryStats,
     getCustomerStats,
@@ -21,6 +22,7 @@ export { resolvePeriod, type Period } from './range';
 /** The service's public surface — every controller goes through this. */
 export const statsService = {
     getSalesStats,
+    getStampDutyStats,
     getProductStats,
     getProductSeries,
     getCategoryStats,

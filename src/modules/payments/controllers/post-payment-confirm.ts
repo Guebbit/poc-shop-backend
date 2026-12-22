@@ -32,7 +32,8 @@ export const postPaymentConfirm = (request: Request<{ id?: string }>, response: 
             paymentId,
             body.paymentMethodRef,
             request.authContext,
-            callerContextOf(request)
+            callerContextOf(request),
+            body.confirmCardCountry
         )
         .then((result) => {
             const declined =

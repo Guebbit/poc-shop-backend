@@ -9,76 +9,116 @@
  */
 
 import { Types, type ClientSession } from 'mongoose';
+import { NO_MONEY, subtractMoney, toDecimalString, toMinorUnits } from '@domain-primitives/money';
 import { withTransaction } from '@infrastructure/runtime/database';
+import { enqueueOutboxEvent } from '@kernel/outbox';
 import { orderService } from '@modules/orders';
 import { paymentService } from '@modules/payments';
 import { translator } from '@infrastructure/i18n';
 import { invoicingRepository } from '../repository';
-import { decryptInvoiceParty, encryptInvoiceParty } from '../pii';
 import { findInvoiceForOrder } from './issue-invoice';
-import { allocateCreditNoteNumber, readWinner } from './numbering';
-import { creditShares, type CreditableInvoice, type RefundedGoods } from '../domain';
-import { figuresOfLines, mirrorOf, type DocumentFigures } from './figures';
-import type { CreditNoteDocument, InvoiceDocument } from '../model';
+import { allocateCreditSideNumber, readWinner } from './numbering';
+import { creditShares, roomPerRow, type RefundedGoods } from '../domain';
+import { INVOICING_CREDIT_NOTE_SHORT } from '../events';
+import { creditHeader, buyerOfInvoice } from './credit-header';
+import { announceStampOutsideSdi, creditTerms } from './document-terms';
+import {
+    creditableOf,
+    figuresOfParts,
+    countingUnitsReturned,
+    mirrorOf,
+    remainderOf,
+    type DocumentFigures
+} from './figures';
+import type { CreditNoteDocument, CreditNoteReason, InvoiceDocument } from '../model';
 
-/** The refund a credit note is issued for — `PAYMENT_REFUNDED`'s payload, as this module needs it. */
-export interface RefundedInput {
+/** What a credit-side document is issued for: a settled refund, or staff's own decision. */
+export interface CreditInput {
     orderId: string;
-    refundId: string;
-    /** This refund's gross amount, a decimal in the invoice's currency. */
+    reason: CreditNoteReason;
+    /** The gross amount asked for, a decimal in the invoice's currency. */
     amount: string;
-    /** Whether this refund is the whole payment — the one case that mirrors the invoice. */
+    /** Whether the refund is the whole payment: the one case that credits what is left. */
     full: boolean;
     /** The goods and delivery it pays back, when it pays for specific ones — see `../domain/credit-shares.ts`. */
     goods?: RefundedGoods;
+    /** The `payments` refund this is for; absent when staff issue the note with no money moving. */
+    refundId?: string;
+    paymentId?: string;
+    /** Staff's own request: more than the invoice has left is refused, not capped. */
+    exact?: boolean;
+}
+
+/** A staff-issued credit asked for more than the invoice has left per VAT row. */
+export class CreditOverRoomError extends Error {}
+
+/** The refund a credit note is issued for — `PAYMENT_REFUNDED`'s payload, as this module needs it. */
+export type RefundedInput = Omit<CreditInput, 'reason' | 'refundId' | 'paymentId'> &
+    Required<Pick<CreditInput, 'refundId' | 'paymentId'>>;
+
+/** The figures a credit document is issued with, and what the request asked beyond them. */
+interface Credit {
+    figures: DocumentFigures;
+    /** Gross the request asked for that no row had room for. */
+    uncovered: string;
 }
 
 /**
- * The invoice as the domain's split reads it: plain data, ids as strings.
- * @param invoice - the invoice being reversed
- */
-const creditableOf = (invoice: InvoiceDocument): CreditableInvoice => ({
-    currency: invoice.currency,
-    lines: invoice.lines.map((line) => ({
-        productId: line.productId === undefined ? undefined : String(line.productId),
-        unitPrice: line.unitPrice,
-        taxRate: line.taxRate
-    })),
-    shippingByRate: invoice.shippingByRate,
-    taxSummary: invoice.taxSummary
-});
-
-/**
- * The frozen figures a credit note carries: the invoice's own for a full refund, or the refunded
- * share re-derived across the VAT rates of what it pays back for a partial one.
+ * Work out what a credit document carries, inside what each VAT row of the invoice still has.
  *
  * @param invoice - the invoice being reversed
- * @param input - the refund
+ * @param notes - the credit documents already issued against it
+ * @param input - what is asked for
+ * @returns the figures, or `undefined` when the invoice has nothing left (or the request nothing to credit)
  */
-const reversedFigures = (invoice: InvoiceDocument, input: RefundedInput): DocumentFigures => {
-    if (input.full) return mirrorOf(invoice);
+const creditOf = (
+    invoice: InvoiceDocument,
+    notes: readonly CreditNoteDocument[],
+    input: CreditInput
+): Credit | undefined => {
+    const { currency } = invoice;
+    if (input.full) {
+        const left =
+            notes.length === 0 ? { figures: mirrorOf(invoice) } : remainderOf(invoice, notes);
+        return left
+            ? {
+                  figures: countingUnitsReturned(left.figures),
+                  uncovered: toDecimalString(NO_MONEY, currency)
+              }
+            : undefined;
+    }
 
-    const lines = creditShares(
+    const room = roomPerRow(
+        invoice.taxSummary,
+        notes.map((note) => note.taxSummary),
+        currency
+    );
+    const split = creditShares(
         creditableOf(invoice),
         input.amount,
         translator(invoice.locale)('invoicing.document.partial-refund-line'),
+        room,
         input.goods
     );
-    return figuresOfLines(lines, invoice.currency);
+    if (split.lines.length === 0 && split.shipping.length === 0) return undefined;
+    return {
+        figures: figuresOfParts(split, currency),
+        uncovered: toDecimalString(split.uncovered, currency)
+    };
 };
 
 /**
  * Records `credit_note_issued` on the order's timeline, in the credit note's own transaction.
  * @param orderId - the order the credit note belongs to
  * @param note - the credit note just inserted
- * @param refundId - the refund it reverses
+ * @param refundId - the refund it reverses, when there is one
  * @param session - the issuing transaction
  * @returns the same credit note, for the caller's chain
  */
 const appendIssuedRow = (
     orderId: Types.ObjectId,
     note: CreditNoteDocument,
-    refundId: RefundedInput['refundId'],
+    refundId: string | undefined,
     session: ClientSession
 ): Promise<CreditNoteDocument> =>
     orderService
@@ -86,106 +126,163 @@ const appendIssuedRow = (
             String(orderId),
             {
                 type: 'credit_note_issued',
-                data: { creditNoteId: String(note._id), number: note.number, refundId }
+                data: {
+                    creditNoteId: String(note._id),
+                    number: note.number,
+                    ...(refundId === undefined ? {} : { refundId })
+                }
             },
             session
         )
         .then(() => note);
 
 /**
- * Allocates the credit-note number, once the invoice is confirmed still the order's LIVE one.
+ * Tell staff a refund was bigger than what the invoice had left per VAT row. `credited` of zero
+ * means no note was written.
+ */
+const announceShort = (
+    input: CreditInput,
+    credit: Credit | undefined,
+    currency: string,
+    session: ClientSession
+): Promise<void> => {
+    const uncovered = credit?.uncovered ?? input.amount;
+    if (
+        input.refundId === undefined ||
+        input.paymentId === undefined ||
+        toMinorUnits(uncovered, currency) <= NO_MONEY
+    )
+        return Promise.resolve();
+    return enqueueOutboxEvent(
+        INVOICING_CREDIT_NOTE_SHORT,
+        {
+            orderId: input.orderId,
+            paymentId: input.paymentId,
+            refundId: input.refundId,
+            asked: toDecimalString(toMinorUnits(input.amount, currency), currency),
+            credited: toDecimalString(
+                subtractMoney(
+                    toMinorUnits(input.amount, currency),
+                    toMinorUnits(uncovered, currency)
+                ),
+                currency
+            ),
+            uncovered: toDecimalString(toMinorUnits(uncovered, currency), currency)
+        },
+        input.orderId,
+        session
+    ).then(() => undefined);
+};
+
+/**
+ * The unit of work: confirm the invoice is still the order's LIVE one, size the credit inside what
+ * each row has left, number and insert it, and leave the timeline row.
  *
  * Checked in the transaction, with its session: a correction of the buyer cancels the invoice and
- * issues a new one in a transaction that writes this same counter, so the two conflict and the
- * loser runs again. A refund that finds its invoice cancelled throws, and the outbox retries the
- * event against the new invoice. Without this, the note would point at a cancelled invoice and
- * credit money the new one still carries.
+ * issues a new one in a transaction that writes the same counter, so the two conflict and the loser
+ * runs again. A credit that finds its invoice cancelled throws, and the outbox retries the event
+ * against the new invoice. Without this, the note would point at a cancelled invoice and credit
+ * money the new one still carries.
  *
  * @param invoice - the invoice read before the transaction
- * @param issuedAt - the instant the note will carry
+ * @param input - what is asked for
+ * @param ids - the document's pre-allocated `_id` and issue instant
  * @param session - the issuing transaction
+ * @returns the note, or `undefined` when nothing could be credited
  * @throws {Error} when `invoice` is no longer the order's live invoice
  */
-const allocateWhileLive = (
+const issueWithin = async (
     invoice: InvoiceDocument,
-    issuedAt: Date,
+    input: CreditInput,
+    ids: { _id: Types.ObjectId; issuedAt: Date },
     session: ClientSession
-): Promise<string> =>
-    invoicingRepository.findInvoiceByOrderId(String(invoice.orderId), session).then((live) => {
-        if (!live?._id.equals(invoice._id))
-            throw new Error(`Invoice ${invoice.number} is no longer the live invoice of its order`);
-        return allocateCreditNoteNumber(issuedAt, session);
+): Promise<CreditNoteDocument | undefined> => {
+    const live = await invoicingRepository.findInvoiceByOrderId(String(invoice.orderId), session);
+    if (!live?._id.equals(invoice._id))
+        throw new Error(`Invoice ${invoice.number} is no longer the live invoice of its order`);
+
+    // A redelivered refund finds its own note, which already used up its room: it is not short.
+    const already =
+        input.refundId === undefined
+            ? null
+            : await invoicingRepository.findCreditNoteByRefundId(input.refundId, session);
+    if (already) return already;
+
+    const notes = await invoicingRepository.findCreditNotesByInvoiceId(invoice._id, session);
+    const credit = creditOf(invoice, notes, input);
+    if (input.exact && (!credit || toMinorUnits(credit.uncovered, invoice.currency) > NO_MONEY))
+        throw new CreditOverRoomError(`Invoice ${invoice.number} has less left than asked`);
+    await announceShort(input, credit, invoice.currency, session);
+    if (!credit) return undefined;
+
+    const { figures } = credit;
+    const numbered = await allocateCreditSideNumber(invoice, ids.issuedAt, session);
+    const terms = await creditTerms(invoice, figures, numbered.kind, ids.issuedAt);
+    const note = await invoicingRepository.insertCreditNote(
+        {
+            ...ids,
+            ...creditHeader(invoice, ids._id),
+            ...numbered,
+            reason: input.reason,
+            ...(input.refundId === undefined ? {} : { refundId: input.refundId }),
+            ...figures,
+            ...terms
+        },
+        session
+    );
+    await announceStampOutsideSdi(
+        {
+            orderId: String(invoice.orderId),
+            id: String(note._id),
+            number: note.number,
+            kind: 'credit_note',
+            stampDuty: note.stampDuty
+        },
+        buyerOfInvoice(invoice)?.country,
+        session
+    );
+    return appendIssuedRow(invoice.orderId, note, input.refundId, session);
+};
+
+/**
+ * Freeze and number a credit document for one request against the invoice already issued on the
+ * order, inside what each VAT row has left. A no-op — `undefined`, never a throw — when no invoice
+ * exists to correct: that is right when the money never paid for a sale (a late payment on a canceled
+ * order, an amount mismatch), since no supply means no document (VAT Directive Art. 2(1)(a), 65). An
+ * invoice event that died is revived by `creditSettledRefunds`, so the skip loses nothing.
+ *
+ * Number and document are written in one transaction, so a lost race (the same refund credited
+ * twice) aborts it and gives the number back.
+ *
+ * @param input - what is asked for
+ * @returns the document just issued (or the one this refund already had), or `undefined` when there
+ *   was no invoice to credit or nothing to credit
+ * @throws {Error} when a correction of the buyer cancelled the invoice between the read and the
+ *   write: the outbox retries the event, and the retry credits the new live invoice
+ * @internal Freezes a numbered legal document from the amounts it is given: only this module's `payment.refunded` listener and the staff route may call it, so it is not on `invoicingService`.
+ */
+export const issueCredit = (input: CreditInput): Promise<CreditNoteDocument | undefined> =>
+    findInvoiceForOrder(input.orderId).then((invoice) => {
+        if (!invoice) return undefined;
+        // The document's _id is minted before the transaction: the driver may re-run it, and a
+        // retry must reuse the id. One instant for the number's year and the stored date, too.
+        const ids = { _id: new Types.ObjectId(), issuedAt: new Date() };
+        return withTransaction((session) => issueWithin(invoice, input, ids, session)).catch(
+            readWinner(() =>
+                input.refundId === undefined
+                    ? Promise.resolve(null)
+                    : invoicingRepository.findCreditNoteByRefundId(input.refundId)
+            )
+        );
     });
 
 /**
- * Freezes and numbers a credit note for one refund of the invoice already issued on the order. A
- * no-op — `undefined`, never a throw — when no invoice exists to correct. That is right when the
- * money never paid for a sale (a late payment on a canceled order, an amount mismatch): no
- * supply, so no document (VAT Directive Art. 2(1)(a), 65). The other case is an invoice event that
- * died; reviving it issues the invoice and then {@link creditSettledRefunds} catches up, so the
- * skip loses nothing. Either way there is nothing a credit note could reference, so none is issued
- * rather than one pointing at nothing. The number is allocated and the note inserted in one transaction, so a
- * lost race (the same refund credited twice) aborts it and gives the number back.
- *
+ * Freezes and numbers the credit document for one settled refund.
  * @param input - the refund that was just settled
- * @returns the credit note just issued (or the one this refund already had), or `undefined` when
- *   there was no invoice to correct
- * @throws {Error} when a correction of the buyer cancelled the invoice between the read and the
- *   write: the outbox retries the event, and the retry credits the new live invoice
- * @internal Freezes a numbered legal document from the amounts it is given: only this module's `payment.refunded` listener may call it, so it is not on `invoicingService`.
+ * @internal Only this module's `payment.refunded` listener may call it.
  */
 export const issueCreditNote = (input: RefundedInput): Promise<CreditNoteDocument | undefined> =>
-    findInvoiceForOrder(input.orderId).then((invoice) => {
-        if (!invoice) return undefined;
-
-        // The document's _id is minted before the transaction: the driver may re-run it, and a
-        // retry must reuse the id.
-        const _id = new Types.ObjectId();
-        // One instant for the number's year and the stored date; fixed here so a retry keeps it.
-        const issuedAt = new Date();
-
-        return withTransaction((session) =>
-            allocateWhileLive(invoice, issuedAt, session).then((number) =>
-                invoicingRepository
-                    .insertCreditNote(
-                        {
-                            _id,
-                            orderId: invoice.orderId,
-                            invoiceId: invoice._id,
-                            invoiceNumber: invoice.number,
-                            reason: 'refund',
-                            refundId: input.refundId,
-                            number,
-                            issuedAt,
-                            // The invoice's own zone: a note reads like the invoice it corrects.
-                            timezone: invoice.timezone,
-                            currency: invoice.currency,
-                            locale: invoice.locale,
-                            orderNumber: invoice.orderNumber,
-                            // Decrypted under the invoice's id, re-encrypted under the note's own.
-                            ...(invoice.billingAddress
-                                ? {
-                                      billingAddress: encryptInvoiceParty(
-                                          decryptInvoiceParty(
-                                              invoice.billingAddress,
-                                              'invoice',
-                                              invoice._id
-                                          ),
-                                          'credit-note',
-                                          _id
-                                      )
-                                  }
-                                : {}),
-                            seller: invoice.seller,
-                            ...reversedFigures(invoice, input)
-                        },
-                        session
-                    )
-                    // The order's timeline row commits with the credit note; the race's loser aborts both.
-                    .then((note) => appendIssuedRow(invoice.orderId, note, input.refundId, session))
-            )
-        ).catch(readWinner(() => invoicingRepository.findCreditNoteByRefundId(input.refundId)));
-    });
+    issueCredit({ ...input, reason: 'refund' });
 
 /**
  * Every credit note for one order, oldest first — `GET /orders/{id}/credit-notes`'s read. Empty for
@@ -216,6 +313,13 @@ export const findCreditNoteForOrderById = (
 export const creditSettledRefunds = (orderId: string): Promise<void> =>
     paymentService.settledRefundPayloads(orderId).then(async (payloads) => {
         // Sequential on purpose: credit note numbers are allocated in order, oldest refund first.
-        for (const { refundId, amount, full, goods } of payloads)
-            await issueCreditNote({ orderId, refundId, amount, full, ...(goods ? { goods } : {}) });
+        for (const { refundId, paymentId, amount, full, goods } of payloads)
+            await issueCreditNote({
+                orderId,
+                refundId,
+                paymentId,
+                amount,
+                full,
+                ...(goods ? { goods } : {})
+            });
     });

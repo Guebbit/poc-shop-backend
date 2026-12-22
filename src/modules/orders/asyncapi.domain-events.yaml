@@ -139,6 +139,17 @@ channels:
         messages:
             PurchaseHoldReviewClearedDomainEvent:
                 $ref: '#/components/messages/PurchaseHoldReviewClearedDomainEvent'
+    domain.order.line_category_unresolved:
+        address: order.line_category_unresolved
+        description: >-
+            At payment lines stored with a taxed category (`S`) belong to a class whose rate on the payment day
+            is 0 percent, so there is no category or exemption reason to pick. The line keeps its checkout rate
+            and the order is paid and invoiced; staff are told to ask the accountant and fix the line with the
+            order's line-category action. Written in `markPaid`'s transaction.
+        x-transport: outbox
+        messages:
+            OrderLineCategoryUnresolvedDomainEvent:
+                $ref: '#/components/messages/OrderLineCategoryUnresolvedDomainEvent'
 operations:
     domainOrderCanceled:
         action: send
@@ -214,6 +225,13 @@ operations:
         summary: "Staff acted on an account's review flag: they placed a hold or lifted it."
         messages:
             - $ref: '#/channels/domain.purchase_hold.review_cleared/messages/PurchaseHoldReviewClearedDomainEvent'
+    domainOrderLineCategoryUnresolved:
+        action: send
+        channel:
+            $ref: '#/channels/domain.order.line_category_unresolved'
+        summary: A line paid at a rate of 0 percent has no category to carry.
+        messages:
+            - $ref: '#/channels/domain.order.line_category_unresolved/messages/OrderLineCategoryUnresolvedDomainEvent'
 components:
     messages:
         OrderCanceledDomainEvent:
@@ -266,6 +284,11 @@ components:
             title: Purchase hold review cleared
             payload:
                 $ref: '#/components/schemas/PurchaseHoldReviewClearedDomainEventPayload'
+        OrderLineCategoryUnresolvedDomainEvent:
+            name: OrderLineCategoryUnresolvedDomainEvent
+            title: Order line category unresolved
+            payload:
+                $ref: '#/components/schemas/OrderLineCategoryUnresolvedDomainEventPayload'
     schemas:
         OrderCanceledDomainEventPayload:
             type: object
@@ -396,4 +419,35 @@ components:
             properties:
                 userId:
                     type: string
+            additionalProperties: false
+        OrderLineCategoryUnresolvedDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - lines
+                - paidOn
+            properties:
+                orderId:
+                    type: string
+                lines:
+                    type: array
+                    minItems: 1
+                    description: The lines that kept their checkout rate, each with its tax class.
+                    items:
+                        type: object
+                        required:
+                            - productId
+                            - taxClass
+                        properties:
+                            productId:
+                                type: string
+                            taxClass:
+                                type: string
+                            zeroSince:
+                                type: string
+                                description: The shop day the class's 0 percent entry started, YYYY-MM-DD; absent for the zero class, which has no entry.
+                        additionalProperties: false
+                paidOn:
+                    type: string
+                    description: The payment day on the shop calendar, YYYY-MM-DD.
             additionalProperties: false

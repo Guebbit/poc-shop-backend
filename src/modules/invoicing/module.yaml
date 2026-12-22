@@ -21,6 +21,13 @@ rateLimits:
             shared address starve every other caller on it.
         audited: true
 jobs:
+    sweepEinvoices:
+        name: sweep:einvoices
+        schedule: '*/15 * * * *'
+        # A day of quarter-hours missed: the sweep retries what it left, so a late run loses nothing.
+        staleAfter: 86400
+        summary: Sends the invoices the e-invoice network has not accepted yet, and asks it again
+            about the ones it is still deciding; a rejection opens a to-do for staff.
     reapInvoicePdfs:
         name: reap:invoice-pdfs
         schedule: 8 2 * * *

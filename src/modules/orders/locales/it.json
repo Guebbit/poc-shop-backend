@@ -115,6 +115,7 @@
             "fulfillmentStatus": "stato di evasione",
             "held": "Blocco acquisti",
             "items": "articoli",
+            "networkAddress": "indirizzo di fatturazione elettronica",
             "orderNumber": "numero d'ordine",
             "paidFrom": "pagato dal",
             "paidTo": "pagato fino al",
@@ -122,6 +123,7 @@
             "refund": "rimborso",
             "returnStatus": "stato del reso",
             "review": "Da controllare",
+            "taxCode": "codice fiscale",
             "vatNumber": "partita IVA"
         }
     }

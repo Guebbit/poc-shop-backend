@@ -59,7 +59,7 @@ docker compose --env-file "clients/acme/.env" -f compose.yaml -f compose.product
 `build app` first, because `setup` and `cron` run the image it builds. Then one `up -d` brings up
 everything in the right order — `database`'s own entrypoint generates the
 replica set's keyFile, `mongo-rs-init` initiates the set, `setup` runs `db:sync` and
-`access:bootstrap` and `tax-rules:bootstrap` once that succeeds, then `app`/`worker`/`cron` start.
+`access:bootstrap`, `tax-rules:bootstrap` and `invoicing:bootstrap` once that succeeds, then `app`/`worker`/`cron` start.
 
 **A fresh stack has no admin until the technician makes one**: nobody holds admin rights before then (the steps are under
 [The first admin](first-deploy-after-launch.md#the-first-admin)).

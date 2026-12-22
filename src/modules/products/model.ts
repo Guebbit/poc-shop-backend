@@ -18,7 +18,7 @@ import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field'
 import { fitsCurrency, minorUnitExponent } from '@domain-primitives/money';
 import { latestReleaseDate } from './domain/preorder';
 import { NO_PRODUCT_ACTIONS } from './domain/actions';
-import { RateType, TaxClass, type Product } from '@types';
+import { ProductVatCategory, TaxClass, type Product } from '@types';
 import { shopCurrency, shopDayOf, startOfShopDay } from '@modules/shop';
 
 /**
@@ -207,13 +207,18 @@ export const productSchema = new Schema<ProductDocument, ProductModel, unknown>(
             enum: Object.values(TaxClass)
         },
         /**
-         * WHY `taxClass` is `zero`, when it is — meaningless otherwise. Absent means `standard`,
-         * same convention as `taxClass` leaving its own absence to mean the shop's default rate.
-         * `enum` matches the contract's `RateType` exactly, same reasoning as `taxClass` above.
+         * WHY the class resolves to 0 %, when it does: `Z` zero-rated or `E` exempt. Set only while
+         * the class resolves to 0 % and only to a category the country allows today (checked on every
+         * write, `./tax.ts#taxTermsRefusal`); `S` is never stored. `enum` matches the contract's
+         * `ProductVatCategory` exactly, same reasoning as `taxClass` above.
          */
-        rateType: {
+        vatCategory: {
             type: String,
-            enum: Object.values(RateType)
+            enum: Object.values(ProductVatCategory)
+        },
+        /** The key of the exemption reason an `E` product carries; its wording is read when an order freezes the line. */
+        vatExemptionReason: {
+            type: String
         },
         /**
          * An optional, deployment-chosen stock-keeping unit. Uniqueness is `products_sku`

@@ -19,6 +19,7 @@ const SELLER: EInvoicingDocument['seller'] = {
 
 /** A single-line, single-rate document — anything simpler risks masking a bug. */
 const DOCUMENT: EInvoicingDocument = {
+    id: 'doc-1',
     kind: 'invoice',
     number: '2026-000041',
     issuedAt: new Date('2026-03-01T00:00:00Z'),
@@ -32,7 +33,9 @@ const DOCUMENT: EInvoicingDocument = {
     taxTotal: '18.02',
     shippingNetAmount: '0.00',
     shippingTaxAmount: '0.00',
-    taxSummary: [{ rate: 0.22, netAmount: '81.93', taxAmount: '18.02', grossAmount: '99.95' }],
+    taxSummary: [
+        { category: 'S', rate: 0.22, netAmount: '81.93', taxAmount: '18.02', grossAmount: '99.95' }
+    ],
     shippingByRate: [],
     grandTotal: '99.95'
 };
@@ -246,8 +249,20 @@ describe('buildDocumentView — the VAT block', () => {
         const document: EInvoicingDocument = {
             ...DOCUMENT,
             shippingByRate: [
-                { rate: 0.22, netAmount: '4.10', taxAmount: '0.90', grossAmount: '5.00' },
-                { rate: 0.1, netAmount: '2.73', taxAmount: '0.27', grossAmount: '3.00' }
+                {
+                    category: 'S',
+                    rate: 0.22,
+                    netAmount: '4.10',
+                    taxAmount: '0.90',
+                    grossAmount: '5.00'
+                },
+                {
+                    category: 'S',
+                    rate: 0.1,
+                    netAmount: '2.73',
+                    taxAmount: '0.27',
+                    grossAmount: '3.00'
+                }
             ]
         };
         const vat = buildDocumentView('en', document).vat as {
@@ -293,49 +308,81 @@ describe('buildDocumentView — the supplier block', () => {
     });
 });
 
-describe('taxCategoryCode — EN 16931 category, C4', () => {
-    it('is S for any non-zero rate, regardless of rateType', () => {
+describe('taxCategoryCode — EN 16931 category', () => {
+    it('is S for any non-zero rate, whatever the line says', () => {
         expect(taxCategoryCode(0.22, undefined)).toBe('S');
-        expect(taxCategoryCode(0.1, 'exempt')).toBe('S');
+        expect(taxCategoryCode(0.1, 'E')).toBe('S');
     });
 
-    it('is Z for a 0% rate with no rateType, or an explicit zero_rated', () => {
-        expect(taxCategoryCode(0, undefined)).toBe('Z');
-        expect(taxCategoryCode(0, 'zero_rated')).toBe('Z');
-    });
-
-    it('is E for a 0% rate marked exempt', () => {
-        expect(taxCategoryCode(0, 'exempt')).toBe('E');
+    it('is the category the order froze for a 0% rate, S when it froze none', () => {
+        expect(taxCategoryCode(0, 'Z')).toBe('Z');
+        expect(taxCategoryCode(0, 'E')).toBe('E');
+        expect(taxCategoryCode(0, undefined)).toBe('S');
     });
 });
 
-describe('buildDocumentView — the VAT table’s category column, C4', () => {
-    it('prints Z and E on their own lines, never the same code for both', () => {
-        const document: EInvoicingDocument = {
-            ...DOCUMENT,
-            lines: [
-                {
-                    title: 'Zero-rated widget',
-                    quantity: 1,
-                    unitPrice: '10.00',
-                    taxRate: 0,
-                    rateType: 'zero_rated'
-                },
-                {
-                    title: 'Exempt widget',
-                    quantity: 1,
-                    unitPrice: '10.00',
-                    taxRate: 0,
-                    rateType: 'exempt'
-                }
-            ]
-        };
+describe('buildDocumentView — the VAT table’s category column', () => {
+    /** An exempt line, with the reason as the order froze it (BR-E-10). */
+    const EXEMPT = {
+        title: 'Exempt course',
+        quantity: 1,
+        unitPrice: '10.00',
+        taxRate: 0,
+        vatCategory: 'E' as const,
+        vatExemptionReason: 'art_10',
+        exemptionText: 'Exempt under art. 10',
+        naturaCode: 'N4',
+        legalReference: 'art. 10 DPR 633/72'
+    };
+    const ZERO = {
+        title: 'Zero-rated widget',
+        quantity: 1,
+        unitPrice: '10.00',
+        taxRate: 0,
+        vatCategory: 'Z' as const
+    };
+    const TWO_ZERO_ROWS: EInvoicingDocument = {
+        ...DOCUMENT,
+        lines: [ZERO, EXEMPT],
+        netTotal: '20.00',
+        taxTotal: '0.00',
+        grandTotal: '20.00',
+        taxSummary: [
+            { category: 'Z', rate: 0, netAmount: '10.00', taxAmount: '0.00', grossAmount: '10.00' },
+            { category: 'E', rate: 0, netAmount: '10.00', taxAmount: '0.00', grossAmount: '10.00' }
+        ]
+    };
 
-        const vat = buildDocumentView('en', document).vat as {
+    it('prints Z and E on their own lines, never the same code for both', () => {
+        const vat = buildDocumentView('en', TWO_ZERO_ROWS).vat as {
             rows: { categoryCode: string }[];
         };
 
         expect(vat.rows.map((row) => row.categoryCode)).toEqual(['Z', 'E']);
+    });
+
+    it('keeps the two 0% rows apart in the summary, each under its own words', () => {
+        const vat = buildDocumentView('en', TWO_ZERO_ROWS).vat as {
+            summaryRows: { description: string; exemptionNote?: string }[];
+        };
+
+        expect(vat.summaryRows.map((row) => row.description)).toEqual([
+            'Zero-rated (0%)',
+            'Exempt (0%)'
+        ]);
+    });
+
+    it('prints an exempt line’s reason, Natura code and legal reference, and nothing on a taxed one', () => {
+        const vat = buildDocumentView('en', {
+            ...TWO_ZERO_ROWS,
+            lines: [...TWO_ZERO_ROWS.lines, DOCUMENT.lines[0]]
+        }).vat as { rows: { exemptionNote?: string }[] };
+
+        expect(vat.rows[0].exemptionNote).toBeUndefined();
+        expect(vat.rows[1].exemptionNote).toBe(
+            'Exempt under art. 10 — Natura N4 — art. 10 DPR 633/72'
+        );
+        expect(vat.rows[2].exemptionNote).toBeUndefined();
     });
 
     it('labels the category column, in the document’s own locale', () => {
@@ -344,6 +391,89 @@ describe('buildDocumentView — the VAT table’s category column, C4', () => {
 
         expect(english.columns.category).toBe('VAT category');
         expect(italian.columns.category).not.toBe(english.columns.category);
+    });
+});
+
+describe('buildDocumentView — the taxable total', () => {
+    it('adds the shipping net to the goods net: the amount VAT is taken from', () => {
+        const vat = buildDocumentView('en', {
+            ...DOCUMENT,
+            netTotal: '81.93',
+            shippingNetAmount: '4.10',
+            shippingTaxAmount: '0.90',
+            taxTotal: '18.92',
+            shippingByRate: [
+                {
+                    category: 'S',
+                    rate: 0.22,
+                    netAmount: '4.10',
+                    taxAmount: '0.90',
+                    grossAmount: '5.00'
+                }
+            ],
+            grandTotal: '104.95'
+        }).vat as { netTotal: string; netTotalLabel: string };
+
+        expect(vat.netTotal).toBe('€86.03');
+        expect(buildDocumentView('it', { ...DOCUMENT, locale: 'it' }).vat).toMatchObject({
+            netTotalLabel: 'Totale imponibile'
+        });
+    });
+});
+
+describe('buildDocumentView — what a document is, and what it prints once accepted', () => {
+    const STAMPED: EInvoicingDocument = { ...DOCUMENT, stampDuty: { amount: '2.00' } };
+
+    it('prints the stamp line and the copy-of-the-e-invoice line only once the network accepted it', () => {
+        const accepted = buildDocumentView('en', {
+            ...STAMPED,
+            transmission: { status: 'accepted', attempts: 1 }
+        }).acceptedLines as string[];
+
+        expect(accepted).toHaveLength(2);
+        expect(accepted.join(' ')).toContain('LEGAL TEXT NEEDED');
+    });
+
+    it.each(['not_sent', 'pending', 'rejected'] as const)(
+        'prints none of it on a document that is %s',
+        (status) => {
+            const view = buildDocumentView('en', {
+                ...STAMPED,
+                transmission: { status, attempts: 1 }
+            });
+
+            expect(view.acceptedLines).toEqual([]);
+        }
+    );
+
+    it('prints none of it on a sale record, which is never sent', () => {
+        const view = buildDocumentView('en', { ...STAMPED, kind: 'saleRecord' });
+
+        expect(view.acceptedLines).toEqual([]);
+        expect(view.title).toContain('LEGAL TEXT NEEDED');
+        expect(view.notices).toHaveLength(1);
+    });
+
+    it('titles a credit record as one, naming its return code', () => {
+        const view = buildDocumentView('en', {
+            ...DOCUMENT,
+            kind: 'creditRecord',
+            reversalOf: { number: '2026-000041', reason: 'refund', returnCode: '2026-000041-1' }
+        });
+
+        expect(view.title).toContain('LEGAL TEXT NEEDED');
+        expect((view.notices as string[]).join(' ')).toContain('2026-000041-1');
+    });
+
+    it('prints the title and notice the settings carried when the invoice was issued', () => {
+        const view = buildDocumentView('en', {
+            ...DOCUMENT,
+            pdfTitle: 'Tax invoice',
+            pdfNotice: 'Thank you.'
+        });
+
+        expect(view.title).toBe('Tax invoice');
+        expect(view.notices).toEqual(['Thank you.']);
     });
 });
 
@@ -361,12 +491,24 @@ describe('buildDocumentView — net unit price and once-per-rate VAT, worked exa
         taxTotal: '9.60',
         grandTotal: '62.30',
         taxSummary: [
-            { rate: 0.1, netAmount: '16.59', taxAmount: '1.66', grossAmount: '18.25' },
-            { rate: 0.22, netAmount: '36.11', taxAmount: '7.94', grossAmount: '44.05' }
+            {
+                category: 'S',
+                rate: 0.1,
+                netAmount: '16.59',
+                taxAmount: '1.66',
+                grossAmount: '18.25'
+            },
+            {
+                category: 'S',
+                rate: 0.22,
+                netAmount: '36.11',
+                taxAmount: '7.94',
+                grossAmount: '44.05'
+            }
         ],
         shippingByRate: [
-            { rate: 0.1, netAmount: '1.60', taxAmount: '0.15', grossAmount: '1.75' },
-            { rate: 0.22, netAmount: '3.49', taxAmount: '0.76', grossAmount: '4.25' }
+            { category: 'S', rate: 0.1, netAmount: '1.60', taxAmount: '0.15', grossAmount: '1.75' },
+            { category: 'S', rate: 0.22, netAmount: '3.49', taxAmount: '0.76', grossAmount: '4.25' }
         ]
     };
 
@@ -410,7 +552,13 @@ describe('buildDocumentView — net unit price and once-per-rate VAT, worked exa
             currency: 'JPY',
             lines: [{ title: 'Widget', quantity: 1, unitPrice: '108.00', taxRate: 0.08 }],
             taxSummary: [
-                { rate: 0.08, netAmount: '100.00', taxAmount: '8.00', grossAmount: '108.00' }
+                {
+                    category: 'S',
+                    rate: 0.08,
+                    netAmount: '100.00',
+                    taxAmount: '8.00',
+                    grossAmount: '108.00'
+                }
             ]
         }).vat as { rows: { unitPrice: string }[] };
 

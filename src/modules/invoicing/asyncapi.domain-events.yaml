@@ -1,0 +1,238 @@
+# The domain events the invoicing module emits — merged into the `domain-events` section
+# (`shared/contracts/asyncapi.domain-events.yaml`), backend-only. A fragment, not a document.
+channels:
+    domain.invoicing.credit_note_short:
+        address: invoicing.credit_note_short
+        description: >-
+            A partial refund was bigger than what the invoice still stands for per VAT category and rate,
+            so the credit note was capped (`credited` 0 means no note was written). Staff are told: the rest
+            of the refund has no credit note.
+            Written through the outbox in the credit note's own transaction.
+        x-transport: outbox
+        messages:
+            InvoicingCreditNoteShortDomainEvent:
+                $ref: '#/components/messages/InvoicingCreditNoteShortDomainEvent'
+    domain.invoicing.einvoice_rejected:
+        address: invoicing.einvoice_rejected
+        description: >-
+            The e-invoice network rejected the invoice. `rejection` says whether it was never issued
+            (a data problem staff fix and send again with the same number and date) or refused by the buyer
+            (corrected through the billing address). `shop-tasks` opens a to-do for staff.
+        x-transport: outbox
+        messages:
+            InvoicingEinvoiceRejectedDomainEvent:
+                $ref: '#/components/messages/InvoicingEinvoiceRejectedDomainEvent'
+    domain.invoicing.digital_cross_border_near_pause:
+        address: invoicing.digital_cross_border_near_pause
+        description: >-
+            Written when an invoice or sale record counted toward the EU-wide threshold of EUR 10 000 is issued
+            and this year's count is at or over 90 percent of the shop's stop mark. Written in the issuing
+            transaction; the open to-do's dedupe stops repeats. `shop-tasks` tells the staff who manage invoicing settings.
+        x-transport: outbox
+        messages:
+            InvoicingDigitalCrossBorderNearPauseDomainEvent:
+                $ref: '#/components/messages/InvoicingDigitalCrossBorderNearPauseDomainEvent'
+    domain.invoicing.invoice_reissued_adjusted:
+        address: invoicing.invoice_reissued_adjusted
+        description: >-
+            A correction of the buyer reissued the invoice with one or more adjustment lines (the money kept
+            on a returned item, per VAT category and rate). Written in the correction's transaction; `shop-tasks`
+            opens a review to-do for the staff who issue credit notes, and a later reissue replaces it.
+        x-transport: outbox
+        messages:
+            InvoicingInvoiceReissuedAdjustedDomainEvent:
+                $ref: '#/components/messages/InvoicingInvoiceReissuedAdjustedDomainEvent'
+    domain.invoicing.stamp_outside_sdi:
+        address: invoicing.stamp_outside_sdi
+        description: >-
+            A document with a frozen stamp duty (an invoice, a credit note or a reissued invoice) was issued to a
+            buyer outside Italy under an e-invoicing provider that does not send through SdI, so its stamp
+            must be settled another way. Written in the issuing transaction; `shop-tasks` opens a to-do for
+            the staff who issue credit notes.
+        x-transport: outbox
+        messages:
+            InvoicingStampOutsideSdiDomainEvent:
+                $ref: '#/components/messages/InvoicingStampOutsideSdiDomainEvent'
+operations:
+    domainInvoicingCreditNoteShort:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.credit_note_short'
+        summary: A refund asked for more than the invoice had left, so the credit note covers less.
+        messages:
+            - $ref: '#/channels/domain.invoicing.credit_note_short/messages/InvoicingCreditNoteShortDomainEvent'
+    domainInvoicingEinvoiceRejected:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.einvoice_rejected'
+        summary: The e-invoice network rejected an invoice.
+        messages:
+            - $ref: '#/channels/domain.invoicing.einvoice_rejected/messages/InvoicingEinvoiceRejectedDomainEvent'
+    domainInvoicingDigitalCrossBorderNearPause:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.digital_cross_border_near_pause'
+        summary: This year's cross-border digital sales are at or over 90 percent of the stop mark.
+        messages:
+            - $ref: '#/channels/domain.invoicing.digital_cross_border_near_pause/messages/InvoicingDigitalCrossBorderNearPauseDomainEvent'
+    domainInvoicingInvoiceReissuedAdjusted:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.invoice_reissued_adjusted'
+        summary: A reissued invoice carries an adjustment line staff should have checked.
+        messages:
+            - $ref: '#/channels/domain.invoicing.invoice_reissued_adjusted/messages/InvoicingInvoiceReissuedAdjustedDomainEvent'
+    domainInvoicingStampOutsideSdi:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.stamp_outside_sdi'
+        summary: A stamped document to a buyer abroad did not go through SdI.
+        messages:
+            - $ref: '#/channels/domain.invoicing.stamp_outside_sdi/messages/InvoicingStampOutsideSdiDomainEvent'
+components:
+    messages:
+        InvoicingCreditNoteShortDomainEvent:
+            name: InvoicingCreditNoteShortDomainEvent
+            title: Credit note short
+            payload:
+                $ref: '#/components/schemas/InvoicingCreditNoteShortDomainEventPayload'
+        InvoicingEinvoiceRejectedDomainEvent:
+            name: InvoicingEinvoiceRejectedDomainEvent
+            title: E-invoice rejected
+            payload:
+                $ref: '#/components/schemas/InvoicingEinvoiceRejectedDomainEventPayload'
+        InvoicingDigitalCrossBorderNearPauseDomainEvent:
+            name: InvoicingDigitalCrossBorderNearPauseDomainEvent
+            title: Digital cross-border sales near the pause
+            payload:
+                $ref: '#/components/schemas/InvoicingDigitalCrossBorderNearPauseDomainEventPayload'
+        InvoicingInvoiceReissuedAdjustedDomainEvent:
+            name: InvoicingInvoiceReissuedAdjustedDomainEvent
+            title: Invoice reissued with an adjustment line
+            payload:
+                $ref: '#/components/schemas/InvoicingInvoiceReissuedAdjustedDomainEventPayload'
+        InvoicingStampOutsideSdiDomainEvent:
+            name: InvoicingStampOutsideSdiDomainEvent
+            title: Stamp duty outside SdI
+            payload:
+                $ref: '#/components/schemas/InvoicingStampOutsideSdiDomainEventPayload'
+    schemas:
+        InvoicingCreditNoteShortDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - paymentId
+                - refundId
+                - asked
+                - credited
+                - uncovered
+            properties:
+                orderId:
+                    type: string
+                paymentId:
+                    type: string
+                refundId:
+                    type: string
+                asked:
+                    type: string
+                    description: Gross amount the refund asked a credit note for, a decimal.
+                credited:
+                    type: string
+                    description: Gross amount the credit note covers, a decimal.
+                uncovered:
+                    type: string
+                    description: Gross amount left without a credit note, a decimal.
+            additionalProperties: false
+        InvoicingEinvoiceRejectedDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - documentId
+                - number
+                - rejection
+            properties:
+                orderId:
+                    type: string
+                documentId:
+                    type: string
+                number:
+                    type: string
+                rejection:
+                    type: string
+                    enum: [never_issued, refused_by_buyer]
+                reason:
+                    type: string
+            additionalProperties: false
+        InvoicingDigitalCrossBorderNearPauseDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - year
+                - count
+                - stopMark
+            properties:
+                orderId:
+                    type: string
+                year:
+                    type: integer
+                count:
+                    type: string
+                    description: This year's counted net amount, a decimal.
+                stopMark:
+                    type: string
+                    description: The stop mark, a decimal.
+            additionalProperties: false
+        InvoicingInvoiceReissuedAdjustedDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - replacedInvoiceId
+                - invoiceId
+                - number
+                - adjustments
+            properties:
+                orderId:
+                    type: string
+                replacedInvoiceId:
+                    type: string
+                invoiceId:
+                    type: string
+                number:
+                    type: string
+                adjustments:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - category
+                            - rate
+                            - amount
+                        properties:
+                            category:
+                                type: string
+                                enum: [S, Z, E]
+                            rate:
+                                type: number
+                            amount:
+                                type: string
+                                description: Signed gross amount the line nets, a decimal.
+                        additionalProperties: false
+            additionalProperties: false
+        InvoicingStampOutsideSdiDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - documentId
+                - number
+                - documentKind
+            properties:
+                orderId:
+                    type: string
+                documentId:
+                    type: string
+                number:
+                    type: string
+                documentKind:
+                    type: string
+                    enum: [invoice, credit_note]
+            additionalProperties: false

@@ -338,7 +338,9 @@ describe('the public AsyncAPI bundle', () => {
 describe('the domain-events section', () => {
     /** The in-process events, as decided: every other domain event is stored through the outbox. */
     const IN_PROCESS_EVENTS = [
-        ...(isDeployed('cart') ? ['cart.lines_removed', 'cart.merge_refused'] : []),
+        ...(isDeployed('cart')
+            ? ['cart.digital_cross_border_paused', 'cart.lines_removed', 'cart.merge_refused']
+            : []),
         ...(isDeployed('orders') ? ['order.purchase_hold_placed', 'order.tax_rate_missing'] : []),
         'outbox.event_dead',
         'webhook.subscription_auto_disabled',

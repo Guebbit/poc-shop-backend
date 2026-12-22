@@ -10,14 +10,30 @@ import { issueInvoice, findInvoiceForOrder } from './issue-invoice';
 import { findCreditNotesForOrder, findCreditNoteForOrderById } from './issue-credit-note';
 import { renderInvoicePdf, renderCreditNotePdf } from './render';
 import { invoiceForCaller, creditNotesForCaller, creditNoteForCaller } from './for-caller';
-import { moneyBuckets } from './stats';
+import { digitalSalesCount } from './document-terms';
+import {
+    addSetting,
+    bootstrapSettings,
+    currentSetting,
+    listSettings,
+    readCurrent
+} from './settings';
+import {
+    creditedLines,
+    creditedUnits,
+    hasCreditLeft,
+    moneyBuckets,
+    stampDutyByQuarter
+} from './stats';
 
 import { reencryptInvoices } from './reencrypt';
 import { eraseDueBuyers } from './retention';
+import { sweepTransmissions } from './transmission';
 
 export type { RefundedInput } from './issue-credit-note';
 export type { BuyerErasureReport } from './retention';
-export type { DocumentTotals, MoneyBucket } from './stats';
+export type { DigitalSalesCount } from './document-terms';
+export type { DocumentTotals, MoneyBucket, StampQuarter } from './stats';
 
 /** The module's one door — every operation, so a sibling or a test reaches one place. */
 export const invoicingService = {
@@ -31,6 +47,17 @@ export const invoicingService = {
     renderInvoicePdf,
     renderCreditNotePdf,
     moneyBuckets,
+    stampDutyByQuarter,
+    creditedLines,
+    creditedUnits,
+    digitalSalesCount,
+    currentSetting,
+    readCurrent,
+    listSettings,
+    addSetting,
+    bootstrapSettings,
+    hasCreditLeft,
     reencryptInvoices,
-    eraseDueBuyers
+    eraseDueBuyers,
+    sweepTransmissions
 };

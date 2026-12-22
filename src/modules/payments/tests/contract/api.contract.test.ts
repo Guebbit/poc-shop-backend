@@ -31,8 +31,10 @@ import { MISSING_ID } from '@tests/ids';
 import { setEnvironment } from '@tests/environment';
 import { transferOrder as openTransferOrder } from '../factories';
 import { PaymentAttentionKind } from '@types';
+import { seedStartingRates } from '@modules/tax-rules/tests/factories';
 
 setupTestDb();
+beforeEach(seedStartingRates);
 
 /**
  * Literals, not imported from the fake PSP's file — a contract test's inputs come from what the

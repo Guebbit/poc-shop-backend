@@ -173,7 +173,7 @@ anything and says so; `scenario:apply:reset` is how you rebuild on purpose.
 | `scenario:apply:reset` | empty the database and the rate-limit counters, then build it                                                             | [Demo profile](../build/demo-profile.md)                            |
 | `db:sync-media`        | turn the media bucket's website on and upload the committed fixture images it lacks; does nothing on the `local` driver   | [Image processing](../understand/image-processing.md#configuration) |
 | `db:bootstrap`         | the index sync with `--prune` (`db:sync` loads the development doubles), then `db:sync-media`, then `scenario:apply`      | runs on container boot                                              |
-| `deploy:setup`         | `db:sync`, the `access:bootstrap` tool, then `tax-rules:bootstrap` — a deployment's first run                             | [Deployment hardening](../operate/deployment-hardening.md)          |
+| `deploy:setup`         | `db:sync`, the `access:bootstrap` tool, then `tax-rules:bootstrap` and `invoicing:bootstrap` — a deployment's first run   | [Deployment hardening](../operate/deployment-hardening.md)          |
 
 `scenario:apply` calls the `db:cache:clear` tool's logic itself after building. Run the
 script by hand after editing the database another way (`mongosh`, a GUI) — those writes never
@@ -242,20 +242,21 @@ table and what each one deletes live in [Ops](ops.md).
 the tools this build holds, each with the first line of its file's header; an unknown name exits
 non-zero with the same list. A tool the checkout or image does not ship (`scenarios/`) is left off the list. The production image has no npm: there, `node --import tsx scripts/tool.ts <name>` from `/app`. Through the `host` prefix: `npm run host -- tool -- db:cache:clear`.
 
-| Tool                         | Job                                                                                        | Read more                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `reencrypt`                  | re-encrypt every stored secret onto the newest key of its ring; `--dry-run` writes nothing | [Key rotation](../operate/key-rotation.md)                     |
-| `config:check`               | judge the environment and exit; `cron` runs it before its scheduler                        | [Health checks](../operate/health-checks.md)                   |
-| `access:bootstrap`           | upsert the tenant row; no accounts, no demo data                                           | [Deployment hardening](../operate/deployment-hardening.md)     |
-| `tax-rules:bootstrap`        | write the starting VAT rates and rules into an empty table; run again, it adds nothing     | [Tax rules](../modules/tax-rules.md#starting-values)           |
-| `db:cache:clear`             | drop every cached response under the app's prefix                                          | [Redis cache](../understand/redis-cache.md)                    |
-| `zammad:setup`               | create the ticket fields, set the retention setting, confirm the integration role          | [Zammad](../modules/zammad.md#setup)                           |
-| `zammad:replay-erasures`     | delete again, in Zammad, the customers erased since a dump                                 | [Zammad](../operate/zammad.md#restore)                         |
-| `ops:reapply-erasures`       | erase again the accounts the erasure ledger names, on a restored database                  | [Data retention](../understand/data-retention.md)              |
-| `refresh:breached-passwords` | rebuild the committed breached-password list the signup/password check reads               | [Breached passwords](../understand/defences/authentication.md) |
-| `security:zammad-advisories` | compare Zammad's published advisories with the image `compose.production.yaml` pins        | [Zammad](../operate/zammad.md#security-releases)               |
-| `scenario:images`            | regenerate the seed thumbnails                                                             | [Demo profile](../build/demo-profile.md)                       |
-| `scenario:tls`               | regenerate the webhook sink's TLS material (the development doubles trust it)              | [Demo profile](../build/demo-profile.md)                       |
+| Tool                         | Job                                                                                                  | Read more                                                      |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `reencrypt`                  | re-encrypt every stored secret onto the newest key of its ring; `--dry-run` writes nothing           | [Key rotation](../operate/key-rotation.md)                     |
+| `config:check`               | judge the environment and exit; `cron` runs it before its scheduler                                  | [Health checks](../operate/health-checks.md)                   |
+| `access:bootstrap`           | upsert the tenant row; no accounts, no demo data                                                     | [Deployment hardening](../operate/deployment-hardening.md)     |
+| `tax-rules:bootstrap`        | write the starting VAT rates and rules into an empty table; run again, it adds nothing               | [Tax rules](../modules/tax-rules.md#starting-values)           |
+| `invoicing:bootstrap`        | write the shop country's starting invoicing settings into an empty store; run again, it adds nothing | [Invoicing](../modules/invoicing.md#settings)                  |
+| `db:cache:clear`             | drop every cached response under the app's prefix                                                    | [Redis cache](../understand/redis-cache.md)                    |
+| `zammad:setup`               | create the ticket fields, set the retention setting, confirm the integration role                    | [Zammad](../modules/zammad.md#setup)                           |
+| `zammad:replay-erasures`     | delete again, in Zammad, the customers erased since a dump                                           | [Zammad](../operate/zammad.md#restore)                         |
+| `ops:reapply-erasures`       | erase again the accounts the erasure ledger names, on a restored database                            | [Data retention](../understand/data-retention.md)              |
+| `refresh:breached-passwords` | rebuild the committed breached-password list the signup/password check reads                         | [Breached passwords](../understand/defences/authentication.md) |
+| `security:zammad-advisories` | compare Zammad's published advisories with the image `compose.production.yaml` pins                  | [Zammad](../operate/zammad.md#security-releases)               |
+| `scenario:images`            | regenerate the seed thumbnails                                                                       | [Demo profile](../build/demo-profile.md)                       |
+| `scenario:tls`               | regenerate the webhook sink's TLS material (the development doubles trust it)                        | [Demo profile](../build/demo-profile.md)                       |
 
 ## Related pages
 

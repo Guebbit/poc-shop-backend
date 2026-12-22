@@ -14,6 +14,7 @@ import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { emptyFileSandbox } from '@tests/file-sandbox';
 import { eventually } from '@tests/eventually';
 import { MISSING_ID } from '@tests/ids';
+import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 // No real Chromium in the test environment: the render returns a stub PDF.
 jest.mock('@modules/browser', () => ({
@@ -21,6 +22,7 @@ jest.mock('@modules/browser', () => ({
 }));
 
 setupTestDb();
+beforeEach(seedInvoicingSetting);
 
 // A downloaded invoice is stored on first render; sweep what the case left in the sandbox.
 afterEach(emptyFileSandbox);
@@ -45,7 +47,7 @@ describe('GET /orders/{id}/invoice', () => {
 
     it('matches the contract once the order is paid: a PDF', async () => {
         const { bearer, orderId } = await customerWithOrder();
-        await markPaid(orderId);
+        await markPaid(orderId, undefined, new Date());
         // The invoice is frozen by a fire-and-forget listener; wait for it.
         await eventually(() =>
             api()

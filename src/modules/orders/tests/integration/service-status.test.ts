@@ -6,7 +6,24 @@
  */
 
 import { setupTestDb } from '@tests/setup-test-db';
-import { seedOrder, seedDigitalOrder, readOrder } from '@modules/orders/tests/factories';
+import {
+    createOrder,
+    seedOrder,
+    seedDigitalOrder,
+    readOrder,
+    toOrderItem
+} from '@modules/orders/tests/factories';
+import { orderRepository } from '../../repository';
+import { createUser } from '@modules/users/tests/factories';
+import { createProduct } from '@modules/products/tests/factories';
+import {
+    addRate,
+    allowCategories,
+    seedStartingRates,
+    seedStartingRules,
+    startingRate,
+    startingReason
+} from '@modules/tax-rules/tests/factories';
 import { withEnvironmentOverrides } from '@tests/environment';
 import {
     markPaid,
@@ -20,6 +37,7 @@ import { NO_FULFILLMENT, type FulfillmentSummary } from '../../domain';
 import { ORDER_STATUS_CHANGED } from '../../events';
 import { markDomainEventsWired, onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { nudgeOutbox, outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
+import { shopDayOf } from '@modules/shop';
 import { OrderStatus } from '@types';
 import type { ClientSession } from 'mongoose';
 import { withTransaction } from '@infrastructure/runtime/database';
@@ -37,7 +55,7 @@ describe('markPaid', () => {
         const events: unknown[] = [];
         onDomainEvent(ORDER_STATUS_CHANGED, (payload) => events.push(payload));
 
-        const updated = await markPaid(String(order._id));
+        const updated = await markPaid(String(order._id), undefined, new Date());
 
         expect(updated?.status).toBe(OrderStatus.paid);
         /**
@@ -59,7 +77,7 @@ describe('markPaid', () => {
             const events: unknown[] = [];
             onDomainEvent(ORDER_STATUS_CHANGED, (payload) => events.push(payload));
 
-            const updated = await markPaid(String(order._id));
+            const updated = await markPaid(String(order._id), undefined, new Date());
 
             expect(updated).toBeNull();
             await settleOutboxNudges();
@@ -295,8 +313,8 @@ describe('two callers racing the same move', () => {
         onDomainEvent(ORDER_STATUS_CHANGED, (payload) => events.push(payload));
 
         const [first, second] = await Promise.all([
-            markPaid(String(order._id)),
-            markPaid(String(order._id))
+            markPaid(String(order._id), undefined, new Date()),
+            markPaid(String(order._id), undefined, new Date())
         ]);
 
         // Exactly one of the two racing calls sees the document it moved.
@@ -476,4 +494,132 @@ describe('reopenForFulfillment', () => {
             expect(await outboxEventModel.countDocuments()).toBe(0);
         }
     );
+});
+
+/**
+ * An unpaid order of one line, with its class and what it froze at checkout overridden.
+ * @param frozen - what the line froze: its class, rate, category and reason
+ */
+const pendingWith = async (frozen: Record<string, unknown>) => {
+    const user = await createUser();
+    const product = await createProduct({ price: '100.00' });
+    const line = toOrderItem(product, 1);
+    const order = await createOrder(user, [{ ...line, product: { ...line.product, ...frozen } }]);
+    return String(order._id);
+};
+
+/** The one line of a stored order. */
+const lineOf = (orderId: string) =>
+    orderRepository.findById(orderId).then((order) => order?.items[0].product);
+
+describe('markPaid — the tax point', () => {
+    beforeEach(seedStartingRates);
+    beforeEach(seedStartingRules);
+
+    it('re-rates a line to its class’s rate on the payment day, and the gross stays', async () => {
+        const orderId = await pendingWith({ taxClass: 'reduced', taxRate: 0.04, vatCategory: 'S' });
+
+        await markPaid(orderId, undefined, new Date());
+
+        expect(await lineOf(orderId)).toMatchObject({
+            taxRate: startingRate('reduced'),
+            vatCategory: 'S',
+            price: '100.00'
+        });
+    });
+
+    it('pays an exempt line whose class now has a rate as a taxed one, its reason cleared', async () => {
+        const orderId = await pendingWith({
+            taxClass: 'second_reduced',
+            taxRate: 0,
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10',
+            naturaCode: 'N4',
+            vatexCode: 'VATEX-EU-132',
+            exemptionText: 'old words',
+            legalReference: 'old'
+        });
+
+        await markPaid(orderId, undefined, new Date());
+
+        const line = await lineOf(orderId);
+        expect(line).toMatchObject({ taxRate: startingRate('second_reduced'), vatCategory: 'S' });
+        expect(line?.vatExemptionReason).toBeUndefined();
+        expect(line?.naturaCode).toBeUndefined();
+        expect(line?.exemptionText).toBeUndefined();
+        expect(line?.legalReference).toBeUndefined();
+        expect(line?.vatexCode).toBeUndefined();
+    });
+
+    it('keeps the category of a line still at 0 %, and re-reads its reason’s wording by key', async () => {
+        const orderId = await pendingWith({
+            taxClass: 'zero',
+            taxRate: 0,
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10',
+            exemptionText: 'old words'
+        });
+
+        await markPaid(orderId, undefined, new Date());
+
+        const line = await lineOf(orderId);
+        expect(line).toMatchObject({ vatCategory: 'E', vatExemptionReason: 'art_10' });
+        expect(line?.exemptionText).toBe(startingReason('art_10')?.text);
+    });
+
+    it('changes nothing for a line whose category the country no longer allows: the allowed list is not read', async () => {
+        await allowCategories(['S']);
+        const orderId = await pendingWith({
+            taxClass: 'zero',
+            taxRate: 0,
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+
+        await markPaid(orderId, undefined, new Date());
+
+        expect(await lineOf(orderId)).toMatchObject({
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+        expect(
+            await outboxEventModel.countDocuments({ name: 'order.line_category_unresolved' })
+        ).toBe(0);
+    });
+
+    it('keeps a taxed line taxed when its class went to 0 %, pays the order, and tells staff', async () => {
+        await addRate({ taxClass: 'second_reduced', rate: 0 });
+        const orderId = await pendingWith({
+            taxClass: 'second_reduced',
+            taxRate: 0.05,
+            vatCategory: 'S'
+        });
+
+        const paid = await markPaid(orderId, undefined, new Date());
+
+        expect(paid?.status).toBe(OrderStatus.paid);
+        expect(await lineOf(orderId)).toMatchObject({ taxRate: 0.05, vatCategory: 'S' });
+        const rows = await outboxEventModel.find({ name: 'order.line_category_unresolved' }).lean();
+        expect(rows).toHaveLength(1);
+        expect(rows[0].payload).toMatchObject({
+            orderId,
+            paidOn: shopDayOf(new Date()),
+            lines: [
+                expect.objectContaining({
+                    taxClass: 'second_reduced',
+                    zeroSince: shopDayOf(new Date())
+                })
+            ]
+        });
+    });
+
+    it('writes no unresolved event for a line that re-rated cleanly', async () => {
+        const orderId = await pendingWith({ taxClass: 'reduced', taxRate: 0.04, vatCategory: 'S' });
+
+        await markPaid(orderId, undefined, new Date());
+
+        expect(
+            await outboxEventModel.countDocuments({ name: 'order.line_category_unresolved' })
+        ).toBe(0);
+    });
 });
