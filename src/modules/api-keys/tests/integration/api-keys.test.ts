@@ -126,13 +126,13 @@ describe('mint — the subset boundary', () => {
     it('refuses a permission no credential route asks for, even when the caller holds it', async () => {
         const user = await createRealUser('mint-session-only');
         /**
-         * `read:Stats` is `credential: false`: the stats routes are session-only, so a key holding it
+         * `read:ApiKey` is `credential: false`: the key list is session-only, so a key holding it
          * would grant nothing while looking like it grants something.
          */
         const context = contextFor(String(user._id), keysInScope('admin', 'tenant', 'customer'));
 
         const result = await mint(
-            { name: 'useless key', permissions: ['read:Stats'], expiresAt: IN_A_WEEK },
+            { name: 'useless key', permissions: ['read:ApiKey'], expiresAt: IN_A_WEEK },
             context
         );
 

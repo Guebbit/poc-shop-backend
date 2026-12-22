@@ -6,10 +6,9 @@
  * four `users` deletes it cannot finish are not offered to it. Derived from the mounted routers,
  * so a route that gains or loses the guard fails here until the spec follows.
  *
- * The three optional product reads mount no identity guard at all (`getAuth` alone: an anonymous
- * caller reads the public catalogue, a key holding the wider keys sees drafts and stock), so the
- * guards cannot name them. They are listed by hand below, while `products` is deployed, and the
- * canary holds the list to the spec, in both directions.
+ * An optional read mounts no identity guard at all (`getAuth` alone: an anonymous caller reads
+ * what is public, a key holding the wider rule sees drafts), so the guards cannot name it. Such
+ * reads are listed by hand below, and the canary holds the list to the spec, in both directions.
  *
  * @see docs/understand/security.md#machine-to-machine-credentials
  */
@@ -24,10 +23,11 @@ import { findRule, ruleId } from '@kernel/permissions';
 type Security = Record<string, string[]>[];
 
 /**
- * Operations that stay anonymous-readable but give an API key the wider view. None on core: a fork
- * that adds one lists it here, and the last case below then holds the list to the spec.
+ * Operations that stay anonymous-readable but give an API key the wider view (a key holding the
+ * wider rule sees drafts). A fork that adds one lists it here, and the last case below then holds
+ * the list to the spec.
  */
-const KEY_AWARE_OPTIONAL_READS = new Set<string>();
+const KEY_AWARE_OPTIONAL_READS = new Set<string>(['GET /notes/{id}']);
 
 /** `METHOD /spec/{path}` for each operation's security list, read from the bundle. */
 const specSecurity = (): Map<string, Security | undefined> => {

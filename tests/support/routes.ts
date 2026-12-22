@@ -323,7 +323,7 @@ const walk = (
     const applies: string[] = [];
     /**
      * Parallel to `applies`, kept only long enough to read `.permission` back off a
-     * `router.use(..., requirePermission('read', 'Stats'))` layer — the string form has already thrown that
+     * `router.use(..., requirePermission('read', 'Note'))` layer — the string form has already thrown that
      * away by the time a row is built.
      */
     const appliesHandles: LabelledMiddleware[] = [];
@@ -403,8 +403,8 @@ export const effectiveRouteTable = (router: Router): (RouteRow & { applies: stri
 /**
  * The two guards that answer "is this caller authenticated at all".
  *
- * A route mounts exactly ONE: `isAuth` where the subject is the caller themselves, and
- * `isAuthOrCredential` where an `sk_...` api key may reach it too. Which one a route takes is a
+ * A route mounts exactly ONE: `isAuth` where the subject is the caller's own session state, and
+ * `isAuthOrCredential` where an `sk_...` api key may reach it too (rows the caller owns included). Which one a route takes is a
  * per-route decision (`kernel/middlewares/authorizations.ts` states the test); that one of them is
  * present, and sits before `requirePermission`, is what an authorization assertion is asking about.
  *

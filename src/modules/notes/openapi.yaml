@@ -36,6 +36,7 @@ paths:
             operationId: listNotes
             security:
                 - bearerAuth: ['read:Note']
+                - apiKeyAuth: ['read:Note']
             # Query only; the DTO form of the same filters is `POST /notes/search`.
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
@@ -74,6 +75,7 @@ paths:
                 '422': [IDEMPOTENCY_KEY_MISMATCH]
             security:
                 - bearerAuth: ['create:Note']
+                - apiKeyAuth: ['create:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
             requestBody:
@@ -109,6 +111,7 @@ paths:
             x-alias-of: listNotes
             security:
                 - bearerAuth: ['read:Note']
+                - apiKeyAuth: ['read:Note']
             requestBody:
                 required: true
                 content:
@@ -143,6 +146,7 @@ paths:
             security:
                 - {}
                 - bearerAuth: []
+                - apiKeyAuth: []
                 - cookieAuth: []
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
@@ -162,6 +166,7 @@ paths:
             operationId: replaceNoteById
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -188,6 +193,7 @@ paths:
             operationId: updateNoteById
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -217,6 +223,7 @@ paths:
             operationId: deleteNoteById
             security:
                 - bearerAuth: ['delete:Note']
+                - apiKeyAuth: ['delete:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -245,6 +252,7 @@ paths:
                 '409': [NOTE_NOT_PUBLISHABLE]
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -274,6 +282,7 @@ paths:
                 '409': [NOTE_NOT_ARCHIVABLE]
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -304,6 +313,7 @@ paths:
                 '409': [NOTE_NOT_UNARCHIVABLE]
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -329,6 +339,7 @@ paths:
             operationId: replaceNoteCover
             security:
                 - bearerAuth: ['update:Note']
+                - apiKeyAuth: ['update:Note']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:

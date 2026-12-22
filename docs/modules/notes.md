@@ -5,7 +5,7 @@ audience: [developer]
 
 # notes
 
-A signed-in user's own notes, each with a draft, published, archived life.
+A signed-in user's own notes, each with a draft, published, archived life. An API key holding the rule works the same way, as its owner.
 
 ::: tip At a glance
 **Owns** — the notes, their status, an optional cover image, and the `note.published` event.
@@ -41,13 +41,13 @@ Every rule this module declares and who holds it, role by role. The rule is what
 
 | Rule             | Set                             | `guest` | `unverified` | `customer` | `manager` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                               |
 | ---------------- | ------------------------------- | ------- | ------------ | ---------- | --------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | ---------------------------------------------------------------------------------- |
-| `read:Note`      | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Read the caller's own notes, drafts included.                                      |
-| `create:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅        | ✅        | ✅       | ✅          | ✅      | —          | —          | Write a new note of one's own.                                                     |
-| `update:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Edit the caller's own notes, and move them through draft, published and archived.  |
-| `delete:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | —          | Remove the caller's own notes.                                                     |
-| `readAll:Note`   | `NoteDisplay`, `NoteManagement` | —       | —            | —          | —         | —         | —        | ✅          | ✅      | —          | —          | Read every note, whoever owns it.                                                  |
-| `updateAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —         | —        | —           | ✅      | —          | —          | Edit any note, whoever owns it, and move it through draft, published and archived. |
-| `deleteAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —         | —        | —           | ✅      | —          | —          | Remove any note, whoever owns it.                                                  |
+| `read:Note`      | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | ✅         | Read the caller's own notes, drafts included.                                      |
+| `create:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅        | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Write a new note of one's own.                                                     |
+| `update:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | ✅         | Edit the caller's own notes, and move them through draft, published and archived.  |
+| `delete:Note`    | `NoteAuthoring`                 | —       | —            | —          | ✅ own    | ✅ own    | ✅ own   | ✅ own      | ✅ own  | —          | ✅         | Remove the caller's own notes.                                                     |
+| `readAll:Note`   | `NoteDisplay`, `NoteManagement` | —       | —            | —          | —         | —         | —        | ✅          | ✅      | —          | ✅         | Read every note, whoever owns it.                                                  |
+| `updateAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —         | —        | —           | ✅      | —          | ✅         | Edit any note, whoever owns it, and move it through draft, published and archived. |
+| `deleteAll:Note` | `NoteManagement`                | —       | —            | —          | —         | —         | —        | —           | ✅      | —          | ✅         | Remove any note, whoever owns it.                                                  |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
 Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in

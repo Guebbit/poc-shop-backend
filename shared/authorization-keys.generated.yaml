@@ -339,7 +339,6 @@ rules:
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Read the caller's own notes, drafts included.
       conditions:
           userId: $caller.id
@@ -347,13 +346,11 @@ rules:
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Write a new note of one's own.
     - action: update
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Edit the caller's own notes, and move them through draft, published and archived.
       conditions:
           userId: $caller.id
@@ -361,7 +358,6 @@ rules:
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Remove the caller's own notes.
       conditions:
           userId: $caller.id
@@ -369,19 +365,16 @@ rules:
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Read every note, whoever owns it.
     - action: updateAll
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Edit any note, whoever owns it, and move it through draft, published and archived.
     - action: deleteAll
       subject: Note
       module: notes
       scope: tenant
-      credential: false
       description: Remove any note, whoever owns it.
 
 # The permission sets. A set is the unit a role lists, so a role never names a rule directly.
