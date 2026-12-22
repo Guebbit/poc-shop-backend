@@ -104,7 +104,8 @@ cases:
       expect: deny
 
     # =============================================================================================
-    # The separated actions. This is what `write` could not express, and why it is not an action.
+    # The separated actions. `write` is the customer's own verb, so it never stands in for the staff
+    # `update` and `delete`, which stay apart from it and from each other.
     # =============================================================================================
 
     - name: the support desk may update an account
