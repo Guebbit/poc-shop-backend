@@ -323,7 +323,7 @@ const walk = (
     const applies: string[] = [];
     /**
      * Parallel to `applies`, kept only long enough to read `.permission` back off a
-     * `router.use(..., requirePermission('read', 'Stats'))` layer — the string form has already thrown that
+     * `router.use(..., requirePermission('read', 'Note'))` layer — the string form has already thrown that
      * away by the time a row is built.
      */
     const appliesHandles: LabelledMiddleware[] = [];

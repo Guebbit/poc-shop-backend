@@ -339,10 +339,11 @@ for (const set of PERMISSION_SETS) {
 }
 
 /**
- * Which plain actions a staff action also answers — the `implies:` block of
- * `shared/authorization-keys.generated.yaml`. The ability emits the implied
- * rule beside the staff one, so one query serves a customer's own rows and a staff member's every
- * row, while a route guard asking for the staff action is still not opened by the own-rows rule.
+ * Which plain actions an action also answers — the `implies:` block of
+ * `shared/authorization-keys.generated.yaml`: a staff action its plain one, and a customer's
+ * `write` its `read`. The ability emits the implied rule beside the declared one, so one query
+ * serves a customer's own rows and a staff member's every row, while a route guard asking for the
+ * staff action is still not opened by the own-rows rule.
  */
 export const IMPLIED_ACTIONS: Readonly<Record<string, readonly string[]>> = keysDocument.implies;
 

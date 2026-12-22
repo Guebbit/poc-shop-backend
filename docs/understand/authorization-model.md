@@ -86,6 +86,19 @@ the vocabulary has three staff actions:
 
 Edit and remove stay two verbs, so a role may edit every row without being able to remove one.
 
+**Customers `write`, staff `updateAll` and `deleteAll`.** A customer's own rows have one verb, `write`: add,
+change and remove one's own things, and it includes `read` with the same conditions (`write: [read]` in
+`implies:`). Staff do not get the same shortcut, for three reasons:
+
+- Staff edit and remove stay apart: a moderator may edit orders and never remove them.
+- A customer-side `update` would need an own `create` and `delete` beside it, and could be held without `read`.
+- The permission check ignores conditions, so one staff check left on a plain `update` would let every
+  customer act as an operator. `write` is declared only on subjects whose plain `read` is an own-rows rule
+  (never `Return`, `TaxRule`, `Translation` or `InvoicingSetting`), and a `write:X` is `credential: false`
+  whenever `read:X` is. `tests/cross-cutting/authorization-keys.test.ts` checks all of it.
+
+`write` never answers `update` or `delete`.
+
 A role that holds `read:Note` (its own notes) would be let in by a guard that accepted it for the staff list.
 The staff door asks `readAll:Note`, which only the staff roles that read everyone's notes hold. A holder of
 `readAll:Note` also passes a plain `read` check, because the ability emits the implied rule beside
@@ -99,7 +112,7 @@ refuses a declared rule the list omits. See the file's own header note for why.
 
 **A subject needs a concrete rule for every action a route asks about.** Every action a route can
 gate on is its own declared rule, so a read-only role can never satisfy a guard meant for a minter.
-`holds` (`kernel/ability.ts`) asks for the literal rule, or the staff action that implies it.
+`holds` (`kernel/ability.ts`) asks for the literal rule, or an action that implies it.
 `heldRules` enumerates what a caller holds.
 
 **A rule is tenant or platform, by its declared `scope`.** That is the whole safety property:
