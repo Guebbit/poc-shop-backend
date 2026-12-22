@@ -123,8 +123,9 @@ export const buildAbility = (caller: Caller): Ability => {
         }
 
         /**
-         * A staff action also answers the plain ones it implies (`readAll` answers `read`), so
-         * one `accessibleBy` filter is compiled from the own-rows rule and the staff rule together.
+         * An action also answers the ones it implies (`readAll` and `write` answer `read`, each with its
+         * own conditions), so one `accessibleBy` filter is compiled from the own-rows rule and the
+         * staff rule together.
          */
         for (const action of [rule.action, ...(IMPLIED_ACTIONS[rule.action] ?? [])]) {
             can(action, rule.subject, { ...conditions, ...tenancy });
@@ -142,8 +143,8 @@ export const buildAbility = (caller: Caller): Ability => {
 };
 
 /**
- * The actions whose rule also answers `action`: `read` is answered by `readAll`, `update` by
- * `updateAll` and `delete` by `deleteAll`. The inverse of `implies:` in the shared keys file, built once.
+ * The actions whose rule also answers `action`: `read` is answered by `readAll` and `write`, `update`
+ * by `updateAll` and `delete` by `deleteAll`. The inverse of `implies:` in the shared keys file, built once.
  */
 const IMPLIED_BY = new Map<string, string[]>();
 
@@ -160,8 +161,9 @@ for (const [staff, plain] of Object.entries(IMPLIED_ACTIONS)) {
  * CASL's collapsed `can(action, subject)` over a row: the staff action (`readAll`) and the plain
  * one (`read`) are different rules on the same subject, and every signed-in account holds the
  * plain one, so asking for the staff action is what keeps anybody from walking through a staff
- * door. A plain action is answered by the staff action that implies it. Which rows survive is the
- * read's business — see `access/query.ts`.
+ * door. A plain action is answered by the action that implies it, and `holds` ignores conditions:
+ * a `write` rule on a subject whose plain `read` is a staff check would open that check to every
+ * customer. Which rows survive is the read's business — see `access/query.ts`.
  *
  * @param caller - the caller, in the subject's scope
  * @param action - the action asked, e.g. `readAll`

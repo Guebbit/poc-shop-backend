@@ -74,7 +74,7 @@ Every rule this module declares and who holds it, role by role. The rule is what
 
 | Rule            | Set            | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                    |
 | --------------- | -------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | ----------------------------------------------------------------------- |
-| `checkout:Cart` | `CartCheckout` | —       | —            | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Spend the caller's own basket — place an order and start paying for it. |
+| `checkout:Cart` | `CartCheckout` | —       | —            | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | —          | Spend the caller's own basket — place an order and start paying for it. |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
 Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
@@ -82,6 +82,8 @@ Credential: ✅ when an API key can be minted with the rule (a tier without an a
 evaluator — [Authorization](../understand/authorization.md) explains the model.
 
 <!-- permissions:end -->
+
+An API key cannot be made with `checkout:Cart`: a key is checked as a guest when it is used, so the rule would be dropped without a word, and a shop program has no basket to spend.
 
 ## The story
 

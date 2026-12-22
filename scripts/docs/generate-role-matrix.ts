@@ -123,8 +123,8 @@ const codes: Record<string, string> = {
 
 /**
  * The actions a caller holds in one module, each flagged true when a rule for it carries no
- * condition (every row, not only the caller's own). A staff action also counts for the plain ones
- * it implies: `readAll` brings `read`.
+ * condition (every row, not only the caller's own). An action also counts for the ones it implies:
+ * `readAll` and `write` bring `read`.
  *
  * @param caller - the persona's resolved caller
  * @param module - the module asked about

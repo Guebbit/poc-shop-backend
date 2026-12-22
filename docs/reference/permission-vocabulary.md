@@ -9,15 +9,15 @@ The permission vocabulary is written **once**, in `shared/authorization-keys.gen
 both repos as closed TypeScript lists, so a misspelled permission fails at compile time instead of
 quietly answering "no".
 
-| Export                                    | Drawn from                                     |
-| ----------------------------------------- | ---------------------------------------------- |
-| `PERMISSION_ACTIONS` / `PermissionAction` | `actions:`, the root file's plus each module's |
-| `PERMISSION_SUBJECTS`                     | the distinct `subject` of `rules:`             |
-| `PERMISSION_RULE_IDS`                     | `<action>:<subject>` of every rule             |
-| `PERMISSION_SET_NAMES`                    | `name` of every entry of `sets:`               |
-| `AUTHORIZATION_SCOPES`                    | the keys of `scopes:`                          |
-| `STEP_UP_TIERS`                           | the keys of `stepUp:`                          |
-| `PERMISSION_PAIRS` / `ActionOn<S>`        | per subject, the actions a rule carries on it  |
+| Export                                    | Drawn from                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `PERMISSION_ACTIONS` / `PermissionAction` | `actions:` (the root file's plus each module's) that some rule carries |
+| `PERMISSION_SUBJECTS`                     | the distinct `subject` of `rules:`                                     |
+| `PERMISSION_RULE_IDS`                     | `<action>:<subject>` of every rule                                     |
+| `PERMISSION_SET_NAMES`                    | `name` of every entry of `sets:`                                       |
+| `AUTHORIZATION_SCOPES`                    | the keys of `scopes:`                                                  |
+| `STEP_UP_TIERS`                           | the keys of `stepUp:`                                                  |
+| `PERMISSION_PAIRS` / `ActionOn<S>`        | per subject, the actions a rule carries on it                          |
 
 The generator refuses a repeated entry, an empty list, and a rule that uses an undeclared action,
 scope or step-up tier. `requirePermission`, `holds` and `callerForSubject` take
@@ -67,7 +67,9 @@ runs the same script again because its `rm -rf ./api.generated` removes the file
    reason CRUD cannot say it as a comment above the item. A verb no one module owns goes in `actions:` of
    `shared/contracts/authorization-keys.root.yaml` instead. Two modules declaring the same verb must say
    the same reason; different ones are refused, and the verb then belongs in the root file.
-2. Declare a rule that carries it, in the module's `authorization.yaml`, and list it in a set.
+2. Declare a rule that carries it, in the module's `authorization.yaml`, and list it in a set. The one
+   exception is `write`, the customer's own verb: it is declared in the root file before any rule carries
+   it, since the generated type lists only the actions a rule carries.
 3. `npm run regenerate`. Nothing else is typed by hand.
 
 ## Guards

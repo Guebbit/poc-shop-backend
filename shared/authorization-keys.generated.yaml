@@ -41,12 +41,18 @@ version: 1
 # is not a declared action, since there is no wildcard of any kind, per-family or scope-wide —
 # see the note at the foot of this file for why — so `manage` names nothing here.
 #
-# `write` is deliberately absent. It collapses create, update and delete into one rule, and an
-# application needs them apart: a support agent may update a user and may not delete one.
+# `write` is the customer's own verb only: add, change and remove one's own rows, and it includes
+# `read` with the same conditions. Staff keep `update`, `delete`, `updateAll` and `deleteAll` apart,
+# since an application needs them apart: a support agent may update a user and may not delete one.
+# `write` never stands in for any of them.
 #
-# `ban`, `assign`, `readAll`, `updateAll` and `deleteAll` are additions beyond CASL's own CRUD
+# `write`, `ban`, `assign`, `readAll`, `updateAll` and `deleteAll` are additions beyond CASL's own CRUD
 # vocabulary, and all follow the same rule: a verb is added only when CRUD cannot say the thing, never when CRUD is
 # merely inconvenient, and the reason is recorded on the rule itself.
+#   - `write` is a customer's own add, change and remove in one verb, with the `read` it implies.
+#     A customer holding `update` alone would need an own `create` and `delete` too and could hold
+#     it without `read`; and a staff check left on a plain `update` would admit every customer as an
+#     operator, because the permission check ignores conditions.
 #   - `ban` locks a person out, a wider hand than correcting their profile.
 #   - `assign` hands a staff role to an account or takes it away, and is what lets someone change
 #     an account that already holds one. No `Role` row is written (roles are data in a file), so no
@@ -72,6 +78,7 @@ actions:
     - readAll
     - updateAll
     - deleteAll
+    - write
     # `checkout` is `checkout:Cart`'s action. CRUD has no verb for "spend the basket": `create` on
     # `Cart` would have said nothing about what changed.
     - checkout
@@ -91,9 +98,10 @@ actions:
     # customer back — `update` on `Return` is the decision to approve it, a narrower hand.
     - receive
 
-# Which plain actions a staff action also answers. The ability emits each implied rule beside the
-# staff one, so `can('read', Note)` is yes for a holder of `readAll:Note` and `accessibleBy`
-# compiles one filter from the own-rows rule and the staff rule together.
+# Which plain actions a staff action also answers, and the one a customer's `write` also answers.
+# The ability emits each implied rule beside the declared one, with its own conditions, so
+# `can('read', Note)` is yes for a holder of `readAll:Note` and `accessibleBy` compiles one filter
+# from the own-rows rule and the staff rule together.
 implies:
     readAll:
         - read
@@ -101,6 +109,8 @@ implies:
         - update
     deleteAll:
         - delete
+    write:
+        - read
 
 # The two scopes. Never both, never derived from a flag — a caller resolves to exactly one.
 scopes:
@@ -226,6 +236,9 @@ rules:
       # customer refused THIS key is being told to confirm their email, not that they lack
       # permission in the abstract. `t('generic.error-<deniedCode, kebab-cased>')`.
       deniedCode: EMAIL_NOT_VERIFIED
+      # Not for an api key: a key is checked as a guest at use, so its `checkout:Cart` would be dropped
+      # silently, and a shop program has no basket to spend.
+      credential: false
 
     # -- orders --------------------------------------------------------------------------------
     - action: read

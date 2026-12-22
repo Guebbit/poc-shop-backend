@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { parse } from 'yaml';
 import type { Router } from 'express';
 import { effectiveRouteTable, type PermissionAsk } from '@tests/routes';
 import { findRule, ruleId } from '@kernel/permissions';
@@ -158,5 +159,44 @@ describe('every requirePermission behind isAuthOrCredential asks for a tenant ru
             0
         );
         expect(total).toBeGreaterThan(10);
+    });
+});
+
+/** Every non-public `x-read-rule` a module's webhook fragment declares, with its event name. */
+const readRulesOf = (moduleName: string): { event: string; rule: string }[] => {
+    const file = path.join(MODULES_ROOT, moduleName, 'asyncapi.webhooks.yaml');
+    if (!existsSync(file)) return [];
+    // `yaml.parse`: https://eemeli.org/yaml/#parse. Only the channels' `x-read-rule` is read here.
+    const document = parse(readFileSync(file, 'utf8')) as {
+        channels?: Record<string, { 'x-read-rule'?: string }>;
+    };
+    return Object.entries(document.channels ?? {}).flatMap(([event, channel]) => {
+        const rule = channel['x-read-rule'];
+        return rule === undefined || rule === 'public' ? [] : [{ event, rule }];
+    });
+};
+
+/**
+ * A webhook event's read rule is what a subscriber must hold to receive it, and an api key
+ * subscribes as itself. A rule marked `credential: false` can never be minted onto a key, so an
+ * event gated on one would be closed to every integrator. The fragments are read from disk, as
+ * the catalogue does (`webhooks/services/catalog.ts`), so a module added later is covered.
+ */
+describe('no webhook event is gated on a rule a credential cannot hold', () => {
+    it('finds no read rule marked credential: false', () => {
+        const refused = moduleNames().flatMap((name) =>
+            readRulesOf(name)
+                .filter(({ rule }) => findRule(rule)?.credential === false)
+                .map(({ event, rule }) => `${name}: ${event} reads ${rule}`)
+        );
+
+        expect(refused).toEqual([]);
+    });
+
+    it('actually finds non-public read rules to check', () => {
+        // A canary: an empty result must mean "every rule qualifies", never "no fragment was read".
+        const found = moduleNames().flatMap((name) => readRulesOf(name).map(({ rule }) => rule));
+
+        expect(found).toContain('read:User');
     });
 });

@@ -22,6 +22,9 @@ rules:
       # customer refused THIS key is being told to confirm their email, not that they lack
       # permission in the abstract. `t('generic.error-<deniedCode, kebab-cased>')`.
       deniedCode: EMAIL_NOT_VERIFIED
+      # Not for an api key: a key is checked as a guest at use, so its `checkout:Cart` would be dropped
+      # silently, and a shop program has no basket to spend.
+      credential: false
 
 sets:
     - name: CartCheckout

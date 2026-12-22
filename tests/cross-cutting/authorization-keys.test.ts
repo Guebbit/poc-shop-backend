@@ -10,6 +10,8 @@
  * MADE. This is the half that catches it before anyone runs anything.
  */
 
+import { isDeepStrictEqual } from 'node:util';
+
 import {
     AUDIENCE_NAMES,
     AUDIENCE_ROLES,
@@ -71,10 +73,112 @@ describe('the declared rules', () => {
     });
 
     it('has staff actions ending in All, each implying the plain action it extends', () => {
-        for (const [staff, plain] of Object.entries(IMPLIED_ACTIONS)) {
+        const staffActions = Object.entries(IMPLIED_ACTIONS).filter(
+            ([action]) => action !== 'write'
+        );
+
+        expect(staffActions.length).toBeGreaterThan(0);
+        for (const [staff, plain] of staffActions) {
             expect(staff).toMatch(/^[a-z]+All$/);
             expect(plain).toEqual([staff.replace(/All$/, '')]);
         }
+    });
+});
+
+/** The rule fields the `write` invariant reads; a fixture row needs no more. */
+interface WriteCheckRule {
+    id: string;
+    action: string;
+    subject: string;
+    conditions?: Record<string, unknown>;
+    credential?: boolean;
+}
+
+/** Subjects whose plain `read` is a staff "every row" check, which `holds` answers without conditions. */
+const STAFF_READ_SUBJECTS = new Set(['Return', 'TaxRule', 'Translation', 'InvoicingSetting']);
+
+/**
+ * The ids of the `write` rules that break the verb's contract: no `read` beside it with the same
+ * conditions, no own-rows condition, a subject whose plain `read` is a staff check, or an unmarked
+ * `write` whose `read` a credential may not hold (the implied `read` would reach it).
+ *
+ * @param rules - the rules to check
+ * @returns the offending rule ids, in order
+ */
+const brokenWriteRules = (rules: readonly WriteCheckRule[]): string[] =>
+    rules
+        .filter(({ action }) => action === 'write')
+        .filter((rule) => {
+            const read = rules.find((other) => other.id === `read:${rule.subject}`);
+
+            return (
+                !read ||
+                !isDeepStrictEqual(read.conditions, rule.conditions) ||
+                rule.conditions?.userId !== '$caller.id' ||
+                STAFF_READ_SUBJECTS.has(rule.subject) ||
+                (read.credential === false && rule.credential !== false)
+            );
+        })
+        .map(({ id }) => id);
+
+describe('a `write` rule', () => {
+    it('answers its own `read` with the same conditions, on an own-rows subject, marked as that `read` is', () => {
+        expect(brokenWriteRules(PERMISSION_RULES)).toEqual([]);
+    });
+
+    it('is caught by each of the ways it can be wrong (a canary, so the real check cannot pass empty)', () => {
+        const own = { userId: '$caller.id' };
+        const rules: WriteCheckRule[] = [
+            { id: 'read:Good', action: 'read', subject: 'Good', conditions: own },
+            { id: 'write:Good', action: 'write', subject: 'Good', conditions: own },
+            { id: 'write:NoRead', action: 'write', subject: 'NoRead', conditions: own },
+            {
+                id: 'read:OtherConditions',
+                action: 'read',
+                subject: 'OtherConditions',
+                conditions: { active: true }
+            },
+            {
+                id: 'write:OtherConditions',
+                action: 'write',
+                subject: 'OtherConditions',
+                conditions: own
+            },
+            { id: 'read:NoOwner', action: 'read', subject: 'NoOwner' },
+            { id: 'write:NoOwner', action: 'write', subject: 'NoOwner' },
+            { id: 'read:Return', action: 'read', subject: 'Return', conditions: own },
+            { id: 'write:Return', action: 'write', subject: 'Return', conditions: own },
+            {
+                id: 'read:Marked',
+                action: 'read',
+                subject: 'Marked',
+                conditions: own,
+                credential: false
+            },
+            { id: 'write:Marked', action: 'write', subject: 'Marked', conditions: own },
+            {
+                id: 'read:MarkedBoth',
+                action: 'read',
+                subject: 'MarkedBoth',
+                conditions: own,
+                credential: false
+            },
+            {
+                id: 'write:MarkedBoth',
+                action: 'write',
+                subject: 'MarkedBoth',
+                conditions: own,
+                credential: false
+            }
+        ];
+
+        expect(brokenWriteRules(rules)).toEqual([
+            'write:NoRead',
+            'write:OtherConditions',
+            'write:NoOwner',
+            'write:Return',
+            'write:Marked'
+        ]);
     });
 });
 
