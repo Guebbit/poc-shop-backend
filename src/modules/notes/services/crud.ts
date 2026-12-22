@@ -132,7 +132,7 @@ const translatedOne = (note: Note | null): Promise<Note | null> =>
 
 /**
  * One note, scoped by the caller: their own (any status), or any when they hold
- * `display:Note`; failing that, a published one, which is open to anyone, a stranger included.
+ * `readAll:Note`; failing that, a published one, which is open to anyone, a stranger included.
  * A draft that is not the caller's is the same answer as a missing id.
  *
  * @param id - the note's id

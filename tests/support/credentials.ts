@@ -16,7 +16,7 @@ import { DAY_MS } from '@domain-primitives/time';
 /**
  * Mint a credential holding exactly `permissions` and return its plaintext secret.
  *
- * @param permissions - the keys the credential holds, e.g. `['display:Product']`; the minter
+ * @param permissions - the keys the credential holds, e.g. `['readAll:Product']`; the minter
  *   is an admin, so any declared key is mintable
  * @returns the plaintext secret, for an `Authorization: Bearer` header
  */

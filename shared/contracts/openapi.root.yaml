@@ -24,7 +24,7 @@ info:
         copy; the two dictionary reads (`/locales/{locale}/messages` and `/dictionary`) name the
         language of the path in `Content-Language`. A refusal on those routes is still translated,
         so it carries both.
-        One exception, for staff: a caller allowed to read draft languages (`display:Locale`) whose
+        One exception, for staff: a caller allowed to read draft languages (`readAll:Locale`) whose
         FIRST `Accept-Language` choice is a switched-off language is answered in it by every read of
         translated content (the note read, and any module's read that translates its rows): draft text where it exists, the live chain field by field where it does not. That
         answer says `Content-Language: <draft tag>` and `Cache-Control: private, no-store`, and the

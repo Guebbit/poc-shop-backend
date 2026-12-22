@@ -114,11 +114,11 @@ describe('GET /locales', () => {
         expect(response.status).toBe(200);
     });
 
-    it('lists an inactive language to an API key minted with display:Locale, and not to a stranger', async () => {
+    it('lists an inactive language to an API key minted with readAll:Locale, and not to a stranger', async () => {
         const { bearer } = await authenticateAs('admin');
         await createLanguage(bearer);
         await api().post('/locales/pt/deactivate').set('Authorization', bearer);
-        const secret = await credentialHolding(['display:Locale']);
+        const secret = await credentialHolding(['readAll:Locale']);
         const asKey = await api().get('/locales').set('Authorization', `Bearer ${secret}`);
         const asStranger = await api().get('/locales');
 
@@ -310,11 +310,11 @@ describe('GET /locales/:locale/messages', () => {
         expect(unknown.status).toBe(404);
     });
 
-    it('serves an inactive language to staff, and to a key minted with display:Locale', async () => {
+    it('serves an inactive language to staff, and to a key minted with readAll:Locale', async () => {
         const { bearer } = await authenticateAs('admin');
         await createLanguage(bearer);
         await api().post('/locales/pt/deactivate').set('Authorization', bearer);
-        const secret = await credentialHolding(['display:Locale']);
+        const secret = await credentialHolding(['readAll:Locale']);
 
         const asStaff = await api().get('/locales/pt/messages').set('Authorization', bearer);
         const asKey = await api()

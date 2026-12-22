@@ -77,10 +77,10 @@ const asking = (language: string, bearer?: string): Record<string, string> => ({
     ...(bearer ? { Authorization: bearer } : {})
 });
 
-describe('a staff credential that holds display:Locale and nothing else', () => {
+describe('a staff credential that holds readAll:Locale and nothing else', () => {
     it('reads the draft, labelled with the draft language and kept out of any shared cache', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const visitor = await api().get(`/notes/${id}`).set(asking('de'));
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
@@ -94,7 +94,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers a field the draft lacks from the live chain, field by field', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
 
@@ -104,7 +104,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the same preview its own tag with an empty 304, keeping ETag and no-store', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const first = await api().get(`/notes/${id}`).set(asking('de', key));
 
         const again = await api()
@@ -119,7 +119,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers the draft body to a visitor’s tag: the live answer’s tag never matches it', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const visitor = await api().get(`/notes/${id}`).set(asking('de'));
 
         const preview = await api()
@@ -132,7 +132,7 @@ describe('a staff credential that holds display:Locale and nothing else', () => 
 
     it('answers in the live language when the draft is not the first choice', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
 
         const response = await api().get(`/notes/${id}`).set(asking('en, de;q=0.5', key));
 
@@ -167,7 +167,7 @@ describe('everyone else asking for the draft', () => {
 describe('the oracle', () => {
     it('shows the preview exactly as a visitor reads it once the language is switched on', async () => {
         const id = await givenDraftGerman();
-        const key = `Bearer ${await credentialHolding(['display:Locale'])}`;
+        const key = `Bearer ${await credentialHolding(['readAll:Locale'])}`;
         const preview = await api().get(`/notes/${id}`).set(asking('de', key));
         const { bearer } = await authenticateAs('admin');
 

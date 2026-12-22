@@ -240,7 +240,7 @@ describe('what a refusal says', () => {
         const user = await createRealUser('not-mintable');
 
         const result = await mint(
-            { name: 'x', permissions: ['display:Order'], expiresAt: IN_A_WEEK },
+            { name: 'x', permissions: ['readAll:Order'], expiresAt: IN_A_WEEK },
             contextFor(String(user._id))
         );
 
@@ -250,7 +250,7 @@ describe('what a refusal says', () => {
             code: 'VALIDATION_ERROR',
             message:
                 'One or more requested permissions cannot be given to a key, or are not yours to grant.',
-            details: { permissions: ['display:Order'] }
+            details: { permissions: ['readAll:Order'] }
         });
     });
 });

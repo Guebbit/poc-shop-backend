@@ -14,7 +14,7 @@ const OWNER = '507f1f77bcf86cd799439011';
 describe('accessibleFilter on core subjects', () => {
     it('narrows nothing for a role that reads everything', () => {
         // `{}` rather than `undefined`: "no conditions" and "no rules" must not look alike.
-        expect(accessibleFilter(asAdmin(), 'Note', 'display')).toEqual({});
+        expect(accessibleFilter(asAdmin(), 'Note', 'readAll')).toEqual({});
     });
 
     it('narrows an owner-scope read to the caller’s own rows', () => {
@@ -44,8 +44,8 @@ describe('accessibleFilter on core subjects', () => {
     });
 
     it('answers a write action from the same rules as a read', () => {
-        expect(accessibleFilter(asAdmin(), 'Note', 'admin')).toEqual({});
-        expect(accessibleFilter(asCustomer(), 'Note', 'admin')).toEqual({
+        expect(accessibleFilter(asAdmin(), 'Note', 'updateAll')).toEqual({});
+        expect(accessibleFilter(asCustomer(), 'Note', 'updateAll')).toEqual({
             $expr: { $eq: [0, 1] }
         });
     });
@@ -59,7 +59,7 @@ describe('accessibleFilter on core subjects', () => {
 
 describe('accessibleFilterFor on core subjects', () => {
     it('compiles a caller holding a bare key to no restriction', () => {
-        expect(accessibleFilterFor(callerAs('admin'), 'Note', 'display')).toEqual({});
+        expect(accessibleFilterFor(callerAs('admin'), 'Note', 'readAll')).toEqual({});
     });
 
     it('answers a caller exactly as the session it came from', () => {
@@ -75,7 +75,7 @@ describe('accessibleFilterFor on core subjects', () => {
 
 /** A module's own scope function, the signature `hasAnonymousReadScope` expects. */
 const noteScope = (context?: Parameters<typeof accessibleFilter>[0]) =>
-    accessibleFilter(context, 'Note', 'display');
+    accessibleFilter(context, 'Note', 'readAll');
 
 /** The 'read' twin of {@link noteScope}: the rows a caller owns. */
 const ownRows = (context?: Parameters<typeof accessibleFilter>[0]) =>

@@ -1,8 +1,8 @@
 rules:
     # -- notes ------------------------------------------------------------------------------
-    # The plain actions are the caller's own rows (the condition rides into the query). `display`
-    # and `admin` are the staff doors: every row, whoever owns it. An admin holds both; delete this
-    # file with the module and its rules and sets leave with it.
+    # The plain actions are the caller's own rows (the condition rides into the query). `readAll`,
+    # `updateAll` and `deleteAll` are the staff doors: every row, whoever owns it. An admin holds all
+    # three; delete this file with the module and its rules and sets leave with it.
     - action: read
       subject: Note
       module: notes
@@ -33,18 +33,24 @@ rules:
       description: Remove the caller's own notes.
       conditions:
           userId: $caller.id
-    - action: display
+    - action: readAll
       subject: Note
       module: notes
       scope: tenant
       credential: false
       description: Read every note, whoever owns it.
-    - action: admin
+    - action: updateAll
       subject: Note
       module: notes
       scope: tenant
       credential: false
-      description: Edit or remove any note, whoever owns it.
+      description: Edit any note, whoever owns it, and move it through draft, published and archived.
+    - action: deleteAll
+      subject: Note
+      module: notes
+      scope: tenant
+      credential: false
+      description: Remove any note, whoever owns it.
 
 sets:
     - name: NoteAuthoring
@@ -59,10 +65,11 @@ sets:
       module: notes
       description: Read every note, whoever owns it, and edit only one's own.
       rules:
-          - display:Note
+          - readAll:Note
     - name: NoteManagement
       module: notes
       description: Read, edit and remove every note, whoever owns it.
       rules:
-          - display:Note
-          - admin:Note
+          - readAll:Note
+          - updateAll:Note
+          - deleteAll:Note

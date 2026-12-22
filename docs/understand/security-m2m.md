@@ -87,13 +87,13 @@ Both halves are asserted, both by `tests/cross-cutting/authenticated-controllers
 reads Express's own resolved chain per route, refusing an `authContext!` read behind anything but
 `isAuth` and a `requirePermission` rule with an owner condition behind `isAuthOrCredential` (a
 rule pinned to the caller's own rows, such as `read:Order`, rather than a staff one like
-`display:Order`). A controller that starts reading `authContext`, or a write that starts checking an
+`readAll:Order`). A controller that starts reading `authContext`, or a write that starts checking an
 own-rows rule, behind the credential guard fails the suite rather than production.
 `tests/cross-cutting/api-key-authentication.test.ts` drives a real credential over the real chain (admitted where its rule matches, 403 where
 it does not, 401 on a session-only route), and refuses a module whose `routes.ts` mounts both identity guards.
 
 **A key's read permissions count.** `products` reads narrow through `callerScope(request.caller)`,
-which a session and a key both set, so a key holding `display:Product` sees drafts and soft-deleted
+which a session and a key both set, so a key holding `readAll:Product` sees drafts and soft-deleted
 rows exactly as a session with it does, and the response cache bypass follows from the same filter
 (`hasAnonymousReadScope`). A resolved credential never holds fewer keys than a stranger: the public
 baseline is unioned in (`api-keys/services/resolver.ts`), so a key minted for something else still
@@ -103,7 +103,7 @@ Two exclusions are decisions, not consequences, and each says so at its mount:
 
 - **`api-keys` itself.** It reads no `authContext` and would qualify mechanically. A credential
   that can mint credentials is one that never has to be rotated, so minting stays a human act.
-- **`orders`.** Its staff routes (`display:Order`, `update:Order`) would qualify, but the same router carries the
+- **`orders`.** Its staff routes (`readAll:Order`, `updateAll:Order`) would qualify, but the same router carries the
   customer's own `/:id`, `/:id/cancel` and `/:id/invoice`. The purchase holds already are their own router, and that
   one admits a key.
 

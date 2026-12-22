@@ -41,7 +41,7 @@ export const standingOn = (caller?: Caller): LanguageStanding =>
  *
  * A caller whose read scope is the anonymous one is answered from the cache shared with every
  * guest, so a flag set for them would be served to strangers. Only a caller outside that scope
- * (`display:Locale`) is answered fresh, and only they get a standing.
+ * (`readAll:Locale`) is answered fresh, and only they get a standing.
  *
  * @param scopeOf - the module's read scope, `callerScope`
  * @param caller - `request.caller`, or `undefined` for an anonymous request

@@ -72,19 +72,19 @@ freshly proved session is demanded, and whether an API key can be minted with it
 The roles after the evaluator has had them, the `customer` audience folded into every
 signed-in row. This is what a route guard and a listing actually answer.
 
-| Role         | locales     | core | users   | access | audit-logs | webhooks | api-keys | observability | notes            |
-| ------------ | ----------- | ---- | ------- | ------ | ---------- | -------- | -------- | ------------- | ---------------- |
-| `guest`      | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `unverified` | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `customer`   | r           | —    | —       | —      | —          | —        | —        | —             | —                |
-| `manager`    | RDISPLAYCUD | RU   | —       | —      | —          | RCUD     | —        | —             | rCud             |
-| `support`    | r           | —    | RU      | —      | —          | —        | —        | —             | rCud             |
-| `editor`     | RDISPLAYCUD | RU   | —       | —      | —          | —        | —        | —             | rCud             |
-| `moderator`  | r           | —    | RCUBAND | —      | —          | —        | —        | —             | RCudDISPLAY      |
-| `admin`      | RDISPLAYCUD | RU   | RCUBAND | ASSIGN | R          | RCUD     | RCD      | —             | RCUDDISPLAYADMIN |
-| `operator`   | —           | —    | —       | —      | —          | —        | —        | R             | —                |
+| Role         | locales     | core | users   | access | audit-logs | webhooks | api-keys | observability | notes                         |
+| ------------ | ----------- | ---- | ------- | ------ | ---------- | -------- | -------- | ------------- | ----------------------------- |
+| `guest`      | r           | —    | —       | —      | —          | —        | —        | —             | —                             |
+| `unverified` | r           | —    | —       | —      | —          | —        | —        | —             | —                             |
+| `customer`   | r           | —    | —       | —      | —          | —        | —        | —             | —                             |
+| `manager`    | RREADALLCUD | RU   | —       | —      | —          | RCUD     | —        | —             | rCud                          |
+| `support`    | r           | —    | RU      | —      | —          | —        | —        | —             | rCud                          |
+| `editor`     | RREADALLCUD | RU   | —       | —      | —          | —        | —        | —             | rCud                          |
+| `moderator`  | r           | —    | RCUBAND | —      | —          | —        | —        | —             | RCudREADALL                   |
+| `admin`      | RREADALLCUD | RU   | RCUBAND | ASSIGN | R          | RCUD     | RCD      | —             | RCUDREADALLUPDATEALLDELETEALL |
+| `operator`   | —           | —    | —       | —      | —          | —        | —        | R             | —                             |
 
-UPPERCASE — a rule with no condition, every row · lowercase — narrowed to the caller’s own or the published rows · `r` read · `c` create · `u` update · `d` delete · `display` `ban` `assign` `admin` written out in full · — nothing
+UPPERCASE — a rule with no condition, every row · lowercase — narrowed to the caller’s own or the published rows · `r` read · `c` create · `u` update · `d` delete · `readAll` `ban` `assign` `updateAll` `deleteAll` written out in full · — nothing
 
 Read down a column to see who touches one part of the app; read across a row to see one
 person’s whole job. `operator` is the only row outside the tenant entirely: it runs the
@@ -108,7 +108,7 @@ enforced per rule.
   so a rule that grants more returns more without anybody editing a fragment.
 - **`abilities`** on a sign-in module's session answers publishes the packed rules; the frontend evaluates _those_, not a
   copy of them.
-- Route guards take an action and a subject. a rule such as `admin:Note` can carry `stepUp: critical`, and the
+- Route guards take an action and a subject. a rule such as `deleteAll:Note` can carry `stepUp: critical`, and the
   guard demands the fresh session and audits that it did.
 
 **Where the boilerplate stops short, on purpose.** It ships one site, so most collections carry no

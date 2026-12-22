@@ -202,7 +202,7 @@ export const readDynamicTier = (
 /**
  * Which languages a caller is allowed to read.
  *
- * Every language for a holder of `display:Locale`, the active ones for everyone else. Takes the
+ * Every language for a holder of `readAll:Locale`, the active ones for everyone else. Takes the
  * resolved `Caller`, which a session and an API key both reach, so a key minted with the staff
  * read is answered as that read and not as a stranger. Why the scope rides in the read is the
  * shared rule's to explain — see `accessibleFilterFor`.

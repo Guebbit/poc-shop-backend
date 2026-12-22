@@ -7,8 +7,8 @@
  * security requirement (OAS 3.1 allows role names there for non-OAuth schemes):
  *
  *     security:
- *         - bearerAuth: ['display:Payment']
- *         - apiKeyAuth: ['display:Payment']
+ *         - bearerAuth: ['readAll:Payment']
+ *         - apiKeyAuth: ['readAll:Payment']
  *
  * The bundler reads those names and writes the codes into `x-error-codes`, so no fragment lists
  * them by hand:
@@ -52,7 +52,7 @@ const REAUTH = 'REAUTH_REQUIRED';
  * without repeats.
  *
  * @param operation - one bundled operation
- * @returns `['display:Payment', ...]`; empty for an operation that asks for none
+ * @returns `['readAll:Payment', ...]`; empty for an operation that asks for none
  */
 export const permissionNamesOf = (operation: Pick<Operation, 'security'>): string[] => [
     ...new Set(

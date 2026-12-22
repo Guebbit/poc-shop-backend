@@ -203,7 +203,7 @@ describe('the person whose record staff opened', () => {
         const foreign = await api()
             .get('/account/consultations')
             .set('Authorization', other.bearer);
-        // A staff account (it holds `display:User`) reading its own record is not a consultation of it.
+        // A staff account (it holds `read:User`) reading its own record is not a consultation of it.
         const ownRead = await api()
             .get(`/users/${String(admin.user._id)}`)
             .set('Authorization', admin.bearer);

@@ -15,17 +15,19 @@
 #
 # THREE LAYERS, the CanCan model as Solidus uses it:
 #   rule            one `action` on one `subject`, optionally narrowed by `conditions`. Its id is
-#                   `<action>:<subject>` (`display:Note`) and no two rules share one.
+#                   `<action>:<subject>` (`readAll:Note`) and no two rules share one.
 #   permission set  a named bundle of rules per module (`NoteDisplay`). Declared beside the rules,
 #                   listed by roles in `authorization-roles.yaml`.
 #   role            a list of sets. Nothing else: no level, no rank, no wildcard.
 # A guard asks `(action, subject)` and nothing else; no rule or set name appears in a route.
 #
-# NO `self` / `any` IN A NAME. "Own rows" is a CONDITION on a rule (`userId: $caller.id`), the way
-# Solidus' `DefaultCustomer` writes it. What tells a staff door from a customer's own-rows rule is
-# the action: `display` is "every row" where `read` is "my rows", and `admin` is "edit or remove
-# any row" where `update` and `delete` are "mine". Both are declared in `implies:` below, so a
-# holder of `display` also passes a `read` check, which is what keeps one query for both.
+# `All` MARKS THE STAFF DOOR. "Own rows" is a CONDITION on a rule (`userId: $caller.id`), the way
+# Solidus' `DefaultCustomer` writes it, and the plain verb carries it: `read` is "my rows" (or the
+# public ones). A staff rule that reaches every row of a subject on which customers or guests also
+# hold a rule takes the verb with `All` added: `readAll`, `updateAll`, `deleteAll`. Each is
+# declared in `implies:` below, so a holder of `readAll` also passes a `read` check, which is what
+# keeps one query for both. Acts (`create` on someone's behalf, `assign`, `ban`) stay plain, and so
+# does a subject only staff touch.
 #
 # THE ONE INVARIANT, and the reason `scope` is a field rather than a naming convention:
 #   a tenant rule can never be satisfied by a platform-scope caller, and a platform rule can never
@@ -42,17 +44,19 @@ version: 1
 # `write` is deliberately absent. It collapses create, update and delete into one rule, and an
 # application needs them apart: a support agent may update a user and may not delete one.
 #
-# `ban`, `assign`, `display` and `admin` are additions beyond CASL's own CRUD vocabulary, and all
-# follow the same rule: a verb is added only when CRUD cannot say the thing, never when CRUD is
+# `ban`, `assign`, `readAll`, `updateAll` and `deleteAll` are additions beyond CASL's own CRUD
+# vocabulary, and all follow the same rule: a verb is added only when CRUD cannot say the thing, never when CRUD is
 # merely inconvenient, and the reason is recorded on the rule itself.
 #   - `ban` locks a person out, a wider hand than correcting their profile.
 #   - `assign` hands a staff role to an account or takes it away, and is what lets someone change
 #     an account that already holds one. No `Role` row is written (roles are data in a file), so no
 #     CRUD verb says it. Solidus names the same thing `RoleManagement`.
-#   - `display` and `admin` are Solidus' two staff doors. `display` reads every row of a subject
-#     that also has an own-rows or public `read`; `admin` edits or removes any row of a subject
-#     whose `update` and `delete` are own-rows. They exist so a staff door cannot be opened by the
-#     rule every signed-in account holds. A subject with no own-rows rule keeps plain `read`.
+#   - `readAll`, `updateAll` and `deleteAll` are the staff doors, named the way Microsoft
+#     Graph names `User.Read.All`. `readAll` reads every row of a subject
+#     that also has an own-rows or public `read`; `updateAll` and `deleteAll` edit and remove any
+#     row of a subject whose `update` and `delete` are own-rows, and stay apart so one role can
+#     edit without removing. They exist so a staff door cannot be opened by the rule every
+#     signed-in account holds. A subject with no own-rows rule keeps plain `read`.
 #
 # THIS LIST, PLUS EACH MODULE'S OWN `actions:` in its `authorization.yaml`, is the one home of the
 # vocabulary: `npm run regenerate` joins them at the marker below, and `npm run gen:api` turns the
@@ -65,18 +69,20 @@ actions:
     - delete
     - ban
     - assign
-    - display
-    - admin
+    - readAll
+    - updateAll
+    - deleteAll
 # %AUTHORIZATION_ACTIONS%
 
 # Which plain actions a staff action also answers. The ability emits each implied rule beside the
-# staff one, so `can('read', Note)` is yes for a holder of `display:Note` and `accessibleBy`
+# staff one, so `can('read', Note)` is yes for a holder of `readAll:Note` and `accessibleBy`
 # compiles one filter from the own-rows rule and the staff rule together.
 implies:
-    display:
+    readAll:
         - read
-    admin:
+    updateAll:
         - update
+    deleteAll:
         - delete
 
 # The two scopes. Never both, never derived from a flag — a caller resolves to exactly one.
@@ -146,7 +152,7 @@ stepUp:
 # The rules themselves.
 #
 # `subject` is the CASL subject type — the concrete thing a rule is about, singular. A module's
-# folder name is plural; the two differ on purpose: `display:Note` is a permission, `Note` is a
+# folder name is plural; the two differ on purpose: `readAll:Note` is a permission, `Note` is a
 # thing.
 #
 # Modules absent from this list have no rules, and that is deliberate rather than an omission:
