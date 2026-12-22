@@ -23,7 +23,7 @@ flowchart TD
     subgraph TENANT["tenant scope"]
         M["<b>Member</b>"] -->|has| RT["<b>Role</b>"]
         RT -->|lists| ST["permission sets<br/><i>NoteDisplay</i>"]
-        ST -->|bundle| KT["rules<br/><i>display:Note</i>"]
+        ST -->|bundle| KT["rules<br/><i>readAll:Note</i>"]
     end
     subgraph PLATFORM["platform scope"]
         PO["<b>PlatformOperator</b>"] -->|has| RP["<b>Role</b>"]
@@ -64,26 +64,31 @@ and no more:
 
 | Layer              | What it is                                                         | Example                         | Declared in                                                                              |
 | ------------------ | ------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Rule**           | one `action` on one `subject`, optionally narrowed by conditions   | `display:Note`, `create:Note`   | the owning module's `authorization.yaml`                                                 |
+| **Rule**           | one `action` on one `subject`, optionally narrowed by conditions   | `readAll:Note`, `create:Note`   | the owning module's `authorization.yaml`                                                 |
 | **Permission set** | a named bundle of rules, per module                                | `NoteDisplay`, `NoteManagement` | the same file, beside its rules                                                          |
 | **Role**           | a list of sets, nothing else: no level, no rank, no inherited bits | `support`, `moderator`          | `shared/rules/authorization-roles.root.yaml` and the modules' `authorization-roles.yaml` |
 
 A rule's id is `<action>:<subject>` and no two rules share one. A guard asks for an action on a
-subject, `requirePermission('display', 'Note')`; it never names a set or a role, and a route
+subject, `requirePermission('readAll', 'Note')`; it never names a set or a role, and a route
 never names a rule by a string made up for it.
 
-**There is no `self` or `any` in a name.** "My own rows" is a **condition** on a rule
-(`userId: $caller.id`). What tells a staff door from a customer's
-own-rows rule is the **action**, and that is why the vocabulary has two staff actions:
+**`All` marks the staff door.** "My own rows" is a **condition** on a rule
+(`userId: $caller.id`), and the plain verb carries it. A staff rule that reaches every row of a
+subject on which customers or guests also hold a rule takes the same verb with `All` added. Acts
+(`create` on someone's behalf, `assign`, `ban`) and subjects only staff touch stay plain. That is why
+the vocabulary has three staff actions:
 
-| Plain action (the caller's own rows, or the public ones) | Staff action (every row) | Implies            |
-| -------------------------------------------------------- | ------------------------ | ------------------ |
-| `read:Note`                                              | `display`                | `read`             |
-| `update:Note`, `delete:Note`                             | `admin`                  | `update`, `delete` |
+| Plain action (the caller's own rows, or the public ones) | Staff action (every row) | Implies  |
+| -------------------------------------------------------- | ------------------------ | -------- |
+| `read:Note`                                              | `readAll`                | `read`   |
+| `update:Note`                                            | `updateAll`              | `update` |
+| `delete:Note`                                            | `deleteAll`              | `delete` |
+
+Edit and remove stay two verbs, so a role may edit every row without being able to remove one.
 
 A role that holds `read:Note` (its own notes) would be let in by a guard that accepted it for the staff list.
-The staff door asks `display:Note`, which only the staff roles that read everyone's notes hold. A holder of
-`display:Note` also passes a plain `read` check, because the ability emits the implied rule beside
+The staff door asks `readAll:Note`, which only the staff roles that read everyone's notes hold. A holder of
+`readAll:Note` also passes a plain `read` check, because the ability emits the implied rule beside
 it (`implies:` in `shared/authorization-keys.generated.yaml`): one query serves a customer's own rows and a
 staff member's every row. A subject with no own-rows rule keeps plain `read` as its staff door.
 

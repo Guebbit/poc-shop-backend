@@ -28,8 +28,8 @@ import { asRole, callerAs } from '@tests/callers';
 /** A minimal, otherwise-valid keys document — each test below breaks exactly one field of it. */
 const validKeysDocument = {
     version: 1,
-    actions: ['read', 'display'],
-    implies: { display: ['read'] },
+    actions: ['read', 'readAll'],
+    implies: { readAll: ['read'] },
     scopes: { tenant: 'Content belonging to one site.', platform: 'Shared operational data.' },
     rules: [
         {
@@ -70,7 +70,7 @@ describe('keysDocumentSchema', () => {
     it('refuses an implies entry naming an action the document does not declare', () => {
         const result = keysDocumentSchema.safeParse({
             ...validKeysDocument,
-            implies: { display: ['raed'] }
+            implies: { readAll: ['raed'] }
         });
 
         expect(result.success).toBe(false);

@@ -128,7 +128,7 @@ The item reads, and what each is scoped by:
 
 | Item read         | Scoped by                                          |
 | ----------------- | -------------------------------------------------- |
-| `GET /notes/{id}` | `read:Note` (own rows), `display:Note` (every row) |
+| `GET /notes/{id}` | `read:Note` (own rows), `readAll:Note` (every row) |
 
 A row the caller may not see, an unknown id and a malformed one are the same 404.
 

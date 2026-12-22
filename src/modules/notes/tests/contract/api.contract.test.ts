@@ -246,7 +246,7 @@ describe('GET /notes/{id}', () => {
         expect(response.status).toBe(200);
     });
 
-    it('lets a caller holding display:Note read anyone’s draft', async () => {
+    it('lets a caller holding readAll:Note read anyone’s draft', async () => {
         const owner = aStranger();
         const draft = await createNote({ userId: owner.id });
         const { bearer } = await signedIn();

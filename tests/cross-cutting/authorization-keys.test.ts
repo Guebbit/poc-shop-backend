@@ -49,10 +49,10 @@ describe('the declared rules', () => {
         }
     });
 
-    it('have a PascalCase subject and a lower-case action, because ids are stored in credentials', () => {
+    it('have a PascalCase subject and a lower-case action that may end in All, because ids are stored in credentials', () => {
         for (const rule of PERMISSION_RULES) {
             expect(rule.subject).toMatch(/^[A-Z][A-Za-z]*$/);
-            expect(rule.action).toMatch(/^[a-z]+$/);
+            expect(rule.action).toMatch(/^[a-z]+(All)?$/);
         }
     });
 
@@ -70,10 +70,10 @@ describe('the declared rules', () => {
         expect(undeclared.map(({ id }) => id)).toEqual([]);
     });
 
-    it('has lower-case staff actions, each naming at least one implied action', () => {
+    it('has staff actions ending in All, each implying the plain action it extends', () => {
         for (const [staff, plain] of Object.entries(IMPLIED_ACTIONS)) {
-            expect(staff).toMatch(/^[a-z]+$/);
-            expect(plain.length).toBeGreaterThan(0);
+            expect(staff).toMatch(/^[a-z]+All$/);
+            expect(plain).toEqual([staff.replace(/All$/, '')]);
         }
     });
 });

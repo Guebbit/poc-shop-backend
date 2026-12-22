@@ -9,7 +9,7 @@
  * Not CASL's: `can('manage', ...)` is never emitted — every rule names a DECLARED rule's own action
  *             and subject, one rule at a time. Nothing declares an audit write, so nothing grants
  *             it. Whether a role reads its own rows or everyone's is the action of the rule
- *             (`read` is mine, `display` is every row), so a role states what it holds rather
+ *             (`read` is mine, `readAll` is every row), so a role states what it holds rather
  *             than reaching a wider read through a shortcut — `admin` included, who lists every
  *             declared tenant set by name like everyone else.
  *
@@ -123,7 +123,7 @@ export const buildAbility = (caller: Caller): Ability => {
         }
 
         /**
-         * A staff action also answers the plain ones it implies (`display` answers `read`), so
+         * A staff action also answers the plain ones it implies (`readAll` answers `read`), so
          * one `accessibleBy` filter is compiled from the own-rows rule and the staff rule together.
          */
         for (const action of [rule.action, ...(IMPLIED_ACTIONS[rule.action] ?? [])]) {
@@ -142,8 +142,8 @@ export const buildAbility = (caller: Caller): Ability => {
 };
 
 /**
- * The actions whose rule also answers `action`: `read` is answered by `display`, `update` and
- * `delete` by `admin`. The inverse of `implies:` in the shared keys file, built once.
+ * The actions whose rule also answers `action`: `read` is answered by `readAll`, `update` by
+ * `updateAll` and `delete` by `deleteAll`. The inverse of `implies:` in the shared keys file, built once.
  */
 const IMPLIED_BY = new Map<string, string[]>();
 
@@ -157,14 +157,14 @@ for (const [staff, plain] of Object.entries(IMPLIED_ACTIONS)) {
  * Does this caller hold a rule for `action` on `subject`?
  *
  * The question a route guard asks. It reads the literal rules the ability was built from, never
- * CASL's collapsed `can(action, subject)` over a row: the staff action (`display`) and the plain
+ * CASL's collapsed `can(action, subject)` over a row: the staff action (`readAll`) and the plain
  * one (`read`) are different rules on the same subject, and every signed-in account holds the
  * plain one, so asking for the staff action is what keeps anybody from walking through a staff
  * door. A plain action is answered by the staff action that implies it. Which rows survive is the
  * read's business — see `access/query.ts`.
  *
  * @param caller - the caller, in the subject's scope
- * @param action - the action asked, e.g. `display`
+ * @param action - the action asked, e.g. `readAll`
  * @param subject - the CASL subject asked about, e.g. `Note`
  */
 export const holds = <TSubject extends PermissionSubject>(
@@ -204,7 +204,7 @@ export const holdsSet = (caller: Caller, setName: string): boolean => {
 
 /**
  * The ids of the literal rules a caller holds — what tells a caller holding `read:Note` from one
- * holding `display:Note`, and what the role-matrix docs generator reads.
+ * holding `readAll:Note`, and what the role-matrix docs generator reads.
  */
 export const heldRules = (caller: Caller): ReadonlySet<PermissionRuleId> =>
     new Set(effectiveRules(caller).map((rule) => rule.id));

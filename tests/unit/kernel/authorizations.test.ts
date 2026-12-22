@@ -98,16 +98,16 @@ jest.mock('@infrastructure/observability/audit', () => {
  * A key only `admin` holds — stands in for "the elevated permission" throughout this file, named
  * explicitly rather than through any scope-wide shortcut, since none exists.
  */
-const [ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT] = ['admin', 'Note'] as const;
+const [ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT] = ['updateAll', 'Note'] as const;
 
 /**
- * Runs the staff-door guard (`display:Note`) for one caller.
+ * Runs the staff-door guard (`readAll:Note`) for one caller.
  * @param authContext - who is asking
  */
 const runNoteStaffGuard = (authContext: AuthContext) => {
     const next = jest.fn();
     const response = makeResponseStub();
-    requirePermission('display', 'Note')(makeRequest({ authContext }), response, next);
+    requirePermission('readAll', 'Note')(makeRequest({ authContext }), response, next);
     return { next, response };
 };
 
@@ -1025,7 +1025,7 @@ describe('requirePermission', () => {
 
     it('refuses a caller holding only the narrow key of the same action and subject', () => {
         /**
-         * `read:Note` and `display:Note` are both `read` on `Note`, and a manager holds the
+         * `read:Note` and `readAll:Note` are both `read` on `Note`, and a manager holds the
          * first (their own notes): the guard asks for the literal key, or a manager
          * reads the staff list.
          */

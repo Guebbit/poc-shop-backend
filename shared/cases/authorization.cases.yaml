@@ -39,7 +39,7 @@ cases:
     # concrete rule from the wrong scope must be INERT, not merely unreachable through a route.
 
     # The notes module's two doors, the smallest worked case of own rows against every row: the
-    # plain action narrowed by an owner condition, and the staff action (`admin`) with none.
+    # plain action narrowed by an owner condition, and the staff action (`updateAll`) with none.
     - name: a caller can edit their own note
       caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [update:Note] }
       action: update
@@ -54,8 +54,8 @@ cases:
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: deny
 
-    - name: a caller holding admin:Note edits a note that is not their own
-      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding updateAll:Note edits a note that is not their own
+      caller: { id: usr_3, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note] }
       action: update
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }
@@ -148,21 +148,36 @@ cases:
 
 
     # =============================================================================================
-    # The staff actions. `display` is every row where `read` is the caller's own, `admin` is edit or
-    # remove any row where `update` and `delete` are the caller's own. A route guard asks for the
+    # The staff actions. `readAll` is every row where `read` is the caller's own, `updateAll` and
+    # `deleteAll` edit and remove any row where `update` and `delete` are the caller's own. A route guard asks for the
     # staff action, so the rule every signed-in account holds can never open a staff door; a holder
     # of the staff action also passes the plain one, so one query serves both.
     # =============================================================================================
 
-    - name: the staff admin of notes removes someone else's note
-      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding deleteAll:Note removes someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [deleteAll:Note] }
       action: delete
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }
       expect: allow
 
-    - name: the staff admin of notes does not read them
-      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [admin:Note] }
+    - name: a caller holding deleteAll:Note does not edit someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [deleteAll:Note] }
+      action: update
+      subject: Note
+      resource: { tenantId: tenant_1, userId: usr_2 }
+      expect: deny
+
+    - name: a caller holding updateAll:Note does not remove someone else's note
+      caller: { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note] }
+      action: delete
+      subject: Note
+      resource: { tenantId: tenant_1, userId: usr_2 }
+      expect: deny
+
+    - name: the staff editors of notes do not read them
+      caller:
+          { id: usr_1, scope: tenant, tenantId: tenant_1, permissions: [updateAll:Note, deleteAll:Note] }
       action: read
       subject: Note
       resource: { tenantId: tenant_1, userId: usr_2 }

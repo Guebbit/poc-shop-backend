@@ -153,7 +153,7 @@ describe('who may read what', () => {
         expect(await noteService.getById(String(mine._id), other)).toBeNull();
     });
 
-    it('lets a caller holding display:Note read anyone’s', async () => {
+    it('lets a caller holding readAll:Note read anyone’s', async () => {
         const { user } = aCustomer();
         const { context: admin } = anAdmin();
         const theirs = await createNote({ userId: user.id, title: 'Theirs' });
@@ -209,7 +209,7 @@ describe('search', () => {
         expect(meta.totalItems).toBe(1);
     });
 
-    it('lists everyone’s for a caller holding display:Note', async () => {
+    it('lists everyone’s for a caller holding readAll:Note', async () => {
         const { user } = aCustomer();
         const { user: other } = aCustomer();
         const { context: admin } = anAdmin();
@@ -319,7 +319,7 @@ describe('updateById', () => {
         expect(await fieldOf(String(theirs._id), 'title')).toBe('Theirs');
     });
 
-    it('lets admin:Note edit anyone’s', async () => {
+    it('lets updateAll:Note edit anyone’s', async () => {
         const { user } = aCustomer();
         const { context: admin } = anAdmin();
         const theirs = await createNote({ userId: user.id });
@@ -569,7 +569,7 @@ describe('the lifecycle doors', () => {
 });
 
 describe('actions on rows', () => {
-    it('gives a display-only caller no moves and no edits on someone else’s note', async () => {
+    it('gives a readAll-only caller no moves and no edits on someone else’s note', async () => {
         const moderator = aPerson();
         const owner = aPerson();
         const theirs = await createNote({ userId: owner.id });
@@ -685,7 +685,7 @@ describe('removeById', () => {
         expect(await noteRepository.findById(String(theirs._id))).not.toBeNull();
     });
 
-    it('lets admin:Note remove anyone’s, and audits it', async () => {
+    it('lets deleteAll:Note remove anyone’s, and audits it', async () => {
         const { user } = aCustomer();
         const { context: admin } = anAdmin();
         const theirs = await createNote({ userId: user.id });

@@ -32,7 +32,7 @@ paths:
             x-cache: private-no-cache
             tags: [Notes]
             summary: List notes
-            description: Returns the caller's own notes, newest first by default. A caller holding `display:Note` sees everyone's. `text` matches a note's title and body, and its title in the request's language.
+            description: Returns the caller's own notes, newest first by default. A caller holding `readAll:Note` sees everyone's. `text` matches a note's title and body, and its title in the request's language.
             operationId: listNotes
             security:
                 - bearerAuth: ['read:Note']
@@ -136,7 +136,7 @@ paths:
             description: >-
                 Returns one note, scoped by the caller as any module's by-id read is. A `published`
                 note is open to anyone, signed in or not. The owner also reads their own drafts
-                and archived ones, and a caller holding `display:Note` reads any. Everything else
+                and archived ones, and a caller holding `readAll:Note` reads any. Everything else
                 answers `404`, never `403`, so an id reveals nothing about who owns it or whether a
                 draft exists. The answer varies by caller and language, so it is never shared-cached.
             operationId: getNoteById
