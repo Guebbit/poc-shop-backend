@@ -514,13 +514,15 @@ const isCredentialCaller = (request: Request): boolean =>
  *
  * Session only, deliberately. An `sk_...` credential resolves to `request.caller` and no
  * `authContext`, so it is refused here — which is the right answer for every route whose subject
- * is the caller themselves. A machine credential has no per-user state, no sessions and no second factor,
+ * is the caller's own session state (their account, cart or sessions). A machine credential has no
+ * per-user state, no sessions and no second factor,
  * and the controllers behind these routes say so in their types: they read
  * `request.authContext!.id`, an assertion that is sound precisely BECAUSE this guard admits
  * nothing else.
  *
- * A route whose subject is the tenant's data rather than the caller mounts
- * {@link isAuthOrCredential} instead.
+ * A route whose subject is data rather than the caller's session mounts
+ * {@link isAuthOrCredential} instead, including rows the caller owns: a key carries its owner's id
+ * as `caller.id`, so an own-rows condition still narrows it.
  *
  * @see docs/understand/security.md#machine-to-machine-credentials
  * @param request - must already carry `authContext`, set upstream by `getAuth`

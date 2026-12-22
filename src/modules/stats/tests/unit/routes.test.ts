@@ -1,6 +1,6 @@
 /**
- * The stats route table. The subject is the guard: every route needs a session and
- * `read:Stats`, none is public, and none writes — a read that grows a write is a decision
+ * The stats route table. The subject is the guard: every route needs a session or
+ * an API key, and `read:Stats`, none is public, and none writes — a read that grows a write is a decision
  * somebody must make.
  */
 
@@ -27,8 +27,8 @@ describe('stats routes', () => {
         ]);
     });
 
-    it.each(routeSignatures(router))('%s requires a session', (signature) => {
-        expect(guardsOn(router, signature)).toContain('isAuth');
+    it.each(routeSignatures(router))('%s admits a session or an api key', (signature) => {
+        expect(guardsOn(router, signature)).toContain('isAuthOrCredential');
     });
 
     it('guards every route on the one rule', () => {

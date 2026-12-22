@@ -145,7 +145,7 @@ a person with none live gets neither audit row nor mail), so a redelivery does n
   token must not turn ten minutes into a long-lived key. GitHub's sudo mode asks the same.
 - **A key holds only what a key can use.** A rule with a step-up tier is refused at mint (a key cannot
   re-authenticate), and so is one marked `credential: false` in the shared keys file — a rule whose
-  routes are session-only, such as `read:Stats` or the key list itself, which would hold nothing
+  routes are session-only, such as the key list itself, which would hold nothing
   while looking like it holds something.
 - **Every key expires**: a date in the future, at most one year out. A key that never expires never gets rotated.
   The list publishes the latest date a mint accepts as `maxExpiresAt`, so a form bounds its date

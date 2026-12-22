@@ -135,8 +135,8 @@ process.env.NODE_CHECKOUT_RATE_LIMIT_MAX ??= '1000';
 process.env.NODE_RETURNS_RATE_LIMIT_MAX ??= '1000';
 
 /**
- * `createNoteLimiter` needs the same treatment: keyed on the ACCOUNT, and a contract suite
- * creates many notes as the one signed-in caller.
+ * `createNoteLimiter` needs the same treatment: keyed on the api-key credential or the ACCOUNT, and
+ * a contract suite creates many notes as the one signed-in caller.
  */
 process.env.NODE_NOTE_RATE_LIMIT_MAX ??= '1000';
 

@@ -513,31 +513,40 @@ const API_KEY_RATE_LIMIT_BUDGET: RateLimitBudget = {
 export const apiKeyLimiter: RequestHandler = buildRateLimiter(API_KEY_RATE_LIMIT_BUDGET);
 
 /**
- * `keyedBy` label for the upload budget: the credential or account that `getAuth` resolved, else
- * the address block.
+ * `keyedBy` label for a budget bucketed on whoever `getAuth` resolved: the api-key credential,
+ * else the authenticated account, else the address block.
  */
-const KEYED_BY_UPLOADER =
-    'the uploader: the api-key credential, else the authenticated account (falls back to address block when neither resolved)';
+export const KEYED_BY_CREDENTIAL_OR_ACCOUNT =
+    'the api-key credential, else the authenticated account (falls back to address block when neither resolved)';
 
 /**
- * The upload budget's `keyGenerator`. Every caller who reaches an upload has already been
- * resolved by the router-wide `getAuth`, so the budget counts the one who is uploading — an
+ * The key-or-account budget's `keyGenerator`. Every caller who reaches such a route has already
+ * been resolved by the router-wide `getAuth`, so the budget counts the one who is acting: an
  * address key would reset per IP for a stolen session, and make staff behind one office NAT share
- * a single allowance.
+ * a single allowance. A key counts on its own bucket, not its owner's, so two keys of one owner
+ * (and the owner's session) each keep a bucket.
  *
  * @param request - the request, after `getAuth`
  */
-const uploaderOf = (request: Request): string => {
+const credentialOrAccountOf = (request: Request): string => {
     if (request.credentialId) return `key:${request.credentialId}`;
     if (request.authContext) return `account:${request.authContext.id}`;
     return addressBlockOf(request);
 };
 
+/**
+ * The two fields every key-or-account budget carries, spread into the budget like
+ * {@link ACCOUNT_KEYING}: for routes an api-key may call, where `accountIdOf` has no account to read.
+ */
+export const CREDENTIAL_OR_ACCOUNT_KEYING = {
+    keyedBy: KEYED_BY_CREDENTIAL_OR_ACCOUNT,
+    keyGenerator: credentialOrAccountOf
+} as const;
+
 /** This file's own budget: `uploadLimiter`, shared by every module whose routes accept an image upload. */
 const UPLOAD_RATE_LIMIT_BUDGET: RateLimitBudget = {
     ...infrastructureRateLimitData.uploads,
-    keyedBy: KEYED_BY_UPLOADER,
-    keyGenerator: uploaderOf
+    ...CREDENTIAL_OR_ACCOUNT_KEYING
 };
 
 /**

@@ -63,8 +63,8 @@ paths:
                 A key whose minter is banned, soft-deleted or erased is refused with 401 like a
                 revoked one; an unban or a restore brings it back.
                 A permission no credential can use is refused with 422 too: one that demands a freshly
-                proved session, and one whose routes are session-only (`read:Stats`, the inbox, the
-                key list itself), which would grant nothing while looking like it grants something.
+                proved session, and one whose routes are session-only (the key
+                list itself), which would grant nothing while looking like it grants something.
 
                 Minting needs a critically fresh session (`401 REAUTH_REQUIRED`): a key outlives the
                 session that made it. `expiresAt` is required, in the future and at most one year ahead, or the

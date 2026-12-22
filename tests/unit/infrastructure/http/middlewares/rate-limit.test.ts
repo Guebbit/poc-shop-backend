@@ -22,6 +22,7 @@ import {
     KEYED_BY_ADDRESS_BLOCK,
     KEYED_BY_AUTHENTICATED_ACCOUNT,
     KEYED_BY_CHALLENGE,
+    KEYED_BY_CREDENTIAL_OR_ACCOUNT,
     KEYED_BY_SUBMITTED_EMAIL,
     accountIdOf,
     readBodyField,
@@ -402,7 +403,7 @@ describe('the three budgets this file owns — what each one declares', () => {
 
     it('keys the global budget on the address, the api-key budget on its credential', () => {
         expect(budgetNamed('Browsing (global)').keyedBy).toBe(KEYED_BY_ADDRESS);
-        expect(budgetNamed('Image uploads').keyedBy).toMatch(/uploader/);
+        expect(budgetNamed('Image uploads').keyedBy).toBe(KEYED_BY_CREDENTIAL_OR_ACCOUNT);
         expect(budgetNamed('Api-key requests').keyedBy).toMatch(/credential/);
         expect(
             budgetNamed('Api-key requests').keyGenerator?.(
@@ -434,7 +435,8 @@ describe('the three budgets this file owns — what each one declares', () => {
             KEYED_BY_ADDRESS_BLOCK,
             KEYED_BY_SUBMITTED_EMAIL,
             KEYED_BY_AUTHENTICATED_ACCOUNT,
-            KEYED_BY_CHALLENGE
+            KEYED_BY_CHALLENGE,
+            KEYED_BY_CREDENTIAL_OR_ACCOUNT
         ];
 
         for (const label of labels) expect(label).toMatch(/\S/);

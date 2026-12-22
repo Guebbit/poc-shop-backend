@@ -68,10 +68,10 @@ silo (one organisation per stack) and every real use case is tenant-level.
 **Which routes a credential may reach, and how that is kept honest.** Two identity guards, and a
 route mounts exactly one:
 
-| Guard                | Admits                              | For                                                                                                                                                                     |
-| -------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isAuth`             | a human session only                | routes whose subject is the CALLER — cart, wishlist, addresses, `account/*`, and `orders`' customer routes, which narrow their reads through `callerScope(authContext)` |
-| `isAuthOrCredential` | a session OR an `sk_...` credential | routes whose subject is the TENANT'S DATA — `users`, `audit-logs`, `webhooks`, and the write halves of `locales`                                                        |
+| Guard                | Admits                              | For                                                                                                                                                                                                                                               |
+| -------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isAuth`             | a human session only                | routes whose subject is the CALLER'S OWN SESSION — cart, wishlist, addresses, `account/*`, and `orders`' customer routes, which narrow their reads through `callerScope(authContext)`                                                             |
+| `isAuthOrCredential` | a session OR an `sk_...` credential | routes whose subject is DATA, not a session — the tenant's (`users`, `audit-logs`, `webhooks`, `stats`, the write halves of `locales`) or rows the caller owns (`notes`: a key carries its owner's id as `caller.id`, so `$caller.id` narrows it) |
 
 This is a split rather than one widened guard because a credential resolves to `request.caller`
 with NO `authContext`, and roughly a hundred reads across the modules assume one is present — many
@@ -81,14 +81,14 @@ a machine credential makes least sense. With the split, a route whose author for
 credentials gets `isAuth` and answers 401 — the direction an auth mistake should fail in.
 
 Mount `isAuthOrCredential` only where both hold, and both are checkable rather than a matter of
-taste: every guard on the route asks for a tenant-scoped rule with no owner condition, and no controller
-it reaches reads `request.authContext`.
+taste: every guard on the route asks for a tenant-scoped rule (an owner condition is fine: it resolves
+from `caller.id`, which a key has), and no controller it reaches reads `request.authContext`.
 Both halves are asserted, both by `tests/cross-cutting/authenticated-controllers.test.ts`: it
 reads Express's own resolved chain per route, refusing an `authContext!` read behind anything but
-`isAuth` and a `requirePermission` rule with an owner condition behind `isAuthOrCredential` (a
-rule pinned to the caller's own rows, such as `read:Order`, rather than a staff one like
-`readAll:Order`). A controller that starts reading `authContext`, or a write that starts checking an
-own-rows rule, behind the credential guard fails the suite rather than production.
+`isAuth` and a `requirePermission` rule scoped to the platform behind `isAuthOrCredential` (a
+key gets 403 on any platform rule). A controller that starts reading `authContext`, or a route
+behind the credential guard that starts asking a platform rule, fails the suite rather than
+production.
 `tests/cross-cutting/api-key-authentication.test.ts` drives a real credential over the real chain (admitted where its rule matches, 403 where
 it does not, 401 on a session-only route), and refuses a module whose `routes.ts` mounts both identity guards.
 

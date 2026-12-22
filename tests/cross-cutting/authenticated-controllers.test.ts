@@ -114,19 +114,19 @@ describe('every controller reading the caller is mounted behind isAuth', () => {
 
 /**
  * The other half of `isAuthOrCredential`'s own docblock claim (`src/kernel/middlewares/
- * authorizations.ts`): every guard behind it asks for a tenant-scoped rule with no owner
- * condition. A rule pinned to the caller's own rows behind this guard would be satisfied by
- * `callerInScope(authContext, 'tenant')` for a human caller and by nothing for a credential,
- * which is real breakage the first time a credential reaches the route — not a policing rule.
+ * authorizations.ts`): every guard behind it asks for a tenant-scoped rule. A platform rule is
+ * refused to a credential whatever it holds, which is real breakage the first time a credential
+ * reaches the route — not a policing rule. An owner condition is fine: a key's `caller.id` is its
+ * owner's id, so `$caller.id` resolves for a key as for a session.
  */
-describe('every requirePermission behind isAuthOrCredential asks for a tenant rule with no owner condition', () => {
-    it('finds no rule pinned to an owner or to the platform', () => {
+describe('every requirePermission behind isAuthOrCredential asks for a tenant rule', () => {
+    it('finds no rule pinned to the platform', () => {
         const offenders = moduleNames().flatMap((name) => {
             return routersOfModule(name)
                 .flatMap((router) => permissionsBehindCredentialGuard(router))
                 .filter((ask) => {
                     const declared = findRule(ruleId(ask.action, ask.subject));
-                    return declared?.scope !== 'tenant' || declared.conditions !== undefined;
+                    return declared?.scope !== 'tenant';
                 })
                 .map((ask) => `${name}: ${ruleId(ask.action, ask.subject)}`);
         });

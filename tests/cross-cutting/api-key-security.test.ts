@@ -6,10 +6,9 @@
  * four `users` deletes it cannot finish are not offered to it. Derived from the mounted routers,
  * so a route that gains or loses the guard fails here until the spec follows.
  *
- * The three optional product reads mount no identity guard at all (`getAuth` alone: an anonymous
- * caller reads the public catalogue, a key holding the wider keys sees drafts and stock), so the
- * guards cannot name them. They are listed by hand below, while `products` is deployed, and the
- * canary holds the list to the spec, in both directions.
+ * An optional read mounts no identity guard at all (`getAuth` alone: an anonymous caller reads
+ * what is public, a key holding the wider rule sees drafts), so the guards cannot name it. Such
+ * reads are listed by hand below, and the canary holds the list to the spec, in both directions.
  *
  * @see docs/understand/security.md#machine-to-machine-credentials
  */
@@ -25,6 +24,8 @@ type Security = Record<string, string[]>[];
 
 /** Operations that stay anonymous-readable but give an API key the wider view. */
 const KEY_AWARE_OPTIONAL_READS = new Set([
+    // A note read is open too: a key holding `readAll:Note` also sees drafts.
+    ...(isDeployed('notes') ? ['GET /notes/{id}'] : []),
     ...(isDeployed('products')
         ? ['GET /products', 'POST /products/search', 'GET /products/{id}']
         : []),

@@ -1,14 +1,14 @@
 /**
  * @module
  * The `/stats` router: reads only, all behind `read:Stats`, none of them in a shared cache — the
- * answer is the shop's money. A session, not an API key: this is a dashboard, and a credential
- * reaching a sales figure is a decision nobody has made.
+ * answer is the shop's money. A session or an API key holding `read:Stats`: the one rule is the
+ * whole decision, and a key is minted only by someone who holds it.
  *
  * @see docs/modules/stats.md#access
  */
 
 import { Router } from 'express';
-import { getAuth, isAuth, requirePermission } from '@kernel/middlewares/authorizations';
+import { getAuth, isAuthOrCredential, requirePermission } from '@kernel/middlewares/authorizations';
 import { privateNoCache } from '@infrastructure/http/middlewares/cache';
 import {
     getCategoryStats,
@@ -26,7 +26,7 @@ import {
 export const router = Router();
 
 // `read:Stats` has no narrower sibling, so the plain guard is exact.
-router.use(getAuth, isAuth, requirePermission('read', 'Stats'));
+router.use(getAuth, isAuthOrCredential, requirePermission('read', 'Stats'));
 
 // `privateNoCache`: the browser may keep its own copy, revalidated every time; never a shared cache.
 router.get('/sales', privateNoCache, getSalesStats);
