@@ -2,7 +2,7 @@
  * @module
  * Express router of the invoicing settings, mounted at `/invoicing` (`./module.ts`). The current
  * entry is read by guests at checkout, so it sits ABOVE the gate; the list and the add are staff
- * only, below `getAuth, isAuth`: a session, never an API key.
+ * only, below `getAuth, isAuth`: a session, never an API key or a personal token.
  */
 
 import { Router } from 'express';

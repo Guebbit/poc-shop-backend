@@ -84,7 +84,8 @@ A task is **one situation someone must take and close**. Two sources open one:
 The form is open to anyone, a stranger's write alongside signup, login, password reset,
 second-factor login and analytics events. It always records the address typed; when the sender is
 signed in it also records the account (`subjectId`, read from the session token the browser sends
-along. No token files the message as anonymous; a token that names no live session is refused `401`, so the client refreshes and sends it again as the person).
+along. No token files the message as anonymous; a token that names no live session is refused `401`, so the client refreshes and sends it again as the person). An API key or a
+personal token is no session: the message is filed as a guest's, with no `subjectId`, though a personal token acts as its owner elsewhere.
 
 A visitor may add a **category** (`order`, `cancellation`, `return`, `payment`, `account`,
 `privacy`, `other`) and the reference they typed (`reference`: an order number, a booking…; free text, never checked

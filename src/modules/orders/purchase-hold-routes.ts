@@ -18,8 +18,8 @@ import { postPlacePurchaseHold } from './controllers/post-place-purchase-hold';
 export const router = Router();
 
 /**
- * `isAuthOrCredential`, not `isAuth`: an `sk_...` api key may reach this module. No controller reads
- * `authContext`.
+ * `isAuthOrCredential`, not `isAuth`: an `sk_...` api key or a `pat_...` personal token may reach
+ * this module. No controller reads `authContext`.
  */
 router.use(getAuth, isAuthOrCredential);
 

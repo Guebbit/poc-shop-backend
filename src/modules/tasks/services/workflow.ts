@@ -219,7 +219,8 @@ const mayBeAssigned = (userId: string, routeSet: string): Promise<boolean> =>
  * transaction: the assignment and its notice stand or fall together, and the relay redelivers the
  * notice. Taking your own task announces nothing: you know. A key is a program, not the person who
  * created it, and is never an assignee itself (`mayBeAssigned`): when a key assigns a task to a
- * person, the notice goes out.
+ * person, the notice goes out. A personal token carries its owner's id, and assigning to that owner
+ * still sends the notice.
  *
  * `assignedAt` is read once, inside the announcement, so the receiver's dedupe key
  * (`task-assigned:<id>:<assignedAt>`) is the same on every redelivery of the stored row.

@@ -120,7 +120,8 @@ the caller holds the screen's route gate; zero is sent as `0`, never left out.
 | `inventory`      | inventory ledger | `read:StockLevel` | stock levels with `lowOnly=true`                             |
 
 Reading it as the caller is why the route takes a session and no API key: a key resolves to no
-`AuthContext`, and the orders scope comes from the caller. The orders read passes no caller
+`AuthContext`, and the orders scope comes from the caller; a personal token carries its owner's
+`AuthContext` and is refused here all the same. The orders read passes no caller
 context, because that context fires an `orders_viewed` analytics event on every refresh.
 
 Counts the summary does not carry: Webhooks (`autoDisabled=true`) is read by the frontend from its

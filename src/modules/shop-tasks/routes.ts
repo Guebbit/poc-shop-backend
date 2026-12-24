@@ -2,7 +2,8 @@
  * @module
  * Route table for shop-tasks: one read, the counts behind the staff navigation badges. A session,
  * not an API key: every count is read as the caller, and a key resolves to no `AuthContext`, so it
- * would silently widen the orders scope.
+ * would silently widen the orders scope. A personal token carries its owner's `AuthContext` and is
+ * refused here all the same.
  *
  * @see docs/modules/shop-tasks.md#the-nav-badge-summary
  */
