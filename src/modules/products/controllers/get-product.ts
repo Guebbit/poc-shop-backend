@@ -16,7 +16,8 @@ import { createItemController } from '@infrastructure/surfaces/create-item-contr
 export const getProductItem = createItemController({
     entity: 'product',
     notFoundKey: 'products.not-found',
-    // Which rows this caller may read — `getAuth` resolves a session or an API key to `request.caller`.
+    // Which rows this caller may read — `getAuth` resolves a session, an API key or a personal token
+    // to `request.caller`.
     fetch: (id, request) =>
         productService.getByIdForCaller(
             id,

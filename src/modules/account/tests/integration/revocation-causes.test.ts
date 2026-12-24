@@ -32,9 +32,6 @@ beforeEach(() => {
     });
 });
 
-/** One second and a little, so tokens already minted fall before an epoch set now. */
-const PAST_THE_SECOND_MS = 1100;
-
 /** Sleeps `ms`. */
 const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -236,7 +233,7 @@ const viaDeletion: Trigger = async () => {
 /** refresh-reuse: the real door. */
 const viaRefreshReuse: Trigger = async () => {
     const { user, victim } = await accountWithVictim('reuse@example.com');
-    const stolen = await startSession(user.id, ['pwd']);
+    const stolen = await startSession(user.id, ['pwd'], 0);
     await rotateRefreshToken(stolen);
     return {
         userId: user.id,
@@ -270,7 +267,7 @@ const EXPECTED: Record<
     RevocationCause,
     { pending: boolean; announce: boolean; callerKeeps: boolean }
 > = {
-    'password-change': { pending: true, announce: false, callerKeeps: true },
+    'password-change': { pending: true, announce: true, callerKeeps: true },
     'password-reset': { pending: true, announce: true, callerKeeps: false },
     'logout-all': { pending: false, announce: true, callerKeeps: false },
     'email-change-confirm': { pending: false, announce: false, callerKeeps: false },
@@ -307,7 +304,6 @@ describe.each(MODES)('revocation causes in %s mode', (mode) => {
 
         it('ends the other device, as its row says', async () => {
             const { userId, victim, fire } = await TRIGGERS[cause]();
-            await sleep(PAST_THE_SECOND_MS);
 
             await fire();
             await settleOutboxNudges();
@@ -320,8 +316,12 @@ describe.each(MODES)('revocation causes in %s mode', (mode) => {
             const announced = await outboxEventModel
                 .find({ name: 'account.sessions_revoked' })
                 .lean();
+            // `endedAt` is the very moment the session epoch moved to: what a subscriber compares a credential's own epoch with.
+            const stored = await userRepository.findByIdWithCredentials(userId);
             expect(announced.map(({ payload }) => payload)).toEqual(
-                row.announce ? [{ userId, reason: cause }] : []
+                row.announce
+                    ? [{ userId, reason: cause, endedAt: stored?.tokensValidAfter?.toISOString() }]
+                    : []
             );
         });
     });

@@ -1,8 +1,8 @@
 /**
  * @module
  * The `/stats` router: reads only, all behind `read:Stats`, none of them in a shared cache — the
- * answer is the shop's money. A session or an API key holding `read:Stats`: the one rule is the
- * whole decision, and a key is minted only by someone who holds it.
+ * answer is the shop's money. A session, an API key or a personal token holding `read:Stats`: the
+ * one rule is the whole decision, and a key or a token is made only by someone who holds it.
  *
  * @see docs/modules/stats.md#access
  */

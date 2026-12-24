@@ -1,7 +1,7 @@
 /**
- * The stats route table. The subject is the guard: every route needs a session or
- * an API key, and `read:Stats`, none is public, and none writes — a read that grows a write is a decision
- * somebody must make.
+ * The stats route table. The subject is the guard: every route needs a session, an API key or a
+ * personal token, and `read:Stats`, none is public, and none writes — a read that grows a write is a
+ * decision somebody must make.
  */
 
 import { routeSignatures, routeTable, guardsOn } from '@tests/routes';
@@ -27,9 +27,12 @@ describe('stats routes', () => {
         ]);
     });
 
-    it.each(routeSignatures(router))('%s admits a session or an api key', (signature) => {
-        expect(guardsOn(router, signature)).toContain('isAuthOrCredential');
-    });
+    it.each(routeSignatures(router))(
+        '%s admits a session, an api key or a personal token',
+        (signature) => {
+            expect(guardsOn(router, signature)).toContain('isAuthOrCredential');
+        }
+    );
 
     it('guards every route on the one rule', () => {
         expect(

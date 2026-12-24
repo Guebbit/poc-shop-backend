@@ -158,7 +158,7 @@ The caller's inbox: list, `read-all`, `DELETE /notifications` (empty it, or one 
 
 > The domain behind these routes: [`webhooks`](../modules/webhooks.md) · routes and middleware: `src/modules/webhooks/routes.ts`
 
-Subscription CRUD (`/webhooks/subscriptions`, including secret rotation), the delivery log (`GET /webhooks/deliveries`) and the event catalogue (`GET /webhooks/events`, served from `asyncapi.public.yaml`). Reachable by a session or an API key.
+Subscription CRUD (`/webhooks/subscriptions`, including secret rotation), the delivery log (`GET /webhooks/deliveries`) and the event catalogue (`GET /webhooks/events`, served from `asyncapi.public.yaml`). Reachable by a session, an API key or a personal token.
 
 ## API keys
 
@@ -166,11 +166,17 @@ Subscription CRUD (`/webhooks/subscriptions`, including secret rotation), the de
 
 Mint, list, read one and revoke machine credentials (`/api-keys`), each behind `read:ApiKey`, `create:ApiKey` or `delete:ApiKey`. Only a digest of the token is stored.
 
+## Personal tokens
+
+> The domain behind these routes: [`personal-tokens`](../modules/personal-tokens.md) · routes and middleware: `src/modules/personal-tokens/routes.ts`
+
+A person's own tokens (`/account/personal-tokens`: list, read one, create, revoke) and the staff door (`GET /personal-tokens`, `DELETE /personal-tokens/{id}`). A session only: a token never manages tokens. Only a digest of the token is stored.
+
 ## Audit
 
 > The domain behind these routes: [`audit-logs`](../modules/audit-logs.md) · routes and middleware: `src/modules/audit-logs/routes.ts`, `src/modules/audit-logs/account-routes.ts`
 
-Two reads. `GET /audit`, behind `read:AuditLog`, is the queryable trail, kept for the window its TTL index enforces. `GET /account/consultations` (mounted at `/account`) is the caller's own list of when staff opened their data: a session only, no API key.
+Two reads. `GET /audit`, behind `read:AuditLog`, is the queryable trail, kept for the window its TTL index enforces. `GET /account/consultations` (mounted at `/account`) is the caller's own list of when staff opened their data: a session or a personal token holding `read:Account`; an API key gets 401.
 
 ## Antibot
 
@@ -218,7 +224,7 @@ There is no WebSocket endpoint. SSE covers the push case without upgrade handlin
 
 > The domain behind these routes: [`notes`](../modules/notes.md) · routes and middleware: `src/modules/notes/routes.ts`
 
-A note's life is `draft`, `published`, `archived`: each step is its own route (`POST /notes/{id}/publish`, `/archive`, `/unarchive`), not a field a client sets, so the guard of a transition is the guard of one URL. `PUT` and `PATCH` change the content, never the status. Every write needs the sign-in the deployment has: whichever sign-in module the deployment ships (an admin key as a bearer token, a session, or an API key holding the rule where the deployment ships them), and a request without it answers 401.
+A note's life is `draft`, `published`, `archived`: each step is its own route (`POST /notes/{id}/publish`, `/archive`, `/unarchive`), not a field a client sets, so the guard of a transition is the guard of one URL. `PUT` and `PATCH` change the content, never the status. Every write needs the sign-in the deployment has: whichever sign-in module the deployment ships (an admin key as a bearer token, a session, or an API key or a personal token holding the rule where the deployment ships them), and a request without it answers 401.
 
 ## Read next
 

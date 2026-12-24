@@ -35,6 +35,7 @@ import { sessionRepository } from '../../repository';
 import { accountService } from '../../services';
 import { activeStrategy, type SessionRequest } from '../../session/strategy';
 import { SecondFactorRequiredError } from '../../session/mint-guard';
+import { authLoginTotal } from '../../metrics';
 import { registerOAuthProvider } from '../../oauth/providers';
 import { getAccessTokenRing, getRefreshTokenAudience } from '../../session/config';
 import { keyId } from '../../session/key-ring';
@@ -97,7 +98,7 @@ const account = async (mode: (typeof MODES)[number], email = 'person@example.com
 /**
  * What a session answers to its own credential, in the way each mode keeps one alive: a `GET
  * /account` in `cookie` mode, a refresh in `jwt` mode. Not the access token: it is stateless, so
- * for up to ten minutes (and, within the second a revocation lands in, past the epoch) it outlives
+ * for up to ten minutes it outlives
  * the session it came from — what a revocation ends is the way to get a NEXT one.
  */
 const statusOfSession = (session: SignedIn, mode: (typeof MODES)[number]): Promise<number> =>
@@ -389,10 +390,14 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
                 )
             );
 
+        const failures = jest.spyOn(authLoginTotal, 'inc');
         const response = await logIn(user.email);
         held.mockRestore();
 
-        expect(response.status).toBe(500);
+        expect(response.status).toBe(401);
+        // The password it checked is not the account's any more: a wrong one, counted as such.
+        expect(failures).toHaveBeenCalledWith({ status: 'failure' });
+        failures.mockRestore();
         expect(setCookie(response, '__Host-session')).toBeUndefined();
         expect(await sessionRowsOf(user.id)).toEqual([]);
     });
@@ -484,7 +489,8 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
         await expect(
             activeStrategy().issue(request, response, user.id, {
                 amr: ['pwd'],
-                provedAt: Date.now()
+                provedAt: Date.now(),
+                epoch: 0
             })
         ).rejects.toBeInstanceOf(SecondFactorRequiredError);
         expect(await sessionRowsOf(user.id)).toEqual([]);
@@ -492,7 +498,8 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
         await expect(
             activeStrategy().issue(request, response, user.id, {
                 amr: ['pwd', 'otp'],
-                provedAt: Date.now()
+                provedAt: Date.now(),
+                epoch: 0
             })
         ).resolves.toBeDefined();
         expect(await sessionRowsOf(user.id)).toHaveLength(1);

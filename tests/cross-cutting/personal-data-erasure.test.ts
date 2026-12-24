@@ -43,7 +43,8 @@ describe('personal data erasure', () => {
         /**
          * An exact floor, not `>= 1`: a refactor that renames the ref must fail here, not pass empty.
          * The shop's modules count only while deployed: the floor holds without the shop. `access`,
-         * `api-keys` and `webhooks` name an account by a plain id string, which `ref: 'User'` missed.
+         * `api-keys`, `personal-tokens` and `webhooks` name an account by a plain id string, which
+         * `ref: 'User'` missed.
          */
         expect(modulesHoldingUserRows).toEqual(
             expect.arrayContaining(
@@ -54,6 +55,7 @@ describe('personal data erasure', () => {
                     'api-keys',
                     'cart',
                     'notifications',
+                    'personal-tokens',
                     'webhooks'
                 ].filter((name) => isDeployed(name))
             )

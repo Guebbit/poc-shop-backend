@@ -76,7 +76,7 @@ idea has the rest.
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **API key**             | A machine-to-machine credential, `sk_...`, that authenticates a request the way a JWT does — minted, listed and revoked here, the only module that reads or writes the `apikeys` collection. |
 | **Mint**                | Issue a new key. Its permissions are always a SUBSET of the creator's own, checked once at creation; the key then holds them fixed and acts as itself — never a caller-chosen superset.      |
-| **Credential resolver** | The `kernel/authentication.ts` port this module fills, so an `sk_...` bearer resolves to a caller the same way a refresh session does.                                                       |
+| **Credential resolver** | The `kernel/authentication.ts` port this module fills for kind `api_key` (one resolver per kind), so an `sk_...` bearer resolves to a caller the same way a refresh session does.            |
 
 ## `audit-logs`
 
@@ -148,6 +148,13 @@ idea has the rest.
 | **Dictionary** | The nested tree a client consumes, built from entries on read. Never stored in that shape — the rows are flat because flat is what is editable.                                                    |
 | **Apps**       | The keyspaces a deployment holds words for — the `backend` app answers API requests, a frontend app offers a downloadable dictionary. The two are independent facts and the manifest reports both. |
 
+## `notes`
+
+| Term       | What it means here                                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Note**   | A signed-in user's own text: a title (translatable), a body and a status.                                                     |
+| **Status** | `draft`, `published` or `archived`, moved by the `publish`, `archive` and `unarchive` doors. Only a published note is public. |
+
 ## `notifications`
 
 | Term             | What it means here                                                                                                            |
@@ -185,6 +192,13 @@ idea has the rest.
 | **Refund**   | Money returned because an order was cancelled, or landed on one no longer payable. Answered to `order.canceled`, never requested directly (apart from an operator's own goodwill refund).   |
 | **Provider** | The outside system that actually moves money, reached only through `./providers`.                                                                                                           |
 
+## `personal-tokens`
+
+| Term               | What it means here                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Personal token** | A `pat_...` credential a person makes in their own account for their own script. It acts as that person, holding its rules intersected with what they hold at each call. |
+| **Owner cap**      | The one place (`callerInScope`) where a token's rules are cut down to its owner's current ones, so a demoted owner shrinks the token on the next call.                   |
+
 ## `products`
 
 | Term            | What it means here                                                                                                                                                                            |
@@ -201,6 +215,12 @@ idea has the rest.
 | **Cancellation** | A Return of `kind: cancellation`, closed when made: the unshipped remainder of one fulfillment order, cancelled and refunded. The only cancel an order that shipped in part allows. |
 | **Status**       | `requested`, `approved`, `declined`, `received` or `closed`; each write is a conditional claim from a fixed set of statuses.                                                        |
 | **Withdrawal**   | The EU right to cancel a distance sale; the order carries the deadline (`withdrawUntil`) and a return can be raised against it.                                                     |
+
+## `site`
+
+| Term         | What it means here                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Operator** | Who legally runs the site, read from the `NODE_LEGAL_*` variables and published on `GET /config` once the five required ones are set. |
 
 ## `users`
 

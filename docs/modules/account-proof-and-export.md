@@ -19,9 +19,11 @@ The old address gets a one-time **undo link** in its notice, valid for 7 days fr
 kept through a password change (a password change purges every other pending one-time token, not
 this one). Only the newest request's link lives. While the change is pending the undo cancels it;
 once the new address was confirmed it restores `previousEmail`, a field written at the swap. Either
-way every session ends, first and as its own write (so a 409 on the restore still leaves the thief
-signed out), and `api-keys` revokes the keys the person minted: the owner is saying the change was
-not theirs. The link is the credential, so the route is public like the confirm one. The spend of
+way every session ends, and `api-keys` and `personal-tokens` revoke the keys and tokens the person
+made: the owner is saying the change was not theirs. The sessions end in the restore's own
+transaction, so the list of what was revoked is mailed to the restored address. A restore refused
+with 409 still ends them, in a transaction of their own, and that list goes to the address the
+account still holds. The link is the credential, so the route is public like the confirm one. The spend of
 a confirm or undo link and the address write commit in one transaction
 ([Spending a link](./account-sessions.md#spending-a-link)): a 409 on the restore or the swap
 leaves the link live, so it can be followed again once the address is free. The undo reads the
@@ -30,7 +32,10 @@ confirmation racing it is restored, not skipped.
 
 A change never writes `user.email` directly. It parks the requested address in `pendingEmail`, so
 the account keeps its current, proven address — and its `verified` flag, which describes that
-proven address — until the new one is confirmed.
+proven address — until the new one is confirmed. The request parks the address and issues both links
+in one transaction, under the request's session epoch
+([credential writes](./account-sessions-cookie.md#credential-writes)), and mails them after the
+commit: sessions that end meanwhile leave neither a pending address nor a live link.
 
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 50}}}%%

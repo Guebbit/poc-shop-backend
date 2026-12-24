@@ -20,6 +20,7 @@ paths:
             security:
                 - bearerAuth: ['read:TaxRule']
                 - apiKeyAuth: ['read:TaxRule']
+                - personalTokenAuth: ['read:TaxRule']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
@@ -70,6 +71,7 @@ paths:
             security:
                 - bearerAuth: ['read:TaxRule']
                 - apiKeyAuth: ['read:TaxRule']
+                - personalTokenAuth: ['read:TaxRule']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
@@ -120,6 +122,7 @@ paths:
             security:
                 - bearerAuth: ['read:TaxRule']
                 - apiKeyAuth: ['read:TaxRule']
+                - personalTokenAuth: ['read:TaxRule']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'

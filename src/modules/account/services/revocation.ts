@@ -4,7 +4,7 @@
  * (`../domain/revocation.ts`), which says what each cause moves, purges and announces.
  *
  * The epoch is the part that matters (it kills live ACCESS tokens too). A cause either rides it in
- * the credential's own write, or {@link revokeFor} moves it in its own transaction. The row and
+ * the flow's own write, or {@link revokeFor} moves it in its own transaction. The row and
  * link deletion that follows is housekeeping.
  *
  * @see docs/modules/account-sessions.md#revocation
@@ -32,25 +32,29 @@ import {
 } from '../token-types';
 
 /**
- * The outbox row that tells subscribers (`api-keys`) an account's sessions were ended wholesale.
+ * The outbox row that tells subscribers (`api-keys`, `personal-tokens`) an account's sessions were
+ * ended wholesale.
  *
  * @param userId - the account
  * @param reason - why its sessions ended
+ * @param endedAt - the epoch the move stored, as the bump returned it: a subscriber revokes what was
+ *   made under an earlier one, so a redelivery never reaches a credential a new login made after
  */
 export const sessionsRevokedAnnouncement = (
     userId: string,
-    reason: SessionsRevokedReason
+    reason: SessionsRevokedReason,
+    endedAt: Date
 ): OutboxAnnouncement<typeof ACCOUNT_SESSIONS_REVOKED> => ({
     name: ACCOUNT_SESSIONS_REVOKED,
-    payload: { userId, reason },
+    payload: { userId, reason, endedAt: endedAt.toISOString() },
     aggregateId: userId
 });
 
 /**
  * The one-time token kinds a cause with `pending` kills, listed by name rather than "everything":
  * a kind added later must opt IN to being purged, and the email-change undo token deliberately
- * never does (its own flow ends the sessions first and spends the link right after, in the
- * restore's transaction; purging it here would kill the link before its action ran).
+ * never does (its own flow purges these first and spends the link right after, in the restore's
+ * transaction; purging it here would kill the link before its action ran).
  */
 const PENDING_TOKEN_TYPES: readonly VerificationTokenType[] = [
     PASSWORD_RESET_TOKEN_TYPE,
@@ -70,13 +74,16 @@ const PENDING_TOKEN_TYPES: readonly VerificationTokenType[] = [
  */
 const moveEpoch = (cause: RevocationCause, userId: string): Promise<void> => {
     if (REVOCATION[cause].epoch === 'with-write') return Promise.resolve();
-    if (!announces(cause)) return accountUserService.bumpSessionEpoch(userId);
+    if (!announces(cause)) return accountUserService.bumpSessionEpoch(userId).then(() => undefined);
 
     return announceInTransaction(
-        // Hands back the id: a `write` that resolves to nothing announces nothing.
+        // The announced `endedAt` is the value the bump RETURNS, the epoch really stored. Hands
+        // back both: a `write` that resolves to nothing announces nothing.
         (session) =>
-            accountUserService.bumpSessionEpoch(userId, undefined, session).then(() => userId),
-        (id) => sessionsRevokedAnnouncement(id, cause)
+            accountUserService
+                .bumpSessionEpoch(userId, new Date(), session)
+                .then((endedAt) => ({ userId, endedAt })),
+        ({ userId: id, endedAt }) => sessionsRevokedAnnouncement(id, cause, endedAt)
     ).then(() => undefined);
 };
 
@@ -102,6 +109,22 @@ const settle = (cause: RevocationCause, userId: string): Promise<void> =>
                 error
             });
         });
+
+/**
+ * Delete the pending one-time links AHEAD of a write that a live one could undo: a confirmation
+ * link would swap back in the address an email undo is restoring. Best effort, like the clean-up
+ * after the epoch: a failure is logged, and the flow goes on to end the sessions.
+ *
+ * @param userId - the account
+ */
+export const purgePendingLinks = (userId: string): Promise<void> =>
+    removeTokens(userId, PENDING_TOKEN_TYPES).catch((error: unknown) => {
+        logger.warn({
+            message: 'Deleting the pending links ahead of an email undo failed.',
+            userId,
+            error
+        });
+    });
 
 /**
  * End the account's sessions for a cause: move the epoch if the cause owns it, then delete the

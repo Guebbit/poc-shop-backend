@@ -18,6 +18,7 @@ import { giveAddress } from '@modules/addresses/tests/factories';
 import { createNote } from '@modules/notes/tests/factories';
 import { createSystemTask } from '@modules/tasks/tests/factories';
 import { createNotification } from '@modules/notifications/tests/factories';
+import { personalTokenFor } from '@modules/personal-tokens/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, forceOrderStatus, toOrderItem } from '@modules/orders/tests/factories';
 import { deliveryService } from '@modules/delivery';
@@ -114,6 +115,7 @@ describe('POST /account/export', () => {
             .send({ orderId: String(shipped._id), reason: 'withdrawal' });
         await createNote({ userId: user.id });
         await createSystemTask(user.id);
+        await personalTokenFor(user.id, ['read:Locale']);
         const held = await createOrder(user, [toOrderItem(product, 1)]);
         await forceOrderStatus(String(held._id), OrderStatus.processing);
         const [fulfillmentOrder] = await fulfillmentOrdersOf(String(held._id));

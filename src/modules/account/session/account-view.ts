@@ -31,7 +31,7 @@ import type {
     SessionActivity
 } from '@types';
 import { idleLimitMilliseconds, staffCapEndsAt } from './idle';
-import { resolveProof } from './auth-context';
+import { resolveOwner, resolveProof } from './auth-context';
 import type { IssuedSession } from './strategy';
 
 /**
@@ -104,10 +104,12 @@ const secondsUntil = (until: number, now: number): number =>
  *
  * @param context - the resolved signed-in caller
  * @returns the timeout and its remaining seconds are absent for a caller no idle timeout applies
- *   to; the lifetime remainder is absent for a customer or with the cap off
+ *   to (a personal token has no session, so only `lastActiveAt` is answered); the lifetime
+ *   remainder is absent for a customer or with the cap off
  */
 export const activityOf = (context: AuthContext): SessionActivity => {
     const now = Date.now();
+    if (context.tokenRules) return { lastActiveAt: new Date(now).toISOString() };
     const limitMilliseconds = idleLimitMilliseconds(context.roles);
     const lastActive = context.sessionClock?.lastActiveAt.getTime() ?? now;
     const capEndsAt = staffCapEndsAt(
@@ -203,10 +205,7 @@ export const accountViewOf = (
  * @returns `undefined` when the account may no longer authenticate
  */
 export const abilitiesOfUser = (userId: string): Promise<Abilities | undefined> =>
-    // The abilities read nothing of the proof, so "just now" is as good as the real `auth_time`.
-    resolveProof(userId, { authTime: Math.floor(Date.now() / 1000), amr: [] }).then((context) =>
-        context ? abilitiesOf(context) : undefined
-    );
+    resolveOwner(userId).then((context) => (context ? abilitiesOf(context) : undefined));
 
 /**
  * The sign-in answer: the minted credential plus the account view, so no follow-up read is needed.
@@ -219,10 +218,14 @@ export const abilitiesOfUser = (userId: string): Promise<Abilities | undefined> 
 export const withAccountView = (
     issued: IssuedSession,
     userId: string,
-    proof: { amr: readonly string[]; provedAt: number }
+    proof: { amr: readonly string[]; provedAt: number; epoch: number }
 ): Promise<AuthTokens> =>
     Promise.all([
-        resolveProof(userId, { authTime: Math.floor(proof.provedAt / 1000), amr: proof.amr }),
+        resolveProof(userId, {
+            authTime: Math.floor(proof.provedAt / 1000),
+            amr: proof.amr,
+            epoch: proof.epoch
+        }),
         accountUserService.findByIdWithPendingEmail(userId)
     ]).then(([context, user]) =>
         context && user

@@ -17,7 +17,8 @@ import { registerModules } from '@kernel/registry';
 import { ACCOUNT_SESSIONS_REVOKED } from '@modules/account';
 import { logger } from '@infrastructure/adapters/logger';
 import * as auditPort from '@infrastructure/observability/audit';
-import { findOwnApiKeys, latestExpiry, list, mint, revoke } from '../../services/api-keys';
+import { findOwnApiKeys, list, mint, revoke } from '../../services/api-keys';
+import { latestExpiry } from '@infrastructure/security/opaque-credential';
 import { apiKeysAuditActions } from '../../audit';
 import { apiKeyRepository } from '../../repository';
 import { enabledModules } from '../../../../modules';
@@ -95,7 +96,8 @@ const contextFor = (
         unrestricted: false,
         system: false
     },
-    analyticsConsent: false
+    analyticsConsent: false,
+    sessionEpoch: 0
 });
 
 /** Polls until `done` holds, up to two seconds — for a mail the code under test does not await. */
@@ -517,7 +519,8 @@ describe('revoking everything a person minted', () => {
 
         await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
             userId: String(user._id),
-            reason: 'logout-all'
+            reason: 'logout-all',
+            endedAt: new Date().toISOString()
         });
 
         expect(auditedAs(apiKeysAuditActions.SYSTEM_API_KEYS_REVOKED_ON_COMPROMISE)).toEqual([
@@ -545,7 +548,8 @@ describe('revoking everything a person minted', () => {
 
         await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
             userId: String(user._id),
-            reason: 'password-reset'
+            reason: 'password-reset',
+            endedAt: new Date().toISOString()
         });
 
         expect(warn).toHaveBeenCalledWith(

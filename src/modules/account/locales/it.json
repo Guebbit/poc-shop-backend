@@ -18,7 +18,7 @@
             "token-not-found": "Token non valido o scaduto, riprova."
         },
         "password-change": {
-            "wrong-current": "La password attuale non è corretta."
+            "wrong-current": "La password attuale non è corretta. Se l'hai cambiata di recente, usa quella nuova."
         },
         "reauth": {
             "wrong-password": "La password non è corretta.",
@@ -103,7 +103,7 @@
                 "meta-title": "Password cambiata",
                 "greeting": "Ciao, {{name}}!",
                 "body": "La tua password è stata cambiata.",
-                "advice": "Se non sei stato tu, reimposta subito la password con \"Password dimenticata\" nella pagina di accesso. Una reimpostazione disconnette tutti i dispositivi e revoca le tue chiavi API."
+                "advice": "Se non sei stato tu, reimposta subito la password con \"Password dimenticata\" nella pagina di accesso. Una reimpostazione disconnette tutti i dispositivi e revoca le tue chiavi API e i tuoi token personali."
             },
             "deletion-scheduled": {
                 "subject": "Il tuo account è in programma per l'eliminazione",

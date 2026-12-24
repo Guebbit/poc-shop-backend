@@ -86,7 +86,8 @@ const ownerWithKey = async (id: string) => {
             unrestricted: false,
             system: false
         },
-        analyticsConsent: false
+        analyticsConsent: false,
+        sessionEpoch: 0
     };
     const minted = await mint(
         { name: 'program', permissions: ['read:WebhookSubscription'], expiresAt: IN_A_WEEK },
@@ -130,7 +131,7 @@ describe('the owner leaves', () => {
         await eventually(() => replaceMails().length > 0);
 
         expect(replaceMails().map((mail) => mail.to)).toEqual([managerMail]);
-        expect(await resolveCredential(secret)).toMatchObject({ miss: 'suspended' });
+        expect(await resolveCredential('api_key', secret)).toMatchObject({ miss: 'suspended' });
     });
 
     it.each([
@@ -168,7 +169,8 @@ describe('the owner leaves', () => {
                     unrestricted: false,
                     system: false
                 },
-                analyticsConsent: false
+                analyticsConsent: false,
+                sessionEpoch: 0
             }
         );
         if (!minted.data) throw new Error('setup failed: mint was refused');

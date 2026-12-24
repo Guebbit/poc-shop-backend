@@ -52,15 +52,16 @@ const isOperatorCancel = (request: Request): boolean =>
 export const router = Router();
 
 /**
- * All order routes require authentication — a SESSION, not an api key.
+ * All order routes require authentication — a SESSION, not an api key or a personal token.
  *
  * `isAuth` rather than `isAuthOrCredential` because this router is mixed: the staff `Order`
  * routes are tenant-scoped and would qualify, but `/:id` and `/:id/cancel` are
  * the customer's own view and narrow their reads through `orderService.callerScope(authContext)`.
- * A credential reaching those resolves to no `authContext` and would silently widen the scope
+ * A key reaching those resolves to no `authContext` and would silently widen the scope
  * from "my orders" to whatever the fallback is — exactly the bug the split guard exists to make
- * impossible. The purchase holds already are their own router (`purchase-hold-routes.ts`), and
- * that one admits a key.
+ * impossible. A personal token carries its owner's `authContext` and is refused here all the same.
+ * The purchase holds already are their own router (`purchase-hold-routes.ts`), and that one
+ * admits a key.
  */
 router.use(getAuth, isAuth);
 

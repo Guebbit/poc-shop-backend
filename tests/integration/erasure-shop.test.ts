@@ -17,7 +17,13 @@ import { refundOrderPayment, payByCard } from '@modules/payments/tests/factories
 import { setupTestDb } from '@tests/setup-test-db';
 import { registerCheckoutModules } from '@tests/checkout-modules';
 import { resetDomainEvents } from '@kernel/events';
-import { asAdmin, asCustomer, callerContextAs, testCallerContext } from '@tests/callers';
+import {
+    asAdmin,
+    asCustomer,
+    callerContextAs,
+    sessionCallerContext,
+    testCallerContext
+} from '@tests/callers';
 import { collectionsNaming, KEPT_BY_LAW } from '@tests/erasure-sweep';
 import addressesModule from '@modules/addresses/module';
 import invoicingModule from '@modules/invoicing/module';
@@ -177,7 +183,7 @@ describe('a scheduled self-deletion of an account that has shopped', () => {
             ])
         );
         const loaded = await userRepository.findById(user.id);
-        await accountService.scheduleAccountDeletion(loaded!, testCallerContext);
+        await accountService.scheduleAccountDeletion(loaded!, sessionCallerContext);
         // The lock is reversible, so a restore must find the message: it goes at the purge only.
         expect(await taskModel.countDocuments({ email })).toBe(1);
         // The app clock reaches the date: the grace is the only thing that decides when.

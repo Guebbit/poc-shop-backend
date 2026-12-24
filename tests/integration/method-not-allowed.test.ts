@@ -65,7 +65,8 @@ describe('every path of the spec, asked with every method it does not declare', 
                 ...(isDeployed('notifications') ? ['notificationId'] : []),
                 ...(isDeployed('orders') ? ['orderId'] : []),
                 ...(isDeployed('payments') ? ['paymentId'] : []),
-                ...(isDeployed('products') ? ['productId'] : [])
+                ...(isDeployed('products') ? ['productId'] : []),
+                ...(isDeployed('personal-tokens') ? ['personalTokenId'] : [])
             ].toSorted()
         );
     });

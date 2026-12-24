@@ -11,7 +11,7 @@ An auditable action writes one JSON line on `auditLogger` and, for most, a row i
 
 ::: tip At a glance
 **Owns** — the queryable audit trail, kept for `NODE_AUDIT_RETENTION_DAYS` (180 by default), which its TTL index enforces.
-**Depends on** — nothing. Nothing imports this module for the write side, it installs a sink instead, and its read side keys on a marker on the row (`metadata.tenantRule`), not on anything `access` exports.
+**Depends on** — `account`, for the `read:Account` rule its `/account/consultations` route asks. Nothing imports this module for the write side, it installs a sink instead, and its read side keys on a marker on the row (`metadata.tenantRule`), not on anything `access` exports.
 **Breaks if you change** — the retention window (`NODE_AUDIT_RETENTION_DAYS`) on the `timestamp` index. It is the only thing deleting old entries.
 :::
 
@@ -58,7 +58,7 @@ Every rule this module declares and who holds it, role by role. The rule is what
 | `read:AuditLog` | `AuditDisplay` | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | Read the audit trail. There is no write key — nothing edits an audit row. |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
-Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
+Credential: ✅ when an API key or a personal token can hold the rule, ✅ not `kind` when that kind cannot, — when none can (a tier without a credential module makes none). Generated from the rules and sets in
 `src/modules/*/authorization.yaml` and the roles in `shared/rules/authorization-roles.generated.yaml`, asked of the
 evaluator — [Authorization](../understand/authorization.md) explains the model.
 
@@ -107,8 +107,8 @@ semantic-convention names (`actorUserId` becomes `user.id`) on the way out. See
 [Winston](../operate/winston.md#field-names-in-the-log-line).
 
 One row shape, `AuditEntryItem`, answers every read: `GET /audit`, `GET /observability/audit` and the
-account export. `actorCredentialId` names the API key when a credential did the action, or, on a refusal, the key
-that was presented (only when its secret was right: a revoked or suspended key, never a forged
+account export. `actorCredentialId` names the API key or personal token when a credential did the action, or, on a refusal, the credential
+that was presented (only when its secret was right: a revoked or suspended one, never a forged
 one); it is absent when a person did. `subjectId` names the person whose data the row is about, when that is not the
 actor: a staff read of someone's record sets it, and `GET /audit?subject=<id>` is the staff-side
 answer to "who looked at this person's data". `GET /audit?credential=sk_a1b2c3d4` is the answer to
@@ -129,7 +129,7 @@ A staff member opening someone else's record writes `admin.<resource>.viewed` wi
 as `subjectId` (`src/kernel/staff-read.ts`). The person's own data export then carries a
 `consultations` section: when, which kind of record, and why. The same list is a screen on the person's
 own profile, `GET /account/consultations`: paged, newest first, same fields, same window, and the id
-comes from the session. Never the staff member: the EU court
+comes from the caller's own context: a session, or a personal token holding `read:Account` (an API key gets 401). Never the staff member: the EU court
 (C-579/21, Art. 15) gives a person the dates and purposes of each consultation, not the employee's name.
 
 ```mermaid
@@ -210,7 +210,7 @@ and holding no tenant key was never meant to include reading a tenant's customer
 The feed shows no 401s either: a request with no credential, or a stale one, is logged as
 `security.unauthorized` and never stored ([Audit events](#a-line-with-or-without-a-row)).
 
-The stored row's `metadata` is credential-scrubbed before it is written (a `password` or `token` key becomes `[REDACTED]`, and an API key's or session id's shape loses its secret part, as in a `route` that names one), exactly as the log line's is; `ip` stays raw in the row on purpose.
+The stored row's `metadata` is credential-scrubbed before it is written (a `password` or `token` key becomes `[REDACTED]`, and an API key's, a personal token's or a session id's shape loses its secret part, as in a `route` that names one), exactly as the log line's is; `ip` stays raw in the row on purpose.
 
 ## What an update records
 
@@ -267,13 +267,13 @@ empty enum). See [extending another module's contract](../build/contract-fragmen
 a row. `recordAuditLine` writes the **line only**. A refusal goes one way or the other by who can
 cause it and how often:
 
-| Refusal                                                                                    | Line | Row              | Counter                        |
-| ------------------------------------------------------------------------------------------ | ---- | ---------------- | ------------------------------ |
-| A forged or malformed token, a revoked `sk_` key (an attack)                               | yes  | yes              | `security_events_total`        |
-| A stale credential: expired, revoked or idle session, an expired key, a banned owner's key | yes  | no               | `auth_stale_credentials_total` |
-| A request with no credential on a protected route                                          | yes  | no               | —                              |
-| A permission refused, a step-up demanded (`security.forbidden`, …)                         | yes  | yes              | —                              |
-| A key over its own limit (`security.rate_limit_hit`, budget `api-key`)                     | yes  | first per window | `rate_limit_refusals_total`    |
+| Refusal                                                                                                                         | Line | Row              | Counter                        |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---- | ---------------- | ------------------------------ |
+| A forged or malformed token, a revoked `sk_` key (an attack)                                                                    | yes  | yes              | `security_events_total`        |
+| A stale credential: expired, revoked or idle session, an expired key, a banned owner's key, a revoked or expired personal token | yes  | no               | `auth_stale_credentials_total` |
+| A request with no credential on a protected route                                                                               | yes  | no               | —                              |
+| A permission refused, a step-up demanded (`security.forbidden`, …)                                                              | yes  | yes              | —                              |
+| A key over its own limit (`security.rate_limit_hit`, budget `api-key`)                                                          | yes  | first per window | `rate_limit_refusals_total`    |
 
 A key over its limit is refused on every request until its window ends, so only the first refusal
 per key and window is stored (`audited: first`); the rest are lines, and all of them are counted.

@@ -26,6 +26,7 @@ paths:
                 - {}
                 - bearerAuth: []
                 - apiKeyAuth: []
+                - personalTokenAuth: []
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/PageSizeParam'
@@ -120,6 +121,7 @@ paths:
             security:
                 - bearerAuth: ['create:Product', 'update:Translation']
                 - apiKeyAuth: ['create:Product', 'update:Translation']
+                - personalTokenAuth: ['create:Product', 'update:Translation']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
             requestBody:
@@ -182,6 +184,7 @@ paths:
             security:
                 - bearerAuth: ['update:Product']
                 - apiKeyAuth: ['update:Product']
+                - personalTokenAuth: ['update:Product']
             responses:
                 '200':
                     description: Today's tax options
@@ -214,6 +217,7 @@ paths:
                 - {}
                 - bearerAuth: []
                 - apiKeyAuth: []
+                - personalTokenAuth: []
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -247,6 +251,7 @@ paths:
             security:
                 - bearerAuth: ['update:Product', 'update:Translation']
                 - apiKeyAuth: ['update:Product', 'update:Translation']
+                - personalTokenAuth: ['update:Product', 'update:Translation']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -301,6 +306,7 @@ paths:
             security:
                 - bearerAuth: ['update:Product', 'update:Translation']
                 - apiKeyAuth: ['update:Product', 'update:Translation']
+                - personalTokenAuth: ['update:Product', 'update:Translation']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -338,6 +344,7 @@ paths:
             security:
                 - bearerAuth: ['delete:Product']
                 - apiKeyAuth: ['delete:Product']
+                - personalTokenAuth: ['delete:Product']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/HardDeleteParam'
@@ -363,6 +370,7 @@ paths:
             security:
                 - bearerAuth: ['delete:Product']
                 - apiKeyAuth: ['delete:Product']
+                - personalTokenAuth: ['delete:Product']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -392,6 +400,7 @@ paths:
             security:
                 - bearerAuth: ['delete:Product']
                 - apiKeyAuth: ['delete:Product']
+                - personalTokenAuth: ['delete:Product']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -412,6 +421,7 @@ paths:
                 - {}
                 - bearerAuth: []
                 - apiKeyAuth: []
+                - personalTokenAuth: []
             x-alias-of: listProducts
             requestBody:
                 required: true

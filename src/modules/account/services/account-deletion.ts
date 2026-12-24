@@ -30,6 +30,8 @@ import {
 } from '../emails';
 import { authAccountDeleteTotal } from '../metrics';
 import { ACCOUNT_RESTORE_TOKEN_TYPE } from '../token-types';
+import { auditRefusedWrite, loadCurrentAccount } from './caller';
+import { StaleProofError } from '../session/mint-guard';
 import { recordCancellation, recordSchedule } from './erasure-ledger';
 import { sendAccountMail } from './mail';
 import { revokeFor } from './revocation';
@@ -49,7 +51,7 @@ export type RestoreVia = 'link' | 'sign-in';
 /**
  * Lock the caller's account, end its sessions, mail the restore link and record the request.
  *
- * Order matters: the lock and its session epoch land in one save, then the pending links die, then
+ * Order matters: the lock and its session epoch land in one transaction, then the pending links die, then
  * the restore link is minted, so the purge of old links cannot take the new one with it. A failure
  * after the lock leaves a locked account without a mailed link; the owner can still restore it by
  * signing in.
@@ -67,10 +69,24 @@ export const scheduleAccountDeletion = (
 
     return (
         accountUserService
-            // The ledger row joins the lock's transaction: committed together, or neither.
-            .scheduleOwnDeletion(user, requestedAt, purgeAt, (session) =>
-                recordSchedule(user.id, requestedAt, purgeAt, session)
+            /**
+             * The account is read under the request's epoch inside the lock's own transaction, and
+             * the ledger row joins it: committed together, or neither.
+             */
+            .scheduleOwnDeletion(requestedAt, purgeAt, (session) =>
+                loadCurrentAccount(user.id, context.sessionEpoch, session).then((current) =>
+                    recordSchedule(user.id, requestedAt, purgeAt, session).then(() => current)
+                )
             )
+            .catch((error: unknown) => {
+                if (error instanceof StaleProofError)
+                    authAccountDeleteTotal.inc({ status: 'failure' });
+                return auditRefusedWrite(
+                    error,
+                    context,
+                    accountAuditActions.AUTH_ACCOUNT_DELETE_SCHEDULED
+                );
+            })
             .then(() => revokeFor('deletion-scheduled', user.id))
             .then(() =>
                 issueToken(

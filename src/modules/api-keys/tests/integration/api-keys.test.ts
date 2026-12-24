@@ -1,6 +1,6 @@
 /**
  * "A credential holds a subset of the minter's permissions, never more" is checked ONCE, at MINT
- * time (`services/api-keys.ts#isMintable`, against what the request's own caller holds). The key
+ * time (`mayHoldOnCredential`, against what the request's own caller holds). The key
  * then acts as itself with exactly those rules, fixed (`services/resolver.ts`): a real role change
  * and the real `resolveCredential` path prove it is never re-floored against its owner.
  */
@@ -94,7 +94,8 @@ const contextFor = (userId: string, permissions: readonly string[]): TenantCalle
         unrestricted: false,
         system: false
     },
-    analyticsConsent: false
+    analyticsConsent: false,
+    sessionEpoch: 0
 });
 
 /** Polls until `done` holds, up to two seconds — for a side effect the code under test does not await. */
@@ -154,6 +155,25 @@ describe('mint — the subset boundary', () => {
         if (result.success) throw new Error('unreachable — asserted above');
         expect(result.status).toBe(422);
     });
+
+    it.each(['read:Account', 'write:Account'])(
+        'refuses %s, even when the caller holds it: a key is a machine, not the person',
+        async (rule) => {
+            const user = await createRealUser('mint-account');
+            // Held, so the refusal is the mark's and not the subset boundary's.
+            const context = contextFor(String(user._id), [rule, 'create:ApiKey']);
+
+            const result = await mint(
+                { name: 'wants the account', permissions: [rule], expiresAt: IN_A_WEEK },
+                context
+            );
+
+            expect(result.success).toBe(false);
+            if (result.success) throw new Error('unreachable — asserted above');
+            expect(result.status).toBe(422);
+            expect(JSON.stringify(result.errors)).toContain(rule);
+        }
+    );
 
     it('mints when every requested key is held, and returns the plaintext once', async () => {
         const user = await createRealUser('mint-ok');
@@ -287,7 +307,7 @@ describe('the credential-resolve path — fixed at creation, never re-floored', 
 
         await userRepository.updateMany({ _id: userId }, { active: false });
         const whileBanned = await credentialOf(minted.data.secret);
-        const missWhileBanned = await resolveCredential(minted.data.secret);
+        const missWhileBanned = await resolveCredential('api_key', minted.data.secret);
         const stored = await apiKeyRepository.findById(minted.data.id);
         await userRepository.updateMany({ _id: userId }, { active: true });
         const afterUnban = await credentialOf(minted.data.secret);
@@ -456,13 +476,15 @@ const stored = (overrides: { revokedAt?: Date; expiresAt?: Date }) => {
 
 describe('why a credential was refused', () => {
     it('calls a token that is not shaped like a key malformed', async () => {
-        await expect(resolveCredential('sk_short')).resolves.toEqual({ miss: 'malformed' });
+        await expect(resolveCredential('api_key', 'sk_short')).resolves.toEqual({
+            miss: 'malformed'
+        });
     });
 
     it('calls a well-formed key nobody minted an invalid signature', async () => {
         const { plaintext } = mintApiKey();
 
-        await expect(resolveCredential(plaintext)).resolves.toEqual({
+        await expect(resolveCredential('api_key', plaintext)).resolves.toEqual({
             miss: 'invalid_signature'
         });
     });
@@ -471,7 +493,7 @@ describe('why a credential was refused', () => {
         const plaintext = await stored({});
         const guessed = `${plaintext.slice(0, -1)}${plaintext.endsWith('A') ? 'B' : 'A'}`;
 
-        await expect(resolveCredential(guessed)).resolves.toStrictEqual({
+        await expect(resolveCredential('api_key', guessed)).resolves.toStrictEqual({
             miss: 'invalid_signature'
         });
     });
@@ -480,11 +502,11 @@ describe('why a credential was refused', () => {
         const plaintext = await stored({ revokedAt: new Date() });
         const guessed = `${plaintext.slice(0, -1)}${plaintext.endsWith('A') ? 'B' : 'A'}`;
 
-        await expect(resolveCredential(plaintext)).resolves.toStrictEqual({
+        await expect(resolveCredential('api_key', plaintext)).resolves.toStrictEqual({
             miss: 'revoked',
             credentialId: plaintext.slice(0, 11)
         });
-        await expect(resolveCredential(guessed)).resolves.toStrictEqual({
+        await expect(resolveCredential('api_key', guessed)).resolves.toStrictEqual({
             miss: 'invalid_signature'
         });
     });
@@ -492,7 +514,9 @@ describe('why a credential was refused', () => {
     it('names an expired key expired', async () => {
         const plaintext = await stored({ expiresAt: new Date(Date.now() - 1000) });
 
-        await expect(resolveCredential(plaintext)).resolves.toStrictEqual({ miss: 'expired' });
+        await expect(resolveCredential('api_key', plaintext)).resolves.toStrictEqual({
+            miss: 'expired'
+        });
     });
 
     it('answers revoked, not suspended, for a revoked key whose owner is also banned', async () => {
@@ -511,7 +535,7 @@ describe('why a credential was refused', () => {
         await apiKeyRepository.revokeMany([minted.data.id], new Date());
         await userRepository.updateMany({ _id: userId }, { active: false });
 
-        await expect(resolveCredential(minted.data.secret)).resolves.toStrictEqual({
+        await expect(resolveCredential('api_key', minted.data.secret)).resolves.toStrictEqual({
             miss: 'revoked',
             credentialId: minted.data.secret.slice(0, 11)
         });
@@ -719,7 +743,11 @@ describe('a credential outlives a session, so ending sessions wholesale ends cre
         const { userId } = await mintTwo('logout-all-keys');
         mockOutbox.length = 0;
 
-        await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, { userId, reason: 'logout-all' });
+        await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
+            userId,
+            reason: 'logout-all',
+            endedAt: new Date().toISOString()
+        });
 
         expect(await liveCount(userId)).toBe(0);
         const mails = mockOutbox.filter((mail) => mail.template === 'api-keys.revoked');
@@ -730,7 +758,11 @@ describe('a credential outlives a session, so ending sessions wholesale ends cre
     it('does the same for a password reset', async () => {
         const { userId } = await mintTwo('reset-keys');
 
-        await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, { userId, reason: 'password-reset' });
+        await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
+            userId,
+            reason: 'password-reset',
+            endedAt: new Date().toISOString()
+        });
 
         expect(await liveCount(userId)).toBe(0);
     });
@@ -743,11 +775,13 @@ describe('a credential outlives a session, so ending sessions wholesale ends cre
 
         await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
             userId: String(nobody._id),
-            reason: 'logout-all'
+            reason: 'logout-all',
+            endedAt: new Date().toISOString()
         });
         await emitDomainEvent(ACCOUNT_SESSIONS_REVOKED, {
             userId: mine.userId,
-            reason: 'logout-all'
+            reason: 'logout-all',
+            endedAt: new Date().toISOString()
         });
 
         expect(await liveCount(theirs.userId)).toBe(2);

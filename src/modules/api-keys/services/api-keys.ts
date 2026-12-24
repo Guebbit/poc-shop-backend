@@ -19,14 +19,14 @@ import {
 import { recordAudit } from '@infrastructure/observability/audit';
 import { logger } from '@infrastructure/adapters/logger';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
-import { getDefaultLocale } from '@infrastructure/i18n';
+import { getDefaultLocale, longUtcDateTime } from '@infrastructure/i18n';
 import { userService } from '@modules/users';
+import { sessionIsCurrent, madeByEndedSession } from '@modules/account/friends/api-keys';
 import type { TenantCallerContext } from '@types';
 import { readAll, MAX_CONFIGURED_PAGE_SIZE } from '@infrastructure/persistence/search';
-import { heldRules } from '@kernel/ability';
+import { mayHoldOnCredential } from '@kernel/ability';
 import type { AfterErase, PersonalDataSubject } from '@kernel/registry';
-import { findRule, systemCallerContext } from '@kernel/permissions';
-import type { Caller } from '@types';
+import { systemCallerContext } from '@kernel/permissions';
 import type {
     CreateApiKeyRequest,
     ApiKeyCreated,
@@ -34,6 +34,7 @@ import type {
     ApiKeysResponse,
     ExportApiKey
 } from '@types';
+import { latestExpiry } from '@infrastructure/security/opaque-credential';
 import { apiKeyRepository, type StoredApiKey } from '../repository';
 import { mintApiKey, displayIdOf } from '../credentials';
 import { apiKeysAuditActions } from '../audit';
@@ -43,42 +44,6 @@ import { actionsForRows } from './actions';
 import { notifyReplace, notifyRevokedByManager } from './notices';
 import { apiKeyMintedEmail, apiKeysRevokedEmail, type KeysRevokedReason } from '../emails';
 import type { ApiKeyDocument } from '../model';
-
-/**
- * Is the rule `id` something `caller` may hand out on a credential?
- *
- * Five conditions, all required: the rule must be DECLARED (an invented string grants nothing
- * while looking like it does — `assertDeclared`'s own reasoning), TENANT-scoped (a credential is
- * tenant-scoped only, see `docs/understand/security.md#machine-to-machine-credentials`), free of a
- * STEP-UP tier (a credential can never re-authenticate, so it would hold a permission that is
- * always refused), one a credential can use at all (`credential: false` marks the rules whose
- * routes are session-only), and actually HELD by the minter right now.
- *
- * `heldRules` is the literal rules the ability was built from, so a minter holding the own-rows
- * `read:Note` cannot mint a credential for the staff `readAll:Note` they lack. Checked once, at
- * creation: the key then holds exactly these rules, fixed.
- */
-const isMintable = (id: string, caller: Caller): boolean => {
-    const declared = findRule(id);
-    return (
-        declared?.scope === 'tenant' &&
-        declared.stepUp === undefined &&
-        declared.credential !== false &&
-        heldRules(caller).has(declared.id)
-    );
-};
-
-/**
- * The latest moment a credential may expire at: one year from `now`. A calendar year, not a count
- * of days, so "one year" means what a person reading the contract thinks it means.
- *
- * @param now - the clock, injectable for tests
- */
-export const latestExpiry = (now: Date = new Date()): Date => {
-    const limit = new Date(now);
-    limit.setFullYear(limit.getFullYear() + 1);
-    return limit;
-};
 
 /**
  * Tell the minter, out of band, that a credential now exists. Fire-and-forget: the key already
@@ -94,24 +59,7 @@ const notifyMinted = (minterId: string, apiKey: ApiKeyDocument): void => {
         .then((minter) => {
             if (!minter) return;
             const locale = minter.locale ?? getDefaultLocale();
-            /**
-             * Intl: a long date and time in the reader's language, UTC named: a key ends at a minute,
-             * so a day alone reads as later than the real end. `h23`: midnight is 00:00.
-             * https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat
-             * Naming the zone: a core module knows no shop zone, and a date
-             * with no zone reads as the server's. Naming UTC is what makes the moment unambiguous.
-             */
-            const expires = new Intl.DateTimeFormat(locale, {
-                // Field by field: `dateStyle` refuses a `timeZoneName`.
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-                hourCycle: 'h23',
-                timeZone: 'UTC',
-                timeZoneName: 'short'
-            }).format(apiKey.expiresAt);
+            const expires = longUtcDateTime(locale, apiKey.expiresAt);
             const mail = apiKeyMintedEmail(
                 locale,
                 apiKey.name,
@@ -273,6 +221,10 @@ export const get = (
  * demoted afterwards leaves a key that keeps working, and the key managers are mailed to replace it
  * (`./owner-changes.ts`).
  *
+ * The key stores the session epoch its minting session was proved under, and the session is read
+ * once more after the insert: when its epoch moved, the row is deleted and the answer is 401, so a
+ * mint held until the sessions ended leaves no live key. Nothing reads that mark when a key is USED.
+ *
  * @returns a 422 on `expiresAt` when it is not in the future or is more than a year ahead, and a
  *   422 naming the offending keys when `permissions` asks for anything the minter doesn't hold,
  *   isn't a declared tenant key at all, or is one a key cannot use
@@ -294,7 +246,9 @@ export const mint = (
             generateReject(422, [fieldError('expiresAt', t('api-keys.expiry-too-far'))])
         );
 
-    const invalid = body.permissions.filter((key) => !isMintable(key, context.caller));
+    const invalid = body.permissions.filter(
+        (key) => !mayHoldOnCredential(key, 'api_key', context.caller)
+    );
     if (invalid.length > 0)
         return Promise.resolve(
             // `permissions` beside `field`: a client gives each refused key its own message.
@@ -307,6 +261,10 @@ export const mint = (
                 )
             ])
         );
+
+    // A caller no session carries has no epoch to make a key under: refused like a session that ended.
+    const { sessionEpoch } = context;
+    if (sessionEpoch === undefined) return Promise.resolve(generateReject(401));
 
     const { plaintext, publicPrefix, hash } = mintApiKey();
 
@@ -322,9 +280,17 @@ export const mint = (
              * reached, so `id` is never the stranger case `Caller` otherwise allows for.
              */
             createdByUserId: context.caller.id!,
+            sessionEpoch,
             expiresAt
         })
+        .then((apiKey) =>
+            // Read again after the insert: a mint held until the sessions ended must not leave a live key.
+            sessionIsCurrent(context.caller.id!, sessionEpoch).then((current) =>
+                current ? apiKey : apiKeyRepository.deleteOne(apiKey).then(() => undefined)
+            )
+        )
         .then((apiKey) => {
+            if (!apiKey) return generateReject(401);
             notifyMinted(context.caller.id!, apiKey);
             recordAudit(context, {
                 action: apiKeysAuditActions.ADMIN_API_KEY_MINTED,
@@ -423,9 +389,18 @@ const notifyRevoked = (
  *
  * @param userId - the minter
  * @param reason - which `account` event asked for this
+ * @param endedAt - when the sessions ended, the epoch that move stored; a key made under that or a
+ *   later epoch is left alone, one with no epoch is taken
  */
-export const revokeAllMintedBy = (userId: string, reason: KeysRevokedReason): Promise<void> =>
-    apiKeyRepository.findActiveByOwner(userId).then((live) => {
+export const revokeAllMintedBy = (
+    userId: string,
+    reason: KeysRevokedReason,
+    endedAt: Date
+): Promise<void> =>
+    apiKeyRepository.findActiveByOwner(userId).then((found) => {
+        // Only keys made by a session that ended: a relay that delivers twice must not revoke
+        // the replacement the person made after the first delivery.
+        const live = found.filter((key) => madeByEndedSession(key.sessionEpoch, endedAt));
         if (live.length === 0) return undefined;
 
         return apiKeyRepository

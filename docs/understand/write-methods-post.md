@@ -151,6 +151,7 @@ The item reads, and what each is scoped by:
 | `GET /notifications/{id}`                            | the caller's own inbox                                 |
 | `GET /inventory/levels/{productId}`                  | `read:StockLevel`, the stock board's key               |
 | `GET /api-keys/{id}`                                 | this tenant's credentials, `read:ApiKey`               |
+| `GET /account/personal-tokens/{id}`                  | the caller's own tokens, `read:PersonalToken`          |
 | `GET /account/sessions/{sessionId}`                  | the caller's own live sessions                         |
 | `GET /locales/{locale}/apps/{app}/entries/{entryId}` | `update:Locale`, the editing screen's key              |
 | `GET /webhooks/deliveries/{id}`                      | this tenant's delivery log, `read:WebhookSubscription` |

@@ -65,7 +65,7 @@ owns its record, its two staff doors, the nightly reap, the buyer's mail and the
 ## Soft delete vs. erasure {#soft-delete-vs-erasure}
 
 `DELETE /users/:id` soft-deletes by default — `deletedAt` is stamped, the account's sessions are
-revoked (the [session epoch](./account-sessions.md#the-session-epoch) moves in the same save, as it
+revoked (the [session epoch](./account-sessions.md#the-session-epoch) moves in the same transaction, as it
 does when the account is deactivated, so a restore or an activation never revives an old token), and a
 repeated `DELETE` changes nothing. `POST /users/:id/restore` undoes it; the owner
 signs in again. `?hardDelete=true` is the one that runs every module's `personalData.erase` hook (the cascade above) and

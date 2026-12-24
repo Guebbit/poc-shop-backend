@@ -105,7 +105,11 @@ export const OWNED_PATH: readonly OwnedId[] = [
     ]),
     ...of('account', ['GET /account/sessions/:sessionId', 'DELETE /account/sessions/:sessionId']),
     ...of('notifications', ['GET /notifications/:id', 'DELETE /notifications/:id']),
-    ...of('returns', ['GET /returns/:id'])
+    ...of('returns', ['GET /returns/:id']),
+    ...of('personal-tokens', [
+        'GET /account/personal-tokens/:id',
+        'DELETE /account/personal-tokens/:id'
+    ])
 ];
 
 /** Body ids: another customer's row must answer like a missing one, with the documented status. */
@@ -179,7 +183,8 @@ export const OWNED_LIST: readonly OwnedId[] = [
         'GET /delivery/fulfillment-orders',
         'GET /delivery/fulfillment-orders/summary'
     ]),
-    ...of('shop-tasks', ['GET /shop-tasks/summary'])
+    ...of('shop-tasks', ['GET /shop-tasks/summary']),
+    ...of('personal-tokens', ['GET /account/personal-tokens'])
 ];
 
 /**

@@ -474,7 +474,7 @@ export const sessionRepository: {
 export type VerificationTokenRow = Lean<VerificationTokenDocument>;
 
 /**
- * What issuing a token needs. `amr` rides only on an MFA challenge.
+ * What issuing a token needs. `amr` and `epoch` ride only on a sign-in challenge.
  */
 export interface NewVerificationToken {
     userId: string;
@@ -483,6 +483,7 @@ export interface NewVerificationToken {
     sentAt: Date;
     expiresAt: Date;
     amr?: string[];
+    epoch?: number;
 }
 
 /**
@@ -492,7 +493,7 @@ export interface NewVerificationToken {
  *
  * @param token - the token to store
  */
-const upsertLiveToken = (token: NewVerificationToken): Promise<void> => {
+const upsertLiveToken = (token: NewVerificationToken, session?: ClientSession): Promise<void> => {
     const write = (): Promise<unknown> =>
         verificationTokenModel
             .updateOne(
@@ -505,7 +506,7 @@ const upsertLiveToken = (token: NewVerificationToken): Promise<void> => {
                     },
                     ...(token.amr === undefined ? { $unset: { amr: '' } } : {})
                 },
-                { upsert: true }
+                { upsert: true, session }
             )
             .exec();
 
@@ -526,12 +527,17 @@ const upsertLiveToken = (token: NewVerificationToken): Promise<void> => {
  * atomically; the others (a delete confirmation, an MFA challenge) just add a row.
  *
  * @param token - the token to store, already hashed
+ * @param session - the transaction the token commits with, if any
  */
-const issueVerificationToken = (token: NewVerificationToken): Promise<void> =>
+const issueVerificationToken = (
+    token: NewVerificationToken,
+    session?: ClientSession
+): Promise<void> =>
     ONE_LIVE_TOKEN_TYPES.includes(token.type)
-        ? upsertLiveToken(token)
+        ? upsertLiveToken(token, session)
         : verificationTokenModel
-              .create({ ...token, userId: toObjectId(token.userId) })
+              // The array form: with one document, Mongoose reads a second argument as another one.
+              .create([{ ...token, userId: toObjectId(token.userId) }], { session })
               .then(() => undefined);
 
 /**

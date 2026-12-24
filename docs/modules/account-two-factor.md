@@ -85,8 +85,8 @@ new secret in `pendingAuthenticator` (`_id`, `secret`, `startedAt`; `select: fal
 wire or in the data export) and leaves the armed entry as it is, so a replace abandoned halfway
 leaves the app that works. The confirm checks the code against the pending secret, then swaps it
 in with **one filtered write** (`swapAuthenticator`): the entry takes the pending `_id` (so the
-secret's AAD still matches with no re-encryption), the matched step becomes its replay mark, the
-session epoch moves, and the pending slot is cleared. The filter refuses a pending secret that is
+secret's AAD still matches with no re-encryption), the matched step becomes its replay mark, and the
+pending slot is cleared; the session epoch moves in the same transaction, after the swap landed. The filter refuses a pending secret that is
 not the one verified, is older than 10 minutes, or started before the account's last session
 epoch. Remove and disable clear it; `reencrypt` walks it. An armed **email** cannot be replaced at
 all (`422` before any code is checked): its code goes to the same address either way.
@@ -118,6 +118,13 @@ the same record, and which half a method uses follows from its `delivers`.
 
 ## Concurrent writes
 
+A factor is armed, replaced, removed or turned off, and backup codes are replaced, only while the
+account's session epoch is still the request's ([credential writes](./account-sessions-cookie.md#credential-writes)).
+Arming moves the epoch, so of two factors confirmed at the same instant one is armed (`200`) and
+the other is refused (`401`) and confirmed again with a new code. The write itself stays planned
+from the copy loaded before it, so it sends only what this request changed: a code a sign-in spent
+meanwhile stays spent.
+
 Two requests on one account run side by side: a login that is mailing a code, a confirm, a TOTP
 check. A `save()` of the whole `twoFactorMethods` array would let the slower one write back what it
 loaded, which undid a TOTP step the faster one had just claimed (the RFC 6238 §5.2 replay window)
@@ -141,8 +148,9 @@ flowchart LR
   over.
 - **Removal is named.** The loaded copy no longer holds a removed entry, so the caller says which
   method (or `'all'`) to drop. An entry two requests both started is kept once.
-- **One write.** The backup codes (when set outright) and the session epoch ride in the same
-  update, so a factor change and its session revocation still land together.
+- **One write.** The backup codes (when set outright) ride in the same update. The session epoch
+  moves in the same transaction (`bumpSessionEpoch`), so a factor change and its session revocation
+  still land together, and a plan built on an old copy of the account cannot lower the epoch.
 - **The armed flag is derived inside the write.** The copy never sends `twoFactorEnabledAt`: a
   final pipeline stage sets it (keeping its date) when any stored entry is armed, and removes it
   otherwise. Two removals, or a restart beside a confirm, can no longer leave the flag disagreeing

@@ -72,19 +72,9 @@ const WRITE_EXCEPTIONS: Record<string, WriteException> = {
         requiresAuth: true,
         reason: 'the one order write a customer may make — the service scopes it to their own order'
     },
-    'account PUT /': { requiresAuth: true, reason: "editing the caller's own profile" },
-    'account PATCH /': { requiresAuth: true, reason: "editing the caller's own profile" },
     'account POST /email-change': {
         requiresAuth: true,
         reason: "asking to change the caller's own sign-in address, behind a fresh session"
-    },
-    'account DELETE /email-change': {
-        requiresAuth: true,
-        reason: "cancelling a pending change to the caller's own profile"
-    },
-    'account POST /email-change/resend': {
-        requiresAuth: true,
-        reason: "re-sending the link for a pending change to the caller's own profile"
     },
     'account DELETE /': {
         requiresAuth: true,
@@ -213,10 +203,6 @@ const WRITE_EXCEPTIONS: Record<string, WriteException> = {
     'addresses DELETE /addresses/:addressId': {
         requiresAuth: true,
         reason: "removing an entry from the caller's own address book"
-    },
-    'account POST /email-verification/resend': {
-        requiresAuth: true,
-        reason: "re-sending the caller's own verification email"
     },
     'account POST /email-verification/confirm': {
         requiresAuth: false,

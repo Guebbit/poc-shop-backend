@@ -62,7 +62,7 @@ Every rule this module declares and who holds it, role by role. The rule is what
 | `read:Stats` | `StatsDisplay` | —       | —            | —          | ✅        | —           | —         | —        | —           | ✅      | —          | ✅         | Read the shop's sales numbers — revenue, orders, products, customers, the payments mix. |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
-Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
+Credential: ✅ when an API key or a personal token can hold the rule, ✅ not `kind` when that kind cannot, — when none can (a tier without a credential module makes none). Generated from the rules and sets in
 `src/modules/*/authorization.yaml` and the roles in `shared/rules/authorization-roles.generated.yaml`, asked of the
 evaluator — [Authorization](../understand/authorization.md) explains the model.
 
@@ -186,7 +186,7 @@ production follow-up if a query turns out slow.
 ## Access
 
 One key, `read:Stats`, held by `admin` (and `system` through the YAML alias) and `manager`. A
-session or an API key holding it reads the same numbers.
+session, an API key or a personal token holding it reads the same numbers.
 
 ## Its report period
 

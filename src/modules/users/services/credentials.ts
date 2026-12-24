@@ -61,18 +61,6 @@ export const setPassword = (
 };
 
 /**
- * Move the account's session epoch on the loaded document, for the caller's own `save` to carry:
- * a credential change that ends sessions in the very write that changes the credential cannot be
- * left half-done by a second write failing. Never moves the epoch backwards.
- *
- * @param user - the account the caller is about to save
- * @param at - the new epoch
- */
-export const markSessionsEnded = (user: UserDocument, at: Date = new Date()): void => {
-    if (!user.tokensValidAfter || user.tokensValidAfter < at) user.tokensValidAfter = at;
-};
-
-/**
  * Prove an account's email: stamp `verifiedAt` and save — document-only, per this file's own
  * module docblock. The `unverified` → `customer` promotion that follows a self-service
  * verification is `account`'s own flow's job (`confirmEmailVerification`), not this operation's;
@@ -114,7 +102,7 @@ const saveAnnouncingEmail = (user: UserDocument, session: ClientSession): Promis
  * Swap a proven `pendingEmail` into `email`, and mark the account verified — the new address just
  * proved itself. Document-only, same split as {@link markEmailVerified}: the caller promotes a
  * still-`unverified` role, since an email change can be the first proof an `unverified` signup
- * ever completes. The sessions end in this same save (`markSessionsEnded`); purging the links and
+ * ever completes. The sessions end in this same transaction (`bumpSessionEpoch`); purging the links and
  * session rows that follow is the caller's job, not this operation's.
  *
  * @param user - the holder of the link being spent
@@ -135,8 +123,10 @@ export const applyEmailChange = (
     user.pendingEmail = undefined;
     user.verifiedAt = new Date();
     // The address is the recovery channel: whoever held the account under the old one is out now.
-    markSessionsEnded(user);
-    return saveAnnouncingEmail(user, session);
+    return userRepository.bumpSessionEpoch(user.id, new Date(), session).then((epoch) => {
+        if (!epoch) throw new MongooseError.DocumentNotFoundError(user.id);
+        return saveAnnouncingEmail(user, session);
+    });
 };
 
 /**
@@ -179,9 +169,13 @@ export const cancelPendingEmail = (
  * touched: it changes only when {@link applyEmailChange} swaps a proven address in. No collision or
  * pacing check here; `account` asked both before calling.
  */
-export const setPendingEmail = (user: UserDocument, email: string): Promise<UserDocument> => {
+export const setPendingEmail = (
+    user: UserDocument,
+    email: string,
+    session?: ClientSession
+): Promise<UserDocument> => {
     user.pendingEmail = email;
-    return userRepository.save(user);
+    return userRepository.save(user, session);
 };
 
 /**
@@ -292,15 +286,17 @@ export const setPendingAuthenticator = (
  * codes, exactly as {@link persistTwoFactorWrite} does.
  *
  * @param user - the account, carrying the pending entry it was loaded with
- * @param swap - the pending id, the cut-offs, the matched step, the epoch and the optional first code set
+ * @param swap - the pending id, the cut-offs, the matched step and the optional first code set
+ * @param session - the caller's transaction: the session epoch moves in it, beside the swap
  * @returns what is stored after the swap, or `undefined` when the pending entry no longer
  *   qualifies (replaced, expired, older than the session epoch, or cleared)
  */
 export const swapAuthenticator = (
     user: UserDocument,
-    swap: AuthenticatorSwap & { pendingId: string; notBefore: Date }
+    swap: AuthenticatorSwap & { pendingId: string; notBefore: Date },
+    session?: ClientSession
 ): Promise<TwoFactorWriteOutcome | undefined> =>
-    userRepository.swapAuthenticator(user.id, swap).then((outcome) => {
+    userRepository.swapAuthenticator(user.id, swap, session).then((outcome) => {
         if (outcome)
             adoptTwoFactorOutcome(
                 user,
@@ -311,12 +307,13 @@ export const swapAuthenticator = (
     });
 
 /**
- * Persist the 2FA changes a request made on its loaded copy — `account/services/two-factor-enrollment.ts`
- * calls this as the last step of every enrollment, confirmation, removal, disable and backup-code
- * action. The mutation stays `account`'s; this writes only what changed, per method and in one
- * atomic update, so a request holding an older copy cannot undo what a concurrent one wrote (a
- * claimed TOTP step above all) nor fail it with a lost-race error. A write that changes nothing
- * sends nothing.
+ * Persist the 2FA changes a request made on its loaded copy, where no session ends with them:
+ * `account` calls this for a factor setup, a delivered code sent, a sign-in's second factor, a code
+ * proof and what a wrong code spent. Arming, removing, disabling and new backup codes use
+ * {@link writeTwoFactorOutcome}, in their own transaction. This writes only what changed, per
+ * method and in one atomic update, so a request holding an older copy cannot undo what a concurrent
+ * one wrote (a claimed TOTP step above all) nor fail it with a lost-race error. A write that changes
+ * nothing sends nothing.
  *
  * The armed flag is not the copy's to say: the database derives it from the entries as stored,
  * and the copy takes the result back. See {@link persistTwoFactorWrite} for what that returns.
@@ -454,19 +451,27 @@ export const spendBackupCode = (user: UserDocument, digest: string): Promise<boo
     });
 
 /**
- * Move the account's session epoch to `at` (now by default): every access or refresh token minted
- * before it stops working. The funnel for every "I may be compromised" event — logout-all, a
- * password change or reset, a 2FA factor change, an email change, detected refresh reuse.
+ * Move the account's session epoch to `max(at, stored + 1 ms)`: every session minted under an
+ * earlier epoch stops working, and the epoch never goes down. The ONE function that moves it
+ * (the restored-database `setOwnerDeletionState` apart). The funnel for every "I may be
+ * compromised" event: logout-all, a password change or reset, a 2FA factor change, an email
+ * change, detected refresh reuse.
  *
  * @param id - the account
- * @param at - the new epoch
+ * @param at - the moment the sessions end
  * @param session - the transaction this write belongs to, when the caller owns one
+ * @returns the epoch now stored, which a caller announces and a re-minted session carries
+ * @throws DocumentNotFoundError when the account is gone, which `isLostRace` recognises
  */
 export const bumpSessionEpoch = (
     id: string,
     at: Date = new Date(),
     session?: ClientSession
-): Promise<void> => userRepository.bumpSessionEpoch(id, at, session);
+): Promise<Date> =>
+    userRepository.bumpSessionEpoch(id, at, session).then((epoch) => {
+        if (!epoch) throw new MongooseError.DocumentNotFoundError(id);
+        return epoch;
+    });
 
 /**
  * Stamp the account's last proof of life — a session was minted or refreshed. Throttled to one

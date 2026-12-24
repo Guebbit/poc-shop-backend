@@ -43,12 +43,14 @@ export const postTask = (
      * The support notification is `taskService.submit`'s: who gets told, and in which
      * language, are facts about the task rather than about the request that filed it.
      *
-     * `authContext` is set only for a signed-in session (`getAuth` upstream; an expired token or no
-     * token leaves it unset and the post goes through as anonymous). Its id becomes the task's
-     * `subjectId`, so the export and the erasure follow the message to the account.
+     * A session's id becomes the task's `subjectId`, so the export and the erasure follow the
+     * message to the account. A personal token carries its owner's `authContext` too, but the
+     * contract knows a guest or a session here, so it posts as a guest, like an API key.
      */
+    const subjectId = request.credentialKind === 'session' ? request.authContext?.id : undefined;
+
     return taskService
-        .submit(body, request.authContext?.id)
+        .submit(body, subjectId)
         .then(() => acceptedResponse(response))
         .catch(catchAs(response, 'postTask'));
 };

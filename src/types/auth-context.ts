@@ -93,7 +93,29 @@ export interface AuthContext {
      * the client's clock and the server's never disagree.
      */
     sessionClock?: SessionClock;
+    /**
+     * The rules a personal token holds, present only on the context of a request that arrived with
+     * one. `callerInScope` caps the owner's rules to these, so a token never holds more than its
+     * owner holds at that moment. Absent on a session: its holder is the whole person.
+     */
+    tokenRules?: readonly string[];
+    /**
+     * The account's session epoch this session was proved under, ms; absent when no account
+     * session carries the request (a key, a token, a guest). A write that rests on the session
+     * applies only while the account's own epoch still equals this one.
+     */
+    sessionEpoch?: number;
 }
+
+/**
+ * Which credential family carried a request, and the `kind` label of a refused credential's
+ * metric and audit line. `getAuth` is the only writer of `request.credentialKind`.
+ *
+ * - `session`:        a person signed in (bearer or cookie)
+ * - `api_key`:        an `sk_…` integration key, acting as itself
+ * - `personal_token`: a `pat_…` token, acting as its owner under the owner's current rights
+ */
+export type CredentialKind = 'session' | 'api_key' | 'personal_token';
 
 /**
  * The two stamps a session's countdowns run from, as the request that read them saw them.
@@ -206,8 +228,8 @@ export interface CallerContext {
      */
     actorRoleName?: string;
     /**
-     * The api-key behind {@link caller} — `request.credentialId` — absent for every request that
-     * resolved a human session instead. Sibling to {@link actorRoleName} rather than a replacement
+     * The api-key or personal token behind {@link caller} — `request.credentialId` — absent for
+     * every request that resolved a human session instead. Sibling to {@link actorRoleName} rather than a replacement
      * for it. The audit trail's `actorCredentialId` reads it ("acted via key `sk_a1b2c3d4`"), and a
      * rule that asks "is this the caller's own record" reads it too: a key is never its minter.
      * On a refusal the refusing guard may set it to the key that was presented (only when its
@@ -241,6 +263,11 @@ export interface CallerContext {
      * required, so a context built without thinking about it is a compile error.
      */
     analyticsConsent: boolean | undefined;
+    /**
+     * The account's session epoch the request's session was proved under, ms —
+     * `AuthContext.sessionEpoch`, absent when no account session carries the request.
+     */
+    sessionEpoch?: number;
 }
 
 /**
@@ -259,9 +286,9 @@ export interface TenantCallerContext extends CallerContext {
 /**
  * Why a presented credential was refused. `invalid_signature` and `malformed` are an attack on a
  * credential; `revoked`, `expired` and `idle` are normally a person holding a stale one (`idle`: a
- * staff session that saw no real request for too long). `suspended` is only ever an API key's: its
- * owner is banned. It is neither an attack nor final, since the key works again when the ban is
- * lifted.
+ * staff session that saw no real request for too long). `suspended` is only ever an API key's or a
+ * personal token's: its owner is banned, removed or waiting for deletion. It is neither an attack
+ * nor final, since the credential works again when the account does.
  */
 export type ResolveMissReason =
     'invalid_signature' | 'malformed' | 'revoked' | 'expired' | 'idle' | 'suspended';
@@ -278,7 +305,7 @@ export interface ResolveOptions {
 /**
  * What a resolver answers: the resolved value, or the reason the credential was refused.
  *
- * A miss may carry `credentialId`: the public name of an API key whose SECRET matched, for the
- * audit trail only. No session resolver sets it.
+ * A miss may carry `credentialId`: the public name of an API key or personal token whose SECRET
+ * matched, for the audit trail only. No session resolver sets it.
  */
 export type Resolution<T> = { ok: T } | { miss: ResolveMissReason; credentialId?: string };

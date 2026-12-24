@@ -12,10 +12,13 @@ import type { SameMembers, SessionsRevokedReason as ContractedReason } from '@ty
 /**
  * What one cause does. Every cause ends every session of the account.
  *
- * - `epoch`:      `with-write` — the credential's own write moves the session epoch;
+ * - `epoch`:      `with-write` — the flow itself moves the session epoch, in its own write;
  *                 `own` — `revokeFor` moves it, in its own transaction.
  * - `pending`:    also purge the one-time links and challenges issued under the old credential.
- * - `announce`:   tell `account.sessions_revoked` subscribers (`api-keys` revokes what was minted).
+ * - `announce`:   tell `account.sessions_revoked` subscribers: `personal-tokens` revokes what the
+ *                 person made under an earlier session epoch than the one the cause stored, for
+ *                 every cause; `api-keys` does the same with its keys, for every cause but
+ *                 `password-change`.
  * - `callerKeeps`: the acting caller is re-minted in the same response.
  * - `modes`:      the session modes it applies to; refresh-token reuse only exists in `jwt`.
  */
@@ -32,7 +35,7 @@ export const REVOCATION = {
     'password-change': {
         epoch: 'with-write',
         pending: true,
-        announce: false,
+        announce: true,
         callerKeeps: true,
         modes: 'both'
     },
@@ -57,8 +60,9 @@ export const REVOCATION = {
         callerKeeps: false,
         modes: 'both'
     },
+    // The undo moves the epoch in the restore's transaction, or alone when that fails.
     'email-change-undo': {
-        epoch: 'own',
+        epoch: 'with-write',
         pending: true,
         announce: true,
         callerKeeps: false,
@@ -71,7 +75,7 @@ export const REVOCATION = {
         callerKeeps: true,
         modes: 'both'
     },
-    // A ban moves the epoch in `users`' own save; this cause only purges the links it left behind.
+    // A ban moves the epoch in `users`' own transaction; this cause only purges the links it left behind.
     deactivation: {
         epoch: 'with-write',
         pending: true,
@@ -80,7 +84,7 @@ export const REVOCATION = {
         modes: 'both'
     },
     /**
-     * `users` moves the epoch in `scheduleOwnDeletion`'s save. Nobody is announced to from here:
+     * `users` moves the epoch in `scheduleOwnDeletion`'s transaction. Nobody is announced to from here:
      * the owner asked for this, and their keys keep working (`api-keys` hears `users`' own
      * `user.deletion_scheduled`).
      */
@@ -103,7 +107,7 @@ export const REVOCATION = {
 /** One way sessions end — a key of {@link REVOCATION}. */
 export type RevocationCause = keyof typeof REVOCATION;
 
-/** The causes that announce `account.sessions_revoked` — the ones a subscriber treats as a compromise. */
+/** The causes that announce `account.sessions_revoked`: the ones after which the person's personal tokens are revoked too, and their keys but for `password-change`. */
 export type SessionsRevokedReason = {
     [Cause in RevocationCause]: (typeof REVOCATION)[Cause]['announce'] extends true ? Cause : never;
 }[RevocationCause];

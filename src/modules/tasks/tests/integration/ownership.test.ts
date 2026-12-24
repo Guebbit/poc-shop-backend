@@ -6,6 +6,7 @@
 
 import { setupTestDb } from '@tests/setup-test-db';
 import { api, authenticateAs } from '@tests/http';
+import { personalTokenHolding } from '@tests/credentials';
 import { Types } from 'mongoose';
 import { withTransaction } from '@infrastructure/runtime/database';
 import { taskService } from '@modules/tasks/services';
@@ -76,6 +77,19 @@ describe('POST /tasks records who sent it', () => {
 
     it('records no account for an anonymous sender', async () => {
         const response = await api().post('/tasks').send(FORM);
+
+        expect(response.status).toBe(202);
+        const [stored] = await findAllTasks();
+        expect(stored?.subjectId).toBeUndefined();
+    });
+
+    it('records no account for a personal token, which posts as a guest', async () => {
+        const { secret } = await personalTokenHolding(['read:Account']);
+
+        const response = await api()
+            .post('/tasks')
+            .set('Authorization', `Bearer ${secret}`)
+            .send(FORM);
 
         expect(response.status).toBe(202);
         const [stored] = await findAllTasks();

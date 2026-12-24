@@ -99,6 +99,7 @@ paths:
             security:
                 - bearerAuth: ['read:Task']
                 - apiKeyAuth: ['read:Task']
+                - personalTokenAuth: ['read:Task']
             # Query only, and the DTO form of the same filters is `POST /tasks/search`. A body
             # on a GET has no defined semantics (RFC 9110 9.3.1) and the Fetch spec rejects it
             # outright, so a browser client cannot send one; worse, `setCache` keys on the
@@ -174,6 +175,7 @@ paths:
             security:
                 - bearerAuth: ['read:Task']
                 - apiKeyAuth: ['read:Task']
+                - personalTokenAuth: ['read:Task']
             requestBody:
                 required: true
                 content:
@@ -202,6 +204,7 @@ paths:
             security:
                 - bearerAuth: ['read:Task']
                 - apiKeyAuth: ['read:Task']
+                - personalTokenAuth: ['read:Task']
             responses:
                 '200':
                     description: The counts
@@ -225,6 +228,7 @@ paths:
             security:
                 - bearerAuth: ['read:Task']
                 - apiKeyAuth: ['read:Task']
+                - personalTokenAuth: ['read:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -245,6 +249,7 @@ paths:
             security:
                 - bearerAuth: ['delete:Task']
                 - apiKeyAuth: ['delete:Task']
+                - personalTokenAuth: ['delete:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -268,6 +273,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -296,6 +302,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -327,6 +334,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -359,6 +367,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             requestBody:
@@ -392,6 +401,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
             responses:
@@ -420,6 +430,7 @@ paths:
             security:
                 - bearerAuth: ['update:Task']
                 - apiKeyAuth: ['update:Task']
+                - personalTokenAuth: ['update:Task']
             parameters:
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
                 - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'

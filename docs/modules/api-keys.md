@@ -11,7 +11,7 @@ Long-lived programmatic credentials, scoped to the same permission model a sessi
 **Owns** — machine-to-machine credentials: mint, list, revoke, and the `CredentialResolver` that
 lets an `sk_...` bearer token authenticate a request the way a JWT does.
 **Depends on** — [`users`](./users.md) for the owner's account and its events, [`access`](./access.md)
-for who manages keys and the owner's role, and [`account`](./account.md) for the `account.sessions_revoked` event.
+for who manages keys and the owner's role, and [`account`](./account.md) for the `account.sessions_revoked` event and the session epoch rule.
 **Breaks if you change** — the `sk_` token prefix (`kernel/authentication.ts`'s dispatch between
 this module's credential path and `account`'s JWT path assumes it), or the creation-time permission
 check in `services/api-keys.ts` that the fixed rules in `services/resolver.ts` rely on.
@@ -64,7 +64,7 @@ Every rule this module declares and who holds it, role by role. The rule is what
 | `delete:ApiKey` | `ApiKeyManagement` | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | —          | Revoke a credential. Soft and immediate; the row stays readable.                                                        |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
-Credential: ✅ when an API key can be minted with the rule (a tier without an api-keys module mints none). Generated from the rules and sets in
+Credential: ✅ when an API key or a personal token can hold the rule, ✅ not `kind` when that kind cannot, — when none can (a tier without a credential module makes none). Generated from the rules and sets in
 `src/modules/*/authorization.yaml` and the roles in `shared/rules/authorization-roles.generated.yaml`, asked of the
 evaluator — [Authorization](../understand/authorization.md) explains the model.
 
@@ -85,7 +85,7 @@ it is what turns verification into one indexed lookup instead of a collection sc
 secret.
 
 **A key acts as itself, with rights fixed at creation.** The subset is checked once, when the key
-is created (`services/api-keys.ts#isMintable`, against what the requesting caller holds right now):
+is created (`mayHoldOnCredential(id, 'api_key', caller)` in `@kernel/ability`, against what the requesting caller holds right now):
 a key is never given more than its creator holds. After that the key holds exactly those rules, plus
 what a stranger holds (`services/resolver.ts`, the `CredentialResolver` that `module.ts` registers),
 and nothing about its creator is re-read to shrink or widen them. Its caller id is the key's own id,
@@ -137,7 +137,7 @@ flowchart LR
     F -->|yes| E{"expiresAt in the future and ≤ 1 year ahead?"}
     E -->|no| U["422"]
     E -->|yes| K["key minted · creator mailed"]
-    L["logout everywhere /<br/>password reset /<br/>email change undone"] --> T["one transaction:<br/>epoch + credential + outbox row"]
+    L["logout everywhere /<br/>password reset /<br/>email change undone"] --> T["one transaction:<br/>epoch + credential or address + outbox row"]
     T --> V["account.sessions_revoked"]
     V -->|"relay delivers; a failing consumer is retried"| X["every live key the person minted revoked · list mailed"]
 ```
@@ -169,7 +169,9 @@ a person with none live gets neither audit row nor mail), so a redelivery does n
 - **The creator is mailed** when a key is created (the mail gives the end as date, time and UTC), and again — with the list — when logout-everywhere,
   a password reset or an email-change undo ("this wasn't me") revoked them. These are the causes whose row in `REVOCATION` (`account/domain/revocation.ts`) announces; the list is derived there, not restated. `account` only announces the event; this module owns what it
   means for keys. An ordinary password change, where the owner typed the current password, leaves
-  keys alone.
+  keys alone: it announces the same event with the reason `password-change`, which this module's subscriber ignores.
+  The event carries `endedAt`, the epoch the change stored; a key is revoked when the session epoch it was made under is older than that value, or it carries none, so a redelivery never revokes the replacement a new login made after the first one.
+  A key stores that epoch (`sessionEpoch`, never on the wire, in the export, a mail or a log; cleared with the owner), so one made by a session that was admitted just before logout everywhere, a password reset or an undone email change is revoked even if its row was stamped after `endedAt`. **Minting reads the session again after the insert**: when its epoch moved, the row is deleted and the answer is 401, so a mint that was held until the sessions ended leaves no key, a password or second-factor change included (keys made before one still survive it). Nothing reads the epoch when a key is used: a key acts as itself.
 - **Losing a staff authenticator app leaves the keys alone.** The removal still announces
   `account.authenticator_removed`, but nothing on core listens: a key holds its fixed rules whether or
   not its creator keeps an app ([Staff need an authenticator app](./account-two-factor.md#staff-need-an-authenticator-app)).
@@ -210,11 +212,13 @@ The list is kept by hand, with the [mails page](../understand/email-and-renderin
 
 The key managers are the members holding `ApiKeyManagement` (administrators) with an authenticator app armed, since without one their role is withheld (`userService.staffContacts`). A mail names the key and its public id, never the person; each reader gets it in their own language. When nobody is left to tell, a warning in the log names the key and why: nobody else would notice it needs replacing. A redelivered event costs a second mail, which is accepted ([outbox](../understand/outbox.md)).
 
+After an email-change undo, the owner's `api-keys.revoked` list goes to the restored address; when the restore was refused (409), to the address the account still holds ([Where the epoch is written](./account-sessions-cookie.md#revocation)).
+
 ## Events it listens to {#events-it-listens-to}
 
 | Event                      | From      | What this module does                                                                                                                                                                                            |
 | -------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account.sessions_revoked` | `account` | Revokes every live key the person created, mails them the list and asks the key managers to replace each key                                                                                                     |
+| `account.sessions_revoked` | `account` | Revokes every live key the person created under an earlier epoch than `endedAt`, mails them the list and asks the key managers to replace each key; ignores the reason `password-change`                         |
 | `user.role_changed`        | `users`   | For each live key of that owner holding a rule the owner no longer holds (their role plus audience, the authenticator ignored): asks the key managers to replace it. A change that keeps every rule mails nobody |
 | `user.deactivated`         | `users`   | Asks the key managers to replace each live key of the banned owner (the ban itself suspends the keys)                                                                                                            |
 | `user.deletion_scheduled`  | `users`   | The same, for an owner who asked for deletion: the keys keep working                                                                                                                                             |

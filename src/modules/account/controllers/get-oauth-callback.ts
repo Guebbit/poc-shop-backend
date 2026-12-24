@@ -8,6 +8,7 @@
  */
 
 import type { Request, Response } from 'express';
+import type { AuthContext } from '@types';
 import { t } from '@infrastructure/i18n';
 import { rejectResponse } from '@infrastructure/http/response';
 import { logger } from '@infrastructure/adapters/logger';
@@ -57,6 +58,8 @@ import { issueSession } from '../session/session';
 import { recordLoginSuccess } from '../session/login-observability';
 import { rememberDevice } from '../session/device-cookie';
 import { authOauthTotal } from '../metrics';
+import { epochOf } from '../domain/epoch';
+import { StaleProofError } from '../session/mint-guard';
 
 /**
  * Clears all five single-attempt OAuth cookies — called at every outcome of one login attempt,
@@ -80,12 +83,12 @@ const clearOAuthCookies = (response: Response): void => {
  *
  * @param request - the callback request
  */
-const signedInUserId = (request: Request): Promise<string | undefined> => {
+const signedInSession = (request: Request): Promise<AuthContext | undefined> => {
     const sessionToken = readSessionCookie(request);
     if (!sessionToken) return Promise.resolve(undefined);
 
     return resolveCookie(sessionToken).then((resolved) =>
-        'ok' in resolved ? resolved.ok?.id : undefined
+        'ok' in resolved ? resolved.ok : undefined
     );
 };
 
@@ -175,7 +178,7 @@ export const getOAuthCallback = (request: Request, response: Response) => {
         return;
     }
 
-    // Read before the code exchange: a password changed while it runs must refuse this login.
+    // The step-up clock: when the proof's check began.
     const provedAt = Date.now();
 
     /**
@@ -191,14 +194,12 @@ export const getOAuthCallback = (request: Request, response: Response) => {
                 codeVerifier: verifier
             })
             .then((identity) =>
-                signedInUserId(request).then((sessionUserId) =>
-                    linkProviderToSignedInAccount(
-                        linkToken,
-                        sessionUserId,
-                        provider.name,
-                        identity,
-                        context
-                    )
+                signedInSession(request).then((session) =>
+                    // No auth middleware runs here: the session's own epoch stands for the request's.
+                    linkProviderToSignedInAccount(linkToken, session?.id, provider.name, identity, {
+                        ...context,
+                        sessionEpoch: session?.sessionEpoch
+                    })
                 )
             )
             .then(() => {
@@ -273,7 +274,8 @@ export const getOAuthCallback = (request: Request, response: Response) => {
 
                 return issueSession(request, response, user.id, {
                     amr: [provider.name],
-                    provedAt
+                    provedAt,
+                    epoch: epochOf(user)
                 }).then(() => {
                     /**
                      * The same completed-login mark the password path sets (Q15): the cookie
@@ -335,8 +337,9 @@ export const getOAuthCallback = (request: Request, response: Response) => {
             /**
              * A banned or soft-deleted account answers like any other provider failure: the
              * caller must not learn what state the account is in. Expected, so not logged as one.
+             * Likewise an account whose sessions ended while the sign-in ran (`StaleProofError`).
              */
-            if (error instanceof OAuthAccountUnavailableError) {
+            if (error instanceof OAuthAccountUnavailableError || error instanceof StaleProofError) {
                 failToFrontend('provider_error');
                 return;
             }

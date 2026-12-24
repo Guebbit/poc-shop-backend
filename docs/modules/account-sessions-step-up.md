@@ -18,6 +18,8 @@ tokens would satisfy the same guards unchanged.
 | `auth_time` | epoch seconds at which the user last actually proved themselves   |
 | `amr`       | **how** they proved it — RFC 8176 values, an array, not a boolean |
 
+A third claim, `session_epoch`, says nothing about proof: it is the account's [session epoch](./account-sessions-cookie.md#the-session-epoch) the session was proved under, and a session lives only while the account still holds it. `auth_time` is therefore only the step-up clock now.
+
 `auth_time` is a NumericDate (RFC 7519, seconds), the same unit in both modes: the claim in `jwt`
 mode, the row's `authTime` in `cookie` mode. A login reads the clock **before** its check begins (the
 password hash, the code, the OAuth exchange) and hands that `provedAt` to `issue`; OIDC defines
@@ -32,13 +34,13 @@ look like a fresh proof, which is precisely the thing the claim exists to deny.
 `['google']`, and a future WebAuthn passkey is `['hwk']` without a schema change.
 
 No mint defaults its `amr`: `issue` and `reissue` take it as a required option, and the JWT layer splits
-into `startSession` (a first session, guarded) and `continueSession` (a re-mint, not). A re-mint claims
+into `startSession` (a first session, guarded) and `continueSession` (a re-mint: no second factor is asked again, but the proof is still checked against the account's session epoch). A re-mint claims
 what the call proved: a verified code adds `otp` to what the caller held, a password change claims
 `['pwd']` alone.
 
 ::: warning A missing `auth_time` fails closed in both modes
-In jwt mode both claims are required: `carriesTokenClaims` refuses a token without `auth_time` or
-`amr` as `malformed`, so it never reaches a guard. In cookie mode `authTime` is an optional field on
+In jwt mode `auth_time`, `amr` and `session_epoch` are all required: `carriesTokenClaims` refuses a
+token without one of them as `malformed`, so it never reaches a guard. In cookie mode `authTime` is an optional field on
 the session row, and a row without one reads as `0` (infinitely old), so the caller is asked to
 re-authenticate at the first sensitive action instead of reading as freshly authenticated.
 :::
@@ -145,8 +147,8 @@ Consequences worth knowing:
 
 - **A refused action no longer burns its link.** An email-change confirm or undo that answers 409
   (the address was taken meanwhile) leaves the link live; the owner frees the address and follows
-  the same link again. The undo ends every session first, as its own write, so the thief stays out
-  even though the restore failed.
+  the same link again. A refused undo still ends every session, in a transaction of its own, so
+  the thief stays out even though the restore failed.
 - **The undo reads the account inside its transaction.** Restore-or-cancel is decided from that
   fresh copy, not from the one read when the link was looked up: a confirmation that lands between
   the two is restored, not skipped.
@@ -155,8 +157,8 @@ Consequences worth knowing:
 - **The login challenge's spend has no action of its own.** The code was consumed by its own
   atomic write before the spend; a crash after that burns the code, and the user signs in again
   with the next one.
-- **The password reset** hands `passwordWrite` (password, epoch and the `account.sessions_revoked`
-  row) to the same transaction; `afterPasswordWrite` (session rows, links) follows the commit.
+- **The password reset and the password change** hand `passwordWrite` (password, epoch and the `account.sessions_revoked`
+  row, both carrying one `endedAt`) to the same transaction; `afterPasswordWrite` (session rows, links) follows the commit.
 
 ## Read next
 
