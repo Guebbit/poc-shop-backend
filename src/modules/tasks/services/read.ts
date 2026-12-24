@@ -51,7 +51,7 @@ const scopeOf = (
     if (filters.assignee === 'none') clauses.push({ assigneeId: { $exists: false } });
     else if (filters.assignee !== undefined) {
         const who = filters.assignee === 'me' ? caller.id : filters.assignee;
-        // `me` for a caller with no account (an API key), or an id that is not one, matches nothing.
+        // `me` for a key is the key's own id, which no task is assigned to; a non-ObjectId id matches nothing.
         clauses.push(
             isObjectIdString(who) ? { assigneeId: toObjectId(who) } : { _id: { $in: [] } }
         );

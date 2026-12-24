@@ -946,7 +946,8 @@ describe('the account export', () => {
         const exported = await section!.collect({
             userId: String(user._id),
             email: user.email,
-            emailVerified: true
+            emailVerified: true,
+            active: true
         });
 
         expect(exported).toMatchObject([{ holdReason: 'high_risk', holdNote: 'rang twice' }]);

@@ -217,8 +217,9 @@ const mayBeAssigned = (userId: string, routeSet: string): Promise<boolean> =>
 /**
  * Give the task to someone and, when it is a colleague, write the `task.assigned` row in the same
  * transaction: the assignment and its notice stand or fall together, and the relay redelivers the
- * notice. Taking your own task announces nothing: you know. A key taking the task for its minter
- * is not the minter: the notice goes out.
+ * notice. Taking your own task announces nothing: you know. A key is a program, not the person who
+ * created it, and is never an assignee itself (`mayBeAssigned`): when a key assigns a task to a
+ * person, the notice goes out.
  *
  * `assignedAt` is read once, inside the announcement, so the receiver's dedupe key
  * (`task-assigned:<id>:<assignedAt>`) is the same on every redelivery of the stored row.
@@ -340,7 +341,7 @@ const addNote = (
     loadWorkable(id, context).then((loaded) => {
         if ('refusal' in loaded) return loaded.refusal;
 
-        // An API key has no account to name; its note carries no author.
+        // A key's id is its own, not an account's: its note names the key as author.
         const callerId = context.caller.id;
         const authorId = isObjectIdString(callerId) ? toObjectId(callerId) : undefined;
         return taskRepository

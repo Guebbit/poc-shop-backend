@@ -42,7 +42,6 @@ flowchart LR
     users -. "user.setup_requested" .-> account
     account -. "account.export_failed" .-> account_tasks
     account -. "account.export_ready" .-> account_tasks
-    account -. "account.authenticator_removed" .-> api_keys
     account -. "account.sessions_revoked" .-> api_keys
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
@@ -73,7 +72,7 @@ one-time links and challenges in flight ([Sessions](./account-sessions.md#where-
 record belongs to [`users`](./users.md) and is reached through that module's barrel; the address
 book lives in its own module, [`addresses`](./addresses.md) — see that page for why.
 
-An account nobody has used in a long time — no login, no API-key use — is a live account with
+An account nobody has signed in to in a long time is a live account with
 less and less live purpose. `npm run job reap:inactive-accounts` (`docker/crontab`, nightly) handles it
 in two independent steps:
 

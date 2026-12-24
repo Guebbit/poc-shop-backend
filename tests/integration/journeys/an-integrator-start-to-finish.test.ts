@@ -23,6 +23,7 @@ import { setupTestDb } from '@tests/setup-test-db';
 import { api, authenticateAs, loginBearer } from '@tests/http';
 import { bodyOf } from '@tests/body-of';
 import { drain } from '@tests/drain';
+import { mailsTo, useOutboxMail, waitForMail } from '@tests/journey-mail';
 import { startWebhookReceiver, type WebhookReceiver } from '@tests/webhook-receiver';
 import { confirmCard, newShopper, openIntent, placeOrder } from '@tests/journey-orders';
 import { createUser } from '@modules/users/tests/factories';
@@ -192,18 +193,29 @@ const adminWithKey = async (n: number) => {
     return { user, key: `Bearer ${minted.secret}` };
 };
 
-describe('a key follows its minter', () => {
-    it('floors a demoted minter’s key and drops a banned minter’s', async () => {
+describe('a key outlives its owner', () => {
+    beforeEach(() => {
+        useOutboxMail();
+    });
+
+    it('keeps a demoted owner’s key working, refuses a banned owner’s, and mails the key managers', async () => {
         const { bearer: admin } = await authenticateAs('admin');
+        const bystander = await createUser(
+            { email: 'bystander@example.com', username: 'bystander', verifiedAt: new Date() },
+            'admin'
+        );
+        // Signing in arms the authenticator app: a key manager without one is not mailed.
+        await loginBearer(bystander.email);
         const demoted = await adminWithKey(1);
         const banned = await adminWithKey(2);
         await api().get('/webhooks/subscriptions').set('Authorization', demoted.key).expect(200);
         await api().get('/webhooks/subscriptions').set('Authorization', banned.key).expect(200);
 
         /**
-         * Demoted to a role that cannot read subscriptions, the key can no longer either; banned,
-         * the key no longer resolves at all, so it is refused as a credential (401), not as a
-         * caller who lacks the rule (403). Neither key was touched.
+         * A key's rights are fixed at creation: demoted, its owner no longer holds them, yet the
+         * key still answers 200 and its managers are told to replace it. Banned, the key is
+         * suspended, so it is refused as a credential (401), not as a caller who lacks the rule
+         * (403). Neither key was touched.
          */
         await api()
             .post(`/users/${demoted.user.id}/assign-role`)
@@ -214,8 +226,13 @@ describe('a key follows its minter', () => {
             .post(`/users/${banned.user.id}/deactivate`)
             .set('Authorization', admin)
             .expect(200);
+        await drain();
 
-        await api().get('/webhooks/subscriptions').set('Authorization', demoted.key).expect(403);
+        await api().get('/webhooks/subscriptions').set('Authorization', demoted.key).expect(200);
         await api().get('/webhooks/subscriptions').set('Authorization', banned.key).expect(401);
+        await waitForMail(bystander.email, 'api-keys.replace');
+        expect(mailsTo(bystander.email, 'api-keys.replace')).toHaveLength(2);
+        expect(mailsTo(demoted.user.email, 'api-keys.replace')).toHaveLength(0);
+        expect(mailsTo(banned.user.email, 'api-keys.replace')).toHaveLength(0);
     });
 });

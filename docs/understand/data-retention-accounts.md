@@ -28,8 +28,10 @@ purpose any more, and keep the login. That step is on by default.
 | `NODE_INACTIVE_ACCOUNT_DAYS`  | 0, disabled   | warned, then soft-, then hard-deleted  |
 
 **Activity** is the latest signed-in session use (a login, a refresh, any request not marked
-passive in `cookie` mode; `jwt` mode stamps it at login and refresh only) or the latest API-key use. An account driven only through its API keys is a live
-integration, not an idle account.
+passive in `cookie` mode; `jwt` mode stamps it at login and refresh only). An API key's use is not
+activity: a key acts as itself and is the key's own concern, so an account driven only through the keys it
+created is warned, minimised or deleted on the normal schedule. The key keeps working, and the key managers
+are mailed to replace it when its creator is removed or erased.
 
 | Data on an inactive account | Its purpose                  | On inactivity |
 | --------------------------- | ---------------------------- | ------------- |
@@ -72,13 +74,13 @@ stateDiagram-v2
 The grace is `NODE_ACCOUNT_DELETION_GRACE_DAYS` (30 by default, 1 to 31). `purgeAt` is **stored**, not
 derived, so changing the knob never moves a date already promised (the AIP-164 `purge_time`).
 
-| While the account is locked | What happens                                            |
-| --------------------------- | ------------------------------------------------------- |
-| sessions, refresh           | dead at once (the session epoch moves in the same save) |
-| API keys                    | suspended, back on restore, erased at the purge         |
-| optional mails              | none (the note notice)                                  |
-| password reset              | still works; it does not restore by itself              |
-| signup with the same email  | refused until the purge                                 |
+| While the account is locked | What happens                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| sessions, refresh           | dead at once (the session epoch moves in the same save)                                                                    |
+| API keys                    | keep working; a ban during the wait suspends them, and the purge revokes them; otherwise the owner is cleared at the purge |
+| optional mails              | none (the note notice)                                                                                                     |
+| password reset              | still works; it does not restore by itself                                                                                 |
+| signup with the same email  | refused until the purge                                                                                                    |
 
 Three ways back, all conditional on `purgeAt > now`: the mailed link, signing in (the answer is a
 `DeletionPending` claim check, redeemed at `POST /account/login/restore`), and staff

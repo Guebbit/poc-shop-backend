@@ -24,7 +24,12 @@ describe('erasing the person a shop to-do is about', () => {
 
         await withTransaction((session) =>
             taskService.eraseOwnTasks(
-                { userId: ACCOUNT_ID, email: 'victim@example.com', emailVerified: true },
+                {
+                    userId: ACCOUNT_ID,
+                    email: 'victim@example.com',
+                    emailVerified: true,
+                    active: true
+                },
                 session
             )
         );

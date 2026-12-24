@@ -1,8 +1,8 @@
 // requires-module: cart, api-keys
 /**
  * @module
- * An api key cannot be minted with `checkout:Cart`, even by a minter who holds it: a key is checked
- * as a guest at use, so the rule would be dropped silently and a shop program has no basket.
+ * An api key cannot be minted with `checkout:Cart`, even by a minter who holds it: the cart routes
+ * take a signed-in session only and a shop program has no basket.
  * `cart` and `api-keys` do not depend on each other, so the flow is the system's.
  */
 

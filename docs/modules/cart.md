@@ -83,7 +83,7 @@ evaluator — [Authorization](../understand/authorization.md) explains the model
 
 <!-- permissions:end -->
 
-An API key cannot be made with `checkout:Cart`: a key is checked as a guest when it is used, so the rule would be dropped without a word, and a shop program has no basket to spend.
+An API key cannot be made with `checkout:Cart`: the cart routes take a signed-in session only, and a shop program has no basket to spend.
 
 ## The story
 

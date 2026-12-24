@@ -33,7 +33,8 @@ const OTHER_ACCOUNT_ID = '65dc8a99604c307b702b5ddd';
 const subject = (emailVerified: boolean) => ({
     userId: ACCOUNT_ID,
     email: 'victim@example.com',
-    emailVerified
+    emailVerified,
+    active: true
 });
 
 /** Files one task under an address, optionally as a signed-in account. */
