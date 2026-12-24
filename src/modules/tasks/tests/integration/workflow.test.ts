@@ -299,12 +299,29 @@ describe('assign and unassign', () => {
         expect(await outboxEventModel.countDocuments({ name: 'task.assigned' })).toBe(0);
     });
 
-    it('announces it when a key takes the task for the person who minted it', async () => {
+    it('announces it when a key assigns the task to a person', async () => {
         const worker = await createUser({ username: 'sam' }, 'support');
         const task = await fileContact();
-        const viaKey = { ...callerContextAs('support', worker.id), actorCredentialId: 'key-1' };
+        const viaKey = {
+            ...callerContextAs('support', new Types.ObjectId().toString()),
+            actorCredentialId: 'key-1'
+        };
 
         await taskService.assign(String(task._id), worker.id, viaKey);
+
+        const rows = await outboxEventModel.find({ name: 'task.assigned' }).lean().exec();
+        expect(rows).toHaveLength(1);
+    });
+
+    it("announces it when a credential carrying its owner's id assigns the task to that owner", async () => {
+        const worker = await createUser({ username: 'sam' }, 'support');
+        const task = await fileContact();
+        const viaCredential = {
+            ...callerContextAs('support', worker.id),
+            actorCredentialId: 'key-1'
+        };
+
+        await taskService.assign(String(task._id), worker.id, viaCredential);
 
         const rows = await outboxEventModel.find({ name: 'task.assigned' }).lean().exec();
         expect(rows).toHaveLength(1);
