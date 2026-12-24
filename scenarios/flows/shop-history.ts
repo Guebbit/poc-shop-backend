@@ -192,7 +192,7 @@ const DOG_FOOD = (quantity: number): Line[] => [
 ];
 
 /** The stocked, withdrawable filler product `order.deliveredTwoLines` buys beside the dog food. */
-const TWO_LINES_FILLER_INDEX = 126;
+const TWO_LINES_FILLER_INDEX = 16;
 
 /** Every line every flow below will buy — the demand the opening receipts have to cover. */
 const plannedDemand = (): Map<string, number> => {
