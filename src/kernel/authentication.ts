@@ -8,13 +8,15 @@
  * Failure:     rejects — Mongo/Redis unreachable, or anything nobody anticipated. Never a "your
  *               credentials are wrong": the guard hands it to the global error handler.
  *
- * The guard answers both the first two with 401, so a caller cannot tell a bad token from a deleted
- * account. The miss REASON is what the guard counts and audits.
+ * A session bearer gets 401 for both of the first two, except on a `security: []` operation, so a
+ * bad token and a deleted account look alike. An `sk_`/`pat_` miss is 401 everywhere. Where
+ * sessions live in a cookie, a dead one is cleared and the request goes on as a guest; a stream
+ * answers 401. The guard records a miss by its REASON, and logs a nobody without counting it.
  *
  * @see docs/understand/security.md#_401-or-403-and-why-the-guards-agree
  */
 
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import type { AuthContext, Caller, CredentialKind, Resolution, ResolveOptions } from '@types';
 
 export type { Resolution, ResolveMissReason } from '@types';
@@ -54,8 +56,9 @@ export interface AuthResolver {
      */
     cookieAuthenticates: () => boolean;
     /**
-     * Clear a session cookie the resolver refused, so the browser stops sending a credential that
-     * can never work again. The flags a clear must match live with the module that set the cookie.
+     * Clear a session cookie that can never work again (refused, or naming an account that may no
+     * longer act), so the browser stops sending it. Which cookies go, and the flags a clear must
+     * match, live with the module that set it.
      */
     clearDeadCookie: (response: Response) => void;
 }
@@ -107,6 +110,23 @@ const BEARER_PREFIXES: Record<BearerCredentialKind, string> = {
  */
 export const bearerCredentialKindOf = (token: string): BearerCredentialKind | undefined =>
     BEARER_CREDENTIAL_KINDS.find((kind) => token.startsWith(BEARER_PREFIXES[kind]));
+
+/**
+ * Whether `getAuth` resolved a human SESSION — by bearer header, or by cookie in a deployment whose
+ * sessions live in one.
+ *
+ * `credentialKind` is what says so, and `authContext` alone does not: `requirePermissionViaCookie`
+ * writes `authContext` from the session cookie for an SSE stream, where a browser cannot send a
+ * header, and a personal token carries its owner's `authContext` too. In `jwt` mode that cookie
+ * must not become a second way to hold a session on every route that checks for one, including ones
+ * never built to accept it — so the kind is set only by `getAuth`, and only for a credential the
+ * deployment accepts on ordinary routes. A request with no kind is never a session. `getAuth`
+ * (`kernel/middlewares/authorizations.ts`) is what sets the kind.
+ *
+ * @param request - read, never mutated
+ * @returns whether this request carries a session `getAuth` accepted
+ */
+export const hasSession = (request: Request): boolean => request.credentialKind === 'session';
 
 /** What an integration key resolves to: a `Caller` already floored to the key's own permissions. */
 export interface ResolvedApiKey {
@@ -173,12 +193,13 @@ export const registerCredentialResolver = (
     credentialResolvers[kind] = implementation;
 };
 
-/** What a session credential resolves to in a build with no sign-in module: nobody. */
+/** What a session credential resolves to in a build with no sign-in module: a `malformed` miss. */
 const NO_SESSION = { miss: 'malformed' as const };
 
 /**
  * Resolve a bearer credential — an access token, or a `ses_…` session id. With no resolver
- * registered (a build with no sign-in module) it is a `malformed` miss: a guest, never an error.
+ * registered (a build with no sign-in module) it is a `malformed` miss, refused like any other bad
+ * bearer.
  */
 export const resolveBearer = (
     token: string,
@@ -200,7 +221,11 @@ export const resolveCookie = (
 ): Promise<Resolution<AuthContext | undefined>> =>
     Promise.resolve().then(() => resolver?.fromCookie(token, options) ?? NO_SESSION);
 
-/** Clear a session cookie the resolver refused; a build with no sign-in module has none to clear. */
+/**
+ * Clear a session cookie that can never work again (refused, or naming an account that may no
+ * longer act), so the browser stops sending it. Which cookies go, and the flags a clear must match,
+ * live with the module that set it. A build with no sign-in module has none to clear.
+ */
 export const clearDeadSessionCookie = (response: Response): void => {
     resolver?.clearDeadCookie(response);
 };
@@ -214,10 +239,9 @@ export const cookieAuthenticatesRequests = (): boolean => resolver?.cookieAuthen
 /**
  * Resolve an `sk_…` or `pat_…` credential, for the machine path.
  *
- * Unlike {@link resolveBearer}, an unregistered resolver is NOT an error: a sign-in module is
- * load-bearing for every build, but a credential module is deletable like any other module. A build without
- * it simply has nothing that can ever mint such a token, so one arriving anyway is a
- * `malformed` miss — the same "no caller" outcome — rather than a throw.
+ * With no resolver registered for the kind (a credential module is deletable like any other) it is
+ * a `malformed` miss, as in {@link resolveBearer}: nothing in such a build can mint the credential,
+ * and the guard answers it 401.
  *
  * @param kind - the kind the token's prefix names ({@link bearerCredentialKindOf})
  * @param token - the whole bearer value

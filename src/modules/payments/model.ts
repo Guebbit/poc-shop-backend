@@ -12,7 +12,8 @@ import { model, Schema, Types } from 'mongoose';
 import type { Document, Model } from 'mongoose';
 import { applySerialization } from '@infrastructure/persistence/serialize';
 import { isPlainObject } from '@infrastructure/object-guards';
-import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
+import { moneyPath } from '@infrastructure/persistence/money-field';
+import { decimalPlugin } from '@infrastructure/persistence/decimal-field';
 import {
     DisputeKind,
     DisputeReason,
@@ -431,9 +432,9 @@ export const paymentSchema = new Schema<PaymentDocument>(
 );
 
 /**
- * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/money-field`.
+ * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/decimal-field`.
  */
-paymentSchema.plugin(moneyPlugin);
+paymentSchema.plugin(decimalPlugin);
 
 // The staff list: newest first, optionally by status.
 paymentSchema.index({ createdAt: -1 }, { name: 'payments_createdAt' });

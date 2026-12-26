@@ -1,7 +1,7 @@
 /**
  * @module
  * Signup — `POST /account/signup`: validate, gate (breach corpus, anti-automation), then create the
- * account and its starting role in one transaction. Logging in is `./login`.
+ * account. It grants no role: a self-service account has none. Logging in is `./login`.
  */
 
 import { z } from 'zod';
@@ -98,8 +98,8 @@ const guardEmailPolicy = (input: SignupInput): Promise<ResponseSuccess<UserDocum
     );
 
 /**
- * The one database round trip signup can't skip: an email already on an account refuses here,
- * everything else creates one — one `.catch` for both, since a taken email is answered from the
+ * The one database round trip signup can't skip: an email already on an account, or reserved for
+ * one's undo, refuses here, everything else creates one — one `.catch` for both, since a taken email is answered from the
  * same lookup a database error would also throw from.
  */
 const createAccountIfEmailFree = (

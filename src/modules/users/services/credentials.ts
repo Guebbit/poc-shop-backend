@@ -9,6 +9,7 @@ import { DELIVERED_CODE_FIELDS } from '../model';
 import { USER_PROFILE_CHANGED } from '../events';
 import type { DeliveredCodeSlot, DeliveredCodeState, MfaReservation, UserDocument } from '../model';
 import { userRepository, type MfaLockPolicy } from '../repository';
+import { refuseTakenEmail } from './lookups';
 import {
     isEmptyWrite,
     markEntryWritten,
@@ -62,10 +63,9 @@ export const setPassword = (
 
 /**
  * Prove an account's email: stamp `verifiedAt` and save — document-only, per this file's own
- * module docblock. The `unverified` → `customer` promotion that follows a self-service
- * verification is `account`'s own flow's job (`confirmEmailVerification`), not this operation's;
- * see `markVerified` in `account/services/verification.ts` for the same split on the
- * password-reset path. Takes the already-loaded holder of the link, not an id: the caller found
+ * module docblock. No role moves: `verifiedAt` is what turns the computed `unverified` audience
+ * into `customer` (`markVerified` in `account/services/verification.ts` is the password-reset
+ * path). Takes the already-loaded holder of the link, not an id: the caller found
  * it already, and a second fetch here would just be a redundant round trip.
  *
  * @param user - the holder of the link being spent
@@ -100,9 +100,8 @@ const saveAnnouncingEmail = (user: UserDocument, session: ClientSession): Promis
 
 /**
  * Swap a proven `pendingEmail` into `email`, and mark the account verified — the new address just
- * proved itself. Document-only, same split as {@link markEmailVerified}: the caller promotes a
- * still-`unverified` role, since an email change can be the first proof an `unverified` signup
- * ever completes. The sessions end in this same transaction (`bumpSessionEpoch`); purging the links and
+ * proved itself. Sets `verifiedAt` and moves no role: the `unverified` audience is computed, and an
+ * email change can be the first proof such a signup ever completes. The sessions end in this same transaction (`bumpSessionEpoch`); purging the links and
  * session rows that follow is the caller's job, not this operation's.
  *
  * @param user - the holder of the link being spent
@@ -113,21 +112,26 @@ export const applyEmailChange = (
     user: UserDocument,
     newEmail: string,
     session: ClientSession
-): Promise<UserDocument> => {
-    /**
-     * Kept for the undo link: the only copy of the address the account is being moved away from.
-     * Guarded: the driver may run the transaction again, and by then `email` is already the new one.
-     */
-    if (user.email !== newEmail) user.previousEmail = user.email;
-    user.email = newEmail;
-    user.pendingEmail = undefined;
-    user.verifiedAt = new Date();
-    // The address is the recovery channel: whoever held the account under the old one is out now.
-    return userRepository.bumpSessionEpoch(user.id, new Date(), session).then((epoch) => {
-        if (!epoch) throw new MongooseError.DocumentNotFoundError(user.id);
-        return saveAnnouncingEmail(user, session);
+): Promise<UserDocument> =>
+    // The request-time check is too old: another account may have reserved the address since.
+    refuseTakenEmail(newEmail, session).then(() => {
+        /**
+         * The only copy of the address being left, kept for the undo link and only while one is
+         * live: an unproved address gets none. Guarded: the driver may run the transaction again,
+         * and by then `email` is already the new one.
+         */
+        if (user.email !== newEmail)
+            user.previousEmail =
+                user.emailUndoUntil && user.emailUndoUntil > new Date() ? user.email : undefined;
+        user.email = newEmail;
+        user.pendingEmail = undefined;
+        user.verifiedAt = new Date();
+        // The address is the recovery channel: whoever held the account under the old one is out now.
+        return userRepository.bumpSessionEpoch(user.id, new Date(), session).then((epoch) => {
+            if (!epoch) throw new MongooseError.DocumentNotFoundError(user.id);
+            return saveAnnouncingEmail(user, session);
+        });
     });
-};
 
 /**
  * Put back the address held before the last confirmed change — the undo link's action. The old
@@ -482,11 +486,11 @@ export const touchLastActive = (id: string): Promise<void> =>
     userRepository.touchLastActive(id, new Date());
 
 /**
- * Forget the previous email of every account whose undo link has lapsed — the end of the `changed`
- * state. Whole collection: the nightly previous-email sweep is the only caller.
+ * Forget what every ended undo window left behind — the end of the `changed` state. Whole
+ * collection: the nightly previous-email sweep is the only caller.
  *
- * @param keepUserIds - the accounts whose undo link still works; they keep the address
+ * @param now - the moment a window is compared against
  * @returns how many accounts were cleared
  */
-export const clearLapsedPreviousEmail = (keepUserIds: readonly string[]): Promise<number> =>
-    userRepository.clearLapsedPreviousEmail(keepUserIds);
+export const clearLapsedPreviousEmail = (now: Date): Promise<number> =>
+    userRepository.clearLapsedPreviousEmail(now);

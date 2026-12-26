@@ -10,7 +10,7 @@ import { updateStatusIfIn as conditionalStatus } from '@infrastructure/persisten
 import type { ClientSession, PipelineStage, Types } from 'mongoose';
 import { paymentModel, applyPaymentTransform } from './model';
 import { PaymentStatus, PaymentMethod, PaymentAttentionKind, RefundStatus } from '@types';
-import { stringifyDecimals } from '@infrastructure/persistence/money-field';
+import { stringifyDecimals } from '@infrastructure/persistence/decimal-field';
 import type { ReportWindow } from '@infrastructure/persistence/report';
 import { RefundFailureReason, type RefundReason } from '@types';
 import { paymentProviderRegistry } from './providers/registry';

@@ -16,8 +16,8 @@ import { createSearchController } from '@infrastructure/surfaces/create-search-c
 import { paymentService } from '../services';
 
 /**
- * The generated body schema with the transport coercions a query string needs: `page`, `pageSize`,
- * the two amounts and `disputed` arrive as text.
+ * The generated body schema with what a query string needs: the two amounts and `disputed` arrive as
+ * text and are read here; the search factory decodes `page` and `pageSize`.
  */
 const searchPaymentsQuerySchema = SearchPaymentsBody.extend({
     page: pageSchema,

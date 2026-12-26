@@ -16,7 +16,7 @@ import { catchAs, parseBody } from '@infrastructure/http/controller';
 import { GetOrderTimelineQueryParams } from '@api/schemas.zod';
 import type { OrderTimelineResponse } from '@types';
 
-/** The page query: `page`/`pageSize` as the coercing infra pair, both optional (a strict object, so a stray key is a 422). */
+/** The page query: the shared `page`/`pageSize` numbers (`readInput` decodes the text), both optional; strict, so a stray key is a 422. */
 const timelineQuerySchema = GetOrderTimelineQueryParams.extend({
     page: pageSchema,
     pageSize: pageSizeSchema
@@ -34,7 +34,11 @@ export const getOrderTimeline = (
     if (!id) return;
 
     // Query params only: a GET has no body.
-    const query = parseBody(timelineQuerySchema, readInput(request, { surface: 'list' }), response);
+    const query = parseBody(
+        timelineQuerySchema,
+        readInput(request, { surface: 'list', numbers: ['page', 'pageSize'] }),
+        response
+    );
     if (!query) return;
 
     return orderService

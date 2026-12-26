@@ -459,9 +459,9 @@ const byRoleName = new Map<string, RoleLookup>(PRESET_ROLES.map((role) => [role.
 /**
  * A preset role by name, or `undefined` — a plain lookup, not an assertion.
  *
- * Left as `undefined` here rather than thrown, because the two callers need different errors:
- * {@link permissionsOfRole} throws a name-only message, a grants service's `validateGrant`
- * throws a scope-aware one. Neither treats a miss as anything but a mistake — roles are fixed
+ * Left as `undefined` here rather than thrown, because callers need different errors:
+ * {@link permissionsOfRole} throws a name-only message, and a grants service, on a tier that has
+ * one, throws a scope-aware one. Neither treats a miss as anything but a mistake — roles are fixed
  * data (see this module's own docblock), so an unknown name is never a role this deployment
  * simply hasn't heard of yet.
  */
@@ -580,37 +580,30 @@ export const keysInScope = (
  */
 const SYSTEM_ACTOR_ID = 'system';
 
+/** Where a caller acts: a site with its id, or the platform, which has none. */
+export type CallerPlacement =
+    { scope: 'tenant'; tenantId: string } | { scope: 'platform'; tenantId: null };
+
 /**
- * Assemble a `Caller` from its raw fields, `unrestricted` computed rather than trusted —
- * the one shape `callerInScope`'s two branches below build, and a credential resolver
- * builds for a key on every use.
+ * Assemble a `Caller` from its raw fields, `unrestricted` computed rather than trusted — the one
+ * shape `callerInScope`'s return below builds, and a credential resolver builds for a key on every
+ * use.
  *
  * @param id - who they are, `null`/`undefined` for a stranger
- * @param tenantId - the site this caller acts in, or `null` for a platform caller
- * @param scope - which of the two worlds this caller acts in
- * @param permissions - every rule this caller currently holds in `scope`
+ * @param placement - the world this caller acts in, with its site id when it is a tenant's
+ * @param permissions - every rule this caller currently holds in `placement.scope`
  */
 export const assembleCaller = (
     id: string | null | undefined,
-    tenantId: string | null,
-    scope: AuthorizationScope,
+    placement: CallerPlacement,
     permissions: readonly string[]
-): Caller => {
-    const assembled = {
-        id,
-        tenantId,
-        scope,
-        permissions,
-        unrestricted: holdsEveryDeclaredRule(scope, permissions),
-        system: id === SYSTEM_ACTOR_ID
-    };
-    /**
-     * `tenantId` and `scope` are correlated by every caller of this function (`null` only ever
-     * paired with 'platform', a site id only ever paired with 'tenant') — a correlation runtime
-     * code guarantees but the type checker cannot see across four independent parameters.
-     */
-    return assembled as Caller;
-};
+): Caller => ({
+    id,
+    ...placement,
+    permissions,
+    unrestricted: holdsEveryDeclaredRule(placement.scope, permissions),
+    system: id === SYSTEM_ACTOR_ID
+});
 
 /**
  * The `Caller` an `AuthContext` becomes in a named scope — the primitive {@link callerForSubject}
@@ -631,14 +624,15 @@ export function callerInScope(context: AuthContext, scope: AuthorizationScope): 
      * Platform scope is tenant-less by definition; carrying a tenantId here would let a platform
      * rule be narrowed by a site it does not belong to.
      */
-    const tenantId = scope === 'platform' ? null : context.tenantId;
+    const placement: CallerPlacement =
+        scope === 'platform' ? { scope, tenantId: null } : { scope, tenantId: context.tenantId };
     const held = scope === 'platform' ? context.roles.platform : context.roles.tenant;
     /**
      * A staff role grants nothing until an authenticator app is armed: the account keeps what its
      * audience holds (a customer's own rows) and can enrol, nothing more.
      */
     const owned = keysInScope(staffRoleWithheld(context) ? null : held, scope, audienceOf(context));
-    return assembleCaller(context.id, tenantId, scope, cappedByToken(context, scope, owned));
+    return assembleCaller(context.id, placement, cappedByToken(context, scope, owned));
 }
 
 /**
@@ -686,7 +680,7 @@ export const staffRoleWithheld = (
 /**
  * Which scope a SUBJECT's rows live in, read from the rules that declare it.
  *
- * A scope-narrowing rule knows its subject (`Note`, `Locale`) but no single rule, so this is how
+ * A scope-narrowing rule knows its subject (`Note`) but no single rule, so this is how
  * it reaches a caller. Defaults to `tenant` for a subject nothing declares — the narrower of the
  * two, so an unknown subject is restricted rather than opened.
  */
@@ -718,8 +712,8 @@ const declaredRulesOfScope = new Map<AuthorizationScope, readonly string[]>(
 /**
  * Holds every rule a scope declares — the property "unrestricted" actually tests, independent of
  * any particular `Caller` shape. `assembleCaller` calls this directly (a `Caller` isn't built yet
- * at that point — this is what its own `unrestricted` field is filled from). Role names are data a
- * deployment may rename, so the audit trail and domain code read `caller.unrestricted` rather
+ * at that point — this is what its own `unrestricted` field is filled from). Role names are data,
+ * renamed in the roles YAML, so the audit trail and domain code read `caller.unrestricted` rather
  * than comparing a name.
  */
 const holdsEveryDeclaredRule = (
@@ -783,8 +777,8 @@ export const isSystemActor = (caller: AuthContext | undefined): boolean =>
 /**
  * The {@link CallerContext} a cron job hands `recordAudit` for a write nobody at the keyboard
  * asked for — a reaper's own hard delete, not an admin's. `caller` is {@link SYSTEM_ACTOR}'s, so
- * the resulting row's `actorRole` reads the same "unrestricted" way an admin's would; nothing
- * else on `CallerContext` is filled in, since a cron job has no IP, user agent or request id.
+ * the resulting row's `actorRole` is `system`, never `admin`; nothing else on `CallerContext` is
+ * filled in, since a cron job has no IP, user agent or request id.
  *
  * @param subject - the entity being audited, e.g. `'User'` — picks tenant or platform scope the
  * same way {@link callerForSubject} does for the write itself
@@ -798,9 +792,9 @@ export const systemCallerContext = (subject: PermissionSubject): CallerContext =
 /**
  * Is this ROLE unrestricted in its scope — the audit trail's word for "admin"?
  *
- * Roles are data a deployment may rename or add to; the trail's vocabulary is closed and its
- * values outlive them. So the question asked of a role name is never "is it called admin" but
- * "does it hold every rule its scope declares", which stays true through any renaming.
+ * Roles are data: the roles YAML may rename one or add one, while the trail's vocabulary is closed
+ * and its values outlive them. So the question asked of a role name is never "is it called admin"
+ * but "does it hold every rule its scope declares", which stays true through any renaming.
  *
  * @param name - a role name, or `null`/`undefined` for an account with none in that scope
  * @param scope - which world the question is about; the site unless stated

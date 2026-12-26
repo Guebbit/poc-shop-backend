@@ -96,7 +96,7 @@ its own supercronic, so the backup secrets stay out of the `cron` container. See
 | `npm run job reap:orphaned-images`     | 02:03 nightly  | No     | Deletes a stored image or thumbnail no document names, once it is over an hour old.                                                                                                                                            |
 | `npm run job sweep:outbox`             | every minute   | No     | Publishes every due outbox event — the backstop for the writer's own after-commit nudge.                                                                                                                                       |
 | `npm run job reap:inactive-accounts`   | 02:05 nightly  | Yes    | Minimises an account inactive past NODE_INACTIVE_MINIMISE_DAYS; with deletion turned on, warns, then soft-, then hard-deletes one inactive past NODE_INACTIVE_ACCOUNT_DAYS.                                                    |
-| `npm run job reap:previous-emails`     | 02:07 nightly  | Yes    | Forgets the previous email of an account whose undo link has lapsed (sessions and one-time tokens delete themselves at their own expiry date).                                                                                 |
+| `npm run job reap:previous-emails`     | 02:07 nightly  | Yes    | Forgets the previous email and undo dates of an account whose undo window ended, and a change still waiting then (sessions and one-time tokens delete themselves at their own expiry date).                                    |
 | `npm run job reap:account-exports`     | 02:09 nightly  | No     | Deletes built data exports (file and row) past NODE_ACCOUNT_EXPORT_TTL_DAYS; the account can ask again.                                                                                                                        |
 | `npm run job reap:scheduled-deletions` | `13 * * * *`   | Yes    | Erases, cascade included, every account whose owner asked to delete it and whose grace (NODE_ACCOUNT_DELETION_GRACE_DAYS) has run out, then mails the goodbye.                                                                 |
 | `npm run job reap:delivery`            | 02:11 nightly  | No     | Unsets a fulfillment order's hold note and a shipment's loss note once they have not changed for their retention window.                                                                                                       |
@@ -213,9 +213,10 @@ module: reservations in [Reservations](../modules/inventory-reservations.md), th
 refund retry and the lost-webhook reconcile in [payments](../modules/payments.md#one-settlement-transaction),
 a cancel's refund in [the outbox](../understand/outbox.md#limits-on-purpose).
 
-Log lines are Loki's retention, not Mongo's: `docker/observability/loki.config.yaml` sets
-`retention_period: 168h` (7 days) for the local stack. A production deployment tunes this
-independently — it is the one retention window this repo does not read from `.env`.
+Log lines are Loki's retention, not Mongo's: `docker/observability/loki.config.yaml` keeps every line
+7 days (`retention_period: 168h`) and the audit lines 180 (`retention_stream`), in the development and
+the production stack alike. This repo does not read these windows from `.env`: edit the file to change
+them.
 
 The lawful basis behind each of these windows, and the subject-request and breach runbooks that
 sit on top of them, are in [Data Protection](../understand/data-protection.md).

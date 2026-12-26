@@ -308,8 +308,8 @@ const unlessOtherMode =
 export const jwtStrategy: SessionStrategy = {
     mode: 'jwt',
     /**
-     * The refresh cookie opens the two SSE streams and nothing else: every other route takes the
-     * access token as a bearer.
+     * Beside refresh, logout and the provider-connect callback, the refresh cookie opens only the two
+     * SSE streams: every other route takes the access token as a bearer.
      */
     cookieAuthenticates: false,
 

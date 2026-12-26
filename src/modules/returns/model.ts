@@ -15,7 +15,8 @@
 import { model, Schema, Types } from 'mongoose';
 import type { Document, Model } from 'mongoose';
 import { applySerialization } from '@infrastructure/persistence/serialize';
-import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
+import { moneyPath } from '@infrastructure/persistence/money-field';
+import { decimalPlugin } from '@infrastructure/persistence/decimal-field';
 import {
     ReturnDeclineReason,
     ReturnKind,
@@ -194,9 +195,9 @@ export const returnSchema = new Schema<ReturnDocument>(
 );
 
 /**
- * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/money-field`.
+ * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/decimal-field`.
  */
-returnSchema.plugin(moneyPlugin);
+returnSchema.plugin(decimalPlugin);
 
 /**
  * Backs "every return on this order" — the quantity check when a new one is opened, the customer's

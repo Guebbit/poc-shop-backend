@@ -129,26 +129,105 @@ export const verifyRequestEmail = (
  * Email-change notice: sent to the OLD address the moment a change is REQUESTED, not when it
  * completes — a warning that arrives before a takeover is a warning, one that arrives after is a
  * receipt. Carries the one-time undo link, valid for 7 days and kept through a password change:
- * the one thing the old mailbox can do about a change it did not ask for
+ * the one thing the old mailbox can do about a change it did not ask for. An address nobody proved
+ * gets no link, so whoever holds that mailbox cannot act on the account through it.
  *
  * @see docs/modules/account.md#proving-an-address
- * @param undoToken - the plaintext `email-change-undo` token, for the link only
+ * @param undoToken - the plaintext `email-change-undo` token, for the link only; absent for an
+ *   unproved address
  */
 export const emailChangeNoticeEmail = (
     locale: string,
     name: string,
     newEmail: string,
-    undoToken: string
+    undoToken?: string
 ): EmailContent => {
     return accountMail({
         template: 'account.email-change-notice',
         locale,
         name,
-        body: (t) => ({
-            body: t('account.email.email-change-notice.body', { newEmail }),
-            linkLabel: t('account.email.email-change-notice.link-label'),
-            linkUrl: accountFrontendLink('email-undo', { locale, token: undoToken })
-        }),
+        body: (t) =>
+            undoToken === undefined
+                ? { body: t('account.email.email-change-notice.body-unproven') }
+                : {
+                      body: t('account.email.email-change-notice.body', { newEmail }),
+                      linkLabel: t('account.email.email-change-notice.link-label'),
+                      linkUrl: accountFrontendLink('email-undo', { locale, token: undoToken })
+                  },
+        security: true
+    });
+};
+
+/** Provider names as a mail prints them: `google, github` reads `Google, Github`. */
+const providerNames = (providers: readonly string[]): string =>
+    providers.map((provider) => provider.charAt(0).toUpperCase() + provider.slice(1)).join(', ');
+
+/** What an email undo took away and what it left, for {@link emailChangeUndoneEmail}. */
+export interface EmailUndoFacts {
+    /** The account had a password, and it is gone. */
+    passwordCancelled: boolean;
+
+    /** Registry names of the disconnected sign-in providers. */
+    providers: readonly string[];
+
+    /** The authenticator app armed since the change was asked for is gone. */
+    appRemoved: boolean;
+
+    /** An authenticator app is still armed. */
+    appKept: boolean;
+
+    /** Emailed codes are still armed. */
+    emailedCodesKept: boolean;
+
+    /** The undo removed backup codes the account held. */
+    codesRemoved: boolean;
+
+    /** When a deletion the owner can still cancel erases the account, if one is scheduled. */
+    purgeAt?: Date;
+}
+
+/**
+ * Email change undone: sent to the restored address with the link that sets a new password, and
+ * one line per thing the undo took away or left. Its own mail, not the reset one: that one says
+ * "ignore this if you did not ask", and here ignoring it leaves the account with no password.
+ *
+ * @see docs/modules/account-proof-and-export.md#undo-reclaims
+ * @param token - the plaintext reset token, for the link only
+ */
+export const emailChangeUndoneEmail = (
+    locale: string,
+    name: string,
+    token: string,
+    facts: EmailUndoFacts
+): EmailContent => {
+    return accountMail({
+        template: 'account.email-change-undone',
+        locale,
+        name,
+        body: (t) => {
+            const line = (key: string, values: Record<string, string> = {}): string =>
+                t(`account.email.email-change-undone.${key}`, values);
+            return {
+                intro: line('intro'),
+                facts: [
+                    facts.passwordCancelled && line('password-cancelled'),
+                    facts.providers.length > 0 &&
+                        line('providers-removed', { providers: providerNames(facts.providers) }),
+                    facts.appRemoved && line('app-removed'),
+                    facts.appKept && line('app-kept'),
+                    facts.emailedCodesKept &&
+                        [
+                            line('emailed-codes-kept'),
+                            ...(facts.codesRemoved ? [line('new-backup-codes')] : [])
+                        ].join(' '),
+                    facts.purgeAt &&
+                        line('deletion', { date: longUtcDateTime(locale, facts.purgeAt) })
+                ].filter(Boolean),
+                linkLabel: line('link-label'),
+                linkUrl: accountFrontendLink('reset', { locale, token }),
+                expired: line('expired')
+            };
+        },
         security: true
     });
 };
@@ -394,11 +473,7 @@ export const resetConfirmEmail = (
             providers:
                 providers.length > 0
                     ? t('account.email.reset-confirm.providers', {
-                          providers: providers
-                              .map(
-                                  (provider) => provider.charAt(0).toUpperCase() + provider.slice(1)
-                              )
-                              .join(', ')
+                          providers: providerNames(providers)
                       })
                     : t('account.email.reset-confirm.providers-none'),
             advice: t('account.email.reset-confirm.advice')

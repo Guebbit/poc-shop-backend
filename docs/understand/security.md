@@ -24,7 +24,7 @@ A build signs callers in through the sign-in modules it installs; each module's 
 
 ## Where token verification happens
 
-`getAuth` reads the bearer from `Authorization` and asks the sign-in module installed in the kernel's port (`resolveBearer`); with none installed the caller is a guest. A bearer that names no live session is told so with `401` and `WWW-Authenticate: Bearer error="invalid_token"`, never quietly served as a guest (RFC 6750 §3.1). A resolver that compares a secret does so in constant time.
+`getAuth` reads the bearer from `Authorization` and asks the sign-in module installed in the kernel's port (`resolveBearer`); with none installed no bearer names a live session. A bearer that names no live session gets `401` and `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750 §3.1), except on an operation whose contract says `security: []`, which answers it as a guest. Where sessions live in a cookie, a dead session cookie is cleared and the request goes on as a guest; an SSE stream answers `401`. A resolver that compares a secret does so in constant time.
 
 ## Machine-to-machine credentials
 
@@ -180,14 +180,14 @@ One named item per budget the request went through, so a request to a limited ro
 
 ```
 RateLimit-Policy: "global";q=100;w=60, "uploads";q=20;w=60
-RateLimit: "global";r=97;t=41, "uploads";r=19;t=41
+RateLimit: "global";a=97;w=41, "uploads";a=19;w=41
 ```
 
-- The name is the budget's `namespace`, the Namespace column of the table above; `q` is the limit, `w` the window in
-  seconds, `r` what is left, `t` seconds to the reset.
+- The name is the budget's `namespace`, the Namespace column of the table above; `q` is the limit, `w` (in
+  `RateLimit-Policy`) the window in seconds; `a` what is left, `w` (in `RateLimit`) seconds to the reset.
 - A refusal (`429`) carries the same two headers plus `Retry-After`, the same number as
   `details.retryAfter` (at least one second). The refusing budget is always listed in `RateLimit`
-  with `r=0` and `t` equal to `Retry-After`, and named in `details.policy`.
+  with `a=0` and `w` equal to `Retry-After`, and named in `details.policy`.
 - We write them ourselves instead of using express-rate-limit's `draft-8` writer: that one always
   adds `pk`, a truncated unsalted hash of the caller's key (an IPv4 address for the global brake).
   `pk` identifies the caller, so no identifier of the caller is sent.
@@ -236,14 +236,13 @@ against a 31-character subject takes ~45s in one engine.
 
 Full detail: [Why search text is escaped before it reaches `$regex`](./security-decisions.md).
 
-## Redis and RabbitMQ stay plaintext
+## Redis, RabbitMQ, media and telemetry stay plaintext
 
-Redis and RabbitMQ are reached over plaintext on the compose network of the single host, and
-publish no port outside it. Nothing refuses a plaintext URL: a deployment that crosses a network
-sets `rediss://` and `amqps://` itself. Sentry's and GitLab's self-hosted setups make the same
-choice for their own bundled stores.
+Redis, RabbitMQ and the media store are plaintext on the single host's compose network, and so is the helpdesk's
+API where the `helpdesk` profile runs. Telemetry goes to the operator's own endpoint, plaintext unless they set
+`https://`. Each has its own reason.
 
-Full detail: [Redis and RabbitMQ stay plaintext](./security-decisions.md).
+Full detail: [Redis, RabbitMQ, media and telemetry stay plaintext](./security-decisions.md).
 
 ## One environment switch
 

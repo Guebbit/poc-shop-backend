@@ -31,11 +31,11 @@ A deployment runs one of two session modes, picked by `NODE_SESSION_MODE` and ex
 [Two ways to stay signed in](sessions.md). The default, `jwt`, is a **split-token model**:
 
 - **Access token**: short-lived JWT returned by `POST /account/login` and sent on API calls in the `Authorization` header with the Bearer scheme.
-- **Refresh token**: longer-lived JWT stored in the HTTP-only `__Host-session` cookie and used only to mint a new access token (`POST /account/refresh`).
+- **Refresh token**: longer-lived JWT stored in the HTTP-only `__Host-session` cookie. It mints a new access token (`POST /account/refresh`); logout, the SSE streams and the provider-connect callback (`GET /account/oauth/:provider/callback`) read it too; every other route takes the access token.
 
 This keeps normal authenticated requests explicit (client-attached Bearer token), while keeping the refresh token out of JavaScript access (HTTP-only cookie).
 
-In `cookie` mode there is one credential, a random session id kept hashed in the database: an HttpOnly `__Host-session` cookie for a browser, or a `ses_…` Bearer for a client without a cookie jar. Because a cookie rides along on requests the user never meant to make, every state-changing request it authenticates is refused 403 unless its `Origin` is allowed (`getAuth`). A request that names no `Origin` at all passes: curl and a health check are not a browser's cross-origin call.
+In `cookie` mode there is one credential, a random session id kept hashed in the database: an HttpOnly `__Host-session` cookie for a browser, or a `ses_…` Bearer for a client without a cookie jar. Because a cookie rides along on requests the user never meant to make, every state-changing request it authenticates is refused 403 when it names a foreign `Origin` (`getAuth`). A request that names no `Origin` at all passes: curl and a health check are not a browser's cross-origin call.
 
 ## Where token verification happens
 
@@ -55,12 +55,12 @@ with `401` and `WWW-Authenticate: Bearer error="invalid_token"`, and an idle sta
 `401 SESSION_IDLE`. On `invalid_token` the client refreshes and retries as the same person; if the refresh fails
 it falls back to a guest by itself. On `SESSION_IDLE` it tells the user and carries on as a guest.
 
-| Request                                                         | Answer                                         |
-| --------------------------------------------------------------- | ---------------------------------------------- |
-| No credential at all                                            | a guest, as ever                               |
-| A cookie that names no session (`cookie` mode)                  | a guest: a browser sends the cookie unasked    |
-| A bad bearer on an operation that accepts a sign-in             | `401 invalid_token` (`SESSION_IDLE` when idle) |
-| A bad bearer on an operation whose contract says `security: []` | answered as if it were absent                  |
+| Request                                                                              | Answer                                                                                       |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| No credential at all                                                                 | a guest, as ever                                                                             |
+| A cookie that names no session, or an account that may no longer act (`cookie` mode) | a guest; the credential cookie is cleared, the `__Host-isAuth` hint is left for the frontend |
+| A bad bearer on an operation that accepts a sign-in                                  | `401 invalid_token` (`SESSION_IDLE` when idle)                                               |
+| A bad bearer on an operation whose contract says `security: []`                      | answered as if it were absent                                                                |
 
 The exemption is read from the contract, not listed by hand: the generated `OPERATION_ROUTES`
 carries `securityOpenMethods` per path, and `getAuth` matches method and path against it. A new
@@ -100,7 +100,7 @@ The shared [security page](./security.md) describes the limiter every build has.
 A bad credential is recorded one of two ways, by whether somebody could have sent it by accident.
 
 - **An attack** — a forged signature, a malformed value, a revoked `sk_` key — is a stored audit row, a log line and a `security_events_total` count. A revoked key's row names the key (`actorCredentialId`, the public `sk_` + 8 characters), since its secret was right.
-- **Everything else** — an expired, revoked or idle session, an expired key, a key whose owner is banned (`suspended`), a revoked or expired personal token (its owner revokes their own as routine, and anyone could fill the trail with one), or no credential at all on a protected route — is a structured log line (`security.unauthorized`, with the reason, route, method and address, never the token) and, for a stale one, an `auth_stale_credentials_total` count. No row. The line of a banned owner's key says which key it was, and a token's line says its public `pat_` + 8 characters; it comes back when the ban is lifted, so it is not an attack.
+- **Everything else** — an expired, revoked or idle session, an expired key, a key whose owner is banned (`suspended`), a revoked or expired personal token (its owner revokes their own as routine, and anyone could fill the trail with one), or no credential at all on a protected route — is a structured log line (`security.unauthorized`, with the reason, route, method and address, never the token) and, for a stale one, an `auth_stale_credentials_total` count. No row. The line of a banned owner's key says which key it was, and a token's line says its public `pat_` + 8 characters; it comes back when the ban is lifted, so it is not an attack. A session whose account may no longer act is the same kind of line, with the reason `nobody` (`not_authenticated` on a stream opened by cookie), and is not counted.
 
 So the operator's incident feed does not list 401s: a signed-in person's expired tab and an anonymous
 `GET` are routine, and a row each would be a write any caller chooses to make. Find them in the
@@ -214,7 +214,7 @@ email change, both resends, and a data export can each be pointed at a stranger'
 
 ### On the wire and in an outage
 
-A login carries the global brake plus up to four credential budgets in `RateLimit-Policy` (the per-account one is skipped on a familiar device; the device one counts only a forged or stale device cookie): `"credentials-identity";q=10;w=900`, `"credentials-address";q=30;w=900`, `"credentials-block";q=100;w=900`. After a lockout this account's later windows double (up to 7200 s), so `t` and `Retry-After` can exceed `w`; `t` is the real wait. The doubling is in [authentication](defences/authentication.md). Login's challenge gate reads the same per-worker fallback when Redis is down, so it keeps working. A refusal's budget is always listed in `RateLimit` with `r=0` and `t` equal to `Retry-After`, and named in `details.policy`, even a mailbox budget charged by hand that has no `RateLimit-Policy` item. Cooldowns and the 2FA lock send `Retry-After` only.
+A login carries the global brake plus up to four credential budgets in `RateLimit-Policy` (the per-account one is skipped on a familiar device; the device one counts only a forged or stale device cookie): `"credentials-identity";q=10;w=900`, `"credentials-address";q=30;w=900`, `"credentials-block";q=100;w=900`. After a lockout this account's later windows double (up to 7200 s), so the `w` in `RateLimit`, and `Retry-After`, can exceed the policy's `w`; they are the real wait. The doubling is in [authentication](defences/authentication.md). Login's challenge gate reads the same per-worker fallback when Redis is down, so it keeps working. A refusal's budget is always listed in `RateLimit` with `a=0` and `w` equal to `Retry-After`, and named in `details.policy`, even a mailbox budget charged by hand that has no `RateLimit-Policy` item. Cooldowns and the 2FA lock send `Retry-After` only.
 
 ### Signing-key rotation
 
@@ -227,10 +227,10 @@ Full detail: [Signing-key rotation](../modules/account.md#signing-keys).
 
 - **JWT signing (HS256 + secret, key ring)**: prevents token tampering and enforces expiry
   validation; the ring above is what makes rotating the secret not a mass logout.
-- **Refresh cookie flags** (`httpOnly`, `sameSite=lax`, `secure` in production):
+- **Refresh cookie flags** (`httpOnly`, `sameSite=lax`, `secure`):
     - `httpOnly` blocks JavaScript reads of the refresh token.
     - `sameSite=lax` reduces cross-site cookie sending in common CSRF scenarios.
-    - `secure` (production) limits cookie transport to HTTPS.
+    - `secure`, in every environment (the `__Host-` prefix requires it), limits cookie transport to HTTPS.
 - **Server-side refresh-token check**: refresh is accepted only if the signed token still has a live `sessions` row, enabling revocation/logout-all behavior.
 - **Single-use token entropy**: every value stored in `sessions` or `verificationtokens` — refresh sessions, password reset, email verification, account restore — carries at least 128 bits, from `randomBytes(16)` or a signed JWT. Storage is a plain sha256 digest, never the raw value, so a database dump yields nothing usable. Deliberately **not** bcrypt: there is no low-entropy secret to stretch, and a KDF would tax the refresh path every authenticated client hits on a timer.
 - **Single-use tokens are spent atomically**: a token is consumed by one `deleteOne`, never by load-then-`save()`. The operation is idempotent — deleting an already-spent token matches nothing and reports `deletedCount: 0` — and that count is the _only_ thing that distinguishes the winner when the same reset link is followed twice at once. Both callers pass the earlier "does this token exist" read; exactly one sees a non-zero count and proceeds.

@@ -29,6 +29,7 @@ import {
     twoFactorCodeEmail,
     reauthCodeEmail,
     emailChangeNoticeEmail,
+    emailChangeUndoneEmail,
     signInMethodChangedEmail,
     twoFactorChangedEmail,
     twoFactorLockedEmail,
@@ -110,6 +111,15 @@ const contentFor = (locale: string): Record<string, EmailContent> => ({
         'new@example.com',
         'undo-token'
     ),
+    'account.email-change-undone': emailChangeUndoneEmail(locale, 'Ada', 'a-token', {
+        passwordCancelled: true,
+        providers: ['google'],
+        appRemoved: true,
+        appKept: true,
+        emailedCodesKept: true,
+        codesRemoved: true,
+        purgeAt: new Date('2026-11-05T00:00:00Z')
+    }),
     'account.two-factor-changed': twoFactorChangedEmail(locale, 'Ada', 'enrolled', 'email'),
     'account.sign-in-method-changed': signInMethodChangedEmail(locale, 'Ada', 'linked', 'google'),
     'account.two-factor-locked': twoFactorLockedEmail(locale, 'Ada', 15),
@@ -215,6 +225,18 @@ describe('email templates render in every supported locale', () => {
         ]);
 
         expect(english).not.toBe(italian);
+    });
+});
+
+describe('an email-change notice with no undo link', () => {
+    it('renders with no anchor at all', async () => {
+        const content = emailChangeNoticeEmail('en', 'Ada', 'new@example.com');
+        const html = await ejs.renderFile(templateFile(content.template), content.data, {
+            root: process.cwd()
+        });
+
+        expect(html).toContain('use Forgot password');
+        expect(html).not.toContain('<a ');
     });
 });
 

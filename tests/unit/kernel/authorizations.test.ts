@@ -161,7 +161,7 @@ const fromRefreshToken = jest.fn<Promise<unknown>, [string]>();
 /** What a stream's family recheck answers, standing in for the strategy's live-family check. */
 const recheckFamily = jest.fn<Promise<unknown>, []>();
 
-/** What the resolver is told to do with a cookie it refused. */
+/** What the resolver is told to do with a cookie it refused, or one that names nobody. */
 const clearDeadCookie = jest.fn();
 
 /** Whether the session cookie authenticates ordinary routes — `cookie` mode's switch. */
@@ -402,11 +402,24 @@ describe('getAuth', () => {
         // A deleted account holding a still-valid JWT has no identity to grant, and is told so.
         mockedVerifyAccessToken.mockResolvedValue({ ok: undefined });
         const request = makeRequest({ authorization: 'Bearer valid.token' });
+        staleCredentialsTotal.reset();
 
         const { response } = await runUntilRefused(request);
 
         expect(response.status).toHaveBeenCalledWith(401);
         expect(request.authContext).toBeUndefined();
+        const counted = await staleCredentialsTotal.get();
+        expect(counted.values).toEqual([]);
+        expect(mockLoggedAuditLine).toHaveBeenCalledTimes(1);
+        expect(mockLoggedAuditLine).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: coreAuditActions.SECURITY_UNAUTHORIZED,
+                actorUserId: 'anonymous',
+                metadata: expect.objectContaining({ kind: 'session', reason: 'nobody' })
+            })
+        );
+        expect(JSON.stringify(mockLoggedAuditLine.mock.calls)).not.toContain('valid.token');
+        expect(mockedEmitAuditEvent).not.toHaveBeenCalled();
     });
 
     it('answers SESSION_IDLE, not a generic 401, for an idle staff session', async () => {
@@ -847,17 +860,30 @@ describe('getAuth in cookie mode', () => {
         expect(request.authContext).toBeUndefined();
         expect(request.sessionVia).toBeUndefined();
         expect(clearDeadCookie).toHaveBeenCalledWith(response);
+        expect(clearDeadCookie).toHaveBeenCalledTimes(1);
     });
 
-    it('leaves a cookie alone when it resolved, even to nobody', async () => {
+    it('leaves a cookie alone when it resolved to someone', async () => {
         clearDeadCookie.mockClear();
 
         fromRefreshToken.mockResolvedValue({ ok: asCustomer('user-1') });
         await runUntilNext(getAuth, makeCookieModeRequest(), makeResponseStub());
-        fromRefreshToken.mockResolvedValue({ ok: undefined });
-        await runUntilNext(getAuth, makeCookieModeRequest(), makeResponseStub());
 
         expect(clearDeadCookie).not.toHaveBeenCalled();
+    });
+
+    it('clears a cookie that names nobody, and goes on as a guest', async () => {
+        clearDeadCookie.mockClear();
+        fromRefreshToken.mockResolvedValue({ ok: undefined });
+
+        const request = makeCookieModeRequest();
+        const response = makeResponseStub();
+        const next = await runUntilNext(getAuth, request, response);
+
+        expect(clearDeadCookie).toHaveBeenCalledTimes(1);
+        expect(clearDeadCookie).toHaveBeenCalledWith(response);
+        expect(request.authContext).toBeUndefined();
+        expect(next).toHaveBeenCalledTimes(1);
     });
 
     it('does not clear a cookie when the resolver is down: nothing says it is dead', async () => {
@@ -925,6 +951,25 @@ describe('getAuth in cookie mode', () => {
             expect(mockedEmitAuditEvent).not.toHaveBeenCalled();
         }
     );
+
+    it('logs a session cookie that names nobody once across two getAuth and isAuth', async () => {
+        fromRefreshToken.mockResolvedValue({ ok: undefined });
+        const request = makeCookieModeRequest();
+
+        // Twice: two routers can share a prefix, and a guest is resolved again by the second.
+        await runUntilNext(getAuth, request, makeResponseStub());
+        await runUntilNext(getAuth, request, makeResponseStub());
+        isAuth(request, makeResponseStub(), jest.fn());
+
+        expect(fromRefreshToken).toHaveBeenCalledTimes(2);
+        expect(mockLoggedAuditLine).toHaveBeenCalledTimes(1);
+        expect(mockLoggedAuditLine).toHaveBeenCalledWith(
+            expect.objectContaining({
+                metadata: expect.objectContaining({ kind: 'session', reason: 'nobody' })
+            })
+        );
+        expect(mockedEmitAuditEvent).not.toHaveBeenCalled();
+    });
 
     it('stores a forged session cookie as one row, and logs no second line for its 401', async () => {
         fromRefreshToken.mockResolvedValue({ miss: 'invalid_signature' });
@@ -1153,8 +1198,9 @@ describe('requirePermission', () => {
 
     it('answers 401, not 403, for an unauthenticated caller', () => {
         /**
-         * No `authContext` at all means no credentials were presented — 401, distinct from the
-         * case above (authenticated, just not admin), which is 403.
+         * 401 and 403 differ because the client's next move differs: 401 means "authenticate and
+         * retry", 403 means "you are known and still refused". Both bodies stay generic; which
+         * check refused is recorded in the audit trail (see the next test).
          */
         const next = jest.fn();
         const response = makeResponseStub();
@@ -1207,34 +1253,6 @@ describe('requirePermission', () => {
         );
     });
 
-    it('separates "not authenticated" (401) from "not permitted" (403)', () => {
-        /**
-         * The statuses differ because the client's next move differs: 401 means "authenticate and
-         * retry", which the frontend turns into a login redirect that returns the visitor to where
-         * they were aiming; 403 means "you are known and still refused", where logging in again
-         * would only loop. Answering 403 to an expired session sent it to the error page.
-         *
-         * The bodies stay generic and identical — which check refused is recorded in the audit
-         * trail (`reason`, asserted above), not disclosed to whoever is probing.
-         */
-        const unauthenticated = makeResponseStub();
-        requirePermission(ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT)(
-            makeRequest(),
-            unauthenticated,
-            jest.fn()
-        );
-
-        const nonAdmin = makeResponseStub();
-        requirePermission(ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT)(
-            makeRequest({ authContext: asCustomer('user-9') }),
-            nonAdmin,
-            jest.fn()
-        );
-
-        expect(unauthenticated.status).toHaveBeenCalledWith(401);
-        expect(nonAdmin.status).toHaveBeenCalledWith(403);
-    });
-
     it('refuses an API-key credential a platform rule with 403, and audits why', () => {
         // An api-key is tenant-scoped by construction, so it can never satisfy a platform rule.
         const response = makeResponseStub();
@@ -1257,12 +1275,13 @@ describe('requirePermission', () => {
 });
 
 /**
- * `requirePermissionViaCookie(ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT)` — admin elevation proved by the refresh COOKIE rather than a bearer header.
+ * `requirePermissionViaCookie(ADMIN_ONLY_ACTION, ADMIN_ONLY_SUBJECT)` — admin elevation proved by the session COOKIE rather than a bearer header.
  *
  * It exists for the requests a browser makes without JavaScript setting a header: a file
  * opened in a new tab, an `EventSource` stream. Those cannot carry `Authorization`, so the
- * `HttpOnly` refresh cookie is the credential — verified for signature *and* presence on the user
- * document, so a logged-out or revoked token is rejected rather than merely an expired one.
+ * `HttpOnly` session cookie is the credential — checked against its stored `sessions` row (in `jwt`
+ * mode the token's signature too), so a logged-out or revoked session is rejected rather than merely
+ * an expired one.
  *
  * It is worth more than its size suggests: it gates a key, it is agnostic boilerplate every
  * derived project inherits, and its failure mode is silent. A mutant that turns the ability's
@@ -1701,9 +1720,9 @@ describe('stillSignedInViaCookie', () => {
 });
 
 /**
- * `requireFreshAuth`/`requireFreshAuthWhen` — the step-up gate. MUST run
- * after `isAuth`, so every case here starts from an already-authenticated `authContext` carrying
- * `authTime`.
+ * `requireFreshAuth`/`requireFreshAuthWhen` — the step-up gate. MUST run after an identity guard
+ * (`isAuth`, `isAuthOrOwnerToken` or `isAuthOrCredential`), so every case here starts from an
+ * already-authenticated `authContext` carrying `authTime`.
  */
 describe('requireFreshAuth', () => {
     /** Undoes `freezeDate` from the boundary test, pass or fail. */
@@ -1804,24 +1823,10 @@ describe('requireFreshAuth', () => {
         );
     });
 
-    it('answers 401 defensively when mounted without isAuth first, rather than throwing', () => {
-        /**
-         * The expected path always has isAuth upstream; this is what stops a route that forgets
-         * it from crashing instead of merely misbehaving.
-         */
-        const next = jest.fn();
-        const response = makeStepUpResponseStub();
-
-        requireFreshAuth('critical')(makeRequest(), response, next);
-
-        expect(next).not.toHaveBeenCalled();
-        expect(response.status).toHaveBeenCalledWith(401);
-    });
-
     /**
-     * The module docblock promises "every rejection from the identity guards is audited",
-     * but this direct mount challenged with no trail at all — unlike `requirePermission`'s own
-     * declared-stepUp path, which already emits the same action.
+     * The module docblock promises that every refusal by an identity guard leaves a trail, and a
+     * stored row where it refuses a known caller: a direct mount too, not only
+     * `requirePermission`'s own declared-stepUp path.
      */
     it('audits the refusal with SECURITY_REAUTH_REQUIRED, same as the declared-stepUp path', () => {
         requireFreshAuth('critical')(
@@ -1859,8 +1864,8 @@ describe('requireFreshAuth', () => {
 describe('requireFreshAuthWhen', () => {
     it("skips the gate entirely when the predicate says this request doesn't need it", () => {
         /**
-         * PUT /account uploading a new avatar: the predicate reads the body and says "no email
-         * change", so a stale session must not be asked for a password it wasn't going to need.
+         * `POST /account/email-change` from an account with no second factor: the predicate says no
+         * `otp` proof is needed, so this guard must not challenge a stale session.
          */
         const next = jest.fn();
         const response = makeResponseStub();

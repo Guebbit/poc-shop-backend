@@ -31,7 +31,7 @@ This stack is **container-first**: the shipped `.env` uses compose service hostn
 ```mermaid
 flowchart TD
     Clone(["Fresh clone"]) --> Install["npm install"]
-    Install --> Setup["npm run setup\ncreates .env, fills every secret"]
+    Install --> Setup["npm run setup\ncreates .env, fills your own secrets"]
     Setup --> Up["npm run compose:up\n(or compose:up:full)"]
     Up --> Boot["app container runs\nnpm run db:bootstrap on its own"]
     Boot --> Ready(["Seeded API on :3000"])
@@ -43,7 +43,8 @@ flowchart TD
 ```
 
 1. `npm install`
-2. `npm run setup`: creates `.env` from `.env-example` and fills every secret the app refuses to boot without.
+2. `npm run setup`: creates `.env` from `.env-example` and fills every secret of your own the app refuses to boot without.
+   A payment provider's value, `NODE_PAYMENT_WEBHOOK_SECRET`, is theirs: it keeps the placeholder until you paste it.
 3. `npm run compose:up` for the lean default, or `npm run compose:up:full`.
 4. Check it worked, below.
 

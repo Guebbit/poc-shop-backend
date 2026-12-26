@@ -111,7 +111,8 @@ flowchart TD
 ```
 
 - **Which keys.** Read off the enabled modules' config slices and the app tier, not a list kept
-  here. A new module's secret is covered the day it declares one.
+  here. A new module's secret is covered the day it declares one. Only keys an operator generates (a rule
+  with `minBytes`): RabbitMQ's `guest` login is refused in a deployment, but it is no key to fill.
 - **Exact match only.** A line is replaced when it reads exactly `KEY=<placeholder>`. A value
   already filled, or set to anything else, is never touched.
 - **Left to the operator.** A field with no placeholder (`NODE_URL`, `NODE_CORS_ORIGIN`) names no
@@ -122,8 +123,8 @@ flowchart TD
 - **Re-running.** Once nothing reads a placeholder, `.env` is left as it is; the token file is
   rewritten with the same value.
 
-`tests/unit/scripts/setup/first-run.test.ts` fills every placeholder a slice refuses at boot,
-straight from `.env-example`.
+`tests/unit/scripts/setup/first-run.test.ts` fills the same keys (placeholders with `minBytes`; the
+broker login is refused, never filled) straight from `.env-example`, and checks the app boots.
 
 ## Two kinds of rule
 
@@ -199,6 +200,13 @@ flowchart LR
 | `NODE_*` only            | `GIT_INDEX_FILE` and friends name a file for another tool, not a secret for this app |
 | Never into `process.env` | That would hand the value to every child process again                               |
 | An unreadable file stops | The error names the variable and path, never a value                                 |
+
+**Why files are enough, with no vault.** ASVS 13.3.1 asks for a secrets manager such as a key vault;
+mounted files are a deviation from it. The stack is one host, each file is mounted only into the
+services that need it, and nothing ties it to a hosting provider. Not every secret is a file on the
+bundled stack. Garage reads its key secret only from the environment, so `MEDIA_SECRET_KEY` sits in
+the client `.env`, which compose passes to Garage and also loads as the app's `env_file`. An admin
+key, where the tier has one, sits in that `.env` too: the compose file mounts no file for it.
 
 **Connection URLs carry no password.** The URL stays in plain config; each password is its own
 variable, and the loader merges it into the URL, replacing any it carried:

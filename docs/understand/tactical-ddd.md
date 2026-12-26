@@ -170,14 +170,16 @@ needs no flag: the control stays enabled, the door refuses, and the client rende
 
 ### The boundary, which is the whole design
 
-`openapi.yaml` types every monetary field `number`/`double`, and nothing about that moved. What
-changed is the arithmetic _between_ the boundaries.
+The contract's type for an amount is a decimal string (`DecimalAmount` in `openapi.root.yaml`),
+padded to the currency's places; rates stay numbers. The arithmetic _between_ the boundaries runs in
+integers.
 
 ### At rest: Decimal128
 
 A stored amount is a BSON `Decimal128`, MongoDB's own recommendation for money (a `double` is
 "unsuitable for monetary arithmetic"). It is exact on disk and in the database, so a `$sum` over it
-needs no conversion. Nothing above the persistence layer sees one.
+needs no conversion. A hydrated, lean or JSON read hands it up as decimal text; `toObject()` and an
+aggregation hand back the stored `Decimal128`.
 
 ### Which decimals a currency has
 
