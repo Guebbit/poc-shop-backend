@@ -16,6 +16,7 @@ import {
     type Repository
 } from '@infrastructure/persistence/create-repository';
 import { TaskCategory, TaskKind, TaskLinkType, TaskSource, TaskStatus } from '@types';
+import type { TaskLink, TaskReview } from '@types';
 import { updateStatusIfIn as conditionalStatus } from '@infrastructure/persistence/conditional-status';
 import type { StoredTask } from './presenter';
 import { DUE_SOON_MS, OPEN_STATUSES, type OwnTasksFilter, type TaskPatch } from './domain';
@@ -98,11 +99,10 @@ export interface NewSystemTask {
     routeSet: string;
     /** The staff screen that does the work, handed over by the opener. */
     work?: string | undefined;
-    link: { type: TaskLinkType; id: string };
+    links: TaskLink[];
+    review: TaskReview;
     openKey: string;
     subjectId?: string;
-    subject: string;
-    message: string;
     dueAt: Date;
     noDueSoon?: true | undefined;
     eventId?: string | undefined;
@@ -246,11 +246,10 @@ export const taskRepository: TaskRepository = {
                 kind: opening.kind,
                 routeSet: opening.routeSet,
                 ...(opening.work ? { work: opening.work } : {}),
-                link: opening.link,
+                links: opening.links,
+                review: opening.review,
                 openKey: opening.openKey,
                 ...(opening.subjectId ? { subjectId: toObjectId(opening.subjectId) } : {}),
-                subject: opening.subject,
-                message: opening.message,
                 dueAt: opening.dueAt,
                 ...(opening.noDueSoon ? { noDueSoon: true } : {}),
                 lastSeenAt: opening.now,
@@ -309,7 +308,7 @@ export const taskRepository: TaskRepository = {
                 {
                     source: TaskSource.system,
                     subjectId: toObjectId(userId),
-                    'link.type': { $in: LINKS_THAT_GO_WITH_THE_PERSON }
+                    'links.type': { $in: LINKS_THAT_GO_WITH_THE_PERSON }
                 },
                 { session }
             )

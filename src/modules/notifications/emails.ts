@@ -14,16 +14,17 @@ import { frontendLink } from '@infrastructure/http/frontend-link';
 import type { StaffLink, StaffNoticeBody } from './staff-routing';
 
 /**
- * The words a task mail names the task by: its kind, and for a contact message its category.
- * Both are closed codes, so the mail carries nothing the visitor typed.
+ * The words a task mail names the task by: a review by its reason, a contact message by its kind
+ * and category. All are closed codes, so the mail carries nothing the visitor typed.
  *
  * @param t - the recipient's translator
  * @param parameters - the task notice's params
  */
 const taskWhat = (
     t: ReturnType<typeof translator>,
-    parameters: { kind: string; category?: string }
+    parameters: { kind: string; reason?: string; category?: string }
 ): string => {
+    if (parameters.reason) return t(`tasks.review-reason.${parameters.reason}`);
     const kind = t(`tasks.task-kind.${parameters.kind}`);
     if (parameters.kind !== 'contact') return kind;
     // "Uncategorised" when the visitor chose none: the mail must not look broken.

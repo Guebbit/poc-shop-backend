@@ -60,6 +60,7 @@ import {
 } from '@modules/payments';
 import { RETURN_CLOSED_BY_HAND, RETURN_REQUESTED } from '@modules/returns';
 import { STOCK_ALERT_SENT } from '@modules/stock-alerts';
+import { TASK_CLOSED } from '@modules/tasks';
 import { TAX_RATE_ADDED } from '@modules/tax-rules';
 import { WISHLIST_ITEMS_REMOVED } from '@modules/wishlist';
 import { shopTasksConfig } from './config';
@@ -142,6 +143,7 @@ export default {
         onDomainEvent(ORDER_PURCHASE_HOLD_PLACED, shopTasksService.onPurchaseHoldPlaced);
         onDomainEvent(PURCHASE_HOLD_REVIEW_FLAGGED, shopTasksService.onReviewFlagged);
         onDomainEvent(PURCHASE_HOLD_REVIEW_CLEARED, shopTasksService.onReviewCleared);
+        onDomainEvent(TASK_CLOSED, shopTasksService.onTaskClosed);
         onDomainEvent(RETURN_REQUESTED, shopTasksService.onReturnRequested);
     },
     locales: path.join(__dirname, 'locales'),

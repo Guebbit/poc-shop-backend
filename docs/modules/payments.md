@@ -115,7 +115,7 @@ key, for as long as it takes. A hand-paid order opens its record too and waits f
 it shows on the needs-attention list as `manual_refund_owed`, and `settleRefundByHand` (the
 operator confirming the money went back) is what settles it. Opening that record announces
 `payment.refund_owed_by_hand` in the same transaction, and [tasks](./tasks.md#system-tasks) opens a
-`manual_refund_owed` task from it; a refusal that ends the retrying (`payment.refund_failed` with
+`manual_refund_owed` review from it; a refusal that ends the retrying (`payment.refund_failed` with
 `final: true`), an amount mismatch, a dispute and a dashboard refund the import could not record
 (`payment.refund_unrecorded`) open theirs the same way.
 
@@ -489,7 +489,8 @@ dispute still open (or a refund settled meanwhile) changes which refunds qualify
 - **Replace, not touch.** A later event for a refund shares its to-do key with the one the earlier
   event opened. `shop-tasks` hands the tasks engine `replaceOpen` for every one that is not
   `markedReturned`: after the redelivery check, in the same transaction, an open to-do with other
-  words is closed and the new one opens; one with the same words is only touched. A redelivery of
+  figures is closed (outcome `replaced`) and the new one opens; one with the same figures is only
+  touched. A redelivery of
   either event is then a no-op, so it cannot close the to-do the other opened.
 
 See [Disputes](#disputes).

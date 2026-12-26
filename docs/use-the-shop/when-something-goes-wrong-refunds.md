@@ -137,7 +137,8 @@ told their money is back.
 If the refund pays a return or a withdrawal, the "needs attention" list also shows **how many days are
 left** to pay it back. The law (EU Consumer Rights Directive, Art. 13) gives you 14 days from the
 day you were told of the withdrawal (the goods arriving later never moves that date); after that
-the row says how late it is. The row also says which rule the date follows: **withdrawal**, or
+the row says how late it is. A to-do about that refund is due after the payments window (an hour unless
+your shop changed it), or a day before the legal date if that comes first. The row also says which rule the date follows: **withdrawal**, or
 **faulty item**, which is due as soon as the goods or the buyer's proof of sending came. Any other refund shows only its age.
 
 If the reason reads **provider unavailable** or **no usable reason**, there is no Mark returned
@@ -199,8 +200,10 @@ If you had already refunded part of the payment, the row says how much: that ref
 2. Send the evidence there: proof of delivery, the tracking page, the order and the emails, and any
    refund you already made.
 3. Wait for the bank. The banner updates by itself when the provider reports a decision. Your to-do
-   changes with it: once the provider says the evidence is under review, the "send proof" to-do closes
-   and a quiet "waiting for the bank" one takes its place, closed when the bank decides.
+   changes with it: if the provider moves the date for your evidence, a new to-do with the new date
+   replaces the old one; once the provider says the evidence is under review, the "Dispute: evidence
+   needed" to-do closes and a quiet "Dispute: waiting for the bank" one takes its place, closed when
+   the bank decides.
 
 If the shop **wins**, the money comes back to you and the refund button returns. If it **loses**, the
 bank keeps the money: what you can still refund is reduced by that amount. If the goods came back,
@@ -217,8 +220,8 @@ is, you have two buttons on it (**Mark returned** and **Cancel refund**), and th
 money in any of them, it says the buyer already has it, even when the last dispute ended won. The app
 cannot tell which dispute held the refund, so check each one in the provider's dashboard before you
 press anything. Whenever a later dispute changes the outcome while the refund is still refused (a lost
-one is won, or another one is lost), the to-do is replaced by a new one that says the new outcome; a
-replaced to-do is closed with a note, and one whose words did not change stays as it is. After a late
+one is won, or another one is lost), the to-do is replaced by a new one that says the new outcome; the
+replaced to-do is closed as **replaced**, and one that would say the same stays as it is. After a late
 win it says "first lost, then won": cancel the refund and refund by card. If you had already pressed
 **Mark returned**, the buyer is owed again and a new to-do says so.
 One case stays yours to judge: two lost disputes, where the refund may be tied to the wrong one. The
@@ -236,8 +239,8 @@ in the dashboard, press **Re-sync refunds** on the payment, and close the to-do.
 typed in by hand: closing one would unlock **Mark returned** and **Cancel refund** by mistake.
 
 A dispute in **another currency** than the payment is shown like any other, but the shop does not
-subtract it from what you can refund. When it ends lost, its to-do closes with "check the amount":
-look at it in the provider's dashboard before any refund or return.
+subtract it from what you can refund. When it ends lost, its to-do closes naming both currencies:
+look at the amount in the provider's dashboard before any refund or return.
 
 ::: warning Do not refund a payment under a chargeback
 The bank already took the money back. A refund on top pays the buyer twice, and the shop cannot get

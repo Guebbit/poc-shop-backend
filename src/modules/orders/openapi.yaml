@@ -3373,8 +3373,8 @@ components:
                     format: date-time
                     description: >-
                         When the shop's rule flagged this account for staff review after repeated
-                        cancellations. It stays until a staff member sets or lifts a hold, even after
-                        the automatic hold ended by itself.
+                        cancellations. It stays until a staff member sets or lifts a hold, or closes the
+                        account's review, even after the automatic hold ended by itself.
 
         # One row of the staff list, and what `place` and `lift` answer: the account's identity beside
         # its standing, so a screen needs no second read to say whose it is.

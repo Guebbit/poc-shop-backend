@@ -203,7 +203,7 @@ stateDiagram-v2
   it bounced. It is only for a refund that HAD settled (`reversedAfterSettling` on the record); the
   provider refusing an open one shows as `refused_refund`, with `reversedAt` as the once-guard.
   A refund that settled and came back cannot be cancelled (it has its credit note): only paid by hand.
-  `payment.refund_reversed` also opens a `refund_reversed` to-do for `PaymentRefunding`, closed when
+  `payment.refund_reversed` also opens a `refund_reversed` review for `PaymentRefunding`, closed when
   the refund is marked returned (see [shop-tasks](./shop-tasks.md#the-shop-s-to-dos)).
 
 ### Telling the buyer their refund cannot reach the card {#telling-the-buyer}
@@ -268,13 +268,13 @@ flowchart TD
 - **A refund the import cannot record tells staff.** Two cases, one event, `payment.refund_unrecorded`
   (through the outbox, in a transaction of its own): the import lost its race on the running total on
   every attempt (the first and three re-reads), or the refund is in another currency than the payment
-  (never converted). `shop-tasks` opens a `refund_unrecorded` to-do for `PaymentRefunding`, closed by
+  (never converted). `shop-tasks` opens a `refund_unrecorded` review for `PaymentRefunding`, closed by
   staff; the open one is touched, not doubled, when it comes again. The webhook still answers 204:
   a provider retry cannot fix either cause.
 - **A return that asks for more than is left tells staff.** `openReturnRefund` clamps a return's
   refund to what the payment has left. When it opens less than the return asked, or nothing, it
   writes `payment.return_refund_short` (outbox, in the return's own transaction: asked, opened,
-  currency, and a `cause`: `no_payment`, `used_up`, or `chargeback_lost` when the buyer's bank already took the money back) and `shop-tasks` opens a `return_refund_short` to-do for the return. A receipt that
+  currency, and a `cause`: `no_payment`, `used_up`, or `chargeback_lost` when the buyer's bank already took the money back) and `shop-tasks` opens a `return_refund_short` review for the return. A receipt that
   opened nothing leaves the return `received`. See
   [A return the payment could not pay in full](./shop-tasks-todos.md).
 - **Re-sync refunds.** `POST /payments/{id}/refunds/sync` (`syncRefunds`) runs the same idempotent

@@ -16,7 +16,7 @@ import { invoicingService } from '@modules/invoicing';
 import { resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { settleOutboxNudges } from '@kernel/outbox';
-import { TaskKind } from '@types';
+import { TaskReason } from '@types';
 import { cartService } from '../../services';
 import { enabledModules } from '../../../../modules';
 
@@ -105,7 +105,7 @@ describe('digital content to another EU country', () => {
         );
         const tasks = await findAllTasks();
         expect(
-            tasks.filter((task) => task.kind === TaskKind.digital_cross_border_paused)
+            tasks.filter((task) => task.review?.reason === TaskReason.digital_cross_border_paused)
         ).toHaveLength(1);
     });
 

@@ -334,7 +334,7 @@ flowchart LR
 ## Who is told {#who-is-told}
 
 A checkout refused because digital goods would pass the stop mark or the EU-wide threshold announces `cart.digital_cross_border_paused`
-**in-process** (a refusal commits nothing for an outbox row to join). `shop-tasks` opens `digital_cross_border_paused` for the holders of
+**in-process** (a refusal commits nothing for an outbox row to join). `shop-tasks` opens the review `digital_cross_border_paused` for the holders of
 `InvoicingSettingManagement`; the open to-do is touched, not doubled, by the next refusal. The buyer is told the refusal only: see
 [cart-checkout](./cart-checkout.md#digital-sales-across-a-border).
 

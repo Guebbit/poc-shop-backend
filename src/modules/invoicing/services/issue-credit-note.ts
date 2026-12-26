@@ -167,7 +167,8 @@ const announceShort = (
                 ),
                 currency
             ),
-            uncovered: toDecimalString(toMinorUnits(uncovered, currency), currency)
+            uncovered: toDecimalString(toMinorUnits(uncovered, currency), currency),
+            currency
         },
         input.orderId,
         session

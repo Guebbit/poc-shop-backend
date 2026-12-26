@@ -233,7 +233,8 @@ export const announceNearPause = (
                 orderId,
                 year: yearInZone(issuedAt, shopTimezone()),
                 count: toDecimalString(count, currency),
-                stopMark: toDecimalString(toMinorUnits(stopMark, currency), currency)
+                stopMark: toDecimalString(toMinorUnits(stopMark, currency), currency),
+                currency
             },
             orderId,
             session

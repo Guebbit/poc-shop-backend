@@ -147,7 +147,7 @@ Right after the billing address is resolved, checkout asks `invoicing` ([the dig
 - **`422 CART_DIGITAL_COUNTRY_NOT_SUPPORTED`** — the billing country is outside the EU: the shop does not sell digital content there. The buyer picks another billing address.
 - **`409 CART_DIGITAL_CROSS_BORDER_PAUSED`** — last year's count went over the threshold, or this year's count plus this basket would pass the shop's stop mark.
   Nothing the buyer can fix. The refusal commits nothing, so no outbox row can join it: `cart.digital_cross_border_paused` is **in-process**, re-sent by every
-  refusal, and the `digital_cross_border_paused` to-do it opens is only touched again. Who is told: the holders of `InvoicingSettingManagement`.
+  refusal, and the `digital_cross_border_paused` review it opens is only touched again. Who is told: the holders of `InvoicingSettingManagement`.
 
 The 90 % warning is not here: it fires at issue (`invoicing.digital_cross_border_near_pause`). **Staff-placed orders (`POST /orders`) are not checked:** they have no billing country at placing and are
 paid by a hand-recorded payment, which the after-payment `payment.digital_country_unverified` to-do ([payments](./payments-settlement.md#digital-country)) covers.

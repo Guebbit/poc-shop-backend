@@ -202,13 +202,14 @@ flowchart LR
   One of them, `shop-tasks.staff.outcome-unknown` (mail `now`), is written in-process from the
   idempotency ledger when a refund, a ship or a stock write has a key whose outcome is unknown.
 - **Task notices.** The task codes name their sets per notice (`per-notice` in the route
-  table): the set of the opened task's kind. Params are the task id, its kind and a contact
-  message's category, nothing the visitor typed. A contact message is the bell's alone for each
+  table): the route set of the opened task. Params are the task id, its kind, a review's reason
+  and a contact message's category, nothing the visitor typed. A contact message is the bell's alone for each
   person (`notifyTaskStaff` turns `email` off for the kind `contact`, on `task-opened`,
   `task-due-soon` and `task-overdue`): it is answered from the main mailbox, which the tasks module mails every time
-  ([`tasks`](./tasks.md#who-is-told)). Account-review and export-failed keep their mail. The
-  words for a task's kind and category (`tasks.task-kind.*`, `tasks.task-category.*`) live in the
-  `tasks` locales, contributed by `notifications` and `shop-tasks` for the kinds they add.
+  ([`tasks`](./tasks.md#who-is-told)). A review keeps its mail. The words a mail names a task by
+  (`tasks.review-reason.*` for a review, `tasks.task-kind.*` and `tasks.task-category.*` for a
+  contact message) live in the `tasks` locales, contributed by `notifications` and, for its own
+  reasons, `shop-tasks`.
 
 ## Summary rows
 

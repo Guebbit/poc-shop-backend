@@ -4,7 +4,7 @@
  * Which status may go where, which stamps each move owes, and the dedup key.
  */
 
-import { TaskStatus } from '@types';
+import { TaskLinkType, TaskReason, TaskStatus } from '@types';
 import {
     initialTaskStatus,
     isOpen,
@@ -25,7 +25,6 @@ const EARLIER = new Date('2030-04-01T10:00:00Z');
 const facts = (overrides: Partial<TaskFacts> = {}): TaskFacts => ({
     status: TaskStatus.new,
     assigned: false,
-    kind: 'contact',
     ...overrides
 });
 
@@ -119,23 +118,23 @@ describe('reopen', () => {
         });
     });
 
-    it('clears closedAt and resolution, so the retention clock stops', () => {
+    it('clears closedAt, resolution and outcome, so the retention clock stops', () => {
         expect(reopen(facts({ status: TaskStatus.resolved }))).toMatchObject({
-            patch: { unset: ['closedAt', 'resolution'] }
+            patch: { unset: ['closedAt', 'resolution', 'outcome'] }
         });
     });
 
-    it('restores the dedup key of a linked task and not of a visitor message', () => {
-        const linked = reopen(
+    it('restores the dedup key of a review and not of a visitor message', () => {
+        const review = reopen(
             facts({
                 status: TaskStatus.resolved,
-                kind: 'export_failed',
-                link: { type: 'export', id: 'e1' }
+                reason: TaskReason.export_failed,
+                links: [{ type: TaskLinkType.export, id: 'e1' }]
             })
         );
 
-        expect(linked).toMatchObject({
-            patch: { set: { openKey: 'export_failed:export:e1' } }
+        expect(review).toMatchObject({
+            patch: { set: { openKey: 'review:export_failed:export:e1' } }
         });
         expect(reopen(facts({ status: TaskStatus.resolved }))).not.toHaveProperty(
             'patch.set.openKey'
@@ -150,9 +149,21 @@ describe('reopen', () => {
 });
 
 describe('openKeyOf', () => {
-    it('is kind, link type and link id', () => {
-        expect(openKeyOf('export_failed', { type: 'export', id: 'e9' })).toBe(
-            'export_failed:export:e9'
+    const user = { type: TaskLinkType.user, id: 'u1' };
+    const exported = { type: TaskLinkType.export, id: 'e9' };
+
+    it('is the reason and the links, sorted by type then id', () => {
+        expect(openKeyOf(TaskReason.export_failed, [user, exported])).toBe(
+            'review:export_failed:export:e9|user:u1'
+        );
+        expect(openKeyOf(TaskReason.export_failed, [exported, user])).toBe(
+            openKeyOf(TaskReason.export_failed, [user, exported])
+        );
+    });
+
+    it('differs by reason on the same records', () => {
+        expect(openKeyOf(TaskReason.account_review, [user])).not.toBe(
+            openKeyOf(TaskReason.export_failed, [user])
         );
     });
 });

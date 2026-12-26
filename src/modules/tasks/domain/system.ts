@@ -1,29 +1,31 @@
 /**
  * @module
- * The first facts of a system task, as pure data.
+ * The first facts of a system task, as pure data. Every one is a review.
  *
  * Shape:    `SystemOpening`, what every opener hands to `taskService.openSystemTask`.
  * Openers:  `shop-tasks`, `account-tasks`; each declares its own and is tested beside it.
  * Not here: the dedup key and the write.
  *
- * Every opener names its own route set, so jurisdiction needs no table of kinds here: a module
- * that adds kinds (see `shop-tasks`) hands its own `SystemOpening` to `taskService`.
+ * Every opener names its own route set, so jurisdiction needs no table of reasons here: a module
+ * that adds reasons (see `shop-tasks`) hands its own `SystemOpening` to `taskService`.
  *
- * Texts are English and carry ids only, never a name or an address: they sit in the inbox of
- * every staff member who holds the set, and the linked record has the rest.
+ * A review carries no text: the reason and its figures are what the client words, and no name or
+ * address is ever a figure.
  */
 
 import type { PermissionSetName } from '@api/permission-vocabulary';
-import type { TaskKind, TaskLinkType } from '@types';
+import type { TaskKind, TaskLink, TaskReview } from '@types';
 
 /** The first facts of a system task. */
 export interface SystemOpening {
-    /** The situation. */
-    kind: TaskKind;
+    /** Every system task is a review. */
+    kind: typeof TaskKind.review;
+    /** Why it was opened, with that reason's figures. */
+    review: TaskReview;
     /** The permission set that works it; its holders are who hear of it. */
     routeSet: PermissionSetName;
-    /** The record it is about. */
-    link: { type: TaskLinkType; id: string };
+    /** The records it is about, the one it is opened for first. At most three. */
+    links: TaskLink[];
     /**
      * The staff screen that does the work, as a path under the staff frontend's locale
      * (`orders/<id>`, `sales/payments?tab=attention`). Opaque here: only the opener knows its screens.
@@ -31,10 +33,6 @@ export interface SystemOpening {
     work?: string;
     /** The account it is about, when there is one: the export and erasure follow it. */
     subjectId?: string;
-    /** The inbox line. */
-    subject: string;
-    /** The task's body. */
-    message: string;
     /** When it is overdue. */
     dueAt: Date;
     /** Set for a task that waits on someone else for weeks: no "due soon" reminder is sent. */

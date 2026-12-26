@@ -13,7 +13,8 @@ import tasksModule from '@modules/tasks/module';
 import { taskRepository } from '@modules/tasks/repository';
 import { callerContextAs } from '@tests/callers';
 import { Types } from 'mongoose';
-import { TaskKind, TaskLinkType, TaskSource } from '@types';
+import { createUser } from '@modules/users/tests/factories';
+import { TaskKind, TaskLinkType, TaskSource, TaskReason } from '@types';
 
 setupTestDb();
 
@@ -118,16 +119,16 @@ describe('the tasks section of an export', () => {
 });
 
 /** A system task about the account, worked by a member of staff. */
-const aboutAccount = () =>
+const aboutAccount = (accountId = ACCOUNT_ID) =>
     taskRepository.create({
         source: TaskSource.system,
-        kind: TaskKind.export_failed,
+        kind: TaskKind.review,
+        review: { reason: TaskReason.export_failed },
         routeSet: 'UserErasure',
-        subject: 'A data export failed',
-        message: 'Export e1',
-        link: { type: TaskLinkType.export, id: 'e1' },
-        openKey: 'export_failed:export:e1',
-        subjectId: new Types.ObjectId(ACCOUNT_ID),
+        links: [{ type: TaskLinkType.export, id: 'e1' }],
+        outcome: { code: 'replaced' },
+        openKey: 'review:export_failed:export:e1',
+        subjectId: new Types.ObjectId(accountId),
         assigneeId: new Types.ObjectId(),
         notes: [{ authorId: new Types.ObjectId(), body: 'asked the bank', at: new Date() }]
     });
@@ -135,28 +136,41 @@ const aboutAccount = () =>
 describe('the systemTasks section of an export', () => {
     const [, { collect: collectSystem }] = tasksModule.personalData;
 
-    it('carries the task and its notes, but never the staff ids or the dedup key', async () => {
+    it('carries the review, its label and its notes, but never the staff ids or the dedup key', async () => {
         await aboutAccount();
 
         const [exported] = (await collectSystem(subject(true))) as object[];
 
         expect(exported).toMatchObject({
-            kind: 'export_failed',
-            link: { type: 'export', id: 'e1' },
+            kind: 'review',
+            label: 'Data export failed',
+            review: { reason: 'export_failed' },
+            links: [{ type: 'export', id: 'e1' }],
+            outcome: { code: 'replaced' },
             notes: [{ body: 'asked the bank' }]
         });
+        expect(exported).not.toHaveProperty('subject');
+        expect(exported).not.toHaveProperty('message');
         expect(exported).not.toHaveProperty('assigneeId');
         expect(exported).not.toHaveProperty('openKey');
         expect(JSON.stringify(exported)).not.toContain('authorId');
     });
 
+    it('words the label in the account’s own language', async () => {
+        const { id } = await createUser({ locale: 'it' });
+        await aboutAccount(id);
+
+        const [exported] = (await collectSystem({ ...subject(true), userId: id })) as object[];
+
+        expect(exported).toMatchObject({ label: 'Esportazione dati non riuscita' });
+    });
+
     it('is empty, never absent, and leaves another account’s tasks out', async () => {
         await taskRepository.create({
             source: TaskSource.system,
-            kind: TaskKind.export_failed,
+            kind: TaskKind.review,
+            review: { reason: TaskReason.export_failed },
             routeSet: 'UserErasure',
-            subject: 'x',
-            message: 'y',
             subjectId: new Types.ObjectId(OTHER_ACCOUNT_ID)
         });
 

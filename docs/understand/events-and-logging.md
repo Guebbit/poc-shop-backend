@@ -208,6 +208,7 @@ helper that takes the target as a runtime parameter.
 | `orders`          | `ORDER_STATUS_OVERRIDDEN`                      | `order.status_overridden`                      | `order`                |
 | `orders`          | `ORDER_UPDATED`                                | `order.updated`                                | `order`                |
 | `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_FLAGGED`           | `system.order.purchase_hold_flagged`           | `user`                 |
+| `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_REVIEW_CLOSED`     | `system.order.purchase_hold_review_closed`     | `user`                 |
 | `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_SET`               | `system.order.purchase_hold_set`               | `user`                 |
 | `payments`        | `ADMIN_PAYMENT_REFUND_CANCELED`                | `admin.payment.refund_canceled`                | `order`                |
 | `payments`        | `ADMIN_PAYMENT_REFUND_REQUESTED`               | `admin.payment.refund_requested`               | `order`                |

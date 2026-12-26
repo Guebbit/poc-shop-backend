@@ -15,7 +15,7 @@ import {
 import { FRONTEND_LINK_RULES } from '@infrastructure/http/frontend-link';
 import { callerAs } from '@tests/callers';
 import { translator } from '@infrastructure/i18n';
-import { TaskKind } from '@types';
+import { TaskKind, TaskReason } from '@types';
 
 /** The shared staff screen paths the links are compared against. */
 const PAGES = FRONTEND_LINK_RULES.staffPages;
@@ -36,11 +36,11 @@ const BODIES = {
     },
     'notifications.staff.task-due-soon': {
         code: 'notifications.staff.task-due-soon',
-        params: { taskId: 't1', kind: 'export_failed' }
+        params: { taskId: 't1', kind: 'review', reason: 'export_failed' }
     },
     'notifications.staff.task-assigned': {
         code: 'notifications.staff.task-assigned',
-        params: { taskId: 't1', kind: 'export_failed' }
+        params: { taskId: 't1', kind: 'review', reason: 'export_failed' }
     },
     'notifications.staff.outbox-dead': {
         code: 'notifications.staff.outbox-dead',
@@ -99,7 +99,7 @@ describe('staffLinkOf', () => {
     it('prefers the work screen the opener named over the to-do page', () => {
         const withWork = {
             code: 'notifications.staff.task-opened',
-            params: { taskId: 't1', kind: 'export_failed', work: 'users/u9' }
+            params: { taskId: 't1', kind: 'review', reason: 'export_failed', work: 'users/u9' }
         } as const;
 
         expect(staffLinkOf(withWork)).toEqual({ template: 'users/u9', parameters: {} });
@@ -112,7 +112,7 @@ describe('staffLinkOf', () => {
         expect(
             staffLinkOf({
                 code: 'notifications.staff.task-assigned',
-                params: { taskId: 't1', kind: 'export_failed' }
+                params: { taskId: 't1', kind: 'review', reason: 'export_failed' }
             }).template
         ).toBe(PAGES.task);
     });
@@ -180,12 +180,29 @@ describe('staffNoticeEmail', () => {
         }
     );
 
-    it('has a label in every language for every task kind', () => {
+    it('has a label in every language for every task kind and review reason', () => {
         for (const locale of ['en', 'it']) {
             const words = translator(locale);
-            for (const kind of Object.values(TaskKind))
-                expect(words(`tasks.task-kind.${kind}`)).not.toContain('notifications.staff-mail');
+            const keys = [
+                ...Object.values(TaskKind).map((kind) => `tasks.task-kind.${kind}`),
+                ...Object.values(TaskReason).map((reason) => `tasks.review-reason.${reason}`)
+            ];
+            // A missing key reads back as the key itself.
+            for (const key of keys) expect(words(key)).not.toBe(key);
         }
+    });
+
+    it.each(['en', 'it'])('names a review by its reason in %s', (locale) => {
+        const body = {
+            code: 'notifications.staff.task-opened',
+            params: { taskId: 't1', kind: 'review', reason: 'manual_refund_owed' }
+        } as const;
+
+        const mail = staffNoticeEmail(locale, body, staffLinkOf(body));
+
+        expect(mail.subject).toContain(
+            translator(locale)('tasks.review-reason.manual_refund_owed')
+        );
     });
 });
 

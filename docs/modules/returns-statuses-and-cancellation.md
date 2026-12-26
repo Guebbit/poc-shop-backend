@@ -54,7 +54,7 @@ Shopify's `returnClose`.
 It is also the way out of a receipt that opened **no** refund although money was owed: the payment
 had nothing left (an earlier goodwill refund, a dashboard refund, a lost chargeback). Then the return
 stays `received`, the buyer is not mailed "refunded" and `return.closed` does not fire, because the
-shop did not move that money. A `return_refund_short` to-do asks staff to check what the buyer got
+shop did not move that money. A `return_refund_short` review asks staff to check what the buyer got
 and pay any rest outside the app ([the to-do](./shop-tasks-todos.md)); pressing Close clears it, through
 the internal `return.closed_by_hand` event (outbox, written with the close, nothing public).
 The same holds for the goods arriving after a [proof of sending](./returns-withdrawal.md) that opened

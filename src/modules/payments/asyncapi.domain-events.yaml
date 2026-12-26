@@ -144,7 +144,7 @@ channels:
             money back from the buyer, so it is owed again. It also raises the event again for each
             refund still refused as `disputed`, with `followsFlip` (it only words the to-do: "first
             lost, then won"). `tasks` replaces a refund's open to-do whenever a new event of this
-            name words it differently.
+            name changes its figures.
 
 
             Delivered through the transactional outbox: at-least-once, so a listener dedupes on
@@ -690,9 +690,12 @@ components:
                     type: string
                 fields:
                     type: array
-                    description: Which of `amount`, `currency` and `paymentId` the provider's success disagreed on.
+                    description: >-
+                        Which of `amount`, `currency`, `paymentId` and `chargedAt` the provider's success
+                        disagreed on or left out.
                     items:
                         type: string
+                        enum: [amount, currency, paymentId, chargedAt]
                 expected:
                     type: object
                     description: What was frozen at the intent, before the provider's figures were written over it.

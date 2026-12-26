@@ -15,6 +15,8 @@ import { onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { taskModel } from '@modules/tasks/model';
 import { taskRepository } from '@modules/tasks/repository';
+import { taskService } from '@modules/tasks/services';
+import { callerContextAs } from '@tests/callers';
 import { observePort } from '@tests/ports';
 import { DAY_MS } from '@domain-primitives/time';
 import * as auditPort from '@infrastructure/observability/audit';
@@ -23,7 +25,14 @@ import { clearSystemTasks, openSystemTask } from '../../services/system';
 import type { SystemOpening } from '../../domain';
 import { outboxEventModel, relayOutbox, settleOutboxNudges } from '@kernel/outbox';
 import { TASK_OPENED } from '../../events';
-import { TaskKind, TaskLinkType, TaskResolution, TaskStatus } from '@types';
+import {
+    RefundFailureReason,
+    TaskKind,
+    TaskLinkType,
+    TaskReason,
+    TaskResolution,
+    TaskStatus
+} from '@types';
 import { enabledModules } from '../../../../modules';
 
 /* The audit port is replaced, not spied on — see `tests/support/ports.ts`. */
@@ -45,19 +54,31 @@ setupTestDb();
 /** An account that exists as an id: the system reads it back as an ObjectId. */
 const USER = new Types.ObjectId().toString();
 
-/** A sample opening of a kind `tasks` owns, about the account `USER`. */
+/** A sample opening of the reason `tasks` owns, about the account `USER`. */
 const opening = (): SystemOpening => ({
-    kind: TaskKind.export_failed,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.export_failed },
     routeSet: 'UserErasure',
-    link: { type: TaskLinkType.user, id: USER },
+    links: [{ type: TaskLinkType.user, id: USER }],
     subjectId: USER,
-    subject: 's',
-    message: 'm',
     dueAt: new Date(Date.now() + DAY_MS)
 });
 
 /** Closes the sample's situation, as the module that owns its ending does. */
-const close = () => clearSystemTasks([TaskKind.export_failed], opening().link);
+const close = () => clearSystemTasks([TaskReason.export_failed], opening().links[0]);
+
+/** The two records a figures-carrying sample names, the one it is opened for first. */
+const REFUND_LINK = { type: TaskLinkType.refund, id: 'r1' };
+
+/** The order that refund pays back. */
+const ORDER_LINK = { type: TaskLinkType.order, id: 'o1' };
+
+/** A review that carries figures and two links, for the cases about replacing and closing. */
+const refused = (failureReason: RefundFailureReason): SystemOpening => ({
+    ...opening(),
+    review: { reason: TaskReason.refund_refused, params: { failureReason } },
+    links: [REFUND_LINK, ORDER_LINK]
+});
 
 /** Counter behind the outbox row ids the cases hand out. */
 let eventCounter = 0;
@@ -74,6 +95,12 @@ beforeEach(() => {
 });
 
 afterEach(() => resetDomainEvents());
+
+/** A refusal the provider gave a closed code for. */
+const declined = () => refused(RefundFailureReason.declined);
+
+/** The same refusal with other figures. */
+const unknown = () => refused(RefundFailureReason.unknown);
 
 /** Every task in storage, oldest first. */
 const allTasks = () => taskModel.find().sort({ createdAt: 1 }).exec();
@@ -96,17 +123,26 @@ const watchOpened = () => {
 };
 
 describe('what opens a task', () => {
-    it("opens one open system task with the opening's kind, set, key and due date", async () => {
+    it('stores a review with its reason, figures, links, set, key and due date, and no text', async () => {
         const { dueAt } = opening();
 
-        await openSystemTask({ ...opening(), dueAt }, { eventId: nextEventId() });
+        await openSystemTask(
+            { ...refused(RefundFailureReason.declined), dueAt },
+            { eventId: nextEventId() }
+        );
 
         const task = await onlyTask();
-        expect(task.kind).toBe(TaskKind.export_failed);
+        expect(task.kind).toBe(TaskKind.review);
+        expect(task.toJSON()).toMatchObject({
+            review: { reason: 'refund_refused', params: { failureReason: 'declined' } },
+            links: [REFUND_LINK, ORDER_LINK]
+        });
+        expect(task.subject).toBeUndefined();
+        expect(task.message).toBeUndefined();
         expect(task.routeSet).toBe('UserErasure');
         expect(task.status).toBe(TaskStatus.new);
         expect(task.source).toBe('system');
-        expect(task.openKey).toBe(`export_failed:user:${USER}`);
+        expect(task.openKey).toBe('review:refund_refused:order:o1|refund:r1');
         expect(task.dueAt).toEqual(dueAt);
     });
 });
@@ -121,6 +157,37 @@ describe('what closes a task', () => {
         expect(task.resolution).toBe(TaskResolution.cleared);
         expect(task.closedAt).toBeInstanceOf(Date);
         expect(task.openKey).toBeUndefined();
+    });
+
+    it('closes by reason and any one link, and leaves another reason on that link open', async () => {
+        await openSystemTask(refused(RefundFailureReason.declined), { eventId: nextEventId() });
+        await openSystemTask(
+            {
+                ...opening(),
+                review: { reason: TaskReason.paid_without_hold },
+                links: [ORDER_LINK]
+            },
+            { eventId: nextEventId() }
+        );
+
+        await clearSystemTasks([TaskReason.refund_refused], ORDER_LINK);
+
+        const tasks = await allTasks();
+        expect(tasks.map((task) => [task.review?.reason, task.status])).toEqual([
+            ['refund_refused', TaskStatus.resolved],
+            ['paid_without_hold', TaskStatus.new]
+        ]);
+    });
+
+    it('stores the outcome the closing module names', async () => {
+        await openSystemTask(opening(), { eventId: nextEventId() });
+
+        await clearSystemTasks([TaskReason.export_failed], opening().links[0], {
+            code: 'proof_sent'
+        });
+
+        const task = await onlyTask();
+        expect(task.toJSON()).toMatchObject({ outcome: { code: 'proof_sent' } });
     });
 
     it('is a no-op on a task staff already closed, and keeps their notes', async () => {
@@ -228,71 +295,68 @@ describe('dedup', () => {
 });
 
 describe('replacing the open task of a situation', () => {
-    const NOTE = 'Out of date: replaced.';
+    const replace = { replaceOpen: true } as const;
 
-    it('closes the open task as cleared, with the note, and opens the new one in its place', async () => {
-        await openSystemTask(opening(), {
-            eventId: nextEventId()
-        });
+    it('closes the open task as replaced, and opens the new one with nobody on it', async () => {
+        await openSystemTask(declined(), { eventId: nextEventId() });
+        const { _id } = await onlyTask();
+        await taskRepository.assign(String(_id), USER);
         const auditSpy = observePort(auditPort.emitAuditEvent);
 
-        await openSystemTask(
-            {
-                ...opening(),
-                message: 'The newer facts.'
-            },
-            { eventId: nextEventId() },
-            { replaceOpen: { note: NOTE } }
-        );
+        await openSystemTask(unknown(), { eventId: nextEventId() }, replace);
         expect(auditSpy.mock.calls.map(([entry]) => entry.action).toSorted()).toEqual(
             [tasksAuditActions.SYSTEM_TASK_CLEARED, tasksAuditActions.SYSTEM_TASK_OPENED].toSorted()
         );
 
         const [old, fresh] = await allTasks();
-        expect(old).toMatchObject({
+        expect(old.toJSON()).toMatchObject({
             status: TaskStatus.resolved,
-            resolution: TaskResolution.cleared
+            resolution: TaskResolution.cleared,
+            outcome: { code: 'replaced' }
         });
-        expect(old.notes.map((note) => note.body)).toEqual([NOTE]);
         expect(old.openKey).toBeUndefined();
-        expect(fresh).toMatchObject({ status: TaskStatus.new, message: 'The newer facts.' });
+        expect(fresh.status).toBe(TaskStatus.new);
+        expect(fresh.assigneeId).toBeUndefined();
+        expect(fresh.toJSON()).toMatchObject({
+            review: { params: { failureReason: 'unknown' } }
+        });
+    });
+
+    it('answers 409 TASK_SUPERSEDED to a reopen of the replaced review', async () => {
+        await openSystemTask(declined(), { eventId: nextEventId() });
+        await openSystemTask(unknown(), { eventId: nextEventId() }, replace);
+        const [old, fresh] = await allTasks();
+
+        const result = await taskService.reopen(String(old._id), callerContextAs('admin'));
+
+        expect(result).toMatchObject({
+            success: false,
+            status: 409,
+            errors: [{ code: 'TASK_SUPERSEDED', details: { taskId: String(fresh._id) } }]
+        });
     });
 
     it('without the option, only touches the open task: nothing is replaced', async () => {
-        await openSystemTask(opening(), {
-            eventId: nextEventId()
-        });
+        await openSystemTask(declined(), { eventId: nextEventId() });
 
-        await openSystemTask(opening(), {
-            eventId: nextEventId()
-        });
+        await openSystemTask(unknown(), { eventId: nextEventId() });
 
         const task = await onlyTask();
         expect(task.seenCount).toBe(2);
     });
 
     it('opens a task when nothing is open to replace', async () => {
-        await openSystemTask(
-            opening(),
-            { eventId: nextEventId() },
-            { replaceOpen: { note: NOTE } }
-        );
+        await openSystemTask(declined(), { eventId: nextEventId() }, replace);
 
         const task = await onlyTask();
         expect(task.status).toBe(TaskStatus.new);
     });
 
-    it('touches the open task, same id, when the new message is the same', async () => {
-        await openSystemTask(opening(), {
-            eventId: nextEventId()
-        });
+    it('touches the open task, same id, when the new figures are the same', async () => {
+        await openSystemTask(declined(), { eventId: nextEventId() });
         const [original] = await allTasks();
 
-        await openSystemTask(
-            opening(),
-            { eventId: nextEventId() },
-            { replaceOpen: { note: NOTE } }
-        );
+        await openSystemTask(declined(), { eventId: nextEventId() }, replace);
 
         const task = await onlyTask();
         expect(String(task._id)).toBe(String(original._id));
@@ -302,15 +366,11 @@ describe('replacing the open task of a situation', () => {
     it('leaves the replacement open when its own event is delivered again', async () => {
         const first = { eventId: nextEventId() };
         const second = { eventId: nextEventId() };
-        const newer = {
-            ...opening(),
-            message: 'The newer facts.'
-        };
-        await openSystemTask(opening(), first);
-        await openSystemTask(newer, second, { replaceOpen: { note: NOTE } });
+        await openSystemTask(declined(), first);
+        await openSystemTask(unknown(), second, replace);
 
-        await openSystemTask(newer, second, { replaceOpen: { note: NOTE } });
-        await openSystemTask(opening(), first);
+        await openSystemTask(unknown(), second, replace);
+        await openSystemTask(declined(), first);
 
         const tasks = await allTasks();
         expect(tasks.map((task) => task.status)).toEqual([TaskStatus.resolved, TaskStatus.new]);

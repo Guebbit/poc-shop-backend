@@ -1,8 +1,8 @@
-# The shop's additions to the tasks contract: the kinds of to-do the shop opens by itself, the
-# records they point at, and the categories a buyer's contact message can name. `x-extends` appends
-# each list to the enum of the same name in `../tasks/openapi.yaml` (which declares `x-enum-from`
-# beside its own values); `tasks` never names them, so a project without a shop keeps `contact`
-# and `export_failed`.
+# The shop's additions to the tasks contract: the reasons of the reviews the shop opens by itself
+# and their figures, how it closes them, the records they point at, and the categories a buyer's
+# contact message can name. `x-extends` appends each list to the schema of the same name in
+# `../tasks/openapi.yaml`: an enum (which declares `x-enum-from` beside its own values) or a
+# `oneOf` union. `tasks` never names them, so a project without a shop keeps `export_failed`.
 #
 # See: docs/build/contract-fragmentation.md#extending-another-modules-contract
 openapi: 3.1.0
@@ -10,20 +10,21 @@ info:
     title: shop-tasks — tasks extension
     version: '0.1.0'
 x-extends:
-    TaskKind:
+    TaskReason:
         - account_review
         - manual_refund_owed
         - refund_refused
-        - amount_mismatch
-        - dispute
-        - dispute_awaiting_bank
         - refund_reversed
-        - paid_without_hold
-        - consent_due
+        - amount_mismatch
         - refund_unrecorded
         - return_refund_short
+        - dispute_needs_proof
+        - dispute_awaiting_bank
+        - paid_without_hold
         - tax_rate_missing
-        - credit_note_review
+        - consent_due
+        - credit_note_short
+        - canceled_without_refund
         - einvoice_rejected
         - digital_cross_border_paused
         - digital_cross_border_near_pause
@@ -31,6 +32,31 @@ x-extends:
         - invoice_reissue_review
         - tax_category_review
         - stamp_outside_sdi
+    TaskReview:
+        - TaskReviewAccountReview
+        - TaskReviewManualRefundOwed
+        - TaskReviewRefundRefused
+        - TaskReviewRefundReversed
+        - TaskReviewAmountMismatch
+        - TaskReviewRefundUnrecorded
+        - TaskReviewReturnRefundShort
+        - TaskReviewDisputeNeedsProof
+        - TaskReviewDisputeAwaitingBank
+        - TaskReviewPaidWithoutHold
+        - TaskReviewTaxRateMissing
+        - TaskReviewConsentDue
+        - TaskReviewCreditNoteShort
+        - TaskReviewCanceledWithoutRefund
+        - TaskReviewEinvoiceRejected
+        - TaskReviewDigitalCrossBorderPaused
+        - TaskReviewDigitalCrossBorderNearPause
+        - TaskReviewDigitalCountryUnverified
+        - TaskReviewInvoiceReissueReview
+        - TaskReviewTaxCategoryReview
+        - TaskReviewStampOutsideSdi
+    TaskOutcome:
+        - TaskOutcomeProofSent
+        - TaskOutcomeDisputeEnded
     TaskLinkType:
         - order
         - payment
@@ -39,8 +65,578 @@ x-extends:
         - fulfillment_order
         - return
         - tax_class
+        - year
     TaskCategory:
         - order
         - cancellation
         - return
         - payment
+components:
+    schemas:
+        TaskLegalDeadline:
+            type: object
+            additionalProperties: false
+            required: [rule, day]
+            description: >-
+                The refund's legal deadline: the rule that sets it and the day on the shop's calendar.
+            properties:
+                rule:
+                    description: >-
+                        With `faulty`, the limit was the moment the goods or the proof of sending
+                        came: it is already reached, and `day` is today or earlier.
+                    $ref: '../payments/openapi.yaml#/components/schemas/RefundDueRule'
+                day:
+                    type: string
+                    format: date
+
+        TaskAfterDispute:
+            type: object
+            additionalProperties: false
+            required: [amount, currency, bankKept]
+            description: What the end of a dispute says about a refund it had held back.
+            properties:
+                amount:
+                    type: string
+                    description: The held refund's amount, a decimal.
+                currency:
+                    type: string
+                    description: Of `amount`, the payment's currency.
+                bankKept:
+                    type: boolean
+                    description: A dispute on the payment kept money, so the buyer already has it.
+                otherCurrency:
+                    type: string
+                    description: >-
+                        The currency of a kept dispute in another currency than the payment's, which
+                        was not subtracted. Present only with `bankKept`, when there is one.
+                markedReturned:
+                    type: boolean
+                    description: >-
+                        Staff had marked the refund returned, and a later win makes it owed again.
+                        Absent otherwise.
+                followsFlip:
+                    type: boolean
+                    description: >-
+                        A lost dispute was then won. Absent otherwise, and whenever `bankKept` or
+                        `markedReturned` is true.
+
+        TaskConsentDueParams:
+            type: object
+            additionalProperties: false
+            required: [legalDay]
+            properties:
+                legalDay:
+                    type: string
+                    format: date
+                    description: >-
+                        The day, on the shop's calendar, by which the order is canceled and refunded
+                        if the buyer refuses the delay or does not answer (16 CFR 435.2); the review
+                        is due a day earlier.
+
+        TaskRefundProblemParams:
+            type: object
+            additionalProperties: false
+            properties:
+                failureReason:
+                    description: >-
+                        Absent on a review opened after a dispute, which carries `afterDispute`
+                        instead.
+                    $ref: '../payments/openapi.yaml#/components/schemas/RefundFailureReason'
+                legal:
+                    description: Absent when no legal deadline holds the refund.
+                    $ref: '#/components/schemas/TaskLegalDeadline'
+                afterDispute:
+                    description: Present only when a dispute had held this refund back and has ended.
+                    $ref: '#/components/schemas/TaskAfterDispute'
+
+        TaskManualRefundOwedParams:
+            type: object
+            additionalProperties: false
+            required: [amount, currency]
+            properties:
+                amount:
+                    type: string
+                currency:
+                    type: string
+                legal:
+                    description: Absent when no legal deadline holds the refund.
+                    $ref: '#/components/schemas/TaskLegalDeadline'
+
+        TaskAmountMismatchParams:
+            type: object
+            additionalProperties: false
+            required: [fields, expected, received]
+            properties:
+                fields:
+                    type: array
+                    description: >-
+                        What the provider's success disagreed on or left out. `chargedAt` is the
+                        capture time, which the success did not report.
+                    items:
+                        type: string
+                        enum: [amount, currency, paymentId, chargedAt]
+                expected:
+                    type: object
+                    additionalProperties: false
+                    required: [amount, currency]
+                    properties:
+                        amount:
+                            type: string
+                        currency:
+                            type: string
+                received:
+                    type: object
+                    additionalProperties: false
+                    description: A figure the provider left out is absent, so the object may be empty.
+                    properties:
+                        amount:
+                            type: string
+                            description: >-
+                                Absent when the success named no amount: the payment then keeps the
+                                expected figures, and its refund is opened for them.
+                        currency:
+                            type: string
+                        paymentId:
+                            type: string
+                            description: The id the provider echoed back, shown as plain text.
+
+        TaskRefundUnrecordedParams:
+            type: object
+            additionalProperties: false
+            required: [refundRef, amount, currency, cause]
+            properties:
+                refundRef:
+                    type: string
+                    description: >-
+                        The provider's refund id, to find it in the dashboard.
+                amount:
+                    type: string
+                currency:
+                    type: string
+                cause:
+                    type: string
+                    enum: [lost_race, other_currency]
+
+        TaskReturnRefundShortParams:
+            type: object
+            additionalProperties: false
+            required: [asked, opened, currency, cause]
+            properties:
+                asked:
+                    type: string
+                opened:
+                    type: string
+                currency:
+                    type: string
+                cause:
+                    type: string
+                    enum: [no_payment, used_up, chargeback_lost]
+
+        TaskDisputeNeedsProofParams:
+            type: object
+            additionalProperties: false
+            required: [disputeKind, disputeReason]
+            properties:
+                disputeKind:
+                    $ref: '../payments/openapi.yaml#/components/schemas/DisputeKind'
+                disputeReason:
+                    $ref: '../payments/openapi.yaml#/components/schemas/DisputeReason'
+                evidenceDueBy:
+                    type: string
+                    format: date-time
+                    description: Absent when the provider set no date for the proof.
+
+        TaskCreditNoteShortParams:
+            type: object
+            additionalProperties: false
+            required: [asked, credited, uncovered, currency, overRefunded]
+            properties:
+                asked:
+                    type: string
+                credited:
+                    type: string
+                uncovered:
+                    type: string
+                currency:
+                    type: string
+                overRefunded:
+                    type: boolean
+
+        TaskEinvoiceRejectedParams:
+            type: object
+            additionalProperties: false
+            required: [number, rejection]
+            properties:
+                number:
+                    type: string
+                rejection:
+                    type: string
+                    enum: [never_issued, refused_by_buyer]
+                networkReason:
+                    type: string
+                    description: >-
+                        The network's own words, when it gave any.
+
+        TaskDigitalPausedParams:
+            type: object
+            additionalProperties: false
+            required: [cause]
+            description: >-
+                The year is the link. With `last_year_over_threshold` it is the current year, and the
+                figure over the threshold was last year's.
+            properties:
+                cause:
+                    type: string
+                    enum: [last_year_over_threshold, stop_mark]
+
+        TaskDigitalNearPauseParams:
+            type: object
+            additionalProperties: false
+            required: [count, stopMark, currency]
+            description: The year is the link.
+            properties:
+                count:
+                    type: string
+                    description: >-
+                        This year's counted net sales when the review opened: an amount of money in
+                        `currency`, not a number of sales.
+                stopMark:
+                    type: string
+                currency:
+                    type: string
+
+        TaskInvoiceReissueParams:
+            type: object
+            additionalProperties: false
+            required: [number, adjustments, currency]
+            properties:
+                number:
+                    type: string
+                currency:
+                    type: string
+                adjustments:
+                    type: array
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [category, rate, amount]
+                        properties:
+                            category:
+                                type: string
+                                enum: [S, Z, E]
+                            rate:
+                                type: number
+                                minimum: 0
+                                exclusiveMaximum: 1
+                                description: A fraction, so 0.22 is 22 %.
+                            amount:
+                                type: string
+
+        TaskTaxCategoryParams:
+            type: object
+            additionalProperties: false
+            required: [paidOn, lines]
+            properties:
+                paidOn:
+                    type: string
+                    format: date
+                lines:
+                    type: array
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [productId, taxClass]
+                        properties:
+                            productId:
+                                type: string
+                            taxClass:
+                                type: string
+                            zeroSince:
+                                type: string
+                                format: date
+                                description: >-
+                                    The day the class's 0 % entry started; absent for the zero class,
+                                    which has no entry.
+
+        TaskStampParams:
+            type: object
+            additionalProperties: false
+            required: [number, documentKind]
+            properties:
+                number:
+                    type: string
+                documentKind:
+                    type: string
+                    enum: [invoice, credit_note]
+
+        TaskReviewAccountReview:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: An account went over the limit of paid cancellations.
+            properties:
+                reason:
+                    type: string
+                    enum: [account_review]
+
+        TaskReviewManualRefundOwed:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A refund of a hand-recorded payment, to send outside the app.
+            properties:
+                reason:
+                    type: string
+                    enum: [manual_refund_owed]
+                params:
+                    $ref: '#/components/schemas/TaskManualRefundOwedParams'
+
+        TaskReviewRefundRefused:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: The provider refused a refund for good, or a dispute that held one back ended.
+            properties:
+                reason:
+                    type: string
+                    enum: [refund_refused]
+                params:
+                    $ref: '#/components/schemas/TaskRefundProblemParams'
+
+        TaskReviewRefundReversed:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: The bank sent a settled refund back, or a dispute that held one back ended.
+            properties:
+                reason:
+                    type: string
+                    enum: [refund_reversed]
+                params:
+                    $ref: '#/components/schemas/TaskRefundProblemParams'
+
+        TaskReviewAmountMismatch:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: The provider reported a success that is not the payment frozen for the order.
+            properties:
+                reason:
+                    type: string
+                    enum: [amount_mismatch]
+                params:
+                    $ref: '#/components/schemas/TaskAmountMismatchParams'
+
+        TaskReviewRefundUnrecorded:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: >-
+                A refund made in the provider's dashboard that the shop could not record.
+            properties:
+                reason:
+                    type: string
+                    enum: [refund_unrecorded]
+                params:
+                    $ref: '#/components/schemas/TaskRefundUnrecordedParams'
+
+        TaskReviewReturnRefundShort:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A return asked for more than its payment could give.
+            properties:
+                reason:
+                    type: string
+                    enum: [return_refund_short]
+                params:
+                    $ref: '#/components/schemas/TaskReturnRefundShortParams'
+
+        TaskReviewDisputeNeedsProof:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: >-
+                The buyer's bank opened a dispute; the shop owes its evidence.
+            properties:
+                reason:
+                    type: string
+                    enum: [dispute_needs_proof]
+                params:
+                    $ref: '#/components/schemas/TaskDisputeNeedsProofParams'
+
+        TaskReviewDisputeAwaitingBank:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: The evidence is sent and the bank is deciding.
+            properties:
+                reason:
+                    type: string
+                    enum: [dispute_awaiting_bank]
+
+        TaskReviewPaidWithoutHold:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: An order is paid with no stock set aside for it.
+            properties:
+                reason:
+                    type: string
+                    enum: [paid_without_hold]
+
+        TaskReviewTaxRateMissing:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: A tax class has no VAT rate in force, so its products cannot be sold.
+            properties:
+                reason:
+                    type: string
+                    enum: [tax_rate_missing]
+
+        TaskReviewConsentDue:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: The buyer must be asked whether they accept a delayed shipment (16 CFR 435.2).
+            properties:
+                reason:
+                    type: string
+                    enum: [consent_due]
+                params:
+                    $ref: '#/components/schemas/TaskConsentDueParams'
+
+        TaskReviewCreditNoteShort:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A refund was bigger than what the invoice had left.
+            properties:
+                reason:
+                    type: string
+                    enum: [credit_note_short]
+                params:
+                    $ref: '#/components/schemas/TaskCreditNoteShortParams'
+
+        TaskReviewCanceledWithoutRefund:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: Staff canceled an order with no refund while its invoice still stands.
+            properties:
+                reason:
+                    type: string
+                    enum: [canceled_without_refund]
+
+        TaskReviewEinvoiceRejected:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: The e-invoice network rejected an invoice.
+            properties:
+                reason:
+                    type: string
+                    enum: [einvoice_rejected]
+                params:
+                    $ref: '#/components/schemas/TaskEinvoiceRejectedParams'
+
+        TaskReviewDigitalCrossBorderPaused:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: Digital sales to other EU countries are paused at checkout.
+            properties:
+                reason:
+                    type: string
+                    enum: [digital_cross_border_paused]
+                params:
+                    $ref: '#/components/schemas/TaskDigitalPausedParams'
+
+        TaskReviewDigitalCrossBorderNearPause:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: >-
+                This year's cross-border digital sales are close to the stop mark.
+            properties:
+                reason:
+                    type: string
+                    enum: [digital_cross_border_near_pause]
+                params:
+                    $ref: '#/components/schemas/TaskDigitalNearPauseParams'
+
+        TaskReviewDigitalCountryUnverified:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: >-
+                Digital goods were paid with no card country to check the buyer's country against.
+            properties:
+                reason:
+                    type: string
+                    enum: [digital_country_unverified]
+
+        TaskReviewInvoiceReissueReview:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A reissued invoice carries adjustment lines.
+            properties:
+                reason:
+                    type: string
+                    enum: [invoice_reissue_review]
+                params:
+                    $ref: '#/components/schemas/TaskInvoiceReissueParams'
+
+        TaskReviewTaxCategoryReview:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: Lines kept a taxed rate after their class dropped to 0 %.
+            properties:
+                reason:
+                    type: string
+                    enum: [tax_category_review]
+                params:
+                    $ref: '#/components/schemas/TaskTaxCategoryParams'
+
+        TaskReviewStampOutsideSdi:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A stamped document did not go through SdI.
+            properties:
+                reason:
+                    type: string
+                    enum: [stamp_outside_sdi]
+                params:
+                    $ref: '#/components/schemas/TaskStampParams'
+
+        TaskOutcomeProofSent:
+            type: object
+            additionalProperties: false
+            required: [code]
+            description: The evidence was sent; the bank is deciding.
+            properties:
+                code:
+                    type: string
+                    enum: [proof_sent]
+
+        TaskOutcomeDisputeEnded:
+            type: object
+            additionalProperties: false
+            required: [code, status]
+            description: >-
+                The bank decided the dispute. The two currencies are present when money was kept in another
+                currency than the payment's, so the app did not subtract it.
+            properties:
+                code:
+                    type: string
+                    enum: [dispute_ended]
+                status:
+                    $ref: '../payments/openapi.yaml#/components/schemas/DisputeStatus'
+                disputeCurrency:
+                    type: string
+                paymentCurrency:
+                    type: string

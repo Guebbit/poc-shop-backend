@@ -28,7 +28,7 @@ The alarm **records** the fact and **pages**: the counter `inventory_commit_orph
 with it, which fires the `PaidOrderWithoutHold` alert (severity `critical`, see
 [Prometheus](../operate/prometheus.md)). A human checks the stock and decides ship or refund. The payment's
 own step also announces `inventory.hold_orphaned` in its transaction, which opens a `paid_without_hold`
-task for the warehouse ([tasks](./tasks.md#system-tasks)); it closes when the order is cancelled or
+review for the warehouse ([tasks](./tasks.md#system-tasks)); it closes when the order is cancelled or
 ships. The shipping step alarms but opens no task: the goods already left.
 
 ::: info Where the page goes
@@ -45,7 +45,7 @@ of those is set, only the email reaches anyone, so read the alert mailbox. The p
 2. `none` means the database was edited or restored, not that a payment arrived late: no checkout
    door produces an order without a hold.
 3. **Stage `commit`:** no route restores a hold: if the units are on the shelf, that is a technician's database
-   edit, or cancel the order through the `paid_without_hold` to-do, which refunds it. If they are
+   edit, or cancel the order through the `paid_without_hold` review, which refunds it. If they are
    not on the shelf, cancel the order.
 4. **Stage `ship`:** the units left the shelf without a hold behind them. Lower `onHand` with an
    `adjust` so the count is true again.

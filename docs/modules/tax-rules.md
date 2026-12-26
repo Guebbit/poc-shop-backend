@@ -108,7 +108,7 @@ flowchart LR
 ### When a class has no rate
 
 Checkout and a staff order refuse a line whose class has no rate in force, before anything is written or held:
-`409 CART_TAX_RATE_MISSING` and `409 ORDER_TAX_RATE_MISSING`, each with `details.lines` (`productId`, `title`, `taxClass`). The standard class is always checked, because every order freezes the standard rate for shipping that follows no line. The refusal announces `order.tax_rate_missing`; [`shop-tasks`](./shop-tasks.md) opens one `tax_rate_missing` to-do per class for the holders of `TaxRuleManagement`, and closes it when a rate is added for the class (`tax_rate.added`), a future start included: the next refusal opens it again if the class still has none in force. See [the staff page](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
+`409 CART_TAX_RATE_MISSING` and `409 ORDER_TAX_RATE_MISSING`, each with `details.lines` (`productId`, `title`, `taxClass`). The standard class is always checked, because every order freezes the standard rate for shipping that follows no line. The refusal announces `order.tax_rate_missing`; [`shop-tasks`](./shop-tasks.md) opens one `tax_rate_missing` review per class for the holders of `TaxRuleManagement`, and closes it when a rate is added for the class (`tax_rate.added`), a future start included: the next refusal opens it again if the class still has none in force. See [the staff page](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
 
 ### Starting values
 
@@ -138,14 +138,14 @@ the refund screens warn past it and never block. The words of the warning are [L
 
 A line freezes the exemption reason's key, wording, VATEX code, Natura code and legal reference at checkout. The module publishes `vatRules`
 (the Directive's class names, the EU member list and the EU-wide threshold: `shared/rules/vat.yaml`). The country's allowed categories are a
-filter for the product form only; payment never reads them. The to-do kind `tax_category_review` is opened from `order.line_category_unresolved` and
+filter for the product form only; payment never reads them. The review `tax_category_review` is opened from `order.line_category_unresolved` and
 closed by the line-category fix on the order ([invoicing](./invoicing.md#line-category)).
 
 ## Who is told
 
 - **Mails:** none.
 - **Notice codes:** none.
-- **To-do kinds:** none opened here; the `tax_rate_missing` to-do on link type `tax_class` is [`shop-tasks`](./shop-tasks-todos.md)'s, opened from `order.tax_rate_missing` and closed from `tax_rate.added`.
+- **Review reasons:** none opened here; the `tax_rate_missing` review on link type `tax_class` is [`shop-tasks`](./shop-tasks-todos.md)'s, opened from `order.tax_rate_missing` and closed from `tax_rate.added`.
 - **Events:** emits `tax_rate.added` (outbox), for every rate entry written, whatever day it starts. Listens to none.
 - **Webhooks:** none.
 

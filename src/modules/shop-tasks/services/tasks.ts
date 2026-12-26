@@ -8,7 +8,8 @@
  * @see docs/modules/shop-tasks.md#the-shop-s-to-dos
  */
 
-import { RefundFailureReason, TaskKind, TaskLinkType } from '@types';
+import { RefundFailureReason, TaskLinkType, TaskReason } from '@types';
+import type { TaskLegalDeadline, TaskOutcome } from '@types';
 import { logger } from '@infrastructure/adapters/logger';
 import { fillPath, linkTemplate, ownLinkRows } from '@infrastructure/http/frontend-link';
 import type { DomainEventMap, DomainEventMeta } from '@kernel/events';
@@ -18,7 +19,8 @@ import { taskService } from '@modules/tasks';
 import { invoicingService } from '@modules/invoicing';
 import {
     accountReviewOpening,
-    creditNoteReviewOpening,
+    canceledWithoutRefundOpening,
+    creditNoteShortOpening,
     digitalCountryUnverifiedOpening,
     digitalNearPauseOpening,
     digitalPausedOpening,
@@ -28,8 +30,10 @@ import {
     taxCategoryReviewOpening,
     amountMismatchOpening,
     consentDueOpening,
+    refundAfterDisputeDueAt,
+    refundDueAt,
     disputeAwaitingBankOpening,
-    disputeOpening,
+    disputeNeedsProofOpening,
     paidWithoutHoldOpening,
     refundOwedOpening,
     refundUnrecordedOpening,
@@ -38,10 +42,10 @@ import {
     refundRefusedOpening,
     refundReversedOpening,
     refundOwedAfterDisputeOpening,
-    type LegalDeadline,
     type ShopOpening
 } from '../domain/openings';
 import { MINUTE_MS, dayInZone } from '@domain-primitives/time';
+import { closePurchaseHoldReview } from '@modules/orders/friends/shop-tasks';
 import { PAGES } from '../staff-routing';
 
 /** The order link row, which `orders` owns: the to-do's `work` is the order's staff screen. */
@@ -93,10 +97,10 @@ const guarded = (name: string, work: () => Promise<void>): Promise<void> =>
     });
 
 /**
- * The legal deadline as a to-do states it: the rule, and the day on the shop's calendar.
+ * The legal deadline as a review states it: the rule, and the day on the shop's calendar.
  * @param due - the refund's stamped deadline, when the law sets one
  */
-const legalDeadlineOf = (due: RefundDue | undefined): LegalDeadline | undefined =>
+const legalDeadlineOf = (due: RefundDue | undefined): TaskLegalDeadline | undefined =>
     due && { rule: due.dueRule, day: dayInZone(due.dueBy, shopTimezone()) };
 
 /**
@@ -116,35 +120,22 @@ const disputeTaskCarries = (payload: {
         : Promise.resolve(false);
 
 /**
- * The closing words of a dispute's to-do. When the bank kept money in another currency than the
- * payment's, in this dispute or another on the payment, the app never subtracted it, so staff must
- * check the amount; payments owns that rule.
+ * How a dispute's review closes. When the bank kept money in another currency than the payment's,
+ * in this dispute or another on the payment, the app never subtracted it, so the outcome names both
+ * currencies and staff check the amount; payments owns that rule.
  *
  * @param payload - the dispute as the provider last reported it
  */
-const disputeEndedNote = (payload: DomainEventMap['payment.dispute_opened']): Promise<string> => {
-    const plain = `The dispute ended: ${payload.status}.`;
-    return paymentService
-        .keptInOtherCurrencyOn(payload.paymentId)
-        .then((other) =>
-            other
-                ? `${plain} A dispute on this payment was in ${other.disputeCurrency}, not the payment's ${other.paymentCurrency}, so the app did not subtract it: check the amount in the provider's dashboard before any refund or return.`
-                : plain
-        );
-};
-
-/**
- * When a refund the dispute held back is overdue. Never already past: the wait was the dispute's,
- * not staff's, so the legal day (a refund waiting weeks is long past it) is only used while it is
- * still ahead and sooner than the attention window.
- *
- * @param due - the refund's stamped legal deadline, when the law sets one
- * @param now - the clock
- */
-const afterDisputeDueAt = (due: RefundDue | undefined, now: Date): Date => {
-    const window = attentionDueAt(now);
-    return due && due.dueBy > now && due.dueBy < window ? due.dueBy : window;
-};
+const disputeEndedOutcome = (
+    payload: DomainEventMap['payment.dispute_opened']
+): Promise<TaskOutcome> =>
+    paymentService.keptInOtherCurrencyOn(payload.paymentId).then((other) => ({
+        code: 'dispute_ended',
+        status: payload.status,
+        ...(other
+            ? { disputeCurrency: other.disputeCurrency, paymentCurrency: other.paymentCurrency }
+            : {})
+    }));
 
 /** The task handlers `module.ts` subscribes; each takes the event payload, most also its `meta`. */
 export const shopTasks = {
@@ -154,11 +145,19 @@ export const shopTasks = {
         meta: DomainEventMeta
     ) =>
         guarded('payment.refund_owed_by_hand', () =>
-            open(
-                refundOwedOpening(payload, attentionDueAt(new Date())),
-                PAYMENTS_ATTENTION_WORK,
-                meta
-            )
+            paymentService
+                .refundLegalDue(payload.paymentId, payload.refundId)
+                .then((due) =>
+                    open(
+                        refundOwedOpening(
+                            payload,
+                            refundDueAt(due?.dueBy, attentionDueAt(new Date())),
+                            legalDeadlineOf(due)
+                        ),
+                        PAYMENTS_ATTENTION_WORK,
+                        meta
+                    )
+                )
         ),
 
     /**
@@ -178,7 +177,7 @@ export const shopTasks = {
                                     open(
                                         refundRefusedOpening(
                                             payload,
-                                            due?.dueBy ?? attentionDueAt(new Date()),
+                                            refundDueAt(due?.dueBy, attentionDueAt(new Date())),
                                             legalDeadlineOf(due)
                                         ),
                                         PAYMENTS_ATTENTION_WORK,
@@ -192,8 +191,8 @@ export const shopTasks = {
     /**
      * `payment.refund_reversed`: a settled refund came back from the bank, so the money is owed
      * again. A `disputed` one is left to the dispute to-do while a dispute is open; with none open
-     * it opens its own. The date is the legal one when the law sets one (a past date is truthful),
-     * else the attention window from now, never the refund's creation.
+     * it opens its own. Due by {@link refundDueAt}: a past date is truthful, and the refund's
+     * creation never counts.
      */
     onRefundReversed: (payload: DomainEventMap['payment.refund_reversed'], meta: DomainEventMeta) =>
         guarded('payment.refund_reversed', () =>
@@ -206,7 +205,7 @@ export const shopTasks = {
                               open(
                                   refundReversedOpening(
                                       payload,
-                                      due?.dueBy ?? attentionDueAt(new Date()),
+                                      refundDueAt(due?.dueBy, attentionDueAt(new Date())),
                                       legalDeadlineOf(due)
                                   ),
                                   PAYMENTS_ATTENTION_WORK,
@@ -220,8 +219,12 @@ export const shopTasks = {
     onRefundClosed: (payload: { refundId: string }) =>
         guarded('refund closed', () =>
             taskService.clearSystemTasks(
-                [TaskKind.manual_refund_owed, TaskKind.refund_refused, TaskKind.refund_reversed],
-                { type: 'refund', id: payload.refundId }
+                [
+                    TaskReason.manual_refund_owed,
+                    TaskReason.refund_refused,
+                    TaskReason.refund_reversed
+                ],
+                { type: TaskLinkType.refund, id: payload.refundId }
             )
         ),
 
@@ -273,29 +276,34 @@ export const shopTasks = {
     /** `return.closed_by_hand`: staff checked the money, so the to-do that asked for it is done. */
     onReturnClosedByHand: (payload: { returnId: string }) =>
         guarded('return.closed_by_hand', () =>
-            taskService.clearSystemTasks([TaskKind.return_refund_short], {
-                type: 'return',
+            taskService.clearSystemTasks([TaskReason.return_refund_short], {
+                type: TaskLinkType.return,
                 id: payload.returnId
             })
         ),
 
     /**
-     * `payment.dispute_opened` and `payment.dispute_updated`: one to-do per stage. While the shop
-     * owes proof there is a `dispute`; once the proof is sent the bank decides and the to-do becomes
-     * a `dispute_awaiting_bank`; a decision closes whichever is open, naming the outcome.
+     * `payment.dispute_opened` and `payment.dispute_updated`: one review per stage. While the shop
+     * owes proof there is a `dispute_needs_proof`; once the proof is sent the bank decides and it
+     * becomes a `dispute_awaiting_bank`; a decision closes whichever is open, naming the outcome.
      */
     onDispute: (payload: DomainEventMap['payment.dispute_opened'], meta: DomainEventMeta) =>
         guarded('payment dispute', () => {
             const link = { type: TaskLinkType.dispute, id: payload.disputeId };
             if (payload.status === 'needs_response')
+                // The bank may move the date for the proof: the review with the old one is replaced.
+                // A report without a date says nothing about it, so the dated review stays.
                 return open(
-                    disputeOpening(payload, attentionDueAt(new Date())),
+                    disputeNeedsProofOpening(payload, attentionDueAt(new Date())),
                     PAYMENTS_ATTENTION_WORK,
-                    meta
+                    meta,
+                    payload.evidenceDueBy ? { replaceOpen: true } : undefined
                 );
             if (payload.status === 'under_review')
                 return taskService
-                    .clearSystemTasks([TaskKind.dispute], link, 'Proof sent; the bank is deciding.')
+                    .clearSystemTasks([TaskReason.dispute_needs_proof], link, {
+                        code: 'proof_sent'
+                    })
                     .then(() =>
                         open(
                             disputeAwaitingBankOpening(payload, new Date()),
@@ -303,11 +311,11 @@ export const shopTasks = {
                             meta
                         )
                     );
-            return disputeEndedNote(payload).then((note) =>
+            return disputeEndedOutcome(payload).then((outcome) =>
                 taskService.clearSystemTasks(
-                    [TaskKind.dispute, TaskKind.dispute_awaiting_bank],
+                    [TaskReason.dispute_needs_proof, TaskReason.dispute_awaiting_bank],
                     link,
-                    note
+                    outcome
                 )
             );
         }),
@@ -315,8 +323,8 @@ export const shopTasks = {
     /**
      * `payment.refund_owed_after_dispute`: a dispute ended and a refund it had refused is owed
      * again. One event per refund, so one to-do per refund; payments already decided which refunds
-     * and how the dispute ended, this only words it. An earlier to-do for the refund may be out of
-     * date (a dispute on the payment changed outcome since): it is replaced when the words differ,
+     * and how the dispute ended, this only records it. An earlier review for the refund may be out of
+     * date (a dispute on the payment changed outcome since): it is replaced when the figures differ,
      * and left alone when they are the same.
      */
     onRefundOwedAfterDispute: (
@@ -328,25 +336,20 @@ export const shopTasks = {
             (payload.markedReturned
                 ? Promise.resolve(undefined)
                 : paymentService.refundLegalDue(payload.paymentId, payload.refundId)
-            ).then((due) =>
-                open(
+            ).then((due) => {
+                const now = new Date();
+                return open(
                     refundOwedAfterDisputeOpening(
                         payload,
-                        afterDisputeDueAt(due, new Date()),
+                        refundAfterDisputeDueAt(due?.dueBy, attentionDueAt(now), now),
                         legalDeadlineOf(due)
                     ),
                     PAYMENTS_ATTENTION_WORK,
                     meta,
-                    // A refund marked returned has no earlier to-do to replace.
-                    payload.markedReturned
-                        ? undefined
-                        : {
-                              replaceOpen: {
-                                  note: 'Replaced: a dispute on this payment changed outcome; see the new to-do.'
-                              }
-                          }
-                )
-            )
+                    // A refund marked returned has no earlier review to replace.
+                    payload.markedReturned ? undefined : { replaceOpen: true }
+                );
+            })
         ),
 
     /** `purchase_hold.review_flagged`: an account to look at. */
@@ -361,11 +364,23 @@ export const shopTasks = {
     /** `purchase_hold.review_cleared`: staff acted on the flag. */
     onReviewCleared: (payload: DomainEventMap['purchase_hold.review_cleared']) =>
         guarded('purchase_hold.review_cleared', () =>
-            taskService.clearSystemTasks([TaskKind.account_review], {
-                type: 'user',
+            taskService.clearSystemTasks([TaskReason.account_review], {
+                type: TaskLinkType.user,
                 id: payload.userId
             })
         ),
+
+    /**
+     * `task.closed`: staff closing an account review by hand is the review done, so the account's
+     * flag goes, or a later problem could never flag it again.
+     */
+    onTaskClosed: (payload: DomainEventMap['task.closed']) =>
+        guarded('task.closed', () => {
+            const userId = payload.links?.find(({ type }) => type === TaskLinkType.user)?.id;
+            return payload.reason === TaskReason.account_review && userId
+                ? closePurchaseHoldReview(userId, new Date(payload.closedAt))
+                : Promise.resolve();
+        }),
 
     /** `inventory.hold_orphaned`: paid, nothing set aside. */
     onHoldOrphaned: (payload: DomainEventMap['inventory.hold_orphaned'], meta: DomainEventMeta) =>
@@ -390,8 +405,8 @@ export const shopTasks = {
     /** `tax_rate.added`: the class has a rate to charge, so its sales are no longer blocked. */
     onTaxRateAdded: (payload: DomainEventMap['tax_rate.added']) =>
         guarded('tax_rate.added', () =>
-            taskService.clearSystemTasks([TaskKind.tax_rate_missing], {
-                type: 'tax_class',
+            taskService.clearSystemTasks([TaskReason.tax_rate_missing], {
+                type: TaskLinkType.tax_class,
                 id: payload.taxClass
             })
         ),
@@ -403,8 +418,8 @@ export const shopTasks = {
     onOrderCanceled: (payload: DomainEventMap['order.canceled'], meta: DomainEventMeta) =>
         guarded('order.canceled', () =>
             taskService
-                .clearSystemTasks([TaskKind.paid_without_hold], {
-                    type: 'order',
+                .clearSystemTasks([TaskReason.paid_without_hold], {
+                    type: TaskLinkType.order,
                     id: payload.orderId
                 })
                 .then(() =>
@@ -414,15 +429,9 @@ export const shopTasks = {
                 )
                 .then((left) =>
                     left
-                        ? taskService.openSystemTask(
-                              {
-                                  ...creditNoteReviewOpening(
-                                      payload.orderId,
-                                      'the order was canceled by staff with no refund, and its invoice still stands.',
-                                      new Date()
-                                  ),
-                                  work: orderWork(payload.orderId)
-                              },
+                        ? open(
+                              canceledWithoutRefundOpening(payload.orderId, new Date()),
+                              orderWork(payload.orderId),
                               meta
                           )
                         : undefined
@@ -437,17 +446,9 @@ export const shopTasks = {
         guarded('invoicing.credit_note_short', () =>
             paymentService
                 .isOverRefunded(payload.paymentId)
-                .then((over) =>
+                .then((overRefunded) =>
                     open(
-                        creditNoteReviewOpening(
-                            payload.orderId,
-                            `a refund of ${payload.asked} was bigger than what the invoice had left: the credit note covers ${payload.credited}, ${payload.uncovered} has none.` +
-                                (over
-                                    ? ' The payment is also over-refunded: see it on the payments page.'
-                                    : ''),
-                            new Date(),
-                            payload.paymentId
-                        ),
+                        creditNoteShortOpening({ ...payload, overRefunded }, new Date()),
                         orderWork(payload.orderId),
                         meta
                     )
@@ -507,11 +508,7 @@ export const shopTasks = {
                 invoiceReissueReviewOpening(payload, new Date()),
                 orderWork(payload.orderId),
                 meta,
-                {
-                    replaceOpen: {
-                        note: 'Replaced: the invoice was reissued again; see the new to-do.'
-                    }
-                }
+                { replaceOpen: true }
             )
         ),
 
@@ -537,13 +534,13 @@ export const shopTasks = {
     onShipped: (payload: { orderId: string; fulfillmentOrderId: string }) =>
         guarded('shipment.shipped', () =>
             taskService
-                .clearSystemTasks([TaskKind.paid_without_hold], {
-                    type: 'order',
+                .clearSystemTasks([TaskReason.paid_without_hold], {
+                    type: TaskLinkType.order,
                     id: payload.orderId
                 })
                 .then(() =>
-                    taskService.clearSystemTasks([TaskKind.consent_due], {
-                        type: 'fulfillment_order',
+                    taskService.clearSystemTasks([TaskReason.consent_due], {
+                        type: TaskLinkType.fulfillment_order,
                         id: payload.fulfillmentOrderId
                     })
                 )
@@ -552,8 +549,8 @@ export const shopTasks = {
     /** `fulfillment_order.canceled`: the buyer is out of the delay. */
     onFulfillmentOrderCanceled: (payload: { fulfillmentOrderId: string }) =>
         guarded('fulfillment_order.canceled', () =>
-            taskService.clearSystemTasks([TaskKind.consent_due], {
-                type: 'fulfillment_order',
+            taskService.clearSystemTasks([TaskReason.consent_due], {
+                type: TaskLinkType.fulfillment_order,
                 id: payload.fulfillmentOrderId
             })
         ),
@@ -561,7 +558,7 @@ export const shopTasks = {
     /** The task half of `fulfillment_order.delayed`: a delay that may owe the buyer a question. */
     onDelayed: (payload: DomainEventMap['fulfillment_order.delayed'], meta: DomainEventMeta) =>
         guarded('fulfillment_order.delayed', () => {
-            const opening = consentDueOpening(payload, shopCountry());
+            const opening = consentDueOpening(payload, shopCountry(), shopTimezone());
             return opening ? open(opening, orderWork(payload.orderId), meta) : Promise.resolve();
         })
 };

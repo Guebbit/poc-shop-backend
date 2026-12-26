@@ -8,9 +8,9 @@ audience: [developer]
 Opens a to-do for the staff who erase accounts when a person's data export fails, and closes it when a later export is ready.
 
 ::: tip At a glance
-**Owns** — one to-do kind's opening and closing: `export_failed`. No collection, no route, no job.
+**Owns** — one review reason's opening and closing: `export_failed`. No collection, no route, no job.
 **Depends on** — `account` (the two events it hears), `tasks` (the doors it writes through) and `users` (the staff page of the person the to-do is about).
-**Breaks if you change** — the `export_failed` link: it is `{ type: 'user', id }`, the key `account.export_ready` closes it by.
+**Breaks if you change** — the `export_failed` link: it is `{ type: 'user', id }`, the record `account.export_ready` closes it by.
 :::
 
 ## Its neighbourhood
@@ -57,10 +57,10 @@ flowchart LR
 
 ## The to-do it opens {#the-to-do-it-opens}
 
-| Event                   | Does                                                                                            |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `account.export_failed` | opens one `export_failed` to-do, routed to `UserErasure`, due in 72 hours, linked to the person |
-| `account.export_ready`  | closes that person's open `export_failed` to-do as `cleared`; nothing open, nothing happens     |
+| Event                   | Does                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `account.export_failed` | opens one review `export_failed`, routed to `UserErasure`, due in 72 hours, linked to the person |
+| `account.export_ready`  | closes that person's open review `export_failed` as `cleared`; nothing open, nothing happens     |
 
 The to-do links to the person (`{ type: 'user', id }`), not to the export, so there is one open
 to-do per person however many exports failed: a second failure touches the open one. Its `work`

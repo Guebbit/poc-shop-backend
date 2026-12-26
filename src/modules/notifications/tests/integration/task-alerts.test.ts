@@ -186,12 +186,16 @@ describe('a system task', () => {
         await notificationsService.onTaskOpened({
             tenantId: DEPLOYMENT_TENANT_ID,
             taskId: '64b7f1a2c3d4e5f607182930',
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure'
         });
 
         await expect(bellOf('moderator', moderator.id)).resolves.toMatchObject([
-            { code: 'notifications.staff.task-opened', params: { kind: 'export_failed' } }
+            {
+                code: 'notifications.staff.task-opened',
+                params: { kind: 'review', reason: 'export_failed' }
+            }
         ]);
         await expect(bellOf('support', support.id)).resolves.toEqual([]);
         expect(noticeMails().map(([envelope]) => envelope.to)).toEqual(['mod@example.com']);
@@ -202,7 +206,8 @@ describe('a system task', () => {
         await notificationsService.onTaskOpened({
             tenantId: DEPLOYMENT_TENANT_ID,
             taskId: '64b7f1a2c3d4e5f607182930',
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure'
         });
 
@@ -213,7 +218,8 @@ describe('a system task', () => {
         const moderator = await staff('moderator', 'mod@example.com');
         const fact = {
             tenantId: DEPLOYMENT_TENANT_ID,
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure'
         };
 
@@ -242,7 +248,8 @@ describe('a system task', () => {
         await notificationsService.onTaskDueSoon({
             tenantId: DEPLOYMENT_TENANT_ID,
             taskId: '64b7f1a2c3d4e5f607182930',
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure',
             work: 'users/64b7f1a2c3d4e5f607182931'
         });
@@ -258,7 +265,8 @@ describe('a system task', () => {
         await notificationsService.onTaskOverdue({
             tenantId: DEPLOYMENT_TENANT_ID,
             taskId: '64b7f1a2c3d4e5f607182930',
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure',
             work: 'users/64b7f1a2c3d4e5f607182931'
         });

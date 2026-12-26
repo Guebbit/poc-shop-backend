@@ -32,20 +32,21 @@
         }
     },
     "tasks": {
-        "task-kind": {
+        "review-reason": {
             "account_review": "Account under review",
             "manual_refund_owed": "Refund owed by hand",
             "refund_refused": "Refund refused",
-            "amount_mismatch": "Payment amount mismatch",
-            "dispute": "Payment dispute",
             "refund_reversed": "Refund sent back by the bank",
-            "dispute_awaiting_bank": "Dispute: waiting for the bank",
-            "paid_without_hold": "Paid order without a stock hold",
-            "consent_due": "Buyer consent to the delay due",
+            "amount_mismatch": "Payment amount mismatch",
             "refund_unrecorded": "Refund made at the provider, not recorded",
             "return_refund_short": "Return refund smaller than owed",
+            "dispute_needs_proof": "Dispute: evidence needed",
+            "dispute_awaiting_bank": "Dispute: waiting for the bank",
+            "paid_without_hold": "Paid order without a stock hold",
             "tax_rate_missing": "Sales blocked: no VAT rate",
-            "credit_note_review": "Credit note smaller than the refund",
+            "consent_due": "Buyer consent to the delay due",
+            "credit_note_short": "Credit note smaller than the refund",
+            "canceled_without_refund": "Order canceled without a refund",
             "einvoice_rejected": "E-invoice rejected",
             "digital_cross_border_paused": "Digital sales to other EU countries paused",
             "digital_cross_border_near_pause": "Digital sales close to the stop mark",

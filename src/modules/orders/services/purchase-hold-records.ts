@@ -29,6 +29,7 @@ import {
     type PaginatedMeta
 } from '@infrastructure/persistence/search';
 import { announceInTransaction } from '@kernel/outbox';
+import { systemCallerContext } from '@kernel/permissions';
 import { ERROR_CODES } from '@api/error-codes';
 import { privacyFrontendLink, userService } from '@modules/users';
 import { withClearedAccount } from '@modules/users/friends/orders';
@@ -381,6 +382,26 @@ export const flagPurchaseHoldReview = (id: string, context: CallerContext): Prom
                 targetId: id
             });
         return flagged;
+    });
+
+/**
+ * Clear an account's review flag because staff closed its review to-do, and restart the count of
+ * cancellations from that moment. Announces nothing: the to-do is already closed.
+ *
+ * @internal a friend door (`../friends/shop-tasks`): it skips the permission checks `liftPurchaseHold` makes.
+ *
+ * @param userId - the account
+ * @param closedAt - when staff closed the to-do; a flag raised after it is left alone
+ */
+export const closePurchaseHoldReview = (userId: string, closedAt: Date): Promise<void> =>
+    purchaseHoldRepository.closeReview(userId, closedAt).then((closed) => {
+        if (closed)
+            recordAudit(systemCallerContext('PurchaseHold'), {
+                action: ordersAuditActions.SYSTEM_ORDER_PURCHASE_HOLD_REVIEW_CLOSED,
+                outcome: 'success',
+                targetType: 'user',
+                targetId: userId
+            });
     });
 
 /**

@@ -14,6 +14,7 @@ import {
     TaskCategory,
     TaskKind,
     TaskLinkType,
+    TaskReason,
     TaskResolution,
     TaskSource,
     TaskStatus
@@ -124,13 +125,18 @@ export const taskSchema = new Schema<TaskDocument, TaskModel>(
         email: {
             type: String
         },
+        /** A visitor message's words: a review has none, its reader's client words it. */
         subject: {
             type: String,
-            required: true
+            required: function (this: TaskDocument) {
+                return this.kind === TaskKind.contact;
+            }
         },
         message: {
             type: String,
-            required: true
+            required: function (this: TaskDocument) {
+                return this.kind === TaskKind.contact;
+            }
         },
         category: {
             type: String,
@@ -139,15 +145,33 @@ export const taskSchema = new Schema<TaskDocument, TaskModel>(
         reference: {
             type: String
         },
-        /** The record a system task is about. */
-        link: {
+        /** The records a review is about, the one it was opened for first. */
+        links: {
+            type: [
+                new Schema(
+                    {
+                        type: { type: String, enum: Object.values(TaskLinkType), required: true },
+                        id: { type: String, required: true }
+                    },
+                    { _id: false }
+                )
+            ],
+            default: undefined
+        },
+        /** Why a review was opened, with that reason's figures (the contract's `TaskReview`). */
+        review: {
             type: new Schema(
                 {
-                    type: { type: String, enum: Object.values(TaskLinkType), required: true },
-                    id: { type: String, required: true }
+                    reason: { type: String, enum: Object.values(TaskReason), required: true },
+                    params: { type: Schema.Types.Mixed }
                 },
-                { _id: false }
+                // A figure object may be empty (a payment success that reported none) and stays.
+                { _id: false, minimize: false }
             )
+        },
+        /** How the system closed it (the contract's `TaskOutcome`). */
+        outcome: {
+            type: Schema.Types.Mixed
         },
         /** The permission set that works it, frozen when it opens (`./domain/routing`). */
         routeSet: {
@@ -227,6 +251,11 @@ export const taskSchema = new Schema<TaskDocument, TaskModel>(
         timestamps: true
     }
 );
+
+/**
+ * "The review about this record": the close that follows an ending, and the earlier tasks.
+ */
+taskSchema.index({ 'links.type': 1, 'links.id': 1 });
 
 /**
  * The jurisdiction queue: a route set's open work, soonest due first.

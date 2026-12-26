@@ -142,6 +142,12 @@ paths:
                   required: false
                   schema:
                       $ref: '#/components/schemas/TaskKind'
+                - name: reason
+                  in: query
+                  required: false
+                  description: Only reviews opened for this reason.
+                  schema:
+                      $ref: '#/components/schemas/TaskReason'
                 - name: assignee
                   in: query
                   required: false
@@ -323,8 +329,8 @@ paths:
             summary: Reopen a task
             description: >
                 From `resolved` or `spam` to `in_progress` when it has an assignee, else `new`. Clears
-                `closedAt` and `resolution` (the retention clock stops) and restores the dedup key
-                of a linked task. `dueAt` is kept: the deadline belongs to the situation, not to
+                `closedAt` and `resolution` (the retention clock stops) and the typed `outcome` (an
+                open task has no ending), and restores the dedup key of a review. `dueAt` is kept: the deadline belongs to the situation, not to
                 the reopen. When a newer open task already covers the same situation the answer is
                 409 `TASK_SUPERSEDED` with `details.taskId`. No body. Needs `update:Task` and,
                 for a system task, its route set.
@@ -490,12 +496,19 @@ components:
             type: string
             enum: [visitor, system]
 
-        # What the task is about. Each kind has one route set (the jurisdiction), frozen when it opens;
-        # a module that adds kinds names their sets itself.
+        # `contact` is a visitor's message. Every task the system opens is a `review`, and its `reason`
+        # says which situation.
         TaskKind:
             type: string
-            x-enum-from: TaskKind
-            enum: [contact, export_failed]
+            enum: [contact, review]
+
+        # Why a review was opened. A module that opens reviews adds its reasons (`x-enum-from`) and
+        # one `TaskReview` variant each; the written value stays. Each opener names its own route set
+        # (the jurisdiction), frozen when the review opens.
+        TaskReason:
+            type: string
+            x-enum-from: TaskReason
+            enum: [export_failed]
 
         # How a closed task was closed: by a person, by the situation clearing itself, or as spam.
         TaskResolution:
@@ -524,6 +537,47 @@ components:
                 id:
                     type: string
 
+        # One variant per reason, with that reason's own figures. A record id is a link, never a
+        # figure, and no name or address travels here: the client words the review from its own
+        # translations.
+        TaskReview:
+            oneOf:
+                - $ref: '#/components/schemas/TaskReviewExportFailed'
+            discriminator:
+                propertyName: reason
+                mapping:
+                    export_failed: '#/components/schemas/TaskReviewExportFailed'
+
+        TaskReviewExportFailed:
+            type: object
+            additionalProperties: false
+            required: [reason]
+            description: A data export could not be built; the person is still owed their file.
+            properties:
+                reason:
+                    type: string
+                    enum: [export_failed]
+
+        # How the system closed a review, as a code the client words. A module that closes its own
+        # reviews adds its variants.
+        TaskOutcome:
+            oneOf:
+                - $ref: '#/components/schemas/TaskOutcomeReplaced'
+            discriminator:
+                propertyName: code
+                mapping:
+                    replaced: '#/components/schemas/TaskOutcomeReplaced'
+
+        TaskOutcomeReplaced:
+            type: object
+            additionalProperties: false
+            required: [code]
+            description: A newer review of the same situation took its place.
+            properties:
+                code:
+                    type: string
+                    enum: [replaced]
+
         TaskNote:
             type: object
             additionalProperties: false
@@ -548,6 +602,8 @@ components:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
                 kind:
                     $ref: '#/components/schemas/TaskKind'
+                reason:
+                    $ref: '#/components/schemas/TaskReason'
                 status:
                     $ref: '#/components/schemas/TaskStatus'
                 createdAt:
@@ -591,7 +647,7 @@ components:
         Task:
             type: object
             additionalProperties: false
-            required: [id, source, kind, subject, message, status, routeSet, notes, overdue, createdAt, actions]
+            required: [id, source, kind, status, routeSet, notes, overdue, createdAt, actions]
             properties:
                 id:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
@@ -611,15 +667,27 @@ components:
                     description: The sender's address. Present on a visitor task, absent on a system one.
                 subject:
                     type: string
+                    description: The visitor's subject line. Absent on a review.
                 message:
                     type: string
+                    description: The visitor's message. Absent on a review.
                 category:
                     $ref: '#/components/schemas/TaskCategory'
                 reference:
                     type: string
                     description: Reference (order, booking…) the visitor said this is about, as they typed it. Not checked against anything.
-                link:
-                    $ref: '#/components/schemas/TaskLink'
+                review:
+                    $ref: '#/components/schemas/TaskReview'
+                    description: Present on a review, absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    description: The records a review is about, the one it was opened for first.
+                    items:
+                        $ref: '#/components/schemas/TaskLink'
+                outcome:
+                    $ref: '#/components/schemas/TaskOutcome'
+                    description: Present on a review the system closed with a code.
                 routeSet:
                     type: string
                     description: The permission set that works this task, frozen when it opened.
@@ -725,6 +793,8 @@ components:
                     $ref: '#/components/schemas/TaskSource'
                 kind:
                     $ref: '#/components/schemas/TaskKind'
+                reason:
+                    $ref: '#/components/schemas/TaskReason'
                 assignee:
                     $ref: '#/components/schemas/TaskAssigneeFilter'
                 overdue:
@@ -757,7 +827,7 @@ components:
         TaskListItem:
             type: object
             additionalProperties: false
-            required: [id, source, kind, subject, messagePreview, status, overdue, createdAt, actions]
+            required: [id, source, kind, status, overdue, createdAt, actions]
             properties:
                 id:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
@@ -772,10 +842,20 @@ components:
                     description: The sender's address. Present on a visitor task, absent on a system one.
                 subject:
                     type: string
+                    description: The visitor's subject line. Absent on a review.
                 messagePreview:
                     type: string
                     maxLength: 160
-                    description: The message cut to 160 characters, ending in `…` when it was longer. The whole message is `GET /tasks/{id}`.
+                    description: The visitor's message cut to 160 characters, ending in `…` when it was longer. The whole message is `GET /tasks/{id}`. Absent on a review.
+                review:
+                    $ref: '#/components/schemas/TaskReview'
+                links:
+                    type: array
+                    maxItems: 3
+                    items:
+                        $ref: '#/components/schemas/TaskLink'
+                outcome:
+                    $ref: '#/components/schemas/TaskOutcome'
                 category:
                     $ref: '#/components/schemas/TaskCategory'
                 reference:
@@ -889,18 +969,24 @@ components:
         ExportSystemTask:
             type: object
             additionalProperties: false
-            required: [id, kind, subject, message, status, routeSet, notes]
+            required: [id, kind, label, status, routeSet, notes]
             properties:
                 id:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
                 kind:
                     $ref: '#/components/schemas/TaskKind'
-                subject:
+                label:
                     type: string
-                message:
-                    type: string
-                link:
-                    $ref: '#/components/schemas/TaskLink'
+                    description: What the task is about, in words, in the person's language.
+                review:
+                    $ref: '#/components/schemas/TaskReview'
+                links:
+                    type: array
+                    maxItems: 3
+                    items:
+                        $ref: '#/components/schemas/TaskLink'
+                outcome:
+                    $ref: '#/components/schemas/TaskOutcome'
                 routeSet:
                     type: string
                 status:

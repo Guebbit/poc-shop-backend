@@ -143,7 +143,7 @@ reissued. Then resolve the to-do. The exempt category and its reasons are offere
 
 **What you see.** A to-do "Stamp duty to settle outside SdI": an invoice, credit note or reissued invoice to a buyer abroad carries a stamp and did not go through SdI.
 
-**What to do.** How such a stamp is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+**What to do.** The document did not go through SdI: ask the shop's accountant how the stamp duty on this document is paid.
 Record what you did in a note on the order, then resolve the to-do.
 
 **Whose job.** Whoever issues credit notes. → [Stamp duty](../modules/invoicing.md#stamp-duty)

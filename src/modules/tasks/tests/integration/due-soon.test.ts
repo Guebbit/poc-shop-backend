@@ -51,7 +51,8 @@ describe('remindDueSoon', () => {
         expect(heard).toEqual([
             expect.objectContaining({
                 taskId: id,
-                kind: 'export_failed',
+                kind: 'review',
+                reason: 'export_failed',
                 routeSet: 'UserErasure',
                 work: 'users/u1'
             })

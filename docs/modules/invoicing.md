@@ -257,7 +257,7 @@ its threshold (`src/modules/invoicing/domain/stamp.ts`; the rule is the country'
 - **It prints only once SdI accepted the invoice.** A PDF downloaded before then shows no stamp line and no "copy of the e-invoice" line, and keeps
   neither until the nightly PDF reaper removes it (`NODE_INVOICE_PDF_RETENTION_DAYS`, 30 by default).
 - **A stamp that did not go through SdI** (an invoice, credit note or reissue to a buyer abroad, or a provider that does not send through
-  SdI) opens the `stamp_outside_sdi` to-do for the staff who issue credit notes (`invoicing.stamp_outside_sdi`, outbox). How such a stamp
+  SdI) opens the `stamp_outside_sdi` review for the staff who issue credit notes (`invoicing.stamp_outside_sdi`, outbox). How such a stamp
   is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant or lawyer. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
 - **`GET /stats/stamp-duty?year=YYYY`** (`read:Stats`) answers the year's four quarters, each with two figures: "via SdI" (accepted by
   the network, a credit note's own stamp added) and "frozen, not sent" (every other frozen stamp). The module [`stats`](./stats.md) owns the read.
@@ -275,16 +275,16 @@ the open to-do's dedupe stops repeats).
 
 ## To-dos and who is told {#who-is-told}
 
-| To-do kind                        | Opened by                                   | Routed to                    |
+| Review reason                     | Opened by                                   | Routed to                    |
 | --------------------------------- | ------------------------------------------- | ---------------------------- |
-| `credit_note_review`              | `invoicing.credit_note_short`               | `CreditNoteIssuing`          |
+| `credit_note_short`               | `invoicing.credit_note_short`               | `CreditNoteIssuing`          |
 | `einvoice_rejected`               | `invoicing.einvoice_rejected`               | `OrderEditing`               |
 | `digital_cross_border_near_pause` | `invoicing.digital_cross_border_near_pause` | `InvoicingSettingManagement` |
 | `invoice_reissue_review`          | `invoicing.invoice_reissued_adjusted`       | `CreditNoteIssuing`          |
 | `stamp_outside_sdi`               | `invoicing.stamp_outside_sdi`               | `CreditNoteIssuing`          |
 
 `tax_category_review` is opened by the orders event `order.line_category_unresolved` and closed by [the line-category fix](#line-category)
-(routed to `CreditNoteIssuing`). The two digital to-dos that other modules open (`digital_cross_border_paused`, `digital_country_unverified`)
+(routed to `CreditNoteIssuing`). The two digital reviews that other modules open (`digital_cross_border_paused`, `digital_country_unverified`)
 are on [cart-checkout](./cart-checkout.md) and [payments](./payments-settlement.md). Mails: none added or changed.
 
 ## Correcting the buyer {#correcting-the-buyer}

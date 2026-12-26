@@ -11,10 +11,11 @@ import { observePort } from '@tests/ports';
 import { taskService } from '@modules/tasks/services';
 import { registerContactDelivery, type ContactDelivery } from '@modules/tasks/contact-delivery';
 import { taskRepository } from '@modules/tasks/repository';
+import { createSystemTask } from '../factories';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import * as auditPort from '@infrastructure/observability/audit';
 import { tasksAuditActions } from '@modules/tasks/audit';
-import { TaskKind, TaskSource, TaskStatus } from '@types';
+import { TaskKind, TaskSource, TaskStatus, TaskReason } from '@types';
 import { oneCalendarMonthLaterUtc } from '@domain-primitives/time';
 import { DEPLOYMENT_TENANT_ID } from '@kernel/access/tenant';
 import {
@@ -248,10 +249,9 @@ describe('mailMainMailbox', () => {
     it('sends nothing for a task the system opened: only a visitor’s message has a Reply-To', async () => {
         const system = await taskRepository.create({
             source: TaskSource.system,
-            kind: TaskKind.export_failed,
-            routeSet: 'UserErasure',
-            subject: 'A data export failed',
-            message: 'Export e1 needs a person.'
+            kind: TaskKind.review,
+            review: { reason: TaskReason.export_failed },
+            routeSet: 'UserErasure'
         });
 
         await taskService.mailMainMailbox(String(system._id));
@@ -391,8 +391,9 @@ describe('search', () => {
 
         const { items } = await taskService.search({}, staff);
 
-        expect([...new Intl.Segmenter().segment(items[0].messagePreview)]).toHaveLength(160);
-        expect(items[0].messagePreview.endsWith('…')).toBe(true);
+        const preview = items[0].messagePreview ?? '';
+        expect([...new Intl.Segmenter().segment(preview)]).toHaveLength(160);
+        expect(preview.endsWith('…')).toBe(true);
     });
 
     it('filters by status', async () => {
@@ -431,6 +432,24 @@ describe('search', () => {
 
         expect(items).toHaveLength(1);
         expect(items[0].subject).toBe('Login trouble');
+    });
+
+    it('filters by reason', async () => {
+        await seed();
+        const review = await createSystemTask();
+
+        const { items } = await taskService.search({ reason: TaskReason.export_failed }, staff);
+
+        expect(items.map((item) => item.id)).toEqual([String(review._id)]);
+    });
+
+    it('finds no review by free text: it stores none', async () => {
+        await seed();
+        await createSystemTask();
+
+        const { items } = await taskService.search({ text: 'export' }, staff);
+
+        expect(items).toEqual([]);
     });
 
     it('paginates and reports coherent meta', async () => {

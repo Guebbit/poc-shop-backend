@@ -30,13 +30,14 @@ import {
     isOpen,
     markSpam,
     OPEN_STATUSES,
+    openKeyOf,
     reopen,
     resolve,
     type TaskFacts,
     type TaskRefusal,
     type Transition
 } from '../domain';
-import { TASK_ASSIGNED } from '../events';
+import { closedFactOf, reviewFactsOf, TASK_ASSIGNED, TASK_CLOSED } from '../events';
 import type { TaskDocument } from '../model';
 import { presentTask } from '../presenter';
 import { taskRepository } from '../repository';
@@ -94,8 +95,8 @@ const factsOf = (task: TaskDocument): TaskFacts => ({
     closedAt: task.closedAt,
     respondedAt: task.respondedAt,
     assigned: task.assigneeId !== undefined,
-    kind: task.kind,
-    link: task.link ? { type: task.link.type, id: task.link.id } : undefined
+    reason: task.review?.reason,
+    links: task.links?.map(({ type, id }) => ({ type, id }))
 });
 
 /**
@@ -133,22 +134,23 @@ const loadWorkable = (
  * @param task - the task being reopened
  */
 const superseded = (task: TaskDocument): Promise<ResponseReject> =>
-    taskRepository
-        .findOpenByKey(`${task.kind}:${task.link?.type ?? ''}:${task.link?.id ?? ''}`)
-        .then((newer) =>
-            generateReject(409, [
-                {
-                    code: ERROR_CODES.TASK_SUPERSEDED,
-                    message: t('tasks.superseded'),
-                    ...(newer ? { details: { taskId: String(newer._id) } } : {})
-                }
-            ])
-        );
+    (task.review
+        ? taskRepository.findOpenByKey(openKeyOf(task.review.reason, task.links ?? []))
+        : Promise.resolve(null)
+    ).then((newer) =>
+        generateReject(409, [
+            {
+                code: ERROR_CODES.TASK_SUPERSEDED,
+                message: t('tasks.superseded'),
+                ...(newer ? { details: { taskId: String(newer._id) } } : {})
+            }
+        ])
+    );
 
 /**
  * Apply one door. The write is conditional on the status that was read; losing the race re-reads
  * and either answers the 409 the new state earns or tries the door again from where the task now
- * stands.
+ * stands. A close of an open task writes its `task.closed` row in the same transaction.
  *
  * After the last lost race the answer is the app-wide 409 `CONFLICT`, not a code about the task's
  * state: every door can reach it, and `TASK_ALREADY_OPEN` would be false for resolve and mark-spam.
@@ -168,14 +170,25 @@ const move = (
         if ('refusal' in loaded) return loaded.refusal;
 
         const { task } = loaded;
-        const decision = DOORS[door].rule(factsOf(task), new Date());
+        const now = new Date();
+        const decision = DOORS[door].rule(factsOf(task), now);
         if ('refusal' in decision) {
             const { code, key } = REFUSALS[decision.refusal];
             return generateReject(409, [{ code, message: t(key) }]);
         }
 
-        return taskRepository
-            .moveFrom(id, task.status, decision.patch)
+        return announceInTransaction(
+            (session) => taskRepository.moveFrom(id, task.status, decision.patch, session),
+            // Only an open task can be closed: a reopen and a re-mark of a closed one say nothing.
+            (moved) =>
+                isOpen(task.status)
+                    ? {
+                          name: TASK_CLOSED,
+                          payload: closedFactOf(moved, now, moved.resolution),
+                          aggregateId: id
+                      }
+                    : []
+        )
             .then((moved) => {
                 if (!moved)
                     return attempts > 1
@@ -246,6 +259,7 @@ const assignAndAnnounce = (
                           tenantId: DEPLOYMENT_TENANT_ID,
                           taskId: String(task._id),
                           kind: task.kind,
+                          ...reviewFactsOf(task),
                           routeSet: task.routeSet,
                           assigneeId,
                           assignedAt: new Date().toISOString()

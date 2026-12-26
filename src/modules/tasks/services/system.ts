@@ -1,7 +1,7 @@
 /**
  * @module
- * Tasks the system opens and closes, whoever owns the situation. A producer's event opens (or
- * touches) one task per situation; the event that ends the situation closes it as `cleared`. Both
+ * Reviews the system opens and closes, whoever owns the situation. A producer's event opens (or
+ * touches) one review per situation; the event that ends the situation closes it as `cleared`. Both
  * halves are idempotent: a redelivered event (same `eventId`) changes nothing, two racing events
  * open one task (the unique `openKey`), and a clearing event on a task staff already closed is a
  * no-op.
@@ -9,7 +9,8 @@
  * @see docs/modules/tasks.md#system-tasks
  */
 
-import type { TaskKind } from '@types';
+import { isDeepStrictEqual } from 'node:util';
+import type { TaskLink, TaskOutcome, TaskReason, TaskReview } from '@types';
 import { recordAudit } from '@infrastructure/observability/audit';
 import { isDuplicateKey } from '@infrastructure/persistence/mongo-errors';
 import type { ClientSession } from 'mongoose';
@@ -25,40 +26,39 @@ import { taskRepository } from '../repository';
 /** What `openSystemTask` can be told beyond the situation itself. */
 export interface OpenSystemTaskOptions {
     /**
-     * The open task of the same situation may be out of date: when its message differs from the
-     * new one, close it as `cleared` (this note left on it) and open the new one in the same
-     * transaction; when the message is the same, it is only touched, as without the option. It runs
+     * The open review of the same situation may be out of date: when its figures differ from the
+     * new ones, close it as `cleared` (outcome `replaced`) and open the new one in the same
+     * transaction; when they are the same, it is only touched, as without the option. It runs
      * after the redelivery check, so a redelivered event can never close the task its first
      * delivery opened.
      */
-    replaceOpen?: { note: string };
+    replaceOpen?: true;
 }
 
 /**
- * Close one open task as `cleared`, leaving the note on it. One conditional write on the status
- * read, so staff closing at the same moment wins and this one steps aside.
+ * The figures a review carries; some reasons have none.
+ *
+ * @param review - a new or a stored review
+ */
+const figuresOf = (review: TaskReview): unknown => ('params' in review ? review.params : undefined);
+
+/**
+ * Close one open task as `cleared`, with its outcome. One conditional write on the status read, so
+ * staff closing at the same moment wins and this one steps aside.
  *
  * @param task - the open task, as read
  * @param now - the clock
- * @param note - a system note (no author) naming how it ended
+ * @param outcome - how it ended, when there is more to say than "cleared"
  * @param session - the open transaction, when the close is part of one
  * @returns the closed task, or `null` when it moved first
  */
 const closeSystemTask = (
     task: TaskDocument,
     now: Date,
-    note?: string,
+    outcome?: TaskOutcome,
     session?: ClientSession
 ): Promise<TaskDocument | null> =>
-    taskRepository
-        .moveFrom(String(task._id), task.status, clear(now), session)
-        .then((moved) =>
-            moved && note !== undefined
-                ? taskRepository
-                      .appendNote(String(moved._id), { body: note, at: now }, session)
-                      .then(() => moved)
-                : moved
-        );
+    taskRepository.moveFrom(String(task._id), task.status, clear(now, outcome), session);
 
 /**
  * The audit line of a system close; written after the close commits.
@@ -71,31 +71,28 @@ const auditCleared = (task: TaskDocument): void =>
         outcome: 'success',
         targetType: 'task',
         targetId: String(task._id),
-        metadata: { kind: task.kind }
+        metadata: { kind: task.kind, reason: task.review?.reason }
     });
 
 /**
- * Close the open task holding a key, inside the open transaction. Nothing open, or a task staff
- * moved first, closes nothing.
+ * Close the open review holding a key as `replaced`, inside the open transaction. Nothing open, or
+ * a task staff moved first, closes nothing.
  *
  * @param openKey - the situation's dedup key
- * @param note - how it ended, left on the task as a system note
  * @param session - the open transaction
  * @returns the closed task, to be audited once the transaction commits
  */
-const clearOpenByKey = (
-    openKey: string,
-    note: string,
-    session: ClientSession
-): Promise<TaskDocument | null> =>
+const replaceOpenByKey = (openKey: string, session: ClientSession): Promise<TaskDocument | null> =>
     taskRepository
         .findOpenByKey(openKey, session)
-        .then((task) => (task ? closeSystemTask(task, new Date(), note, session) : null));
+        .then((task) =>
+            task ? closeSystemTask(task, new Date(), { code: 'replaced' }, session) : null
+        );
 
 /**
  * Open one task for a situation, or stamp the open one seen again. Announces `task.opened`
  * (through the transactional outbox) only on an insert: a repeat tells nobody twice. With
- * `replaceOpen`, an open task whose message differs is closed and replaced instead.
+ * `replaceOpen`, an open review whose figures differ is closed and replaced instead.
  *
  * @param opening - the situation
  * @param meta - the event's delivery facts; its `eventId` makes a redelivery a no-op
@@ -106,7 +103,7 @@ export const openSystemTask = (
     meta: DomainEventMeta,
     options: OpenSystemTaskOptions = {}
 ): Promise<void> => {
-    const openKey = openKeyOf(opening.kind, opening.link);
+    const openKey = openKeyOf(opening.review.reason, opening.links);
     const now = new Date();
     const touch = () => taskRepository.touchOpen(openKey, meta.eventId, now).then(() => undefined);
 
@@ -119,7 +116,7 @@ export const openSystemTask = (
         announceInTransaction(
             (session) =>
                 (options.replaceOpen
-                    ? clearOpenByKey(openKey, options.replaceOpen.note, session)
+                    ? replaceOpenByKey(openKey, session)
                     : Promise.resolve(null)
                 ).then((cleared) =>
                     taskRepository
@@ -128,11 +125,10 @@ export const openSystemTask = (
                                 kind: opening.kind,
                                 routeSet: opening.routeSet,
                                 ...(opening.work ? { work: opening.work } : {}),
-                                link: opening.link,
+                                links: opening.links,
+                                review: opening.review,
                                 openKey,
                                 ...(opening.subjectId ? { subjectId: opening.subjectId } : {}),
-                                subject: opening.subject,
-                                message: opening.message,
                                 dueAt: opening.dueAt,
                                 ...(opening.noDueSoon ? { noDueSoon: opening.noDueSoon } : {}),
                                 eventId: meta.eventId,
@@ -157,7 +153,7 @@ export const openSystemTask = (
                         outcome: 'success',
                         targetType: 'task',
                         targetId: String(created._id),
-                        metadata: { kind: created.kind }
+                        metadata: { kind: created.kind, reason: created.review?.reason }
                     });
                 }
             )
@@ -171,10 +167,15 @@ export const openSystemTask = (
     return seen.then((replayed) => {
         if (replayed) return undefined;
         if (!options.replaceOpen) return open();
-        // The same words again: nothing changed, so staff keep their task (and its assignee).
+        // The same figures again: nothing changed, so staff keep their task (and its assignee).
         return taskRepository
             .findOpenByKey(openKey)
-            .then((current) => (current?.message === opening.message ? touch() : open()));
+            .then((current) =>
+                current?.review &&
+                isDeepStrictEqual(figuresOf(current.review), figuresOf(opening.review))
+                    ? touch()
+                    : open()
+            );
     });
 };
 
@@ -183,16 +184,16 @@ export const openSystemTask = (
  * write on the status read, so staff closing at the same moment wins and this one steps aside.
  *
  * @param filter - which open tasks the ending situation closes
- * @param note - a system note (no author) left on each task it closes, naming how it ended
+ * @param outcome - how it ended, stored on each task it closes
  */
-const clearMatching = (filter: Record<string, unknown>, note?: string): Promise<void> => {
+const clearMatching = (filter: Record<string, unknown>, outcome?: TaskOutcome): Promise<void> => {
     const now = new Date();
     return taskRepository
         .findOpenSystem(filter)
         .then((open) =>
             Promise.all(
                 open.map((task) =>
-                    closeSystemTask(task, now, note).then((moved) => {
+                    closeSystemTask(task, now, outcome).then((moved) => {
                         if (moved) auditCleared(moved);
                     })
                 )
@@ -202,18 +203,23 @@ const clearMatching = (filter: Record<string, unknown>, note?: string): Promise<
 };
 
 /**
- * Close the open task of the given kinds on one record, as `cleared`. The door a module that owns
- * a situation's ending uses: no permission check, because the ending is a fact, not a request.
+ * Close the open reviews of the given reasons that name a record, as `cleared`. The door a module
+ * that owns a situation's ending uses: no permission check, because the ending is a fact, not a
+ * request.
  *
- * @param kinds - the kinds the ending situation can have opened
- * @param link - the record
- * @param link.type - the record's type
- * @param link.id - the record's id
- * @param note - how the situation ended, left as a system note on each task closed
+ * @param reasons - the reasons the ending situation can have opened
+ * @param link - a record the review names
+ * @param outcome - how the situation ended, stored on each review closed
  */
 export const clearSystemTasks = (
-    kinds: readonly TaskKind[],
-    link: { type: SystemOpening['link']['type']; id: string },
-    note?: string
+    reasons: readonly TaskReason[],
+    link: TaskLink,
+    outcome?: TaskOutcome
 ): Promise<void> =>
-    clearMatching({ openKey: { $in: kinds.map((kind) => openKeyOf(kind, link)) } }, note);
+    clearMatching(
+        {
+            'review.reason': { $in: reasons },
+            links: { $elemMatch: { type: link.type, id: link.id } }
+        },
+        outcome
+    );

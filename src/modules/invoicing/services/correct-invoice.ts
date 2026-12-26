@@ -120,7 +120,8 @@ const announceAdjusted = (
                       category: adjustment.category,
                       rate: adjustment.rate,
                       amount: toDecimalString(adjustment.amount, correction.invoice.currency)
-                  }))
+                  })),
+                  currency: correction.invoice.currency
               },
               String(correction.invoice.orderId),
               session

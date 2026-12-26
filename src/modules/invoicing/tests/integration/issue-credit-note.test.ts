@@ -357,7 +357,12 @@ describe('a credit note stays inside what each VAT row has left', () => {
 
         expect(note?.grandTotal).toBe('10.00');
         expect(await shortEvents()).toEqual([
-            expect.objectContaining({ asked: '30.00', credited: '10.00', uncovered: '20.00' })
+            expect.objectContaining({
+                asked: '30.00',
+                credited: '10.00',
+                uncovered: '20.00',
+                currency: 'EUR'
+            })
         ]);
     });
 

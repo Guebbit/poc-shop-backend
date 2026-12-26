@@ -13,7 +13,7 @@ import { emitDomainEvent, resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { settleOutboxNudges } from '@kernel/outbox';
 import { findAllTasks } from '@modules/tasks/tests/factories';
-import { TaskKind, TaskResolution, TaskStatus } from '@types';
+import { TaskKind, TaskResolution, TaskStatus, TaskReason } from '@types';
 import { enabledModules } from '../../../../modules';
 
 /* The audit port is replaced, not spied on — see `tests/support/ports.ts`. */
@@ -74,16 +74,17 @@ const onlyTask = () =>
     });
 
 describe('account.export_failed', () => {
-    it('opens one export_failed to-do for the staff who erase accounts', async () => {
+    it('opens one export_failed review for the staff who erase accounts', async () => {
         await exportFails();
 
         const task = await onlyTask();
         expect(task).toMatchObject({
-            kind: TaskKind.export_failed,
+            kind: TaskKind.review,
             routeSet: 'UserErasure',
             status: TaskStatus.new,
             source: 'system'
         });
+        expect(task.review?.reason).toBe(TaskReason.export_failed);
         expect(task.dueAt).toBeInstanceOf(Date);
     });
 
@@ -92,7 +93,7 @@ describe('account.export_failed', () => {
 
         const task = await onlyTask();
         expect(task.work).toBe(`users/${USER}`);
-        expect(task.link).toMatchObject({ type: 'user', id: USER });
+        expect(task.links).toMatchObject([{ type: 'user', id: USER }]);
     });
 
     it('touches the open to-do on a second failure of the same person: one per person', async () => {

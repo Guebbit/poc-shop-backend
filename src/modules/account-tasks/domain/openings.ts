@@ -1,10 +1,10 @@
 /**
  * @module
- * What a failed data export opens, as pure data. The text carries the account id only, never a
- * name or an address: it sits in the inbox of every staff member who holds the set.
+ * What a failed data export opens, as pure data: a review that names the account and nothing else.
  */
 
-import { TaskKind, TaskLinkType } from '@types';
+import { TaskKind, TaskLinkType, TaskReason } from '@types';
+import type { TaskLink, TaskReview } from '@types';
 import type { PermissionSetName } from '@api/permission-vocabulary';
 import { HOUR_MS } from '@domain-primitives/time';
 
@@ -14,18 +14,16 @@ import { HOUR_MS } from '@domain-primitives/time';
  * screen and hands the result to `tasks`, where the compiler checks the match.
  */
 export interface AccountOpening {
-    /** The situation. */
-    kind: TaskKind;
+    /** Every system task is a review. */
+    kind: typeof TaskKind.review;
+    /** Why it was opened. */
+    review: TaskReview;
     /** The permission set that works it; its holders are who hear of it. */
     routeSet: PermissionSetName;
-    /** The record it is about. */
-    link: { type: TaskLinkType; id: string };
+    /** The records it is about. */
+    links: TaskLink[];
     /** The account it is about: the export and erasure follow it. */
     subjectId: string;
-    /** The inbox line. */
-    subject: string;
-    /** The task's body. */
-    message: string;
     /** When it is overdue. */
     dueAt: Date;
 }
@@ -42,11 +40,10 @@ const REVIEW_WINDOW_MS = 72 * HOUR_MS;
  * @param now - the clock
  */
 export const exportFailedOpening = (failure: { userId: string }, now: Date): AccountOpening => ({
-    kind: TaskKind.export_failed,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.export_failed },
     routeSet: 'UserErasure',
-    link: { type: TaskLinkType.user, id: failure.userId },
+    links: [{ type: TaskLinkType.user, id: failure.userId }],
     subjectId: failure.userId,
-    subject: 'Data export failed',
-    message: `The data export of account ${failure.userId} failed. The person is owed their file within a month: ask them to request it again, or find out why it failed.`,
     dueAt: new Date(now.getTime() + REVIEW_WINDOW_MS)
 });

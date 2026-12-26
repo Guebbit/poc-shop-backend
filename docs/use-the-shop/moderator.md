@@ -57,7 +57,8 @@ shop only flags the account for a person to look at. Either way you get an email
 is listed under **Held accounts** in the Sales menu (filter: Review → Needs review). The menu entry wears a count of the accounts still waiting for you.
 
 The flag **stays until you act on it**, even after a pause has ended by itself. Setting or lifting a
-hold counts as acting. Both need the purchase-hold permission, so this is your job and not [support's](./support.md): support can read the list, and nothing more.
+hold counts as acting. So does an administrator closing the account's to-do by hand (resolve, mark
+as spam or delete), which a moderator cannot do. Setting or lifting needs the purchase-hold permission, so this is your job and not [support's](./support.md): support can read the list, and nothing more.
 
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 55}}}%%

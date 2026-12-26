@@ -61,7 +61,7 @@ flowchart LR
 
 **What you see.** An order was cancelled by staff with **no refund**, and it had been paid and invoiced.
 
-**What to do.** The invoice stands. If no money goes back, ask your accountant whether a credit note is owed, and issue it with **Issue credit note** on the order page.
+**What to do.** A to-do **Order canceled without a refund** is open. The invoice stands. If no money goes back, ask your accountant whether a credit note is owed, issue it with **Issue credit note** on the order page, then resolve the to-do.
 
 **Whose job.** Whoever cancels and whoever issues credit notes.
 

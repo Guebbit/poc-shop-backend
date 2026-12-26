@@ -511,7 +511,7 @@ describe('the reissue shows the products again', () => {
         // BR-27: the price stays positive, the quantity carries the sign.
         expect(adjustments?.every((line) => Number(line.unitPrice) > 0)).toBe(true);
         const [event] = await adjustedEvents();
-        expect(event).toMatchObject({ orderId, invoiceId: String(live?._id) });
+        expect(event).toMatchObject({ orderId, invoiceId: String(live?._id), currency: 'EUR' });
     });
 
     it('keeps the delivery each rate was issued with, minus what a note took back', async () => {

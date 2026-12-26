@@ -161,6 +161,8 @@ components:
                     type: string
                 kind:
                     type: string
+                reason:
+                    type: string
                 category:
                     type: string
                 work:
@@ -177,6 +179,8 @@ components:
                 taskId:
                     type: string
                 kind:
+                    type: string
+                reason:
                     type: string
             additionalProperties: false
         NotificationStaffTaskOpenedPayload:

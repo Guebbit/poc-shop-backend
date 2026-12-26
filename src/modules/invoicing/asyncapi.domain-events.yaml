@@ -126,6 +126,7 @@ components:
                 - asked
                 - credited
                 - uncovered
+                - currency
             properties:
                 orderId:
                     type: string
@@ -142,6 +143,9 @@ components:
                 uncovered:
                     type: string
                     description: Gross amount left without a credit note, a decimal.
+                currency:
+                    type: string
+                    description: The currency of the three amounts.
             additionalProperties: false
         InvoicingEinvoiceRejectedDomainEventPayload:
             type: object
@@ -170,6 +174,7 @@ components:
                 - year
                 - count
                 - stopMark
+                - currency
             properties:
                 orderId:
                     type: string
@@ -181,6 +186,9 @@ components:
                 stopMark:
                     type: string
                     description: The stop mark, a decimal.
+                currency:
+                    type: string
+                    description: The currency of the count and the mark.
             additionalProperties: false
         InvoicingInvoiceReissuedAdjustedDomainEventPayload:
             type: object
@@ -190,6 +198,7 @@ components:
                 - invoiceId
                 - number
                 - adjustments
+                - currency
             properties:
                 orderId:
                     type: string
@@ -217,6 +226,9 @@ components:
                                 type: string
                                 description: Signed gross amount the line nets, a decimal.
                         additionalProperties: false
+                currency:
+                    type: string
+                    description: The currency of the adjustment amounts.
             additionalProperties: false
         InvoicingStampOutsideSdiDomainEventPayload:
             type: object
