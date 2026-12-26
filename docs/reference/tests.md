@@ -350,13 +350,13 @@ the result: `tests/integration/scenarios/apply.test.ts` is the worked example.
 A test run must not write onto the machine it runs on. The application writes files in several
 places, and each defaults to a real directory:
 
-| Setting                          | Default outside tests               | In tests                                      |
-| -------------------------------- | ----------------------------------- | --------------------------------------------- |
-| `NODE_PUBLIC_PATH`               | `public/` — uploads, thumbnails     | `tmp/test/files/<pid>/<test file>/public`     |
-| `NODE_QUARANTINE_PATH`           | `tmp/quarantine/`                   | `tmp/test/files/<pid>/<test file>/quarantine` |
-| `NODE_UPLOAD_STAGING_PATH`       | `<system temp>/node-api-uploads/`   | `tmp/test/files/<pid>/<test file>/uploads`    |
-| `NODE_DOCUMENT_STORE_PATH`       | stored invoice and credit-note PDFs | `tmp/test/files/<pid>/<test file>/documents`  |
-| `NODE_ACCOUNT_EXPORT_STORE_PATH` | built account exports               | `tmp/test/files/<pid>/<test file>/exports`    |
+| Setting                          | Default outside tests                  | In tests                                      |
+| -------------------------------- | -------------------------------------- | --------------------------------------------- |
+| `NODE_PUBLIC_PATH`               | `public/` — uploads, thumbnails        | `tmp/test/files/<pid>/<test file>/public`     |
+| `NODE_QUARANTINE_PATH`           | `tmp/quarantine/`                      | `tmp/test/files/<pid>/<test file>/quarantine` |
+| `NODE_UPLOAD_STAGING_PATH`       | `<system temp>/node-api-uploads/`      | `tmp/test/files/<pid>/<test file>/uploads`    |
+| `NODE_DOCUMENT_STORE_PATH`       | stored invoice, credit/debit-note PDFs | `tmp/test/files/<pid>/<test file>/documents`  |
+| `NODE_ACCOUNT_EXPORT_STORE_PATH` | built account exports                  | `tmp/test/files/<pid>/<test file>/exports`    |
 
 Two rules, both enforced:
 

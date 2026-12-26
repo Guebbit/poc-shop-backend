@@ -1,7 +1,7 @@
 /**
  * @module
  * Contract tests for the invoicing routes under /orders/{id}: the invoice PDF, the credit-note
- * list and one credit note's PDF. They make each declared branch reachable over HTTP and checked
+ * list and one credit note's PDF, the debit notes' twins, and the reversal's refusals. They make each declared branch reachable over HTTP and checked
  * against the spec; the ownership scope, the busy queue (503) and the number series are
  * `tests/integration/`'s business.
  */
@@ -85,5 +85,45 @@ describe('GET /orders/{id}/credit-notes/{creditNoteId}', () => {
             .set('Authorization', bearer);
 
         expect(response.status).toBe(404);
+    });
+});
+
+describe('GET /orders/{id}/debit-notes', () => {
+    it('matches the contract for an order with none: an empty list', async () => {
+        const { bearer, orderId } = await customerWithOrder();
+
+        const response = await api()
+            .get(`/orders/${orderId}/debit-notes`)
+            .set('Authorization', bearer);
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ items: [] });
+    });
+});
+
+describe('GET /orders/{id}/debit-notes/{debitNoteId}', () => {
+    it('matches the error contract for a debit note that does not exist', async () => {
+        const { bearer, orderId } = await customerWithOrder();
+
+        const response = await api()
+            .get(`/orders/${orderId}/debit-notes/${MISSING_ID}`)
+            .set('Authorization', bearer);
+
+        expect(response.status).toBe(404);
+        expect(response.body.errors[0].code).toBe('ORDER_DEBIT_NOTE_NOT_ISSUED');
+    });
+});
+
+describe('POST /orders/{id}/credit-notes/{creditNoteId}/reverse', () => {
+    it('matches the error contract for an order that has not been invoiced', async () => {
+        const { orderId } = await customerWithOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const notInvoiced = await api()
+            .post(`/orders/${orderId}/credit-notes/${MISSING_ID}/reverse`)
+            .set('Authorization', bearer);
+
+        expect(notInvoiced.status).toBe(404);
+        expect(notInvoiced.body.errors[0].code).toBe('ORDER_INVOICE_NOT_ISSUED');
     });
 });

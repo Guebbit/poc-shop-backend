@@ -13,13 +13,13 @@ It activates only when the relevant env vars are configured.
 
 ## Where the code lives
 
-| Concern        | File                                                                                                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SMTP transport | `src/infrastructure/adapters/mailer.ts`                                                                                                                                         |
-| Email triggers | Each owning module's service calls its own builder in `emails.ts` — see [Mails we send](#mails-we-send) for the full list                                                       |
-| Email copy     | `src/modules/<name>/emails.ts`                                                                                                                                                  |
-| HTML templates | `src/modules/<name>/templates/*.ejs` — one directory per owning module (`AppModule.templates`); `shared/templates/layouts/*.ejs` holds only the include partials no module owns |
-| PDF rendering  | `src/modules/invoicing/services/render.ts` — `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both render through it; see [invoicing](../modules/invoicing.md)     |
+| Concern        | File                                                                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SMTP transport | `src/infrastructure/adapters/mailer.ts`                                                                                                                                                              |
+| Email triggers | Each owning module's service calls its own builder in `emails.ts` — see [Mails we send](#mails-we-send) for the full list                                                                            |
+| Email copy     | `src/modules/<name>/emails.ts`                                                                                                                                                                       |
+| HTML templates | `src/modules/<name>/templates/*.ejs` — one directory per owning module (`AppModule.templates`); `shared/templates/layouts/*.ejs` holds only the include partials no module owns                      |
+| PDF rendering  | `src/modules/invoicing/services/render.ts` — `GET /orders/{id}/invoice`, `/credit-notes/{creditNoteId}` and `/debit-notes/{debitNoteId}` render through it; see [invoicing](../modules/invoicing.md) |
 
 ## Mails we send
 

@@ -7,30 +7,38 @@ info:
 tags:
     - name: Invoicing
       x-family: Buying
-      description: The frozen invoice and credit-note PDFs — issued at payment and at refund, never before.
+      description: The frozen invoice, credit-note and debit-note PDFs — issued at payment, at refund and when staff reverse a credit note, never before.
 
 x-error-codes:
     ORDER_DOCUMENT_NOT_SENDABLE: { status: 409, description: 'The document is not one that can be sent again: only an invoice the e-invoice network rejected as "never issued" can.' }
     ORDER_CREDIT_NOTE_NOT_ISSUED: { status: 404, description: 'The order exists but has no such credit note.' }
+    ORDER_DEBIT_NOTE_NOT_ISSUED: { status: 404, description: 'The order exists but has no such debit note.' }
+    ORDER_CREDIT_NOTE_NOT_REVERSIBLE: { status: 409, description: 'The credit note cannot be reversed in the app: it is not on the live invoice, or it is for returned goods or a refund.' }
+    ORDER_CREDIT_NOTE_ALREADY_REVERSED: { status: 409, description: 'A debit note already cancelled this credit note.' }
     ORDER_INVOICE_NOT_ISSUED: { status: 404, description: 'The order exists but no invoice has been issued for it yet.' }
+    ORDER_INVOICE_LINE_ALREADY_DISCOUNTED: { status: 409, description: 'An amount with no product (goodwill, a refund with no goods, an earlier adjustment) sits on the line''s VAT row, so a category fix would leave it at the old VAT.' }
 
 # This module's section of the account data export (`POST /account/export`): the bundler
 # adds it to `AccountExportResponse`. Removing the module removes the section.
 x-personal-data:
-    # Every invoice/credit note issued for one of this account's OWN orders — collected
-    # by `orderId`, since neither collection is itself keyed by `userId`. Empty arrays,
+    # Every invoice/credit note/debit note issued for one of this account's OWN orders — collected
+    # by `orderId`, since no collection is itself keyed by `userId`. Empty arrays,
     # never absent, for an account with no paid orders yet.
     invoicing:
         schema:
             type: object
             additionalProperties: false
-            required: [invoices, creditNotes]
+            required: [invoices, creditNotes, debitNotes]
             properties:
                 invoices:
                     type: array
                     items:
                         $ref: '#/components/schemas/ExportInvoiceDocument'
                 creditNotes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ExportInvoiceDocument'
+                debitNotes:
                     type: array
                     items:
                         $ref: '#/components/schemas/ExportInvoiceDocument'
@@ -152,6 +160,121 @@ paths:
                 '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
                 '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
 
+    /orders/{id}/credit-notes/{creditNoteId}/reverse:
+        post:
+            tags: [Invoicing]
+            summary: Reverse a credit note (staff)
+            description: >-
+                Cancels the credit note `{creditNoteId}` with a debit note (a TD05): a numbered document that mirrors
+                the credit note's lines, delivery, VAT and totals, so the VAT of the two cancels to the cent and the
+                invoice has again what the note took off it. On an order that has only a sale record it writes a debit
+                record instead. It is the first of three steps that repair a line's VAT category once a credit note put
+                an amount with no product on its row (`POST /orders/{id}/invoice/line-category` refuses with 409
+                `ORDER_INVOICE_LINE_ALREADY_DISCOUNTED`): reverse the note, fix the category, issue the credit note
+                again. Only a note on the live invoice for goodwill or with no goods can be reversed
+                (`OrderDocument.reversible`); one note is reversed once. Allowed after the goodwill VAT window too.
+                Needs `create:CreditNote` and a recent re-authentication (`REAUTH_REQUIRED`). Safe to retry with an
+                `Idempotency-Key`: the same key answers with the same debit note and issues no second one.
+            operationId: reverseOrderCreditNote
+            x-error-codes:
+                '401': [REAUTH_REQUIRED]
+                '404': [ORDER_INVOICE_NOT_ISSUED, ORDER_CREDIT_NOTE_NOT_ISSUED]
+                '409': [ORDER_CREDIT_NOTE_NOT_REVERSIBLE, ORDER_CREDIT_NOTE_ALREADY_REVERSED, IDEMPOTENCY_IN_FLIGHT]
+                '422': [IDEMPOTENCY_KEY_MISMATCH]
+            security:
+                - bearerAuth: ['create:CreditNote']
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - name: creditNoteId
+                  in: path
+                  required: true
+                  schema:
+                      $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                  description: The credit note to reverse, from `GET /orders/{id}/documents`
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdempotencyKeyHeader'
+            responses:
+                '201':
+                    description: The debit note, as a document row
+                    headers:
+                        Location: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/headers/Location' }
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OrderDocument'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '403': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Forbidden' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '409': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Conflict' }
+                '422': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ValidationError' }
+
+    /orders/{id}/debit-notes:
+        get:
+            tags: [Invoicing]
+            summary: List the order's debit notes
+            description: >-
+                Every debit document of the order, oldest first: one per credit note staff reversed
+                (`POST /orders/{id}/credit-notes/{creditNoteId}/reverse`). On an order that has only a sale record
+                they are debit records. Empty for an order with none, or whose money the caller may not read: the buyer
+                sees their own, and staff need the payments staff read (`readAll:Payment`). `id` is what
+                `GET /orders/{id}/debit-notes/{debitNoteId}` downloads.
+
+                Unpaged: at most one per credit note of this order.
+            operationId: listOrderDebitNotes
+            security:
+                - bearerAuth: []
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+            responses:
+                '200':
+                    description: The debit notes issued for the order
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DebitNotesResponse'
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+
+    /orders/{id}/debit-notes/{debitNoteId}:
+        get:
+            x-cache: no-store
+            tags: [Invoicing]
+            summary: Download one debit note (PDF)
+            description: >-
+                The frozen debit note `{debitNoteId}` of the order `{id}`, as a binary PDF. Refuses with `404` for a
+                debit note that does not exist, belongs to another order, or sits on an order whose money the caller
+                may not read (staff without `readAll:Payment`) — all indistinguishable on purpose.
+            operationId: getOrderDebitNote
+            x-error-codes:
+                # An unknown or inaccessible order answers `orders.not-found`.
+                '404': [ORDER_DEBIT_NOTE_NOT_ISSUED]
+            security:
+                - bearerAuth: []
+            parameters:
+                - $ref: '../../../shared/contracts/openapi.root.yaml#/components/parameters/IdPathParam'
+                - name: debitNoteId
+                  in: path
+                  required: true
+                  schema:
+                      $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                  description: The debit note, from `GET /orders/{id}/debit-notes`
+            responses:
+                '200':
+                    description: Debit note PDF
+                    headers:
+                        Content-Disposition:
+                            description: '`inline; filename="debit-note-<debit note number>.pdf"`, e.g. `debit-note-2026-000043.pdf`.'
+                            schema: { type: string }
+                    content:
+                        application/pdf:
+                            schema:
+                                type: string
+                                format: binary
+                '401': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/Unauthorized' }
+                '404': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/NotFound' }
+                '429': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/TooManyRequests' }
+                # See `GET /orders/{id}/invoice`: a full render queue answers 503 with `Retry-After`.
+                '503': { $ref: '../../../shared/contracts/openapi.root.yaml#/components/responses/ServiceUnavailable' }
+
     /orders/{id}/invoice/line-category:
         post:
             tags: [Invoicing]
@@ -163,12 +286,14 @@ paths:
                 step, so the order and the invoice never disagree. For `E` a reason key in force on the invoice's
                 day is required. `E` and its reason are for holders of `read:TaxRule` only. Needs `create:CreditNote`
                 and a recent re-authentication (`REAUTH_REQUIRED`). Safe to retry with an `Idempotency-Key`: the
-                same key answers with the same invoice and issues no second correction.
+                same key answers with the same invoice and issues no second correction. Refused with a 409
+                when a credit note (or an earlier reissue's adjustment line) put an amount with no product on the
+                line's VAT row: the message names the documents and the steps, and a to-do tells the staff.
             operationId: fixOrderLineCategory
             x-error-codes:
                 '401': [REAUTH_REQUIRED]
                 '404': [ORDER_INVOICE_NOT_ISSUED]
-                '409': [IDEMPOTENCY_IN_FLIGHT]
+                '409': [ORDER_INVOICE_LINE_ALREADY_DISCOUNTED, IDEMPOTENCY_IN_FLIGHT]
                 '422': [IDEMPOTENCY_KEY_MISMATCH]
             security:
                 - bearerAuth: ['create:CreditNote']
@@ -274,8 +399,9 @@ paths:
             summary: List the order's tax documents (staff)
             description: >-
                 Every document issued for the order, oldest first: its invoices (a corrected one stays beside
-                its replacement), its sale record, its credit notes and credit records. Each row carries the
-                number, the kind, the date, the total and, for an invoice, its sending status. Staff only:
+                its replacement), its sale record, its credit notes and credit records, its debit notes and debit records. Each row carries the
+                number, the kind, the date, the total and, for an invoice, its sending status. A credit
+                note's row says why it was issued (`reason`) and whether staff may reverse it (`reversible`). Staff only:
                 needs `readAll:Payment`. `id` is what `GET /orders/{id}/documents/{documentId}` reads and
                 `POST /orders/{id}/documents/{documentId}/send` sends again.
             operationId: listOrderDocuments
@@ -300,8 +426,8 @@ paths:
             tags: [Invoicing]
             summary: Read one tax document of the order (staff)
             description: >-
-                One row of `GET /orders/{id}/documents`, looked up across invoices, sale records and credit
-                notes. A document of another order is a 404. Needs `readAll:Payment`.
+                One row of `GET /orders/{id}/documents`, looked up across invoices, sale records, credit
+                notes and debit notes. A document of another order is a 404. Needs `readAll:Payment`.
             operationId: getOrderDocument
             security:
                 - bearerAuth: ['readAll:Payment']
@@ -404,11 +530,12 @@ components:
     schemas:
         DocumentKind:
             type: string
-            enum: [invoice, sale_record, credit_note, credit_record]
+            enum: [invoice, sale_record, credit_note, credit_record, debit_note, debit_record]
             description: >-
-                `invoice` and `credit_note` are fiscal documents with their own gap-free numbers. `sale_record` is the
-                non-fiscal record of a sale the shop does not invoice; `credit_record` is its non-fiscal reversal,
-                numbered by the sale record's number plus a sequence.
+                `invoice`, `credit_note` and `debit_note` are fiscal documents with their own gap-free numbers (a
+                debit note takes the invoice series). `sale_record` is the non-fiscal record of a sale the shop does
+                not invoice; `credit_record` is its non-fiscal reversal and `debit_record` the non-fiscal reversal of
+                a credit record, both numbered by the sale record's number plus a sequence.
 
         TransmissionStatus:
             type: string
@@ -419,7 +546,7 @@ components:
         OrderDocument:
             type: object
             additionalProperties: false
-            required: [id, kind, number, issuedAt, currency, grandTotal, sendable]
+            required: [id, kind, number, issuedAt, currency, grandTotal, sendable, reversible]
             properties:
                 id:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
@@ -450,9 +577,18 @@ components:
                         attempts:
                             type: integer
                             minimum: 0
+                reason:
+                    type: string
+                    enum: [refund, correction, goodwill, return]
+                    description: Why a credit note or credit record was issued, as on `CreditNoteSummary`. Absent on every other kind.
                 sendable:
                     type: boolean
                     description: Whether `POST /orders/{id}/documents/{documentId}/send` would send it again.
+                reversible:
+                    type: boolean
+                    description: >-
+                        Whether `POST /orders/{id}/credit-notes/{creditNoteId}/reverse` would reverse it: a credit note
+                        or credit record on the live invoice, for goodwill or with no goods, not reversed yet. The server's rule, like `sendable`.
 
         OrderDocumentsResponse:
             type: object
@@ -633,6 +769,47 @@ components:
                 refundId:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
                     description: The refund it reverses. Absent on a `correction`.
+
+        # One row of `GET /orders/{id}/debit-notes`, as `CreditNoteSummary` is for credit notes.
+        DebitNoteSummary:
+            type: object
+            additionalProperties: false
+            required: [id, kind, number, issuedAt, currency, grandTotal, creditNoteId, creditNoteNumber]
+            properties:
+                id:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                kind:
+                    type: string
+                    enum: [debit_note, debit_record]
+                    description: >-
+                        `debit_note` is a fiscal debit note (TD05). `debit_record` is the non-fiscal reversal of a credit
+                        record: its `number` is its return code, the sale record's number plus a sequence.
+                number:
+                    type: string
+                issuedAt:
+                    type: string
+                    format: date-time
+                currency:
+                    allOf: [{ $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }]
+                    description: ISO-4217 currency code (e.g. EUR)
+                grandTotal:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                    description: The gross amount of the credit note it cancels.
+                creditNoteId:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                    description: The credit note it cancels.
+                creditNoteNumber:
+                    type: string
+
+        DebitNotesResponse:
+            type: object
+            additionalProperties: false
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DebitNoteSummary'
 
         CreditNotesResponse:
             type: object

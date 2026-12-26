@@ -12,6 +12,10 @@ export const invoicingAuditActions = {
     ADMIN_CREDIT_NOTE_VIEWED: 'admin.credit_note.viewed',
     /** Staff issued a credit note by hand — a numbered legal document with no refund behind it. */
     ADMIN_CREDIT_NOTE_CREATED: 'admin.credit_note.created',
+    /** Staff reversed a credit note: a debit note cancelled it. */
+    ADMIN_CREDIT_NOTE_REVERSED: 'admin.credit_note.reversed',
+    /** Staff downloaded someone else's debit-note PDF — it carries the same buyer address. */
+    ADMIN_DEBIT_NOTE_VIEWED: 'admin.debit_note.viewed',
     /** Staff fixed a line's VAT category: the invoice was cancelled and issued again. */
     ADMIN_INVOICE_LINE_CATEGORY_FIXED: 'admin.invoice.line_category_fixed',
     /** Staff sent a rejected invoice to the e-invoice network again. */

@@ -2,14 +2,20 @@
  * @module
  * Invoicing service — every operation a controller or an event listener may call into.
  * `issue-invoice.ts` freezes an invoice off `ORDER_STATUS_CHANGED`; `issue-credit-note.ts` freezes
- * a credit note per refund off `PAYMENT_REFUNDED`; `render.ts` turns either into PDF bytes through the
- * e-invoicing port.
+ * a credit note per refund off `PAYMENT_REFUNDED`; `reverse-credit-note.ts` cancels one with a debit
+ * note; `render.ts` turns any of them into PDF bytes through the e-invoicing port.
  */
 
 import { issueInvoice, findInvoiceForOrder } from './issue-invoice';
 import { findCreditNotesForOrder, findCreditNoteForOrderById } from './issue-credit-note';
-import { renderInvoicePdf, renderCreditNotePdf } from './render';
-import { invoiceForCaller, creditNotesForCaller, creditNoteForCaller } from './for-caller';
+import { renderInvoicePdf, renderCreditNotePdf, renderDebitNotePdf } from './render';
+import {
+    invoiceForCaller,
+    creditNotesForCaller,
+    creditNoteForCaller,
+    debitNotesForCaller,
+    debitNoteForCaller
+} from './for-caller';
 import { digitalSalesCount } from './document-terms';
 import {
     addSetting,
@@ -44,8 +50,11 @@ export const invoicingService = {
     invoiceForCaller,
     creditNotesForCaller,
     creditNoteForCaller,
+    debitNotesForCaller,
+    debitNoteForCaller,
     renderInvoicePdf,
     renderCreditNotePdf,
+    renderDebitNotePdf,
     moneyBuckets,
     stampDutyByQuarter,
     creditedLines,

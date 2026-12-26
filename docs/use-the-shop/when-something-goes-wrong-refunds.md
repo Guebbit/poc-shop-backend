@@ -103,7 +103,11 @@ clear by itself: check the books.
 **What to do.** On the order page, under **Tax documents**, press **Issue credit note**. Pick **Returned goods** and give the quantity of each line, or **Goodwill amount** and the amount (VAT included), then a reason, and send. No money moves:
 if a refund is owed, make it on the payment. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
 
-**Whose job.** Whoever issues credit notes. → [A credit note by hand](../modules/invoicing.md#credit-note-by-hand)
+**Reverse a goodwill note.** A goodwill note you issued by mistake, or one that blocks a [VAT category fix](./when-something-goes-wrong-invoices-and-vat.md#line-category-blocked), can be cancelled: press **Reverse** on its row under **Tax documents**. A numbered debit note
+mirrors the credit note and appears in the same list, and the invoice has again what the note took off it; a note is reversed once. A note paid back through a refund or issued for returned goods has no Reverse button. Reversing is allowed after the
+goodwill VAT window closed; the dialog warns, as the credit note's own does.
+
+**Whose job.** Whoever issues credit notes. → [A credit note by hand](../modules/invoicing.md#credit-note-by-hand), [Reversing a credit note](../modules/invoicing.md#reversing-a-credit-note)
 
 ## A late goodwill refund {#late-goodwill}
 

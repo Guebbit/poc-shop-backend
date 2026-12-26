@@ -28,7 +28,11 @@ import { createOrder, detachOrderUserId, toOrderItem } from '@modules/orders/tes
 import type { OrderDocument } from '@modules/orders';
 import { statsService } from '../../services';
 import { resolvePeriod, type Period } from '../../services/range';
-import { issueCreditNote } from '@modules/invoicing/tests/factories';
+import {
+    issueCreditByHand,
+    issueCreditNote,
+    reverseCreditNote
+} from '@modules/invoicing/tests/factories';
 import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
@@ -543,6 +547,42 @@ describe('the breakdowns', () => {
             reversals: '50.00',
             netSales: '50.00',
             refunds: '61.00'
+        });
+    });
+
+    it('adds a debit note back to what was invoiced, so a reversed goodwill note leaves the net sales as they were', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const order = await paidOrder({
+            user: await customer(),
+            product,
+            quantity: 1,
+            paidAt: '2026-03-10T10:00:00Z'
+        });
+        const orderId = String(order._id);
+        const admin = callerContextAs('admin');
+        const period = periodOf('2026-03-09', '2026-03-14');
+        const before = await statsService.getSalesStats(period);
+        const goodwill = await issuedAt('2026-03-12T10:00:00Z', () =>
+            issueCreditByHand(orderId, { reason: 'Late parcel', goodwillAmount: '20.00' }, admin)
+        );
+        if (!goodwill.success) throw new Error('the goodwill note was refused');
+        const credited = await statsService.getSalesStats(period);
+        await issuedAt('2026-03-13T10:00:00Z', () =>
+            reverseCreditNote(orderId, String(goodwill.data._id), admin)
+        );
+
+        const after = await statsService.getSalesStats(period);
+
+        expect(before.currencies[0].totals).toMatchObject({
+            grossSales: '100.00',
+            netSales: '100.00'
+        });
+        expect(credited.currencies[0].totals.netSales).toBe('83.61');
+        // The debit note is invoiced again (16.39 net), the note stays as a reversal: net as at the start.
+        expect(after.currencies[0].totals).toMatchObject({
+            grossSales: '116.39',
+            reversals: '16.39',
+            netSales: '100.00'
         });
     });
 

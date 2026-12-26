@@ -25,6 +25,7 @@ import {
     disputeNeedsProofOpening,
     einvoiceRejectedOpening,
     invoiceReissueReviewOpening,
+    lineCategoryBlockedOpening,
     paidWithoutHoldOpening,
     refundOwedAfterDisputeOpening,
     refundOwedOpening,
@@ -177,7 +178,21 @@ const openings = (): ShopOpening[] => {
             NOW
         ),
         stampOutsideSdiOpening(
-            { orderId: 'o1', number: '2030/000003', documentKind: 'invoice' },
+            { orderId: 'o1', number: '2030/000003', documentKind: 'debit_note' },
+            NOW
+        ),
+        lineCategoryBlockedOpening(
+            {
+                orderId: 'o1',
+                invoiceNumber: '2030/000001',
+                productId: 'pr1',
+                title: 'Lamp',
+                category: 'Z',
+                rate: 0.22,
+                currency: 'EUR',
+                notes: [{ number: 'CN-1', amount: '12.00', total: '20.00', reversible: true }],
+                adjustment: '-20.00'
+            },
             NOW
         )
     ];

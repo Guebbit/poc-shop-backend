@@ -1,6 +1,6 @@
 /**
  * @module
- * Moves the buyer address frozen on every invoice and credit note onto the newest
+ * Moves the buyer address frozen on every invoice, credit note and debit note onto the newest
  * `NODE_PII_ENCRYPTION_KEY`. Run by the ops script `reencrypt`; see
  * `@infrastructure/security/reencrypt`.
  */
@@ -42,10 +42,10 @@ const partyFields = (
 ];
 
 /**
- * Re-encrypts every invoice's and credit note's buyer address onto the newest PII key.
+ * Re-encrypts every invoice's, credit note's and debit note's buyer address onto the newest PII key.
  *
  * @param dryRun - count what a real run would move and write nothing
- * @returns the two collections' reports, merged
+ * @returns the three collections' reports, merged
  */
 export const reencryptInvoices = (dryRun = false) => {
     const ring = getPiiEncryptionKeyRing();
@@ -66,6 +66,14 @@ export const reencryptInvoices = (dryRun = false) => {
                 fieldsOf: (note) => partyFields('credit-note', note)
             },
             dryRun
+        ),
+        invoicingRepository.reencryptDebitNotes(
+            {
+                filter,
+                ring,
+                fieldsOf: (note) => partyFields('debit-note', note)
+            },
+            dryRun
         )
-    ]).then(([invoices, notes]) => mergeReports(invoices, notes));
+    ]).then(([invoices, notes, debits]) => mergeReports(mergeReports(invoices, notes), debits));
 };

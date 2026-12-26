@@ -1,6 +1,6 @@
 /**
  * @module
- * Persistence for invoices, credit notes and their two numbering counters. Hand-written rather
+ * Persistence for invoices, credit notes, debit notes and their numbering counters. Hand-written rather
  * than `@infrastructure/persistence/create-repository`'s generic CRUD: neither document is ever
  * searched, paginated, updated or deleted — each is written once and read back by `orderId` — so
  * the generic factory would buy nothing this module needs.
@@ -20,6 +20,7 @@ import {
     invoiceModel,
     invoicingSettingModel,
     creditNoteModel,
+    debitNoteModel,
     invoiceNumberCounterModel,
     creditNoteNumberCounterModel,
     saleRecordNumberCounterModel
@@ -33,6 +34,9 @@ import type {
     InvoicingSettingRow,
     CreditNoteDocument,
     CreditNoteReason,
+    DebitKind,
+    DebitNoteDocument,
+    DebitNoteReason,
     Transmission
 } from './model';
 import type { InvoiceDocumentKind } from './pii';
@@ -74,6 +78,26 @@ const markInvoiceCorrected = (id: Types.ObjectId, session: ClientSession): Promi
         .updateOne({ _id: id, status: 'issued' }, { $set: { status: 'corrected' } }, { session })
         .exec()
         .then(({ modifiedCount }) => modifiedCount === 1);
+
+/**
+ * Take the next sequence of a sale record's return codes, from one counter every credit-side record
+ * against it (a credit record, a debit record) draws from. Two of them racing write the same row, so
+ * the loser's transaction conflicts and runs again against the new value.
+ * @param id - the sale record's `_id`
+ * @param session - the transaction that inserts the record
+ * @returns the sequence this record takes, from 1
+ */
+const nextReturnSequence = (id: Types.ObjectId, session: ClientSession): Promise<number> =>
+    invoiceModel
+        .findOneAndUpdate(
+            { _id: id },
+            { $inc: { returnSequence: 1 } },
+            { returnDocument: 'after', session }
+        )
+        .orFail()
+        .exec()
+        // `$inc` just wrote the field, so the returned document carries it.
+        .then((saleRecord) => saleRecord.returnSequence!);
 
 /** One bucket of one currency, summed. The sums are decimals as Mongo returns them. */
 export interface DocumentBucketRow {
@@ -184,7 +208,10 @@ const findCreditNoteById = (
         .exec();
 
 /**
- * The credit notes that reverse one invoice, oldest first: what is already taken off it.
+ * The credit notes that still stand against one invoice, oldest first: what is taken off it. A note
+ * a debit note reversed is left out. A debit note mirrors its note, so leaving the note out is the
+ * same as adding the debit note back, and every reader of what an invoice has left (the credit
+ * routes, a correction, the stats) is right without knowing debit notes exist.
  * @param invoiceId - the invoice's `_id`, which each credit note stores as `invoiceId`
  * @param session - the caller's transaction, when what it reads must be what that transaction sees
  */
@@ -192,11 +219,27 @@ const findCreditNotesByInvoiceId = (
     invoiceId: Types.ObjectId,
     session?: ClientSession
 ): Promise<CreditNoteDocument[]> =>
-    creditNoteModel
-        .find({ invoiceId })
-        .sort({ issuedAt: 1, _id: 1 })
+    debitNoteModel
+        .distinct('reversesCreditNoteId', { invoiceId })
         .session(session ?? null)
-        .exec();
+        .exec()
+        .then((reversed) =>
+            creditNoteModel
+                .find({ invoiceId, _id: { $nin: reversed } })
+                .sort({ issuedAt: 1, _id: 1 })
+                .session(session ?? null)
+                .exec()
+        );
+
+/**
+ * The ids of the credit notes of an order that a debit note reversed.
+ * @param orderId - the order to look up
+ */
+const findReversedCreditNoteIds = (orderId: string): Promise<string[]> =>
+    debitNoteModel
+        .distinct('reversesCreditNoteId', { orderId: new Types.ObjectId(orderId) })
+        .exec()
+        .then((ids) => ids.map(String));
 
 /**
  * The credit note a correction event already issued, if any: what a redelivery reads back.
@@ -244,17 +287,70 @@ const insertCreditNote = (
     creditNoteModel.create([fields], { session }).then(([creditNote]) => creditNote);
 
 /**
- * The credit records already written against one sale record: what the next one's return code
- * sequence counts from.
- * @param invoiceId - the sale record's `_id`
- * @param session - the issuing transaction
+ * Every debit note issued for an order, oldest first.
+ * @param orderId - the order to look up
  */
-const countCreditRecords = (invoiceId: Types.ObjectId, session: ClientSession): Promise<number> =>
-    creditNoteModel.countDocuments({ invoiceId, kind: 'credit_record' }).session(session).exec();
+const findDebitNotesByOrderId = (orderId: string): Promise<DebitNoteDocument[]> =>
+    debitNoteModel
+        .find({ orderId: new Types.ObjectId(orderId) })
+        .sort({ issuedAt: 1, _id: 1 })
+        .exec();
 
 /**
- * One document of an order, looked up across invoices (sale records included) and credit notes
- * (credit records included): what `GET /orders/{id}/documents/{documentId}` and the send route read.
+ * One debit note, addressed within its order — another order's id is `null`, like an unknown one.
+ * @param orderId - the order the debit note must belong to
+ */
+const findDebitNoteById = (
+    orderId: string,
+    debitNoteId: string
+): Promise<DebitNoteDocument | null> =>
+    debitNoteModel
+        .findOne({
+            _id: new Types.ObjectId(debitNoteId),
+            orderId: new Types.ObjectId(orderId)
+        })
+        .exec();
+
+/**
+ * The debit document that reverses one credit note, if any: what a lost race reads back, and what
+ * tells a note already reversed.
+ * @param creditNoteId - the reversed credit note's `_id`
+ * @param session - the reading transaction, when the read must see its own writes
+ */
+const findDebitNoteByCreditNoteId = (
+    creditNoteId: Types.ObjectId,
+    session?: ClientSession
+): Promise<DebitNoteDocument | null> =>
+    debitNoteModel
+        .findOne({ reversesCreditNoteId: creditNoteId })
+        .session(session ?? null)
+        .exec();
+
+/**
+ * Insert a debit note. A second one for one credit note is refused by the unique
+ * `reversesCreditNoteId` index.
+ * @param fields - every frozen field, the note it cancels and its pre-allocated `_id`
+ * @param session - the transaction that also allocated the number; required, as for a credit note
+ */
+const insertDebitNote = (
+    fields: FrozenTaxDocument &
+        WithId & {
+            invoiceId: Types.ObjectId;
+            invoiceNumber: string;
+            kind: DebitKind;
+            returnCode?: string;
+            reason: DebitNoteReason;
+            reversesCreditNoteId: Types.ObjectId;
+            reversesCreditNoteNumber: string;
+        },
+    session: ClientSession
+): Promise<DebitNoteDocument> =>
+    debitNoteModel.create([fields], { session }).then(([debitNote]) => debitNote);
+
+/**
+ * One document of an order, looked up across invoices (sale records included), credit notes
+ * (credit records included) and debit notes (debit records included): what
+ * `GET /orders/{id}/documents/{documentId}` and the send route read.
  * @param orderId - the order the document must belong to
  * @param documentId - the document's `_id`
  * @returns the document with the collection it was found in, or `null`
@@ -265,6 +361,7 @@ const findDocumentOfOrder = (
 ): Promise<
     | { collection: 'invoice'; document: InvoiceDocument }
     | { collection: 'credit-note'; document: CreditNoteDocument }
+    | { collection: 'debit-note'; document: DebitNoteDocument }
     | null
 > => {
     const match = {
@@ -281,9 +378,38 @@ const findDocumentOfOrder = (
                       .findOne(match)
                       .exec()
                       .then((note) =>
-                          note ? { collection: 'credit-note' as const, document: note } : null
+                          note
+                              ? { collection: 'credit-note' as const, document: note }
+                              : debitNoteModel
+                                    .findOne(match)
+                                    .exec()
+                                    .then((debit) =>
+                                        debit
+                                            ? { collection: 'debit-note' as const, document: debit }
+                                            : null
+                                    )
                       )
         );
+};
+
+/**
+ * The delivery-state write of one collection. Generic over the model, as `sumDocuments` is, because
+ * a union of the model types does not type-check in Mongoose.
+ * @param model - the invoice, credit-note or debit-note collection
+ */
+const transmissionWriterOf =
+    <TDocument extends Document>(model: Model<TDocument>) =>
+    (id: Types.ObjectId, transmission: Transmission, session?: ClientSession): Promise<void> =>
+        model
+            .updateOne({ _id: id }, { $set: { transmission } }, { session })
+            .exec()
+            .then(() => undefined);
+
+/** The delivery-state write of each collection, by kind. */
+const transmissionWriters = {
+    invoice: transmissionWriterOf(invoiceModel),
+    'credit-note': transmissionWriterOf(creditNoteModel),
+    'debit-note': transmissionWriterOf(debitNoteModel)
 };
 
 /**
@@ -298,11 +424,7 @@ const writeTransmission = (
     id: Types.ObjectId,
     transmission: Transmission,
     session?: ClientSession
-): Promise<void> =>
-    (kind === 'invoice'
-        ? invoiceModel.updateOne({ _id: id }, { $set: { transmission } }, { session }).exec()
-        : creditNoteModel.updateOne({ _id: id }, { $set: { transmission } }, { session }).exec()
-    ).then(() => undefined);
+): Promise<void> => transmissionWriters[kind](id, transmission, session);
 
 /**
  * The documents whose delivery the network has not decided yet, oldest attempt first.
@@ -310,7 +432,11 @@ const writeTransmission = (
  */
 const findPendingTransmissions = (
     limit: number
-): Promise<{ invoices: InvoiceDocument[]; creditNotes: CreditNoteDocument[] }> =>
+): Promise<{
+    invoices: InvoiceDocument[];
+    creditNotes: CreditNoteDocument[];
+    debitNotes: DebitNoteDocument[];
+}> =>
     Promise.all([
         invoiceModel
             .find({ 'transmission.status': 'pending' })
@@ -321,19 +447,24 @@ const findPendingTransmissions = (
             .find({ 'transmission.status': 'pending' })
             .sort({ 'transmission.lastAttemptAt': 1 })
             .limit(limit)
+            .exec(),
+        debitNoteModel
+            .find({ 'transmission.status': 'pending' })
+            .sort({ 'transmission.lastAttemptAt': 1 })
+            .limit(limit)
             .exec()
-    ]).then(([invoices, creditNotes]) => ({ invoices, creditNotes }));
+    ]).then(([invoices, creditNotes, debitNotes]) => ({ invoices, creditNotes, debitNotes }));
 
 /**
  * The net amount of cross-border digital sales, as the documents froze it: invoices and sale
- * records issued in the window, less the credit notes and credit records issued in it.
+ * records and debit documents issued in the window, less the credit notes and credit records issued in it.
  * @param window - the half-open window of `issuedAt`
  * @returns the two sums as stored decimals, `null` when nothing was issued in the window
  */
 const sumDigitalSales = (window: {
     from: Date;
     to: Date;
-}): Promise<{ issued: unknown; credited: unknown }> => {
+}): Promise<{ issued: unknown; debited: unknown; credited: unknown }> => {
     const sumOf = <TDocument extends Document>(model: Model<TDocument>): Promise<unknown> =>
         model
             .aggregate<{ net: unknown }>([
@@ -347,8 +478,8 @@ const sumDigitalSales = (window: {
             ])
             .exec()
             .then((rows) => rows.at(0)?.net ?? '0');
-    return Promise.all([sumOf(invoiceModel), sumOf(creditNoteModel)]).then(
-        ([issued, credited]) => ({ issued, credited })
+    return Promise.all([sumOf(invoiceModel), sumOf(debitNoteModel), sumOf(creditNoteModel)]).then(
+        ([issued, debited, credited]) => ({ issued, debited, credited })
     );
 };
 
@@ -559,7 +690,8 @@ const buyerSweepOf = <TDocument extends Document>(model: Model<TDocument>) => ({
 /** The buyer sweep of each collection, by kind. */
 const buyerSweeps = {
     invoice: buyerSweepOf(invoiceModel),
-    'credit-note': buyerSweepOf(creditNoteModel)
+    'credit-note': buyerSweepOf(creditNoteModel),
+    'debit-note': buyerSweepOf(debitNoteModel)
 };
 
 /**
@@ -588,10 +720,12 @@ const eraseBuyers = (kind: InvoiceDocumentKind, ids: Types.ObjectId[], at: Date)
 export const invoicingRepository = {
     reencryptInvoices: reencryptOf(invoiceModel),
     reencryptCreditNotes: reencryptOf(creditNoteModel),
+    reencryptDebitNotes: reencryptOf(debitNoteModel),
     findInvoiceByOrderId,
     findInvoicesByOrderId,
     markInvoiceCorrected,
     findCreditNotesByInvoiceId,
+    findReversedCreditNoteIds,
     findCreditNoteByCorrectionKey,
     findBuyerBearingBefore,
     eraseBuyers,
@@ -599,6 +733,7 @@ export const invoicingRepository = {
         sumDocuments(invoiceModel, window, { replacesInvoiceId: { $exists: false } }),
     sumCreditNotes: (window: ReportWindow) =>
         sumDocuments(creditNoteModel, window, { reason: { $ne: 'correction' } }),
+    sumDebitNotes: (window: ReportWindow) => sumDocuments(debitNoteModel, window, {}),
     sumCreditedLines,
     sumCreditedUnits,
     insertInvoice,
@@ -616,7 +751,11 @@ export const invoicingRepository = {
         incrementYearlyCounter(creditNoteNumberCounterModel, year, session),
     incrementSaleRecordNumberCounter: (year: number, session: ClientSession): Promise<number> =>
         incrementYearlyCounter(saleRecordNumberCounterModel, year, session),
-    countCreditRecords,
+    findDebitNotesByOrderId,
+    findDebitNoteById,
+    findDebitNoteByCreditNoteId,
+    insertDebitNote,
+    nextReturnSequence,
     findDocumentOfOrder,
     writeTransmission,
     findPendingTransmissions,
@@ -624,7 +763,9 @@ export const invoicingRepository = {
     sumInvoiceStamps: (window: { from: Date; to: Date }, timezone: string) =>
         sumStamps(invoiceModel, window, timezone),
     sumCreditNoteStamps: (window: { from: Date; to: Date }, timezone: string) =>
-        sumStamps(creditNoteModel, window, timezone)
+        sumStamps(creditNoteModel, window, timezone),
+    sumDebitNoteStamps: (window: { from: Date; to: Date }, timezone: string) =>
+        sumStamps(debitNoteModel, window, timezone)
 };
 
 /** The invoicing settings: dated, add-only entries, the newest in force. */

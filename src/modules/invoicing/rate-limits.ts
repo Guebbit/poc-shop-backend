@@ -1,8 +1,8 @@
 /**
  * @module
- * Invoicing's own rate-limit budget: `invoicingLimiter`, on `GET /orders/:id/invoice` and
- * `GET /orders/:id/credit-notes/:creditNoteId` — one budget for both, since both spawn the same
- * Chromium launch.
+ * Invoicing's own rate-limit budget: `invoicingLimiter`, on `GET /orders/:id/invoice`,
+ * `/credit-notes/:creditNoteId` and `/debit-notes/:debitNoteId` — one budget for all three, since
+ * each spawns the same Chromium launch.
  * Data (`RateLimitBudget`, declared on `./module.ts`'s `rateLimits`) turned into middleware by
  * `buildRateLimiter` (`@infrastructure/http/middlewares/rate-limit`), the same factory every other
  * module's budgets go through.

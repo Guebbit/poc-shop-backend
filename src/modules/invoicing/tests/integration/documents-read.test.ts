@@ -1,7 +1,8 @@
 /**
  * @module
  * `GET /orders/{id}/documents` and `/{documentId}` — the staff read of every fiscal document of an
- * order: invoices, credit notes, sale and credit records, in the order they were issued.
+ * order: invoices, credit notes, debit notes, sale, credit and debit records, in the order they were
+ * issued. A credit note's row says why it was issued and whether staff may reverse it.
  */
 import '@tests/contract';
 import { setupTestDb } from '@tests/setup-test-db';
@@ -55,6 +56,39 @@ describe('GET /orders/{id}/documents', () => {
         expect(response.body.items[1].id).toBe(String(notes[0]._id));
     });
 
+    it('says why each credit note was issued and whether it can be reversed, and lists the debit note after a reversal', async () => {
+        const { orderId } = await invoicedWithNote();
+        const { bearer } = await authenticateAs('admin');
+        const goodwill = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+        const read = () =>
+            api()
+                .get(`/orders/${orderId}/documents`)
+                .set('Authorization', bearer)
+                .then((response) => response.body.items as Record<string, unknown>[]);
+
+        const before = await read();
+        await api()
+            .post(`/orders/${orderId}/credit-notes/${String(goodwill.body.id)}/reverse`)
+            .set('Authorization', bearer);
+        const after = await read();
+
+        // The refund-backed note is never reversible; the goodwill one is, until it is reversed.
+        expect(before.map((row) => [row.kind, row.reason, row.reversible])).toEqual([
+            ['invoice', undefined, false],
+            ['credit_note', 'refund', false],
+            ['credit_note', 'goodwill', true]
+        ]);
+        expect(after.map((row) => [row.kind, row.reason, row.reversible])).toEqual([
+            ['invoice', undefined, false],
+            ['credit_note', 'refund', false],
+            ['credit_note', 'goodwill', false],
+            ['debit_note', undefined, false]
+        ]);
+    });
+
     it('is closed to a buyer, and 404 for an order that does not exist', async () => {
         const { orderId } = await invoicedWithNote();
         const { bearer: buyer } = await authenticateAs('user');
@@ -89,5 +123,33 @@ describe('GET /orders/{id}/documents/{documentId}', () => {
         expect(found.status).toBe(200);
         expect(found.body).toMatchObject({ id: String(invoice._id), kind: 'invoice' });
         expect([foreign.status, unknown.status]).toEqual([404, 404]);
+    });
+
+    it('reads a credit note with its reason, and a debit note, by id', async () => {
+        const { orderId } = await invoicedWithNote();
+        const { bearer } = await authenticateAs('admin');
+        const goodwill = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+        await api()
+            .post(`/orders/${orderId}/credit-notes/${String(goodwill.body.id)}/reverse`)
+            .set('Authorization', bearer);
+        const [debit] = await invoicingRepository.findDebitNotesByOrderId(orderId);
+
+        const note = await api()
+            .get(`/orders/${orderId}/documents/${String(goodwill.body.id)}`)
+            .set('Authorization', bearer);
+        const reversal = await api()
+            .get(`/orders/${orderId}/documents/${String(debit._id)}`)
+            .set('Authorization', bearer);
+
+        expect(note.body).toMatchObject({
+            kind: 'credit_note',
+            reason: 'goodwill',
+            reversible: false
+        });
+        expect(reversal.body).toMatchObject({ kind: 'debit_note', reversible: false });
+        expect(reversal.body).not.toHaveProperty('reason');
     });
 });

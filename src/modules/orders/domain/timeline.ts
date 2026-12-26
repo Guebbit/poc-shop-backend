@@ -70,6 +70,8 @@ export const TIMELINE_AUDIENCE: Readonly<Record<OrderTimelineType, OrderTimeline
     proof_of_sending_recorded: 'buyer',
     invoice_issued: 'buyer',
     credit_note_issued: 'buyer',
+    debit_note_issued: 'buyer',
+    debit_record_issued: 'buyer',
     release_date_moved: 'buyer',
     delay_notice_sent: 'buyer',
     address_corrected: 'staff',

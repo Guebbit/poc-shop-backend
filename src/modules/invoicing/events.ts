@@ -1,7 +1,8 @@
 /**
  * @module
- * Domain events this module emits, declared in `./asyncapi.domain-events.yaml`. All five go through
- * the outbox, written in the transaction of the document they are about.
+ * Domain events this module emits, declared in `./asyncapi.domain-events.yaml`. All six go through
+ * the outbox. Five are written in the transaction of the document they are about;
+ * `line_category_blocked` in one of its own, after the correction it refused aborted.
  */
 
 import type { DomainEventName } from '@kernel/events';
@@ -22,3 +23,7 @@ export const INVOICING_INVOICE_REISSUED_ADJUSTED =
 
 /** See the `invoicing.stamp_outside_sdi` channel in `asyncapi.domain-events.yaml`. */
 export const INVOICING_STAMP_OUTSIDE_SDI = 'invoicing.stamp_outside_sdi' satisfies DomainEventName;
+
+/** See the `invoicing.line_category_blocked` channel in `asyncapi.domain-events.yaml`. */
+export const INVOICING_LINE_CATEGORY_BLOCKED =
+    'invoicing.line_category_blocked' satisfies DomainEventName;

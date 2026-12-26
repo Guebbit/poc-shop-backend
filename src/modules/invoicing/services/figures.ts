@@ -81,11 +81,12 @@ export const creditableOf = (invoice: InvoiceDocument): CreditableInvoice => ({
 });
 
 /**
- * An invoice's own figures, wholesale: a full credit note of an untouched invoice reverses exactly
- * these, and a correction with nothing credited yet reissues exactly these.
- * @param invoice - the invoice being mirrored
+ * A document's own figures, wholesale: a full credit note of an untouched invoice reverses exactly
+ * these, a correction with nothing credited yet reissues exactly these, and a debit note cancels
+ * a credit note with exactly these.
+ * @param invoice - the invoice or credit note being mirrored
  */
-export const mirrorOf = (invoice: InvoiceDocument): DocumentFigures => ({
+export const mirrorOf = (invoice: InvoiceDocument | CreditNoteDocument): DocumentFigures => ({
     // Plain lines, not subdocuments: a caller may spread one to add a field.
     lines: invoice.toObject<{ lines: InvoiceLine[] }>().lines,
     ...(invoice.shippingCost === undefined ? {} : { shippingCost: invoice.shippingCost }),

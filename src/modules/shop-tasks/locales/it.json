@@ -53,6 +53,7 @@
             "digital_country_unverified": "Vendita digitale: paese della carta non verificato",
             "invoice_reissue_review": "Fattura riemessa da controllare",
             "tax_category_review": "Una riga di fattura richiede la categoria IVA",
+            "line_category_blocked": "Correzione della categoria IVA rifiutata",
             "stamp_outside_sdi": "Bollo da assolvere fuori da SdI"
         },
         "task-category": {

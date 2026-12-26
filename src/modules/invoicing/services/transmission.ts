@@ -2,7 +2,7 @@
  * @module
  * Delivering a fiscal document to the e-invoice network and keeping its state: the first send, the
  * sweep that asks the network about what it has not decided, and staff's send-again. Only a fiscal
- * document is ever sent — a sale record and a credit record carry no `transmission`.
+ * document is ever sent — a sale record, a credit record and a debit record carry no `transmission`.
  *
  * A rejection is written with its `invoicing.einvoice_rejected` event in one transaction.
  *
@@ -13,7 +13,12 @@ import { withTransaction } from '@infrastructure/runtime/database';
 import { enqueueOutboxEvent } from '@kernel/outbox';
 import { logger } from '@infrastructure/adapters/logger';
 import { INVOICING_EINVOICE_REJECTED } from '../events';
-import type { CreditNoteDocument, InvoiceDocument, Transmission } from '../model';
+import type {
+    CreditNoteDocument,
+    DebitNoteDocument,
+    InvoiceDocument,
+    Transmission
+} from '../model';
 import type { InvoiceDocumentKind } from '../pii';
 import { resolveEInvoicingProvider, type TransmissionOutcome } from '../providers';
 import { invoicingRepository } from '../repository';
@@ -49,7 +54,7 @@ const afterAttempt = (
  */
 const record = (
     collection: InvoiceDocumentKind,
-    document: InvoiceDocument | CreditNoteDocument,
+    document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument,
     outcome: TransmissionOutcome
 ): Promise<Transmission> => {
     const next = afterAttempt(document.transmission, outcome);
@@ -84,7 +89,7 @@ const record = (
  */
 export const transmitDocument = (
     collection: InvoiceDocumentKind,
-    document: InvoiceDocument | CreditNoteDocument
+    document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument
 ): Promise<Transmission> =>
     resolveEInvoicingProvider()
         .send(einvoicingDocumentOf(document, collection))
@@ -97,7 +102,7 @@ export const transmitDocument = (
  */
 const refreshDocument = (
     collection: InvoiceDocumentKind,
-    document: InvoiceDocument | CreditNoteDocument
+    document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument
 ): Promise<Transmission> =>
     document.transmission?.networkId === undefined
         ? transmitDocument(collection, document)
@@ -113,27 +118,31 @@ const refreshDocument = (
  * @returns how many documents it looked at, and how many of those failed
  */
 export const sweepTransmissions = (): Promise<{ checked: number; failed: number }> =>
-    invoicingRepository.findPendingTransmissions(SWEEP_LIMIT).then(({ invoices, creditNotes }) => {
-        const work = [
-            ...invoices.map((document) => ['invoice', document] as const),
-            ...creditNotes.map((document) => ['credit-note', document] as const)
-        ];
-        return Promise.all(
-            work.map(([collection, document]) =>
-                refreshDocument(collection, document).then(
-                    () => true,
-                    (error: unknown) => {
-                        logger.warn({
-                            message: 'An e-invoice could not be sent or checked; it stays pending.',
-                            documentId: String(document._id),
-                            error
-                        });
-                        return false;
-                    }
+    invoicingRepository
+        .findPendingTransmissions(SWEEP_LIMIT)
+        .then(({ invoices, creditNotes, debitNotes }) => {
+            const work = [
+                ...invoices.map((document) => ['invoice', document] as const),
+                ...creditNotes.map((document) => ['credit-note', document] as const),
+                ...debitNotes.map((document) => ['debit-note', document] as const)
+            ];
+            return Promise.all(
+                work.map(([collection, document]) =>
+                    refreshDocument(collection, document).then(
+                        () => true,
+                        (error: unknown) => {
+                            logger.warn({
+                                message:
+                                    'An e-invoice could not be sent or checked; it stays pending.',
+                                documentId: String(document._id),
+                                error
+                            });
+                            return false;
+                        }
+                    )
                 )
-            )
-        ).then((answers) => ({
-            checked: work.length,
-            failed: answers.filter((worked) => !worked).length
-        }));
-    });
+            ).then((answers) => ({
+                checked: work.length,
+                failed: answers.filter((worked) => !worked).length
+            }));
+        });

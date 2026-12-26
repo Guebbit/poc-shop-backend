@@ -268,6 +268,25 @@ describe('POST /orders/{id}/credit-notes', () => {
         expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
     });
 
+    it('lets a goodwill note as large as a reversed one fit again: the debit note gave the room back', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const post = (amount: string) =>
+            api()
+                .post(`/orders/${orderId}/credit-notes`)
+                .set('Authorization', bearer)
+                .send({ reason: 'Late parcel', goodwillAmount: amount });
+        const whole = await post('50.00');
+        const over = await post('1.00');
+        await api()
+            .post(`/orders/${orderId}/credit-notes/${String(whole.body.id)}/reverse`)
+            .set('Authorization', bearer);
+
+        const again = await post('50.00');
+
+        expect([whole.status, over.status, again.status]).toEqual([201, 422, 201]);
+    });
+
     it('writes a credit record on an order that has only a sale record', async () => {
         await invoicingSettingRepository.create({
             consumerInvoicePolicy: 'never',

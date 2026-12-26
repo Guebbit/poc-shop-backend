@@ -5,10 +5,10 @@ audience: [developer]
 
 # invoicing
 
-Frozen invoice and credit-note documents, issued from payment and refund events.
+Frozen invoice, credit-note and debit-note documents, issued from payment and refund events and by staff.
 
 ::: tip At a glance
-**Owns** — the `Invoice`/`CreditNote` collections and their own numbering series, outright.
+**Owns** — the `Invoice`/`CreditNote`/`DebitNote` collections and their numbering series, outright.
 **Depends on** — [`browser`](./browser.md) (`renderHtmlToPdf`: the Chromium that prints a document), [`orders`](./orders.md) (the VAT breakdown, the seller's jurisdiction, an
 auth-scoped order read), [`payments`](./payments.md) (`PAYMENT_REFUNDED`), [`site`](./site.md#operator-identity) (the seller block) and [`shop`](./shop.md) (the numbering zone).
 **Breaks if you change** — `orders`' `ORDER_STATUS_CHANGED` payload shape, or `payments`'
@@ -52,6 +52,7 @@ flowchart LR
     invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
     invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
     invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
+    invoicing -. "invoicing.line_category_blocked" .-> shop_tasks
     invoicing -. "invoicing.stamp_outside_sdi" .-> shop_tasks
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
@@ -95,9 +96,9 @@ hard-delete refusal read instead of asking this module whether the freeze actual
 
 Three domain-event listeners, `module.ts`'s whole `subscribe()`, create the documents of the ordinary
 flow; no route requests an invoice into existence. The third, `order.billing_corrected`, cancels
-and reissues an invoice: see [Correcting the buyer](#correcting-the-buyer). Two staff routes write too,
-each behind `create:CreditNote` and a fresh sign-in: [a credit note by hand](#credit-note-by-hand) and
-[a line's VAT category](#line-category). An order with no lines gets no invoice: there is
+and reissues an invoice: see [Correcting the buyer](#correcting-the-buyer). Three staff routes write too,
+each behind `create:CreditNote` and a fresh sign-in: [a credit note by hand](#credit-note-by-hand),
+[reversing a credit note](#reversing-a-credit-note) and [a line's VAT category](#line-category). An order with no lines gets no invoice: there is
 nothing to invoice, and `issueInvoice` answers nothing for it.
 
 ```mermaid
@@ -176,7 +177,7 @@ zone is frozen on the document as `timezone`, next to `issuedAt`, and the printe
 from it, never from today's setting: a legal document reads the same day on every render, whatever
 `NODE_SHOP_TIMEZONE` says later. A credit note carries its invoice's zone.
 
-`invoicingService.moneyBuckets` sums invoices and credit notes per currency and shop-local bucket by
+`invoicingService.moneyBuckets` sums invoices, debit notes (added to what was invoiced) and credit notes per currency and shop-local bucket by
 `issuedAt` (indexed). It is where every money figure of [`stats`](./stats.md) comes from: the
 documents are frozen and dated, and carry the VAT and shipping split a payment's refund does not.
 
@@ -186,7 +187,7 @@ invoice can be missing, but a number is never skipped.
 
 ## Invoice or sale record {#kinds}
 
-Every paid order keeps a frozen record built like an invoice. It is one of four **kinds**:
+Every paid order keeps a frozen record built like an invoice. It is one of six **kinds**:
 
 | Kind            | What it is                                                                                                                                                               | Numbered                             | Sent to the network |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ------------------- |
@@ -194,11 +195,13 @@ Every paid order keeps a frozen record built like an invoice. It is one of four 
 | `sale_record`   | A non-fiscal record of a sale the shop does not invoice                                                                                                                  | yes, its own series                  | no                  |
 | `credit_note`   | The fiscal reversal of an invoice                                                                                                                                        | yes, its own series                  | yes                 |
 | `credit_record` | The non-fiscal reversal of a sale record; its number is the sale record's number plus a sequence (its return code, unique: two issued together cannot take the same one) | no                                   | no                  |
+| `debit_note`    | The fiscal cancellation of a credit note (a TD05), [made by staff](#reversing-a-credit-note)                                                                             | yes, the invoice series              | yes                 |
+| `debit_record`  | The non-fiscal cancellation of a credit record; its number is the next value of the sale record's own counter (`returnSequence`), which its credit records take too      | no                                   | no                  |
 
 A paid order gets an `invoice` when the shop's consumer policy says `always`, when the buyer gave a VAT number,
 or when the buyer ticked "I want an invoice" at checkout (a consumer who asks gets one even where the policy says
 `never`). Otherwise it gets a `sale_record`. The choice is `documentKindFor` (`src/modules/invoicing/domain/document-kind.ts`); the policy is
-the newest [settings](#settings) entry, and `never` when there is none. A sale record and a credit record carry no stamp.
+the newest [settings](#settings) entry, and `never` when there is none. A sale record, a credit record and a debit record carry no stamp.
 Whether either is a "conto o simile documento" for the stamp is a question for the shop's accountant:
 [Ask your commercialista](../use-the-shop/before-you-sell.md#ask-your-commercialista).
 
@@ -235,6 +238,30 @@ every earlier note's.
 `goodwillAmount`, plus a reason. **No money moves**; a refund, when there is one, is made on the payment. A request over what the
 invoice has left is refused (422), never capped. The page for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
 
+### Reversing a credit note {#reversing-a-credit-note}
+
+`POST /orders/{id}/credit-notes/{creditNoteId}/reverse` (`create:CreditNote`, fresh sign-in, `Idempotency-Key`) cancels one credit note
+with a **debit note**: a numbered document (`debitNotes`, kind `debit_note`, TD05) that mirrors the note's lines, delivery rows, VAT summary and
+totals, all positive and recomputed by nothing, so the VAT of the two cancels to the cent. The debit note takes the **invoice series'** next
+number (the one a correction takes too, so a reversal racing a category fix conflicts and the loser runs again), its own stamp, the reversed
+note's digital sale and, under a provider that sends, its own `transmission`. On a sale record it is a `debit_record` instead: no stamp, never sent,
+numbered by the next value of the sale record's own counter (`returnSequence`), which credit records take too. Both record paths write the sale
+record first, so two of them racing for one sequence conflict.
+
+- **Which notes.** Only a note on the live invoice, with no goods and no refund behind it (goodwill): `reversible` on the document row, from
+  `isReversibleNote` (`domain/reversal.ts`). A note for returned goods is never reversed, even when all of it spilled onto other rows: its goods lines retag with
+  their product and its spill lines stay. A refund-backed note's money went back to the buyer, and a
+  correction's note belongs to an invoice already gone: each answers 409 `ORDER_CREDIT_NOTE_NOT_REVERSIBLE`. A note is reversed once
+  (`reversesCreditNoteId` is unique): the second answer is 409 `ORDER_CREDIT_NOTE_ALREADY_REVERSED`. Another order's note is 404 `ORDER_CREDIT_NOTE_NOT_ISSUED`.
+- **What is left.** `findCreditNotesByInvoiceId` leaves out the notes a debit note reversed. A debit note mirrors its note, so leaving the
+  note out is the same as adding the debit note back, and the four readers of what an invoice has left (a credit by hand, a refund's credit note, a
+  correction, the stats) are right without knowing debit notes exist.
+- **Any day.** Reversing is allowed after the goodwill VAT window too; the order page says when it ended.
+- **The record.** Timeline `debit_note_issued` / `debit_record_issued` (`debitNoteId`, `number`, `creditNoteId`, `creditNoteNumber`), audit
+  `admin.credit_note.reversed`, a `stamp_outside_sdi` row when a stamped debit note goes abroad outside SdI.
+- **Reading it.** `GET /orders/{id}/debit-notes` and `GET /orders/{id}/debit-notes/{debitNoteId}` (the PDF) answer like the credit-note
+  routes, with the same rule on who may see them; a staff download is audited as `admin.debit_note.viewed`.
+
 ### Fix a line's VAT category {#line-category}
 
 `POST /orders/{id}/invoice/line-category` (`create:CreditNote`, fresh sign-in) is the fix for `tax_category_review`: a line taxed at
@@ -242,6 +269,23 @@ checkout became 0 % before the money arrived, and the shop must say which kind o
 one with the line at 0 % under the picked category (its gross kept, net and VAT re-split), and the order's own line follows in the
 same transaction. `E` and its reason are for whoever holds `read:TaxRule` (today the administrator); anybody else may pick `Z` only.
 The server checks the reason against the invoice's own day: reasons never end, so today's list holds every key in force on it.
+
+The fix is **refused** (409 `ORDER_INVOICE_LINE_ALREADY_DISCOUNTED`) when an amount with no product sits on the fixed product's VAT row: a line
+without `productId` on one of the live invoice's credit notes (goodwill, a refund with no goods, a return note's spill) or an adjustment line of
+the live invoice itself. A line carrying a product retags with it, so a return note's goods lines never block; only its spill does. Nothing is written: the invoice, the
+order line and the counters stay as they were, and the refusal writes `invoicing.line_category_blocked` through the outbox in a transaction of its own.
+**What the refusal and the review say** depends on what blocks:
+
+- **Every blocker is a note staff can reverse:** the three steps below, naming each note and its full amount.
+- **Any other blocker** (a refund-backed note, a note with goods, the adjustment line): no steps. Staff ask the accountant before they
+  reverse anything; the repair is made outside the app, and this fix stays refused here even after it, because the app cannot record it.
+
+The review `line_category_blocked` is linked to the order and the line's product, so each line has its own. A later refusal of the same
+line with other figures replaces it. Staff close it by hand, also after a fix that goes through: the last step is still to do.
+
+**The repair is three steps, in this order:** [Reverse](#reversing-a-credit-note) each credit note, fix the category, then **Issue credit note**
+again for its full amount (today's goodwill note; no new field). On the worked example, €100 at 22 % with a €20 goodwill note and a fix to `Z`:
+without the refusal the VAT across the four documents would be -€3.62; with the three steps the VAT across all six documents nets to zero (±€0.01).
 
 ### A reissue with an adjustment {#reissue-adjustment}
 
@@ -256,11 +300,11 @@ its threshold (`src/modules/invoicing/domain/stamp.ts`; the rule is the country'
 
 - **It prints only once SdI accepted the invoice.** A PDF downloaded before then shows no stamp line and no "copy of the e-invoice" line, and keeps
   neither until the nightly PDF reaper removes it (`NODE_INVOICE_PDF_RETENTION_DAYS`, 30 by default).
-- **A stamp that did not go through SdI** (an invoice, credit note or reissue to a buyer abroad, or a provider that does not send through
-  SdI) opens the `stamp_outside_sdi` review for the staff who issue credit notes (`invoicing.stamp_outside_sdi`, outbox). How such a stamp
-  is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant or lawyer. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+- **A stamp that did not go through SdI** (an invoice, credit note, debit note or reissue to a buyer abroad, or a provider that does not send
+  through SdI) opens the `stamp_outside_sdi` review for the staff who issue credit notes (`invoicing.stamp_outside_sdi`, outbox). Staff ask
+  the shop's accountant how the stamp duty on that document is paid.
 - **`GET /stats/stamp-duty?year=YYYY`** (`read:Stats`) answers the year's four quarters, each with two figures: "via SdI" (accepted by
-  the network, a credit note's own stamp added) and "frozen, not sent" (every other frozen stamp). The module [`stats`](./stats.md) owns the read.
+  the network, a credit note's and a debit note's own stamps added) and "frozen, not sent" (every other frozen stamp). The module [`stats`](./stats.md) owns the read.
 
 ## Cross-border digital sales {#digital}
 
@@ -281,6 +325,7 @@ the open to-do's dedupe stops repeats).
 | `einvoice_rejected`               | `invoicing.einvoice_rejected`               | `OrderEditing`               |
 | `digital_cross_border_near_pause` | `invoicing.digital_cross_border_near_pause` | `InvoicingSettingManagement` |
 | `invoice_reissue_review`          | `invoicing.invoice_reissued_adjusted`       | `CreditNoteIssuing`          |
+| `line_category_blocked`           | `invoicing.line_category_blocked`           | `CreditNoteIssuing`          |
 | `stamp_outside_sdi`               | `invoicing.stamp_outside_sdi`               | `CreditNoteIssuing`          |
 
 `tax_category_review` is opened by the orders event `order.line_category_unresolved` and closed by [the line-category fix](#line-category)
@@ -347,12 +392,12 @@ Every rule this module declares and who holds it, role by role.
 
 <!-- permissions:start -->
 
-| Rule                       | Set                          | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                   |
-| -------------------------- | ---------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | -------------------------------------------------------------------------------------- |
-| `create:CreditNote`        | `CreditNoteIssuing`          | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Issue a credit note by hand, or fix a line's VAT category on an invoice.               |
-| `read:InvoicingSetting`    | `InvoicingSettingStorefront` | ✅      | ✅           | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Read what checkout needs of the invoicing settings (the policy and the IDs asked for). |
-| `readAll:InvoicingSetting` | `InvoicingSettingDisplay`    | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | List the invoicing settings, the stop mark included.                                   |
-| `create:InvoicingSetting`  | `InvoicingSettingManagement` | —       | —            | —          | —         | —           | —         | —        | —           | ✅ ⚡c  | —          | —          | Add an invoicing setting entry.                                                        |
+| Rule                       | Set                          | `guest` | `unverified` | `customer` | `manager` | `warehouse` | `support` | `editor` | `moderator` | `admin` | `operator` | Credential | What it lets them do                                                                            |
+| -------------------------- | ---------------------------- | ------- | ------------ | ---------- | --------- | ----------- | --------- | -------- | ----------- | ------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------- |
+| `create:CreditNote`        | `CreditNoteIssuing`          | —       | —            | —          | —         | —           | —         | —        | ✅ ⚡c      | ✅ ⚡c  | —          | —          | Issue a credit note by hand, reverse a credit note, or fix a line's VAT category on an invoice. |
+| `read:InvoicingSetting`    | `InvoicingSettingStorefront` | ✅      | ✅           | ✅         | ✅        | ✅          | ✅        | ✅       | ✅          | ✅      | —          | ✅         | Read what checkout needs of the invoicing settings (the policy and the IDs asked for).          |
+| `readAll:InvoicingSetting` | `InvoicingSettingDisplay`    | —       | —            | —          | —         | —           | —         | —        | —           | ✅      | —          | ✅         | List the invoicing settings, the stop mark included.                                            |
+| `create:InvoicingSetting`  | `InvoicingSettingManagement` | —       | —            | —          | —         | —           | —         | —        | —           | ✅ ⚡c  | —          | —          | Add an invoicing setting entry.                                                                 |
 
 ✅ held · `own` only the caller’s own rows · ⚡c / ⚡s needs a freshly proved session (critical / sensitive) ·
 Credential: ✅ when an API key or a personal token can hold the rule, ✅ not `kind` when that kind cannot, — when none can (a tier without a credential module makes none). Generated from the rules and sets in
@@ -363,21 +408,21 @@ evaluator — [Authorization](../understand/authorization.md) explains the model
 
 ## Downloading a document
 
-`GET /orders/{id}/invoice` and `GET /orders/{id}/credit-notes/{creditNoteId}` render on the request
-thread and stream the bytes back (`GET /orders/{id}/credit-notes` lists an order's credit notes as
+`GET /orders/{id}/invoice`, `GET /orders/{id}/credit-notes/{creditNoteId}` and `GET /orders/{id}/debit-notes/{debitNoteId}` render on the request
+thread and stream the bytes back (`GET /orders/{id}/credit-notes` and `…/debit-notes` list an order's credit and debit notes as
 JSON, so a client can pick one): `200` once the document exists, `404` otherwise (`ORDER_INVOICE_NOT_ISSUED` /
-`ORDER_CREDIT_NOTE_NOT_ISSUED`) — for an order that has not reached the fact yet, or because the
+`ORDER_CREDIT_NOTE_NOT_ISSUED` / `ORDER_DEBIT_NOTE_NOT_ISSUED`) — for an order that has not reached the fact yet, or because the
 freeze failed (see above). Never re-rendered from live config: every render reads the SAME frozen row, byte for
 byte, run through the same EJS template (`src/modules/invoicing/templates/documents/invoicing.document.ejs`) every
 time.
 
 The invoice template renders fixed markup, so the app generates HTML beyond mail ([the server talking about itself](../understand/defences/disclosure.md#the-server-talking-about-itself)).
 
-**Staff downloads are audited.** A staff download of either PDF records `admin.invoice.viewed` /
-`admin.credit_note.viewed`, under the document's row id (the two number series both restart at 1
+**Staff downloads are audited.** A staff download of a PDF records `admin.invoice.viewed` /
+`admin.credit_note.viewed` / `admin.debit_note.viewed`, under the document's row id (the number series all restart at 1
 each year). The owner's own download records nothing.
 
-**Credit notes need the money, not only the order.** A credit note carries the refund amount and the billing
+**Credit notes need the money, not only the order.** A credit note (and a debit note, which mirrors one) carries the refund amount and the billing
 address, so staff other than the buyer must hold `readAll:Payment` as well as the order read: the warehouse
 packs everyone's order and is refused the refund list for the same reason, so for it the credit-note list is
 empty and a download answers `404 ORDER_CREDIT_NOTE_NOT_ISSUED` (a stranger gets `ORDER_NOT_FOUND`), with a `security.forbidden` audit row.
@@ -423,8 +468,9 @@ Material look the PHP twin prints: the guebbit logo, `#00838f` for text and `#00
 - **"Totale imponibile"** is the taxable total with the delivery in it (the net of goods and shipping), not goods alone.
 - **The stamp line and the "copy of the e-invoice" line print only once SdI accepted the invoice**, never on an unsent,
   rejected or sale-record PDF. Their words are [LEGAL TEXT NEEDED: the stamp line and the "copy of the e-invoice" line, IT + EN. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
-- **A sale record and a credit record** print under their own titles, with a "not an invoice" line:
-  [LEGAL TEXT NEEDED: the sale record's and the credit record's PDF titles and any line printed on them, IT + EN. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+- **A sale record, a credit record and a debit record** print under their own titles, the first two with a "not an invoice" line; a debit
+  record also names the credit record and the sale record it cancels:
+  [LEGAL TEXT NEEDED: the sale record's, the credit record's and the debit record's PDF titles and any line printed on them, IT + EN. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
 - **Portable on purpose.** CSS 2.1, tables for layout, no web fonts, no script. It prints the same in
   Chromium here and in Dompdf in the twin.
 - **The logo travels inside the HTML.** `templates/documents/logo.svg` is read once and passed as a
@@ -461,9 +507,10 @@ calls:
 An adapter also says `sendsThroughSdi`: whether its network is Italy's SdI. That decides whether a
 stamp counts as paid through SdI (see [Stamp duty](#stamp-duty)).
 
-**Only a fiscal document is sent.** An invoice and a credit note carry a `transmission` (status,
-attempts, the network's id and, on a rejection, its kind and words). A sale record and a credit
-record carry none.
+**Only a fiscal document is sent.** An invoice, a credit note and a debit note carry a `transmission` (status,
+attempts, the network's id and, on a rejection, its kind and words). A sale record, a credit record and a
+debit record carry none. The port's `EInvoicingDocumentKind` has `debitNote` and `debitRecord`; **every national adapter must map `debitNote` to its network's
+debit-note type** (TD05 on SdI), and a `debitOf` block names the invoice and the credit note it cancels.
 
 **The sweep.** `sweep:einvoices` (every 15 minutes) sends what has no answer yet and asks the network again about
 what it is still deciding. It is not sent inline at issue: a slow network never holds a payment. One document that fails never stops the rest, but a run in which any send or check failed **ends failed** (the job's red streak alerts) and the document stays pending for the next run.
@@ -485,7 +532,8 @@ keeps the state. The development double (`scenarios/support/doubles/invoicing/le
 ### Reading the documents {#documents}
 
 `GET /orders/{id}/documents` lists every document of an order for staff
-(`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work. The item
+(`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work; a credit note's row also says
+why it was issued (`reason`) and whether staff may reverse it (`reversible`). The item
 route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes are unchanged.
 
 ## The order timeline
@@ -493,7 +541,8 @@ route reads one. They are the staff view; the shopper's own `invoice` and `credi
 Issuing an invoice writes `invoice_issued` (`invoiceId`, `number`) and a credit note
 `credit_note_issued` (`creditNoteId`, `number`, `refundId`) on the order's
 [timeline](./orders.md#the-timeline), in the same transaction as the document. The race's loser
-aborts both, so each document leaves exactly one row. A correction writes one `invoice_corrected`
+aborts both, so each document leaves exactly one row. A reversal writes `debit_note_issued` (or `debit_record_issued`; `debitNoteId`, `number`,
+`creditNoteId`, `creditNoteNumber`), visible to the buyer. A correction writes one `invoice_corrected`
 (`invoiceId`, `number`, `creditNoteId`, `creditNoteNumber`), visible to the buyer, who is the one
 holding the documents.
 
@@ -516,15 +565,15 @@ invoice keeps the seller it was issued with, and a credit note copies the invoic
 ## Retention
 
 The numbered document is the tax record; the buyer on it is not needed forever. The nightly
-`reap:invoices` blanks an invoice's or credit note's buyer block once
+`reap:invoices` blanks an invoice's, credit note's or debit note's buyer block once
 `NODE_INVOICE_BUYER_RETENTION_YEARS` (10) years have passed, counted from the end of the issue
-year in the document's frozen time zone. A credit note runs on its own issue date.
+year in the document's frozen time zone. A credit note or debit note runs on its own issue date.
 
 - **Blanked:** `billingAddress` is unset and `buyerErasedAt` is set. The PDF prints one line saying
   the buyer's data was removed after the legal period.
 - **Kept:** the number, dates, seller, lines, every amount, `orderId`, and a credit note's link to
   its invoice. Stats and the numbering series are unaffected.
-- **Cached PDF:** `removeDocument` deletes `invoice-<id>.pdf` / `credit-note-<id>.pdf` at once,
+- **Cached PDF:** `removeDocument` deletes `invoice-<id>.pdf` / `credit-note-<id>.pdf` / `debit-note-<id>.pdf` at once,
   instead of waiting for `reap:invoice-pdfs`.
 - **Idempotent:** a document without a buyer block is not a candidate, so a second run finds
   nothing, and `reencrypt` already skips it.
@@ -649,18 +698,18 @@ and the invoice copies them. A taxed line is `S` and carries neither.
 
 The rendered invoice PDFs are left out of the backup: regenerable.
 
-**`storage/documents/` is deliberately left out.** It holds rendered invoice and credit-note PDFs, a
+**`storage/documents/` is deliberately left out.** It holds rendered invoice, credit-note and debit-note PDFs, a
 regenerable copy of the frozen rows: losing it costs a re-render, never data.
 
 (That is `storage/documents/` on the backup's side too: the restore does not bring it back.)
 
 ## How long it keeps the records
 
-An invoice or credit note outlives the order, the account and the order's own PII clock; once the tax period ends `reap:invoices` blanks the buyer block and keeps the numbered document. See [Invoices: the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock).
+An invoice, credit note or debit note outlives the order, the account and the order's own PII clock; once the tax period ends `reap:invoices` blanks the buyer block and keeps the numbered document. See [Invoices: the tax clock](../understand/data-retention-orders.md#invoices-the-tax-clock).
 
 ## Not a queue
 
-`GET /orders/:id/invoice` and `/credit-notes/:creditNoteId` render synchronously, on the request thread —
+`GET /orders/:id/invoice`, `/credit-notes/:creditNoteId` and `/debit-notes/:debitNoteId` render synchronously, on the request thread —
 `src/modules/invoicing/services/render.ts` — and stream the bytes back. There is no queue, no
 worker and no stored status: the frozen `Invoice`/`CreditNote` row is the system of record, and
 each request just renders it again — see [invoicing](invoicing.md).
@@ -673,7 +722,7 @@ see [invoicing](invoicing.md). An invoice download is a synchronous HTTP respons
 
 ## Its PDF files on disk
 
-**Files on disk are plaintext, on purpose.** A stored invoice or credit-note PDF
+**Files on disk are plaintext, on purpose.** A stored invoice, credit-note or debit-note PDF
 (`NODE_DOCUMENT_STORE_PATH`) and a built data export (`NODE_ACCOUNT_EXPORT_STORE_PATH`) sit
 unencrypted on the host's disk, like the Mongo data files: at-rest protection is the host's (disk encryption), not this
 code's. They are kept apart from what that would make worse: private (never under the public

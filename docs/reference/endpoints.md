@@ -140,7 +140,7 @@ The caller's own address book, mounted under `/account/addresses`. Every respons
 
 > The domain behind these routes: [`invoicing`](../modules/invoicing.md) · routes and middleware: `src/modules/invoicing/routes.ts`
 
-`GET /orders/{id}/invoice` and `GET /orders/{id}/credit-notes[/{creditNoteId}]`: the frozen PDF documents of an order, mounted under `/orders` but tagged `Invoicing`. The PDF routes are rate-limited because every render launches Chromium.
+`GET /orders/{id}/invoice`, `GET /orders/{id}/credit-notes[/{creditNoteId}]` and `GET /orders/{id}/debit-notes[/{debitNoteId}]`: the frozen PDF documents of an order, mounted under `/orders` but tagged `Invoicing`. The PDF routes are rate-limited because every render launches Chromium.
 
 ## Returns
 

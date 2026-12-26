@@ -92,6 +92,25 @@ describe('the e-invoice sweep', () => {
         expect(checked).toBe(0);
     });
 
+    it('sends a debit note the network has not seen, and the network accepts it', async () => {
+        const { orderId } = await invoiced('fake');
+        const { bearer } = await authenticateAs('admin');
+        const goodwill = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+        await api()
+            .post(`/orders/${orderId}/credit-notes/${String(goodwill.body.id)}/reverse`)
+            .set('Authorization', bearer);
+        const [debit] = await invoicingRepository.findDebitNotesByOrderId(orderId);
+        expect(debit.transmission).toMatchObject({ status: 'pending', attempts: 0 });
+
+        await sweepTransmissions();
+
+        const [sent] = await invoicingRepository.findDebitNotesByOrderId(orderId);
+        expect(sent.transmission).toMatchObject({ status: 'accepted', attempts: 1 });
+    });
+
     it('leaves a pdf-provider invoice not sent, and looks at nothing', async () => {
         const { orderId, invoice } = await invoiced('pdf');
 

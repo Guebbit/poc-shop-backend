@@ -23,6 +23,7 @@ import {
     disputeNeedsProofOpening,
     einvoiceRejectedOpening,
     invoiceReissueReviewOpening,
+    lineCategoryBlockedOpening,
     paidWithoutHoldOpening,
     refundOwedAfterDisputeOpening,
     refundOwedOpening,
@@ -448,6 +449,46 @@ const ROWS: [TaskReason, ShopOpening | undefined, Expected][] = [
                 }
             },
             links: [ORDER],
+            routeSet: 'CreditNoteIssuing',
+            dueAt: inDays(5)
+        }
+    ],
+    [
+        TaskReason.line_category_blocked,
+        lineCategoryBlockedOpening(
+            {
+                orderId: 'o1',
+                invoiceNumber: '2030/000001',
+                productId: 'pr1',
+                title: 'Lamp',
+                category: 'Z',
+                rate: 0.22,
+                currency: 'EUR',
+                notes: [
+                    { number: 'CN-1', amount: '12.00', total: '20.00', reversible: true },
+                    { number: 'CN-2', amount: '7.00', total: '7.00', reversible: false }
+                ],
+                adjustment: '-20.00'
+            },
+            NOW
+        ),
+        {
+            review: {
+                reason: TaskReason.line_category_blocked,
+                params: {
+                    number: '2030/000001',
+                    title: 'Lamp',
+                    category: 'Z',
+                    rate: 0.22,
+                    currency: 'EUR',
+                    notes: [
+                        { number: 'CN-1', amount: '12.00', total: '20.00', reversible: true },
+                        { number: 'CN-2', amount: '7.00', total: '7.00', reversible: false }
+                    ],
+                    adjustment: '-20.00'
+                }
+            },
+            links: [ORDER, link(TaskLinkType.product, 'pr1')],
             routeSet: 'CreditNoteIssuing',
             dueAt: inDays(5)
         }

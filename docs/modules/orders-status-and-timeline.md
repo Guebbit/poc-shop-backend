@@ -542,6 +542,8 @@ keeping a copy of this table.
 The audience of every type is `domain/timeline.ts`, and the types are the contract's `OrderTimelineType`.
 Two belong to a billing correction: `billing_corrected` (staff: who changed the buyer's invoice details)
 and `invoice_corrected` (buyer: the replacement invoice and the credit note that cancelled the old one).
+Two belong to a reversal: `debit_note_issued` and `debit_record_issued` (buyer: the debit document and the credit note it cancels,
+`debitNoteId`, `number`, `creditNoteId`, `creditNoteNumber`), the one variant `OrderTimelineEntryDebitIssued`.
 
 **What `data` holds, per type.** The wire carries one `oneOf` variant per kind of row, told apart by
 `type` (a discriminator with a many-to-one `mapping`; the export's `OrderTimelineExportEntry` has

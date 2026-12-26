@@ -85,6 +85,7 @@ Nothing below is advice. Each point is a question for the accountant who knows y
 :::
 
 - Is a **sale record** (the non-fiscal record of a sale you do not invoice) or its **credit record** a "conto o simile documento" for the stamp duty?
+- Does a **debit record** (the one that takes a goodwill credit record back) need any wording, a return code or a stamp?
 - What does the full text of **Ris. 274/E/2009** say about refunds when no invoice was issued?
 - A reissued invoice can carry a **positive adjustment line** (the money kept on a returned item). Is that right for your books?
 - The **goodwill-VAT window**: for how many months after the sale may a goodwill refund carry its VAT back, and what do you do after it?

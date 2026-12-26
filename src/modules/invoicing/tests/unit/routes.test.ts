@@ -17,7 +17,10 @@ describe('invoicing routes — what is mounted', () => {
             'GET /:id/invoice',
             'GET /:id/credit-notes',
             'GET /:id/credit-notes/:creditNoteId',
+            'GET /:id/debit-notes',
+            'GET /:id/debit-notes/:debitNoteId',
             'POST /:id/credit-notes',
+            'POST /:id/credit-notes/:creditNoteId/reverse',
             'POST /:id/invoice/line-category',
             'GET /:id/documents',
             'GET /:id/documents/:documentId',
@@ -26,31 +29,48 @@ describe('invoicing routes — what is mounted', () => {
     });
 });
 
-describe('invoicing routes — authorization', () => {
-    it.each(['GET /:id/invoice', 'GET /:id/credit-notes', 'GET /:id/credit-notes/:creditNoteId'])(
-        '%s requires a logged-in caller',
-        (signature) => {
-            expect(guardsOn(router, signature)).toContain('isAuth');
-        }
-    );
+/** The reads any logged-in caller may make, scoped to their own order in the controller. */
+const READS = [
+    'GET /:id/invoice',
+    'GET /:id/credit-notes',
+    'GET /:id/credit-notes/:creditNoteId',
+    'GET /:id/debit-notes',
+    'GET /:id/debit-notes/:debitNoteId'
+];
 
-    it.each(['GET /:id/invoice', 'GET /:id/credit-notes', 'GET /:id/credit-notes/:creditNoteId'])(
+describe('invoicing routes — authorization', () => {
+    it.each(READS)('%s requires a logged-in caller', (signature) => {
+        expect(guardsOn(router, signature)).toContain('isAuth');
+    });
+
+    it.each(READS)(
         '%s is readable by any logged-in caller, scoped in the controller',
         (signature) => {
             expect(guardsOn(router, signature)).not.toContain('requirePermissionGuard');
         }
     );
+
+    it('reverses a credit note behind create:CreditNote and an idempotency key', () => {
+        const chain = chainOf(router, 'POST /:id/credit-notes/:creditNoteId/reverse');
+
+        expect(chain).toContain('requirePermissionGuard');
+        expect(chain).toContain('idempotencyKey');
+    });
 });
 
 describe('invoicing routes — rate limiting', () => {
-    it('budgets both renders under the same namespace', () => {
-        expect(chainOf(router, 'GET /:id/invoice')).toContain('invoicing-render');
-        expect(chainOf(router, 'GET /:id/credit-notes/:creditNoteId')).toContain(
-            'invoicing-render'
-        );
+    it.each([
+        'GET /:id/invoice',
+        'GET /:id/credit-notes/:creditNoteId',
+        'GET /:id/debit-notes/:debitNoteId'
+    ])('budgets the render of %s under the same namespace', (signature) => {
+        expect(chainOf(router, signature)).toContain('invoicing-render');
     });
 
-    it('does not budget the list — it renders nothing', () => {
-        expect(chainOf(router, 'GET /:id/credit-notes')).not.toContain('invoicing-render');
-    });
+    it.each(['GET /:id/credit-notes', 'GET /:id/debit-notes'])(
+        'does not budget %s — it renders nothing',
+        (signature) => {
+            expect(chainOf(router, signature)).not.toContain('invoicing-render');
+        }
+    );
 });

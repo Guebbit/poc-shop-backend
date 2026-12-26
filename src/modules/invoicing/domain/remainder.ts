@@ -140,3 +140,74 @@ export const remainderParts = (
 
     return { lines: [...goods, ...adjustmentLines], shipping, adjustments };
 };
+
+/** A credit note, as the line-category check reads it. */
+export interface BlockableNote extends Pick<CreditedPart, 'lines'> {
+    id: string;
+    number: string;
+    /** Whether staff can reverse the note with a debit note; otherwise the accountant fixes it. */
+    reversible: boolean;
+    /** The whole note's gross: what reversing it cancels. */
+    total: Money;
+}
+
+/** What stops a line-category fix: money on the fixed line's VAT row that belongs to no product. */
+export interface LineCategoryBlock {
+    /** The unreversed credit notes with an amount of no product on the row, gross summed. */
+    notes: { id: string; number: string; amount: Money; total: Money; reversible: boolean }[];
+    /** The live invoice's own adjustment line on the row, signed gross, when it has one. */
+    adjustment?: Money;
+}
+
+/**
+ * Whether a category fix of one product is blocked. The fix retags the product's lines on the
+ * invoice's remainder, but an amount with no product (goodwill, a refund with no goods, a return
+ * note's spill, an earlier reissue's adjustment) sits on the row by rate alone and would stay
+ * behind at the old VAT.
+ *
+ * @param invoice - the live invoice
+ * @param notes - its credit notes not yet reversed
+ * @param productId - the product the fix retags
+ * @returns what blocks the fix, or `undefined` when nothing does
+ */
+export const blockingOnRow = (
+    invoice: Pick<CreditableInvoice, 'currency' | 'lines'>,
+    notes: readonly BlockableNote[],
+    productId: string
+): LineCategoryBlock | undefined => {
+    const { currency } = invoice;
+    const rows = new Set(
+        invoice.lines
+            .filter((line) => line.productId === productId)
+            .map((line) => keyOfRow(line.vatCategory, line.taxRate))
+    );
+    const onRow = (lines: readonly FrozenLine[]): Money[] =>
+        lines
+            .filter(
+                (line) =>
+                    line.productId === undefined &&
+                    rows.has(keyOfRow(line.vatCategory, line.taxRate))
+            )
+            .map((line) => scaleMoney(toMinorUnits(line.unitPrice, currency), line.quantity));
+
+    const blocking = notes.flatMap((note) => {
+        const amounts = onRow(note.lines);
+        return amounts.length === 0
+            ? []
+            : [
+                  {
+                      id: note.id,
+                      number: note.number,
+                      amount: addMoney(NO_MONEY, ...amounts),
+                      total: note.total,
+                      reversible: note.reversible
+                  }
+              ];
+    });
+    const adjustments = onRow(invoice.lines);
+    if (blocking.length === 0 && adjustments.length === 0) return undefined;
+    return {
+        notes: blocking,
+        ...(adjustments.length === 0 ? {} : { adjustment: addMoney(NO_MONEY, ...adjustments) })
+    };
+};

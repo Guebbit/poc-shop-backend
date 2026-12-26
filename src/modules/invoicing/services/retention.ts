@@ -1,6 +1,6 @@
 /**
  * @module
- * `reap:invoices`: blanks the buyer block of every invoice and credit note whose tax retention has
+ * `reap:invoices`: blanks the buyer block of every invoice, credit note and debit note whose tax retention has
  * ended. The numbered document stays, with its seller, lines and amounts: stats read revenue from
  * it and a credit note points at its invoice. Only the person goes.
  *
@@ -18,6 +18,7 @@ import { storedDocumentName } from './render';
 export interface BuyerErasureReport {
     invoices: number;
     creditNotes: number;
+    debitNotes: number;
 }
 
 /**
@@ -57,12 +58,13 @@ const eraseKind = (kind: InvoiceDocumentKind, years: number, now: Date): Promise
  * The `reap:invoices` sweep. Idempotent: a document without a buyer block is not a candidate.
  *
  * @param now - the moment to judge against; a test passes its own
- * @returns how many invoices and credit notes were blanked
+ * @returns how many invoices, credit notes and debit notes were blanked
  */
 export const eraseDueBuyers = (now = new Date()): Promise<BuyerErasureReport> => {
     const years = invoicingConfig().NODE_INVOICE_BUYER_RETENTION_YEARS;
     return Promise.all([
         eraseKind('invoice', years, now),
-        eraseKind('credit-note', years, now)
-    ]).then(([invoices, creditNotes]) => ({ invoices, creditNotes }));
+        eraseKind('credit-note', years, now),
+        eraseKind('debit-note', years, now)
+    ]).then(([invoices, creditNotes, debitNotes]) => ({ invoices, creditNotes, debitNotes }));
 };

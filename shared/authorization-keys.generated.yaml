@@ -668,7 +668,7 @@ rules:
       subject: CreditNote
       module: invoicing
       scope: tenant
-      description: Issue a credit note by hand, or fix a line's VAT category on an invoice.
+      description: Issue a credit note by hand, reverse a credit note, or fix a line's VAT category on an invoice.
       # A numbered legal document, issued without a refund behind it: a stolen token proves nothing
       # about how recently its holder typed their password.
       stepUp: critical
@@ -1038,7 +1038,7 @@ sets:
 
     - name: CreditNoteIssuing
       module: invoicing
-      description: Issue a credit note by hand and fix a line's VAT category.
+      description: Issue a credit note by hand, reverse a credit note and fix a line's VAT category.
       rules:
           - create:CreditNote
     - name: InvoicingSettingStorefront

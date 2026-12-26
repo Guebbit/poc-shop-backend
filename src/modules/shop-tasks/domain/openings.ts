@@ -13,6 +13,7 @@ import type {
     DisputeReason,
     TaskAmountMismatchParams,
     TaskLegalDeadline,
+    TaskLineCategoryBlockedParams,
     TaskLink,
     TaskReview
 } from '@types';
@@ -783,6 +784,47 @@ export const taxCategoryReviewOpening = (
 });
 
 /**
+ * A VAT category fix was refused: a credit note, or an earlier adjustment, put an amount with no
+ * product on the line's VAT row, and the fix would leave it at the old VAT. Linked to the order and
+ * the line's product, so each line has a review of its own. The notes are figures, not links: links
+ * are the dedup key, and a shorter note list would then open a second review.
+ *
+ * @param blocked - what the refusal saw
+ * @param now - the clock
+ */
+export const lineCategoryBlockedOpening = (
+    blocked: Omit<TaskLineCategoryBlockedParams, 'number'> & {
+        orderId: string;
+        invoiceNumber: string;
+        productId: string;
+    },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.line_category_blocked,
+        params: {
+            number: blocked.invoiceNumber,
+            title: blocked.title,
+            category: blocked.category,
+            rate: blocked.rate,
+            currency: blocked.currency,
+            // The event also names each note by id: staff read numbers, so the id stays behind.
+            notes: blocked.notes.map(({ number, amount, total, reversible }) => ({
+                number,
+                amount,
+                total,
+                reversible
+            })),
+            ...(blocked.adjustment === undefined ? {} : { adjustment: blocked.adjustment })
+        }
+    },
+    routeSet: 'CreditNoteIssuing',
+    links: [order(blocked.orderId), { type: TaskLinkType.product, id: blocked.productId }],
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
  * A stamped document went to a buyer outside Italy under an e-invoice provider that does not send
  * through SdI, so its stamp duty must be paid another way.
  *
@@ -792,7 +834,11 @@ export const taxCategoryReviewOpening = (
  * @param now - the clock
  */
 export const stampOutsideSdiOpening = (
-    stamped: { orderId: string; number: string; documentKind: 'invoice' | 'credit_note' },
+    stamped: {
+        orderId: string;
+        number: string;
+        documentKind: 'invoice' | 'credit_note' | 'debit_note';
+    },
     now: Date
 ): ShopOpening => ({
     kind: TaskKind.review,

@@ -18,10 +18,11 @@ import { defineProbe } from '@infrastructure/config/define';
 import { invoicingConfig } from '../config';
 import { pdfEInvoicingProvider } from './pdf';
 import { einvoicingProviderRegistry } from './registry';
-import type { CreditNoteReason, FrozenTaxDocument, RejectionKind } from '../model';
+import type { CreditNoteReason, DebitNoteReason, FrozenTaxDocument, RejectionKind } from '../model';
 
 /** Which kind of document is being issued — each prints under its own title and disclaimer. */
-export type EInvoicingDocumentKind = 'invoice' | 'creditNote' | 'saleRecord' | 'creditRecord';
+export type EInvoicingDocumentKind =
+    'invoice' | 'creditNote' | 'saleRecord' | 'creditRecord' | 'debitNote' | 'debitRecord';
 
 /**
  * Everything a provider needs to render one document — the same frozen fields `model.ts`'s
@@ -34,6 +35,16 @@ export type EInvoicingDocument = Omit<FrozenTaxDocument, 'orderId'> & {
     kind: EInvoicingDocumentKind;
     /** Present only on a credit note — the invoice it reverses, and why. */
     reversalOf?: { number: string; reason: CreditNoteReason; returnCode?: string };
+    /**
+     * Present only on a debit note (TD05) or debit record: the invoice and the credit note it
+     * cancels. A national adapter must map `debitNote` to the network's debit-note document type.
+     */
+    debitOf?: {
+        invoiceNumber: string;
+        creditNoteNumber: string;
+        reason: DebitNoteReason;
+        returnCode?: string;
+    };
 };
 
 /** What the network answered about a document, whether asked by `send` or by `status`. */

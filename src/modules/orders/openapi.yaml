@@ -935,6 +935,8 @@ components:
                 - proof_of_sending_recorded
                 - invoice_issued
                 - credit_note_issued
+                - debit_note_issued
+                - debit_record_issued
                 - release_date_moved
                 - delay_notice_sent
                 - address_corrected
@@ -948,7 +950,7 @@ components:
                 `shipment_delivered`, `shipment_lost`, `fulfillment_held`, `fulfillment_released`,
                 `remainder_canceled`. Returns: `return_requested`, `return_approved`,
                 `return_declined`, `return_received`, `return_closed`, `return_canceled`, `proof_of_sending_recorded`. Documents: `invoice_issued`,
-                `credit_note_issued`, `invoice_corrected`. Preorders: `release_date_moved`, `delay_notice_sent`. Staff: `address_corrected`, `billing_corrected`, `note_added`.
+                `credit_note_issued`, `debit_note_issued`, `debit_record_issued`, `invoice_corrected`. Preorders: `release_date_moved`, `delay_notice_sent`. Staff: `address_corrected`, `billing_corrected`, `note_added`.
                 Which of these a buyer sees is the row's own `audience` (`buyer` or `staff`), set per type by the server.
 
         # ---- The timeline's `data`: one shape per kind of entry, shared by the types that store it. ----
@@ -1287,6 +1289,27 @@ components:
                 refundId:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
                     description: The refund it is for. Absent on a note staff issued with no money moving.
+
+        OrderTimelineDataDebitNoteIssued:
+            type: object
+            additionalProperties: false
+            required: [debitNoteId, number, creditNoteId, creditNoteNumber]
+            description: >-
+                A debit note (or, on a sale record, a debit record) cancelled a credit note: staff reversed it.
+            properties:
+                debitNoteId:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                number:
+                    type: string
+                    description: >-
+                        The debit note number.
+                creditNoteId:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                    description: The credit note it cancels.
+                creditNoteNumber:
+                    type: string
+                    description: >-
+                        The cancelled credit note's number.
 
         OrderTimelineDataInvoiceCorrected:
             type: object
@@ -1701,6 +1724,19 @@ components:
                       data:
                           $ref: '#/components/schemas/OrderTimelineDataCreditNoteIssued'
 
+        OrderTimelineEntryDebitIssued:
+            unevaluatedProperties: false
+            allOf:
+                - $ref: '#/components/schemas/OrderTimelineEntryBase'
+                - type: object
+                  required: [type, data]
+                  properties:
+                      type:
+                          type: string
+                          enum: [debit_note_issued, debit_record_issued]
+                      data:
+                          $ref: '#/components/schemas/OrderTimelineDataDebitNoteIssued'
+
         OrderTimelineEntryInvoiceCorrected:
             unevaluatedProperties: false
             allOf:
@@ -1765,6 +1801,7 @@ components:
                 - $ref: '#/components/schemas/OrderTimelineEntryReturnClosed'
                 - $ref: '#/components/schemas/OrderTimelineEntryInvoiceIssued'
                 - $ref: '#/components/schemas/OrderTimelineEntryCreditNoteIssued'
+                - $ref: '#/components/schemas/OrderTimelineEntryDebitIssued'
                 - $ref: '#/components/schemas/OrderTimelineEntryInvoiceCorrected'
                 - $ref: '#/components/schemas/OrderTimelineEntryReleaseDateMoved'
                 - $ref: '#/components/schemas/OrderTimelineEntryDelayNoticeSent'
@@ -1804,6 +1841,8 @@ components:
                     return_closed: '#/components/schemas/OrderTimelineEntryReturnClosed'
                     invoice_issued: '#/components/schemas/OrderTimelineEntryInvoiceIssued'
                     credit_note_issued: '#/components/schemas/OrderTimelineEntryCreditNoteIssued'
+                    debit_note_issued: '#/components/schemas/OrderTimelineEntryDebitIssued'
+                    debit_record_issued: '#/components/schemas/OrderTimelineEntryDebitIssued'
                     invoice_corrected: '#/components/schemas/OrderTimelineEntryInvoiceCorrected'
                     release_date_moved: '#/components/schemas/OrderTimelineEntryReleaseDateMoved'
                     delay_notice_sent: '#/components/schemas/OrderTimelineEntryDelayNoticeSent'
@@ -2104,6 +2143,19 @@ components:
                       data:
                           $ref: '#/components/schemas/OrderTimelineDataCreditNoteIssued'
 
+        OrderTimelineExportEntryDebitIssued:
+            unevaluatedProperties: false
+            allOf:
+                - $ref: '#/components/schemas/OrderTimelineExportEntryBase'
+                - type: object
+                  required: [type, data]
+                  properties:
+                      type:
+                          type: string
+                          enum: [debit_note_issued, debit_record_issued]
+                      data:
+                          $ref: '#/components/schemas/OrderTimelineDataDebitNoteIssued'
+
         OrderTimelineExportEntryInvoiceCorrected:
             unevaluatedProperties: false
             allOf:
@@ -2168,6 +2220,7 @@ components:
                 - $ref: '#/components/schemas/OrderTimelineExportEntryReturnClosed'
                 - $ref: '#/components/schemas/OrderTimelineExportEntryInvoiceIssued'
                 - $ref: '#/components/schemas/OrderTimelineExportEntryCreditNoteIssued'
+                - $ref: '#/components/schemas/OrderTimelineExportEntryDebitIssued'
                 - $ref: '#/components/schemas/OrderTimelineExportEntryInvoiceCorrected'
                 - $ref: '#/components/schemas/OrderTimelineExportEntryReleaseDateMoved'
                 - $ref: '#/components/schemas/OrderTimelineExportEntryDelayNoticeSent'
@@ -2207,6 +2260,8 @@ components:
                     return_closed: '#/components/schemas/OrderTimelineExportEntryReturnClosed'
                     invoice_issued: '#/components/schemas/OrderTimelineExportEntryInvoiceIssued'
                     credit_note_issued: '#/components/schemas/OrderTimelineExportEntryCreditNoteIssued'
+                    debit_note_issued: '#/components/schemas/OrderTimelineExportEntryDebitIssued'
+                    debit_record_issued: '#/components/schemas/OrderTimelineExportEntryDebitIssued'
                     invoice_corrected: '#/components/schemas/OrderTimelineExportEntryInvoiceCorrected'
                     release_date_moved: '#/components/schemas/OrderTimelineExportEntryReleaseDateMoved'
                     delay_notice_sent: '#/components/schemas/OrderTimelineExportEntryDelayNoticeSent'

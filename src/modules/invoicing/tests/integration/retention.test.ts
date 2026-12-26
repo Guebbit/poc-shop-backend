@@ -1,6 +1,6 @@
 /**
  * @module
- * `reap:invoices` end to end: an invoice or credit note loses its buyer block at the end of its
+ * `reap:invoices` end to end: an invoice, credit note or debit note loses its buyer block at the end of its
  * tax retention, keeps everything else, loses its cached PDF, and a second run changes nothing.
  */
 
@@ -21,9 +21,12 @@ import { writeDocument } from '../../providers/document-store';
 import { createProduct } from '@modules/products/tests/factories';
 import { createUser } from '@modules/users/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
-import { creditNoteModel, invoiceModel } from '../../model';
+import { callerContextAs } from '@tests/callers';
+import { creditNoteModel, debitNoteModel, invoiceModel } from '../../model';
 import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
+import { issueCreditByHand } from '../../services/credit-by-hand';
+import { reverseCreditNote } from '../../services/reverse-credit-note';
 import { issueCreditNote, waitForInvoice } from '../factories';
 import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
 
@@ -87,7 +90,7 @@ describe('reap:invoices', () => {
         const report = await invoicingService.eraseDueBuyers(new Date('2025-12-31T23:30:00Z'));
         const after = await invoiceModel.findById(invoiceId);
 
-        expect(report).toEqual({ invoices: 1, creditNotes: 0 });
+        expect(report).toEqual({ invoices: 1, creditNotes: 0, debitNotes: 0 });
         expect(after?.billingAddress).toBeUndefined();
         expect(after?.buyerErasedAt).toEqual(new Date('2025-12-31T23:30:00Z'));
     });
@@ -144,9 +147,34 @@ describe('reap:invoices', () => {
 
         const report = await invoicingService.eraseDueBuyers(new Date('2026-01-01T00:00:00Z'));
 
-        expect(report).toEqual({ invoices: 1, creditNotes: 0 });
+        expect(report).toEqual({ invoices: 1, creditNotes: 0, debitNotes: 0 });
         expect(await creditNoteBuyer(note?._id)).toBeDefined();
         expect(await invoiceBuyer(invoiceId)).toBeUndefined();
+    });
+
+    it('runs a debit note on its own issue date, and deletes its cached PDF', async () => {
+        const { orderId } = await invoiceIssuedAt('2015-06-01T10:00:00Z');
+        const admin = callerContextAs('admin');
+        const goodwill = await issueCreditByHand(
+            orderId,
+            { reason: 'Late parcel', goodwillAmount: '5.00' },
+            admin
+        );
+        if (!goodwill.success) throw new Error('the goodwill note was refused');
+        await reverseCreditNote(orderId, String(goodwill.data._id), admin);
+        const [debit] = await invoicingRepository.findDebitNotesByOrderId(orderId);
+        await debitNoteModel.updateOne(
+            { _id: debit._id },
+            { issuedAt: new Date('2015-06-02T10:00:00Z') }
+        );
+        await writeDocument(`debit-note-${String(debit._id)}.pdf`, Buffer.from('%PDF-1'));
+
+        const report = await invoicingService.eraseDueBuyers(new Date('2030-01-01T00:00:00Z'));
+
+        expect(report.debitNotes).toBe(1);
+        const erased = await debitNoteModel.findById(debit._id);
+        expect(erased?.billingAddress).toBeUndefined();
+        expect(await readdir(root)).toEqual([]);
     });
 
     it('deletes the cached PDF of an erased document and leaves the others', async () => {
@@ -165,6 +193,6 @@ describe('reap:invoices', () => {
 
         const second = await invoicingService.eraseDueBuyers(new Date('2031-01-01T00:00:00Z'));
 
-        expect(second).toEqual({ invoices: 0, creditNotes: 0 });
+        expect(second).toEqual({ invoices: 0, creditNotes: 0, debitNotes: 0 });
     });
 });

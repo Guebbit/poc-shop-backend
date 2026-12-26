@@ -78,7 +78,7 @@ Check the current figure for the country before relying on it: these change (Ger
 
 ## Invoices: the tax clock
 
-An invoice or credit note is the legal record of a sale, so it outlives the order, the account and
+An invoice, credit note or debit note is the legal record of a sale, so it outlives the order, the account and
 the order's own PII clock. What it does not need forever is the buyer. Once the tax period ends,
 `reap:invoices` blanks the buyer block (name, street, city, zip, country) and keeps the numbered
 document: seller, lines, every amount, the order link, and a credit note's link to its invoice.

@@ -38,7 +38,11 @@ import { createNotification } from '@modules/notifications/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { payByCard, refundOrderPayment } from '@modules/payments/tests/factories';
-import { waitForInvoice } from '@modules/invoicing/tests/factories';
+import {
+    issueCreditByHand,
+    reverseCreditNote,
+    waitForInvoice
+} from '@modules/invoicing/tests/factories';
 import { carryOrderTo, fulfillmentOrdersOf } from '@modules/delivery/tests/factories';
 import { deliveryService } from '@modules/delivery';
 import { OrderStatus } from '@types';
@@ -156,6 +160,15 @@ const seedShop = async () => {
         .post('/returns')
         .set('Authorization', bearer)
         .send({ orderId, reason: 'withdrawal' });
+    // A goodwill note and its reversal: the debit note the buyer's lists and downloads name.
+    const admin = callerContextAs('admin');
+    const goodwill = await issueCreditByHand(
+        orderId,
+        { reason: 'Late parcel', goodwillAmount: '1.00' },
+        admin
+    );
+    if (!goodwill.success) throw new Error('the goodwill note was refused');
+    await reverseCreditNote(orderId, String(goodwill.data._id), admin);
     const address = await api().post('/account/addresses').set('Authorization', bearer).send({
         fullName: 'Ada Lovelace',
         street: 'Via Roma 1',
@@ -172,6 +185,7 @@ const seedShop = async () => {
         paymentId,
         refundId: idOf(refunds.body.refunds[0]),
         creditNoteId: await firstId(`/orders/${orderId}/credit-notes`, bearer),
+        debitNoteId: await firstId(`/orders/${orderId}/debit-notes`, bearer),
         fulfillmentOrderId: await firstId(`/orders/${orderId}/fulfillment-orders`, bearer),
         shipmentId: await firstId(`/orders/${orderId}/shipments`, bearer),
         returnId: idOf(returned.body),
@@ -281,6 +295,12 @@ const shopPathCases = (world: ShopWorld): OwnedCase[] => {
         pathCase('GET /orders/:id/payments', order, attacker),
         pathCase('GET /orders/:id/fulfillment-orders', order, attacker),
         pathCase('GET /orders/:id/shipments', order, attacker),
+        pathCase('GET /orders/:id/debit-notes', order, attacker),
+        pathCase(
+            'GET /orders/:id/debit-notes/:debitNoteId',
+            { ...order, debitNoteId: world.debitNoteId },
+            attacker
+        ),
         pathCase('GET /payments/:id', { id: world.paymentId }, attacker),
         pathCase(
             'GET /payments/:id/refunds/:refundId',

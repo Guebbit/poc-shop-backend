@@ -49,7 +49,7 @@ paths:
             tags: [Stats]
             summary: Stamp duty by quarter (staff)
             description: >-
-                The stamp duty frozen on the year's invoices and credit notes, four quarters of the shop's
+                The stamp duty frozen on the year's invoices, credit notes and debit notes, four quarters of the shop's
                 calendar. Each quarter has two figures: "via SdI", the stamps of documents the e-invoice network
                 accepted (what the tax agency asks the shop to pay each quarter), and "frozen, not sent", every
                 other frozen stamp (unsent, pending or rejected documents). A stamp is never part of the buyer's
@@ -210,7 +210,7 @@ paths:
             description: >-
                 Cancellation rate as a cohort (orders placed in the period that ended canceled,
                 including an order whose every parcel was lost and refunded), return rate (units returned ÷ units ordered, Shopify's `returned_quantity_rate`)
-                and refund rate (credit notes ÷ invoices, VAT included). Needs `read:Stats`.
+                and refund rate (credit notes ÷ invoices and debit notes, VAT included). Needs `read:Stats`.
             operationId: getOperationsStats
             security:
                 - bearerAuth: ['read:Stats']
@@ -330,10 +330,10 @@ components:
                                 maximum: 4
                             viaSdi:
                                 $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
-                                description: Stamps of documents SdI accepted, credit notes' own stamps included.
+                                description: Stamps of documents SdI accepted, credit and debit notes' own stamps included.
                             frozenNotSent:
                                 $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
-                                description: Every other frozen stamp, credit notes' own stamps included.
+                                description: Every other frozen stamp, credit and debit notes' own stamps included.
 
         StatsInterval:
             type: string
@@ -378,7 +378,7 @@ components:
                     description: '`unitsOrdered` minus `unitsReversed`.'
                 grossSales:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
-                    description: Goods net of VAT on invoices issued in the period, before shipping, discounts and reversals.
+                    description: Goods net of VAT on invoices and debit notes issued in the period, before shipping, discounts and reversals.
                 discounts:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
                     description: Always 0 until a discount exists.
@@ -597,7 +597,7 @@ components:
                             currency: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }
                             invoiced:
                                 $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
-                                description: 'Invoices issued in the period, VAT included.'
+                                description: 'Invoices and debit notes issued in the period, VAT included.'
                             credited:
                                 $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
                                 description: 'Credit notes issued in the period, VAT included.'

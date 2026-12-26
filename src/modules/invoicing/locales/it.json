@@ -2,6 +2,9 @@
     "invoicing": {
         "not-issued": "Questo ordine non ha ancora una fattura.",
         "credit-note-not-issued": "Questo ordine non ha una nota di credito.",
+        "debit-note-not-issued": "Questo ordine non ha una nota di debito.",
+        "credit-note-not-reversible": "Questa nota di credito non si può stornare: non è sulla fattura in vigore, oppure è per merce resa o per un rimborso. Il commercialista la sistema fuori dall'app.",
+        "credit-note-already-reversed": "Questa nota di credito è già stata stornata.",
         "document": {
             "meta-title": "Fattura {{number}}",
             "credit-note-meta-title": "Nota di credito {{number}}",
@@ -46,6 +49,13 @@
             "credit-record-title": "[LEGAL TEXT NEEDED: titolo del PDF del documento di storno, scritto dal titolare del negozio o da un legale] Lorem ipsum",
             "credit-record-meta-title": "Documento di storno {{number}}",
             "credit-record-notice": "[LEGAL TEXT NEEDED: ogni riga stampata sul documento di storno, scritta dal titolare del negozio o da un legale] Lorem ipsum dolor sit amet.",
+            "debit-note-title": "Nota di debito",
+            "debit-note-meta-title": "Nota di debito {{number}}",
+            "debit-note-notice": "Questa nota di debito annulla la nota di credito {{creditNote}} della fattura {{invoice}}.",
+            "debit-record-title": "[LEGAL TEXT NEEDED: titolo del PDF del documento di addebito, scritto dal titolare del negozio o da un legale] Lorem ipsum",
+            "debit-record-meta-title": "Documento di addebito {{number}}",
+            "debit-record-notice": "[LEGAL TEXT NEEDED: ogni riga stampata sul documento di addebito, scritta dal titolare del negozio o da un legale] Lorem ipsum dolor sit amet.",
+            "debit-record-cancels": "Annulla il documento di storno {{creditRecord}} del documento di vendita {{saleRecord}}",
             "return-code": "Codice di reso: {{code}}",
             "einvoice-copy-line": "[LEGAL TEXT NEEDED: la riga \"copia della fattura elettronica\", scritta da un legale o dal commercialista del negozio] Lorem ipsum dolor sit amet.",
             "stamp-line": "[LEGAL TEXT NEEDED: la riga dell'imposta di bollo, scritta dal commercialista del negozio] Lorem ipsum {{amount}}.",
@@ -61,6 +71,9 @@
         "category-reason-refused": "Una riga a aliquota zero non ha un motivo di esenzione.",
         "category-reason-unknown": "Quel motivo di esenzione non era in vigore nel giorno della fattura.",
         "category-exempt-refused": "Puoi scegliere solo aliquota zero; le righe esenti richiedono un ruolo che gestisce l'IVA.",
+        "line-category-blocked": "{{notes}}: un importo senza prodotto è su questa riga IVA, e la correzione lo lascerebbe con la vecchia IVA. In quest'ordine: 1. Storna dalla pagina dell'ordine ogni nota di credito indicata qui. 2. Correggi qui la categoria. 3. Emetti di nuovo ognuna per il suo importo intero, quello tra parentesi.",
+        "line-category-blocked-accountant": "Un importo senza prodotto è su questa riga IVA e l'app non può stornarlo: {{documents}}. Chiedi al commercialista prima di stornare qualsiasi documento. La sistemazione si fa fuori dall'app, e qui la correzione resta rifiutata anche dopo, perché l'app non può registrarla.",
+        "line-category-blocked-also": "Bloccano questa correzione anche: {{notes}}.",
         "category-nothing-left": "Non resta nulla di fatturato da correggere."
     },
     "validation": {

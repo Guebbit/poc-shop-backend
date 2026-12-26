@@ -167,6 +167,27 @@ const REISSUED: DomainEventMap['invoicing.invoice_reissued_adjusted'] = {
     currency: 'EUR'
 };
 
+/** A category fix refused, with a goodwill note on the row. */
+const BLOCKED: DomainEventMap['invoicing.line_category_blocked'] = {
+    orderId: ORDER,
+    invoiceId: new Types.ObjectId().toString(),
+    invoiceNumber: '2031-000008',
+    productId: new Types.ObjectId().toString(),
+    category: 'Z',
+    title: 'Lamp',
+    rate: 0.22,
+    currency: 'EUR',
+    notes: [
+        {
+            id: new Types.ObjectId().toString(),
+            number: 'CN-1',
+            amount: '20.00',
+            total: '30.00',
+            reversible: true
+        }
+    ]
+};
+
 /** A line paid as taxed whose class went to 0 %. */
 const UNRESOLVED: DomainEventMap['order.line_category_unresolved'] = {
     orderId: ORDER,
@@ -359,6 +380,16 @@ const OPENERS = [
                 eventId: nextEventId()
             }),
         TaskReason.invoice_reissue_review,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
+    ],
+    [
+        'invoicing.line_category_blocked',
+        () =>
+            emitDomainEvent('invoicing.line_category_blocked', BLOCKED, {
+                eventId: nextEventId()
+            }),
+        TaskReason.line_category_blocked,
         'CreditNoteIssuing',
         `orders/${ORDER}`
     ],
@@ -1698,6 +1729,51 @@ describe('the invoicing to-dos', () => {
         const open = tasks.filter((task) => task.status === TaskStatus.new);
         expect(open).toHaveLength(1);
         expect(figuresOf(open[0])).toMatchObject({ number: '2031-000099' });
+    });
+
+    it('replaces the open refusal when the same line is refused again, listing only the notes still there', async () => {
+        await emitDomainEvent('invoicing.line_category_blocked', BLOCKED, {
+            eventId: nextEventId()
+        });
+        await emitDomainEvent(
+            'invoicing.line_category_blocked',
+            {
+                ...BLOCKED,
+                notes: [{ ...BLOCKED.notes[0], id: 'other', number: 'CN-9', amount: '5.00' }]
+            },
+            { eventId: nextEventId() }
+        );
+
+        const [first, second] = await allTasks();
+        expect(first.status).toBe(TaskStatus.resolved);
+        expect(first.outcome).toEqual({ code: 'replaced' });
+        expect(second.status).toBe(TaskStatus.new);
+        expect(figuresOf(second)).toMatchObject({ notes: [{ number: 'CN-9' }] });
+    });
+
+    it('opens a review of its own for another line of the order, leaving the first open', async () => {
+        const otherProduct = new Types.ObjectId().toString();
+        await emitDomainEvent('invoicing.line_category_blocked', BLOCKED, {
+            eventId: nextEventId()
+        });
+        await emitDomainEvent(
+            'invoicing.line_category_blocked',
+            { ...BLOCKED, productId: otherProduct, title: 'Mug' },
+            { eventId: nextEventId() }
+        );
+
+        const tasks = await allTasks();
+        expect(tasks.map((task) => task.status)).toEqual([TaskStatus.new, TaskStatus.new]);
+        expect(tasks.map((task) => linksOf(task))).toEqual([
+            [
+                ['order', ORDER],
+                ['product', BLOCKED.productId]
+            ],
+            [
+                ['order', ORDER],
+                ['product', otherProduct]
+            ]
+        ]);
     });
 
     it('leaves the tax-category review open when the invoice is reissued, and opens a reissue review beside it', async () => {

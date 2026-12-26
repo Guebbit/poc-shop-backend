@@ -45,14 +45,26 @@ channels:
     domain.invoicing.stamp_outside_sdi:
         address: invoicing.stamp_outside_sdi
         description: >-
-            A document with a frozen stamp duty (an invoice, a credit note or a reissued invoice) was issued to a
-            buyer outside Italy under an e-invoicing provider that does not send through SdI, so its stamp
-            must be settled another way. Written in the issuing transaction; `shop-tasks` opens a to-do for
+            A document with a frozen stamp duty (an invoice, a credit note, a debit note or a reissued
+            invoice) was issued to a buyer outside Italy under an e-invoicing provider that does not send
+            through SdI, so its stamp must be settled another way. Written in the issuing transaction; `shop-tasks` opens a to-do for
             the staff who issue credit notes.
         x-transport: outbox
         messages:
             InvoicingStampOutsideSdiDomainEvent:
                 $ref: '#/components/messages/InvoicingStampOutsideSdiDomainEvent'
+    domain.invoicing.line_category_blocked:
+        address: invoicing.line_category_blocked
+        description: >-
+            Staff asked to fix a line's VAT category, but an amount with no product (goodwill, a refund with
+            no goods, a return note's spill, an earlier reissue's adjustment) sits on the line's VAT row and
+            the fix would leave it at the old VAT, so it was refused with a 409. Written through the outbox in
+            a transaction of its own, after the correction aborted. `shop-tasks` opens a to-do for the staff
+            who issue credit notes; a later refusal of the same line replaces it.
+        x-transport: outbox
+        messages:
+            InvoicingLineCategoryBlockedDomainEvent:
+                $ref: '#/components/messages/InvoicingLineCategoryBlockedDomainEvent'
 operations:
     domainInvoicingCreditNoteShort:
         action: send
@@ -89,8 +101,20 @@ operations:
         summary: A stamped document to a buyer abroad did not go through SdI.
         messages:
             - $ref: '#/channels/domain.invoicing.stamp_outside_sdi/messages/InvoicingStampOutsideSdiDomainEvent'
+    domainInvoicingLineCategoryBlocked:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.line_category_blocked'
+        summary: A line-category fix was refused, since an amount with no product sits on the line's VAT row.
+        messages:
+            - $ref: '#/channels/domain.invoicing.line_category_blocked/messages/InvoicingLineCategoryBlockedDomainEvent'
 components:
     messages:
+        InvoicingLineCategoryBlockedDomainEvent:
+            name: InvoicingLineCategoryBlockedDomainEvent
+            title: Line category fix refused
+            payload:
+                $ref: '#/components/schemas/InvoicingLineCategoryBlockedDomainEventPayload'
         InvoicingCreditNoteShortDomainEvent:
             name: InvoicingCreditNoteShortDomainEvent
             title: Credit note short
@@ -190,6 +214,70 @@ components:
                     type: string
                     description: The currency of the count and the mark.
             additionalProperties: false
+        InvoicingLineCategoryBlockedDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - invoiceId
+                - invoiceNumber
+                - productId
+                - category
+                - title
+                - rate
+                - currency
+                - notes
+            properties:
+                orderId:
+                    type: string
+                invoiceId:
+                    type: string
+                invoiceNumber:
+                    type: string
+                productId:
+                    type: string
+                category:
+                    type: string
+                    enum: [Z, E]
+                    description: The category staff asked for.
+                title:
+                    type: string
+                    description: The product's title, as the invoice froze it.
+                currency:
+                    type: string
+                    description: Of the invoice and of every amount here.
+                rate:
+                    type: number
+                    description: The rate of the line's VAT row before the fix.
+                notes:
+                    type: array
+                    description: The credit notes with an amount of no product on that row.
+                    items:
+                        type: object
+                        required:
+                            - id
+                            - number
+                            - amount
+                            - total
+                            - reversible
+                        properties:
+                            id:
+                                type: string
+                            number:
+                                type: string
+                            amount:
+                                type: string
+                                description: Gross amount with no product on the row, a decimal.
+                            total:
+                                type: string
+                                description: "The whole note's gross, a decimal: what reversing it cancels."
+                            reversible:
+                                type: boolean
+                                description: Whether staff can reverse the note with a debit note. When false (a refund paid it back, or it carries goods) the accountant fixes it.
+                        additionalProperties: false
+                adjustment:
+                    type: string
+                    description: Signed gross of the invoice's own adjustment line on the row, a decimal; absent when it has none.
+            additionalProperties: false
         InvoicingInvoiceReissuedAdjustedDomainEventPayload:
             type: object
             required:
@@ -246,5 +334,5 @@ components:
                     type: string
                 documentKind:
                     type: string
-                    enum: [invoice, credit_note]
+                    enum: [invoice, credit_note, debit_note]
             additionalProperties: false

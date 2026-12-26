@@ -26,6 +26,7 @@ import {
     digitalPausedOpening,
     einvoiceRejectedOpening,
     invoiceReissueReviewOpening,
+    lineCategoryBlockedOpening,
     stampOutsideSdiOpening,
     taxCategoryReviewOpening,
     amountMismatchOpening,
@@ -506,6 +507,23 @@ export const shopTasks = {
         guarded('invoicing.invoice_reissued_adjusted', () =>
             open(
                 invoiceReissueReviewOpening(payload, new Date()),
+                orderWork(payload.orderId),
+                meta,
+                { replaceOpen: true }
+            )
+        ),
+
+    /**
+     * `invoicing.line_category_blocked`: a category fix was refused. A later refusal of the same line
+     * replaces the open review, so it never lists notes staff have since reversed.
+     */
+    onLineCategoryBlocked: (
+        payload: DomainEventMap['invoicing.line_category_blocked'],
+        meta: DomainEventMeta
+    ) =>
+        guarded('invoicing.line_category_blocked', () =>
+            open(
+                lineCategoryBlockedOpening(payload, new Date()),
                 orderWork(payload.orderId),
                 meta,
                 { replaceOpen: true }

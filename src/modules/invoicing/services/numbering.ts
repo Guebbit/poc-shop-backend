@@ -4,8 +4,8 @@
  * same format as `orders/services/order-numbering.ts` (`formatYearlySequence`). Unlike order numbers, these series are
  * gap-free: the caller allocates inside the transaction that inserts the document, so a lost race
  * aborts and gives the number back (VAT Directive Art. 226(2); a credit note is an invoice in law,
- * Art. 219). Two independent counters, so a credit note never borrows a number from the invoice
- * series it corrects.
+ * Art. 219). Independent counters, so a credit note never borrows a number from the invoice
+ * series it corrects; a debit note, an invoice's own kind of document, takes the invoice series.
  */
 
 import type { ClientSession } from 'mongoose';
@@ -13,7 +13,7 @@ import { isDuplicateKey } from '@infrastructure/persistence/mongo-errors';
 import { formatYearlySequence } from '@infrastructure/persistence/yearly-counter';
 import { yearInZone } from '@domain-primitives/time';
 import { invoicingRepository } from '../repository';
-import type { CreditKind, InvoiceDocument } from '../model';
+import type { CreditKind, DebitKind, InvoiceDocument } from '../model';
 import { shopTimezone } from '@modules/shop';
 
 /**
@@ -97,6 +97,21 @@ export const readWinner =
     };
 
 /**
+ * The next return code of a sale record: its number and the next sequence of its counter, shared by
+ * its credit records and its debit records (they live in two collections, which no unique index spans).
+ *
+ * @param invoice - the sale record
+ * @param session - the transaction that inserts the record
+ */
+const nextReturnCode = (
+    invoice: Pick<InvoiceDocument, '_id' | 'number'>,
+    session: ClientSession
+): Promise<string> =>
+    invoicingRepository
+        .nextReturnSequence(invoice._id, session)
+        .then((sequence) => `${invoice.number}-${String(sequence)}`);
+
+/**
  * The number of the credit-side document reversing `invoice`. A fiscal invoice's credit note draws
  * from the credit-note series; a sale record's credit record has no series of its own: its number is
  * the sale record's number and a sequence, the return code (`2026-14-1`).
@@ -116,7 +131,34 @@ export const allocateCreditSideNumber = (
               kind: 'credit_note' as const,
               number
           }))
-        : invoicingRepository.countCreditRecords(invoice._id, session).then((issued) => {
-              const returnCode = `${invoice.number}-${String(issued + 1)}`;
-              return { kind: 'credit_record' as const, number: returnCode, returnCode };
-          });
+        : nextReturnCode(invoice, session).then((returnCode) => ({
+              kind: 'credit_record' as const,
+              number: returnCode,
+              returnCode
+          }));
+
+/**
+ * The number of the debit document cancelling a credit note of `invoice`. A debit note draws from
+ * the invoice series, as a fiscal document that adds to the sale; a debit record takes the sale
+ * record's next return code, beside its credit records.
+ *
+ * @param invoice - the invoice or sale record the reversed credit note belongs to
+ * @param issuedAt - the instant the debit document will carry as its date
+ * @param session - the transaction that inserts the debit document
+ * @internal The step beneath the reversal; it never leaves the barrel.
+ */
+export const allocateDebitSideNumber = (
+    invoice: Pick<InvoiceDocument, '_id' | 'kind' | 'number'>,
+    issuedAt: Date,
+    session: ClientSession
+): Promise<{ kind: DebitKind; number: string; returnCode?: string }> =>
+    invoice.kind === 'invoice'
+        ? allocateInvoiceNumber(issuedAt, session).then((number) => ({
+              kind: 'debit_note' as const,
+              number
+          }))
+        : nextReturnCode(invoice, session).then((returnCode) => ({
+              kind: 'debit_record' as const,
+              number: returnCode,
+              returnCode
+          }));

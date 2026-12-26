@@ -66,6 +66,7 @@ flowchart LR
     invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
     invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
     invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
+    invoicing -. "invoicing.line_category_blocked" .-> shop_tasks
     invoicing -. "invoicing.stamp_outside_sdi" .-> shop_tasks
     orders -. "order.canceled" .-> shop_tasks
     orders -. "order.line_category_unresolved" .-> shop_tasks

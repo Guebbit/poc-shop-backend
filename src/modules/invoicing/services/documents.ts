@@ -2,7 +2,8 @@
  * @module
  * The staff view of an order's tax documents: the list, one row, and the send-again. Each row is
  * the same shape whatever the document is (an invoice, a sale record, a credit note, a credit
- * record), with its sending status when the document is one the network receives.
+ * record, a debit note, a debit record), with its sending status when the document is one the
+ * network receives. A credit-side row also says why it was issued and whether staff may reverse it.
  *
  * @see docs/modules/invoicing.md#documents
  */
@@ -21,9 +22,16 @@ import { recordAudit } from '@infrastructure/observability/audit';
 import { isObjectIdString } from '@infrastructure/persistence/create-repository';
 import { orderService } from '@modules/orders';
 import { invoicingAuditActions } from '../audit';
-import type { CreditNoteDocument, InvoiceDocument, Transmission } from '../model';
+import { isReversibleNote } from '../domain';
+import type {
+    CreditNoteDocument,
+    DebitNoteDocument,
+    InvoiceDocument,
+    Transmission
+} from '../model';
 import type { InvoiceDocumentKind } from '../pii';
 import { invoicingRepository } from '../repository';
+import { frozenLinesOf } from './figures';
 import { missingDocument } from './missing';
 import { transmitDocument } from './transmission';
 
@@ -31,15 +39,48 @@ import { transmitDocument } from './transmission';
 const isSendable = (transmission: Transmission | undefined): boolean =>
     transmission?.status === 'rejected' && transmission.rejectionKind === 'never_issued';
 
+/** The two facts that decide whether staff may reverse a credit note now: the live invoice, and the notes already reversed. */
+interface ReversalState {
+    liveInvoiceId: string | undefined;
+    reversedIds: ReadonlySet<string>;
+}
+
+/**
+ * The order's reversal state, read once for the row or the list.
+ * @param orderId - the order whose live invoice and reversed notes are read
+ */
+const reversalStateOf = (orderId: string): Promise<ReversalState> =>
+    Promise.all([
+        invoicingRepository.findInvoiceByOrderId(orderId),
+        invoicingRepository.findReversedCreditNoteIds(orderId)
+    ]).then(([live, reversed]) => ({
+        liveInvoiceId: live ? String(live._id) : undefined,
+        reversedIds: new Set(reversed)
+    }));
+
+/**
+ * Whether staff may reverse a credit note now: the rule of the note itself, on the live invoice, not reversed yet.
+ * @param note - the credit note or credit record
+ * @param state - the order's reversal state
+ */
+const reversibleIn = (note: CreditNoteDocument, state: ReversalState): boolean =>
+    String(note.invoiceId) === state.liveInvoiceId &&
+    !state.reversedIds.has(String(note._id)) &&
+    isReversibleNote({ reason: note.reason, refundId: note.refundId, lines: frozenLinesOf(note) });
+
 /**
  * One stored document as a row of the staff list.
  *
  * @param document - the stored document
- * @param transmission - its delivery state to show, when it differs from the stored one
+ * @param options - `reversible`: whether staff may reverse it (a credit note or credit record only);
+ *   `transmission`: its delivery state to show, when it differs from the stored one
  */
-const rowOf = (
-    document: InvoiceDocument | CreditNoteDocument,
-    transmission: Transmission | undefined = document.transmission
+export const rowOf = (
+    document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument,
+    {
+        reversible,
+        transmission = document.transmission
+    }: { reversible: boolean; transmission?: Transmission | undefined }
 ): OrderDocumentRow => ({
     id: String(document._id),
     kind: document.kind,
@@ -61,8 +102,46 @@ const rowOf = (
               }
           }
         : {}),
-    sendable: isSendable(transmission)
+    // Narrowed by the kind: only the credit side says why it was issued.
+    ...(document.kind === 'credit_note' || document.kind === 'credit_record'
+        ? { reason: document.reason }
+        : {}),
+    sendable: isSendable(transmission),
+    reversible
 });
+
+/** A document found by id, with the collection it was found in. */
+type FoundDocument = NonNullable<
+    Awaited<ReturnType<typeof invoicingRepository.findDocumentOfOrder>>
+>;
+
+/**
+ * A found document as a row. Only a credit note reads the order's reversal state.
+ *
+ * @param orderId - the order the document belongs to
+ * @param found - the document and its collection
+ * @param transmission - its delivery state to show, when it differs from the stored one
+ */
+const rowOfFound = (
+    orderId: string,
+    found: FoundDocument,
+    transmission?: Transmission
+): Promise<OrderDocumentRow> =>
+    found.collection === 'credit-note'
+        ? reversalStateOf(orderId).then((state) =>
+              rowOf(found.document, {
+                  reversible: reversibleIn(found.document, state),
+                  transmission
+              })
+          )
+        : Promise.resolve(rowOf(found.document, { reversible: false, transmission }));
+
+/** What the audit row of a send names the document as. */
+const AUDIT_TARGETS = {
+    invoice: 'invoice',
+    'credit-note': 'credit_note',
+    'debit-note': 'debit_note'
+} as const satisfies Record<InvoiceDocumentKind, string>;
 
 /**
  * Every document of an order, oldest first.
@@ -77,14 +156,23 @@ export const listOrderDocuments = (
         if (!order) return generateReject(404, [t('orders.not-found')]);
         return Promise.all([
             invoicingRepository.findInvoicesByOrderId(orderId),
-            invoicingRepository.findCreditNotesByOrderId(orderId)
-        ]).then(([invoices, notes]) => {
-            return generateSuccess(
-                [...invoices, ...notes]
+            invoicingRepository.findCreditNotesByOrderId(orderId),
+            invoicingRepository.findDebitNotesByOrderId(orderId),
+            reversalStateOf(orderId)
+        ]).then(([invoices, notes, debits, state]) =>
+            generateSuccess(
+                [...invoices, ...notes, ...debits]
                     .toSorted((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime())
-                    .map((document) => rowOf(document))
-            );
-        });
+                    .map((document) =>
+                        rowOf(document, {
+                            reversible:
+                                (document.kind === 'credit_note' ||
+                                    document.kind === 'credit_record') &&
+                                reversibleIn(document, state)
+                        })
+                    )
+            )
+        );
     });
 
 /**
@@ -101,7 +189,9 @@ export const getOrderDocument = (
         ? invoicingRepository
               .findDocumentOfOrder(orderId, documentId)
               .then<ResponseSuccess<OrderDocumentRow> | ResponseReject>((found) =>
-                  found ? generateSuccess(rowOf(found.document)) : missingDocument(orderId)
+                  found
+                      ? rowOfFound(orderId, found).then((row) => generateSuccess(row))
+                      : missingDocument(orderId)
               )
         : missingDocument(orderId);
 
@@ -134,10 +224,12 @@ export const sendOrderDocument = (
                   recordAudit(context, {
                       action: invoicingAuditActions.ADMIN_DOCUMENT_SENT,
                       outcome: 'success',
-                      targetType: collection === 'invoice' ? 'invoice' : 'credit_note',
+                      targetType: AUDIT_TARGETS[collection],
                       targetId: documentId
                   });
-                  return generateSuccess(rowOf(found.document, transmission));
+                  return rowOfFound(orderId, found, transmission).then((row) =>
+                      generateSuccess(row)
+                  );
               });
           })
         : missingDocument(orderId);

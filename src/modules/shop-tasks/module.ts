@@ -34,6 +34,7 @@ import {
     INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE,
     INVOICING_EINVOICE_REJECTED,
     INVOICING_INVOICE_REISSUED_ADJUSTED,
+    INVOICING_LINE_CATEGORY_BLOCKED,
     INVOICING_STAMP_OUTSIDE_SDI
 } from '@modules/invoicing';
 import {
@@ -123,6 +124,7 @@ export default {
             INVOICING_INVOICE_REISSUED_ADJUSTED,
             shopTasksService.onInvoiceReissuedAdjusted
         );
+        onDomainEvent(INVOICING_LINE_CATEGORY_BLOCKED, shopTasksService.onLineCategoryBlocked);
         onDomainEvent(ORDER_LINE_CATEGORY_UNRESOLVED, shopTasksService.onLineCategoryUnresolved);
         onDomainEvent(INVOICING_STAMP_OUTSIDE_SDI, shopTasksService.onStampOutsideSdi);
         onDomainEvent(SHIPMENT_SHIPPED, shopTasksService.onShipped);

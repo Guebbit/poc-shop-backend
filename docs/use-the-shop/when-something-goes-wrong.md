@@ -56,6 +56,7 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | A credit note came out smaller than the refund                         | [A credit note smaller than the refund](./when-something-goes-wrong-invoices-and-vat.md#credit-note-short)  |
 | Recording a payment is refused: no VAT rate on the day it arrived      | [The payment day has no VAT rate](./when-something-goes-wrong-invoices-and-vat.md#payment-day-no-rate)      |
 | An invoice line needs a VAT category                                   | [A line's VAT category is unknown](./when-something-goes-wrong-invoices-and-vat.md#tax-category-review)     |
+| Fixing a line’s VAT category is refused                                | [A VAT category fix was refused](./when-something-goes-wrong-invoices-and-vat.md#line-category-blocked)     |
 | A stamp on a document did not go through SdI                           | [A stamp outside SdI](./when-something-goes-wrong-invoices-and-vat.md#stamp-outside-sdi)                    |
 | Digital sales to other EU countries are paused, or close to it         | [Digital sales to other EU countries](./when-something-goes-wrong-invoices-and-vat.md#digital-cross-border) |
 | The quarterly stamps to pay                                            | [The quarterly stamps to pay](./when-something-goes-wrong-invoices-and-vat.md#quarterly-stamps)             |

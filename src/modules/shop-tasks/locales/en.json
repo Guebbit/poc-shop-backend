@@ -53,6 +53,7 @@
             "digital_country_unverified": "Digital sale: card country not verified",
             "invoice_reissue_review": "Reissued invoice to check",
             "tax_category_review": "Invoice line needs a VAT category",
+            "line_category_blocked": "A VAT category fix was refused",
             "stamp_outside_sdi": "Stamp duty to settle outside SdI"
         },
         "task-category": {
