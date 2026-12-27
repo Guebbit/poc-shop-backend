@@ -23,9 +23,14 @@ Anything else needs the user's yes for that exact item.
 Ignored files belong to the folder, not to the branch. A worktree reused for another tier keeps the
 previous tier's ignored state, and a tool that reads it works on the wrong tier.
 
-- **2brain** commits its state in `.2brain/` (graph, manifest, labels, `graphify-out/cache/semantic/`)
-  and writes its own `.gitignore` and `.gitattributes` blocks; each tier keeps its own state on a merge.
-  Commit it with `git add -- .2brain`, never `-f`.
+- **2brain** commits what costs money to make again: its pages, the saved AI answers
+  (`graphify-out/cache/semantic/`) and the module notes (`modules/.modules-cache.json`). The graph,
+  its manifest and its labels stay ignored: `2brain .` and `2brain graph .` rebuild them. After a tier
+  change run one of the two before `2brain wiki`.
+- On a merge each tier keeps its own answers and notes (`.gitattributes`); for the pages, keep the
+  receiving tier's. Commit with `git add -- .2brain`, never `-f`.
+- What 2brain reads: `.graphifyignore` leaves a file out of everything, `.2brainignore` only out of
+  the wiki and the search.
 - **Never delete `graphify-out/cache/`**: it holds AI results already paid for.
 
 ## The gate
@@ -155,18 +160,26 @@ barrel may not export and a module importing its own barrel. The full rules and 
   a legal document, is not handled by the code on its own. The app notices it, opens a to-do for
   the staff who can act, says what happened and what to do, and gives them the tool to do it.
   Automate a case only once it is frequent and its handling is known.
+- **Deadlines:** no timezone or end-of-day edge may cut a legal time limit. A window the customer
+  holds gets extra time (the withdrawal window is 30 days for the legal 14); a duty the shop owes is
+  due at least one day before the limit.
+- **Legal text:** placeholders (a first line saying what the text must cover, then lorem ipsum) only
+  for real legal documents an expert must write: policies, terms, privacy notice. Explanations of a
+  rule (how not to pay twice, what a simple law asks) are written as normal text.
 
 ## Tiers
 
 - This repo, `poc-shop-backend`, is the shop: a fork of core, a full website (a proof of concept),
-  not a boilerplate. Core is the `core` branch of `boilerplate-node-backend`; locally the shop is
-  that checkout's `demo-shop` branch, with this repo as remote `shop`.
+  not a boilerplate. Core is the `core` branch of `boilerplate-node-backend`, here the remote
+  `boilerplate`.
 - Merging `core` in: regenerate generated files, never hand-merge them, never drop a security fix.
 - A conflict keeps both tiers' lines. Every line the result drops is named with its reason, or put back.
 - The check, after staging a tier merge: `git diff --cached $(git -c merge.directoryRenames=false
   merge-tree --write-tree -X no-renames HEAD <other side> | head -1)`; for a cherry-pick step add
   `--merge-base <picked sha>^`. It shows what you changed against git's own merge.
 - A reviewer checks a committed merge with `git show --remerge-diff <sha>`.
+- In a fork, before a batch of work: fetch the boilerplate, count the commits you lack, and tell the user
+  when a `Security:` line is among them.
 
 ## Async and error handling
 
@@ -238,8 +251,8 @@ a webhook, or a "who is told" flow updates BY HAND, in the SAME change, wherever
   files as core has them.
   - Before changing kernel or infrastructure here, ask whether it belongs on core: if it does,
     build it on core, in `boilerplate-node-backend`, and merge `core` into the shop.
-  - If it stays shop-only, put it in a shop-only file where you can, and write the reason in
-    `tier-parity.yaml`.
+  - If it stays shop-only, put it in a shop-only file where you can, and write the reason in the
+    commit message.
 
 ## Asking vs. deciding
 
@@ -258,6 +271,9 @@ The `commit-msg` hook checks the format and says what it refused. What it cannot
   `fix(rate-limit): log every refusal, since nothing downstream will`, not `update middleware`.
 - Small unrelated items may share one commit: the header takes the type of the largest, the body
   lists each as `- type(scope): subject`.
+- Two last lines, beside `Co-Authored-By`, only when they apply: `Fork: <what a fork must do>` and
+  `Security: <what it closes>`. No check catches a forgotten one.
+  See: `docs/understand/branches-and-forks.md#keeping-a-fork-up-to-date`
 - MUST stage explicit pathspecs. Never `git add -A` or `git add .`: another session may have
   untracked work in this worktree, and it is not yours to commit.
 - MUST commit with the pathspec, `git commit -m "…" -- <paths>`, not bare `git commit` after `git add`.
