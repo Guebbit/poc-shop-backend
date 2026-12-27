@@ -236,7 +236,7 @@ every earlier note's.
 ### A credit note by hand {#credit-note-by-hand}
 
 `POST /orders/{id}/credit-notes` (`create:CreditNote`, fresh sign-in): either the returned `goods` (product and quantity) or a
-`goodwillAmount`, plus a reason. **No money moves**; a refund, when there is one, is made on the payment. A request over what the
+`goodwillAmount`, plus a reason. **No money moves**: use it only when no refund will follow, because a settled refund issues its own credit note. A request over what the
 invoice has left is refused (422), never capped. The page for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
 
 ### Reversing a credit note {#reversing-a-credit-note}

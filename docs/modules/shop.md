@@ -119,6 +119,36 @@ These settings are deploy-time env on purpose: a correction is a restart, not an
 | `NODE_SHIP_TO_COUNTRIES`                             | Countries a physical order ships to, ISO 3166-1 alpha-2 in any case, upper-cased at boot (default: the operator's country)                                                                             |
 | `NODE_DEFAULT_CURRENCY`                              | The one ISO-4217 currency, `EUR` by default; an unknown code is refused                                                                                                                                |
 
+## Margins and the shop's time zone {#margins-and-time-zone}
+
+Where the code gives a date some margin, and where a date follows `NODE_SHOP_TIMEZONE`.
+Paths are under `src/modules/`.
+
+**Margin added, counted in UTC:**
+
+| Date                    | What the code computes                                                                                                                           | Where                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Withdrawal window       | 30 days by default, 21 at least (`NODE_WITHDRAWAL_PERIOD_DAYS`), to the end of that UTC day; a withdrawal is still accepted for one UTC day more | `orders/config.ts`; `withdrawUntilFrom`, `withdrawalClosesAt` in `orders/domain/withdrawal.ts` |
+| Guarantee               | 2 years (`CONFORMITY_YEARS`) plus 7 days (`CONFORMITY_MARGIN_DAYS`), to the end of that UTC day                                                  | `conformityUntilFrom` in `orders/domain/withdrawal.ts`                                         |
+| Account deletion        | after 30 days by default (`NODE_ACCOUNT_DELETION_GRACE_DAYS`), never later than the same date next month at 00:00 UTC                            | `deletionPurgeAt` in `account/config.ts`                                                       |
+| Privacy contact request | only its to-do's due date: the same date next month at 00:00 UTC                                                                                 | `contactDueAt` in `tasks/services/contact.ts`                                                  |
+
+See [the withdrawal window](./orders-withdrawal-and-hold.md#the-withdrawal-window).
+
+**The shop's time zone:**
+
+| Date                             | Where                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Invoice year and printed date    | `invoicing/services/numbering.ts`; the zone is frozen on the document (`timezone` in `invoicing/model.ts`) |
+| Order number year                | `orders/services/order-numbering.ts`                                                                       |
+| VAT rates: their start days      | `startOfShopDay` in `tax-rules/services/entries.ts`                                                        |
+| Reports                          | `stats/services/range.ts`, `invoicing/services/stats.ts`                                                   |
+| Promised days                    | `shopDayOf` in `shop/service.ts`                                                                           |
+| Withdrawal refund: its due day   | `withdrawalRefundDueBy` in `orders/domain/withdrawal.ts`                                                   |
+| Pay-by date in the transfer mail | `payments/emails.ts`                                                                                       |
+
+**Payment dates:** the backend takes an instant (`receivedAt`); the frontend's form applies the shop's zone to the day staff type.
+
 ## Why `GET /shop` is not in `GET /config` {#not-in-config}
 
 `GET /shop` is **not** in the public config answer. The shop is removable, and a core answer may not reach it, so the client asks for both in parallel. That is why the operator's legal identity is in `GET /config` and not on `/shop`: a project without the shop still prints it.

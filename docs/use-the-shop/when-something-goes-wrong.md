@@ -20,7 +20,7 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | A refund is owed and the money must be paid back by hand               | [A refund owed by hand](./when-something-goes-wrong-refunds.md#refund-owed-by-hand)                         |
 | A refund went out but its credit note is smaller                       | [A refund only partly on a credit note](./when-something-goes-wrong-refunds.md#refund-partly-credited)      |
-| A credit note is owed with no refund behind it                         | [Issue a credit note yourself](./when-something-goes-wrong-refunds.md#issue-credit-note)                    |
+| A credit note is owed and no refund will follow                        | [Issue a credit note yourself](./when-something-goes-wrong-refunds.md#issue-credit-note)                    |
 | A warning says the goodwill-VAT window has passed                      | [A late goodwill refund](./when-something-goes-wrong-refunds.md#late-goodwill)                              |
 | The card refused to take a refund back                                 | [A card refund the card refused](./when-something-goes-wrong-refunds.md#card-refund-refused)                |
 | The bank sent a refund back after the shop had marked it paid          | [A refund the bank sent back](./when-something-goes-wrong-refunds.md#refund-bounced)                        |

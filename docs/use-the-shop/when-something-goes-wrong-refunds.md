@@ -11,7 +11,7 @@ audience: [staff, owner]
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | A refund is owed and the money must be paid back by hand            | [A refund owed by hand](#refund-owed-by-hand)                                                          |
 | A refund went out but its credit note is smaller                    | [A refund only partly on a credit note](#refund-partly-credited)                                       |
-| A credit note is owed with no refund behind it                      | [Issue a credit note yourself](#issue-credit-note)                                                     |
+| A credit note is owed and no refund will follow                     | [Issue a credit note yourself](#issue-credit-note)                                                     |
 | A warning says the goodwill-VAT window has passed                   | [A late goodwill refund](#late-goodwill)                                                               |
 | I already paid the buyer back myself (cash, transfer)               | [Paid the buyer back already](#paid-outside)                                                           |
 | The provider emailed a dispute the order does not show              | [A card dispute](#card-dispute)                                                                        |
@@ -98,10 +98,11 @@ clear by itself: check the books.
 
 ## Issue a credit note yourself {#issue-credit-note}
 
-**What you see.** A credit note is owed with no refund behind it: goods came back and the money is settled another way, or you give a goodwill amount.
+**What you see.** A credit note is owed and **no refund will follow**: goods came back after the bank already repaid the buyer, an order was cancelled without a refund and your accountant wants a note, or you give a goodwill amount with no refund (also again, after reversing its note).
 
-**What to do.** On the order page, under **Tax documents**, press **Issue credit note**. Pick **Returned goods** and give the quantity of each line, or **Goodwill amount** and the amount (VAT included), then a reason, and send. No money moves:
-if a refund is owed, make it on the payment. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
+**What to do.** On the order page, under **Tax documents**, press **Issue credit note**. Pick **Returned goods** and give the quantity of each line, or **Goodwill amount** and the amount (VAT included), then a reason, and send. No money moves here.
+If you still have to refund, stop: refund or receive the return, and the credit note is issued by itself. Use this only when no refund will follow.
+After a lost chargeback that left nothing to refund, receiving the return opens no refund: the bank already repaid the buyer, so a credit note by hand is right there. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
 
 **Reverse a goodwill note.** A goodwill note you issued by mistake, or one that blocks a [VAT category fix](./when-something-goes-wrong-invoices-and-vat.md#line-category-blocked), can be cancelled: press **Reverse** on its row under **Tax documents**. A numbered debit note
 mirrors the credit note and appears in the same list, and the invoice has again what the note took off it; a note is reversed once. A note paid back through a refund or issued for returned goods has no Reverse button. Reversing is allowed after the
