@@ -10,7 +10,7 @@
  */
 
 import { withTransaction } from '@infrastructure/runtime/database';
-import { enqueueOutboxEvent } from '@kernel/outbox';
+import { enqueueOutboxEvent, nudgeOutbox } from '@kernel/outbox';
 import { logger } from '@infrastructure/adapters/logger';
 import { INVOICING_EINVOICE_REJECTED } from '../events';
 import type {
@@ -77,7 +77,11 @@ const record = (
                   )
                 : undefined
         )
-    ).then(() => next);
+    ).then(() => {
+        // The event goes out now, not at the next sweep.
+        if (outcome.status === 'rejected' && outcome.rejectionKind !== undefined) nudgeOutbox();
+        return next;
+    });
 };
 
 /**

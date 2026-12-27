@@ -12,7 +12,7 @@ import { markPaid } from '@modules/orders/friends/payments';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { seedStartingRates } from '@modules/tax-rules/tests/factories';
-import { outboxEventModel } from '@kernel/outbox';
+import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { observePort } from '@tests/ports';
 import * as auditPort from '@infrastructure/observability/audit';
 import {
@@ -129,18 +129,22 @@ describe('the e-invoice sweep', () => {
             rejectionKind: 'never_issued',
             rejectionReason: 'bad address'
         });
+        // The payment's own relay pass has to be over, or it could publish the row asserted below.
+        await settleOutboxNudges();
 
         await sweepTransmissions();
+        await settleOutboxNudges();
 
         expect(await transmissionOf(orderId)).toMatchObject({ status: 'rejected' });
         const rows = await outboxEventModel.find({ name: 'invoicing.einvoice_rejected' }).lean();
-        expect(rows.map((row) => row.payload)).toContainEqual(
+        expect(rows.map((row) => [row.payload, row.status])).toContainEqual([
             expect.objectContaining({
                 documentId: String(invoice._id),
                 rejection: 'never_issued',
                 reason: 'bad address'
-            })
-        );
+            }),
+            'published'
+        ]);
     });
 });
 

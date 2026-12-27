@@ -699,4 +699,14 @@ describe('issuing an invoice — digital sales to another EU country', () => {
             currency: 'EUR'
         });
     });
+
+    it('sends the near-pause warning out with the pass that ran the listener', async () => {
+        await replaceSetting({ stopMark: '100.00' });
+
+        await paidDigital('122.00', 'DE');
+        await settleOutboxNudges();
+
+        const rows = await eventsNamed('invoicing.digital_cross_border_near_pause');
+        expect(rows.map((row) => row.status)).toEqual(['published']);
+    });
 });

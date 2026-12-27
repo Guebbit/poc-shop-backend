@@ -20,7 +20,7 @@
 import { Types, type ClientSession } from 'mongoose';
 import { toDecimalString, toMinorUnits } from '@domain-primitives/money';
 import { withTransaction } from '@infrastructure/runtime/database';
-import { enqueueOutboxEvent } from '@kernel/outbox';
+import { enqueueOutboxEvent, nudgeOutbox } from '@kernel/outbox';
 import { orderService } from '@modules/orders';
 import { applyLineCategoryFix, type LineCategoryFix } from '@modules/orders/friends/invoicing';
 import { shopTimezone } from '@modules/shop';
@@ -343,7 +343,11 @@ const correctWithin = async (
  */
 const runCorrection = (correction: Correction): Promise<CreditNoteDocument | undefined> =>
     withTransaction((session) => correctWithin(correction, session))
-        .then(() => invoicingRepository.findCreditNoteByCorrectionKey(correction.correctionKey))
+        .then(() => {
+            // The event goes out now, not at the next sweep.
+            nudgeOutbox();
+            return invoicingRepository.findCreditNoteByCorrectionKey(correction.correctionKey);
+        })
         .catch(
             readWinner(() =>
                 invoicingRepository.findCreditNoteByCorrectionKey(correction.correctionKey)

@@ -22,7 +22,7 @@ import { createAdminUser } from '@modules/users/tests/factories';
 import { toMinorUnits } from '@domain-primitives/money';
 import { observePort } from '@tests/ports';
 import * as auditPort from '@infrastructure/observability/audit';
-import { outboxEventModel } from '@kernel/outbox';
+import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { invoiceNumberCounterModel, creditNoteNumberCounterModel } from '../../model';
 import { invoicingRepository } from '../../repository';
 import { correctInvoice } from '../../services/correct-invoice';
@@ -171,15 +171,19 @@ describe('POST /orders/{id}/invoice/line-category', () => {
     it('stamps the new invoice by the stamp rule, and tells staff when it cannot go through SdI', async () => {
         const { orderId, productId } = await invoicedOrder('122.00', 'DE');
         const { bearer } = await authenticateAs('admin');
+        // The payment's own relay pass has to be over, or it could publish the row asserted below.
+        await settleOutboxNudges();
 
         await fix(orderId, bearer, { productId, category: 'E', reasonKey: 'art_10' });
+        await settleOutboxNudges();
 
         const reissued = await invoicingRepository.findInvoiceByOrderId(orderId);
         expect(reissued?.stampDuty?.amount).toBe('2.00');
         const rows = await outboxEventModel.find({ name: 'invoicing.stamp_outside_sdi' }).lean();
-        expect(rows.map((row) => row.payload)).toContainEqual(
-            expect.objectContaining({ documentId: String(reissued?._id) })
-        );
+        expect(rows.map((row) => [row.payload, row.status])).toContainEqual([
+            expect.objectContaining({ documentId: String(reissued?._id) }),
+            'published'
+        ]);
     });
 
     it('writes one audit row', async () => {

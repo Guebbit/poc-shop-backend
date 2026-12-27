@@ -110,7 +110,8 @@ Rules of thumb:
 
 - **Same session as the state change.** A write made without it is not part of the transaction.
 - **Pick the aggregate carefully.** Events that must stay in order share an `aggregateId`.
-- **Nudge after commit.** Skipping it only delays delivery to the next sweep.
+- **Nudge after commit.** Skipping it only delays delivery to the next sweep. A row a listener
+  writes needs no nudge: the pass that ran the listener picks it up in its next round.
 - **Declare the event** in the module's `asyncapi.domain-events.yaml` (`x-transport: outbox`), as for any
   domain event, and run `npm run regenerate`. A name or payload the schema does not describe never reaches a handler.
 

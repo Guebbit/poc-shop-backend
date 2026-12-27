@@ -10,10 +10,11 @@ import { api, authenticateAs, staleBearerFor } from '@tests/http';
 import { markPaid } from '@modules/orders/friends/payments';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
-import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { createAdminUser } from '@modules/users/tests/factories';
 import { observePort } from '@tests/ports';
 import * as auditPort from '@infrastructure/observability/audit';
+import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { invoicingRepository, invoicingSettingRepository } from '../../repository';
 import { invoicingAuditActions } from '../../audit';
 import { seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
@@ -132,6 +133,44 @@ describe('POST /orders/{id}/credit-notes', () => {
         expect(response.status).toBe(201);
         const [note] = await invoicingRepository.findCreditNotesByOrderId(orderId);
         expect(note.grandTotal).toBe('10.00');
+    });
+
+    it('sends the stamp notice out at once when a stamped note goes abroad outside SdI', async () => {
+        await seedStartingRules();
+        const user = await buyer();
+        const course = await createProduct({
+            price: '100.00',
+            taxClass: 'zero',
+            vatCategory: 'E',
+            vatExemptionReason: 'art_10'
+        });
+        const order = await createOrder(user, [toOrderItem(course, 1)], {
+            billingAddress: {
+                fullName: 'Hans',
+                street: '1 Weg',
+                city: 'Berlin',
+                zip: '10115',
+                country: 'DE'
+            }
+        });
+        const orderId = String(order._id);
+        await markPaid(orderId, undefined, new Date());
+        await waitForInvoice(orderId);
+        const { bearer } = await authenticateAs('admin');
+        // The payment's own relay pass has to be over, or it could publish the row asserted below.
+        await settleOutboxNudges();
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '90.00' });
+        await settleOutboxNudges();
+
+        expect(response.status).toBe(201);
+        const rows = await outboxEventModel
+            .find({ name: 'invoicing.stamp_outside_sdi', 'payload.documentKind': 'credit_note' })
+            .lean();
+        expect(rows.map((row) => row.status)).toEqual(['published']);
     });
 
     it('refuses a note over what the invoice has left, and writes nothing', async () => {

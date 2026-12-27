@@ -11,7 +11,7 @@
 import { Types, type ClientSession } from 'mongoose';
 import { NO_MONEY, subtractMoney, toDecimalString, toMinorUnits } from '@domain-primitives/money';
 import { withTransaction } from '@infrastructure/runtime/database';
-import { enqueueOutboxEvent } from '@kernel/outbox';
+import { enqueueOutboxEvent, nudgeOutbox } from '@kernel/outbox';
 import { orderService } from '@modules/orders';
 import { paymentService } from '@modules/payments';
 import { translator } from '@infrastructure/i18n';
@@ -268,13 +268,19 @@ export const issueCredit = (input: CreditInput): Promise<CreditNoteDocument | un
         // The document's _id is minted before the transaction: the driver may re-run it, and a
         // retry must reuse the id. One instant for the number's year and the stored date, too.
         const ids = { _id: new Types.ObjectId(), issuedAt: new Date() };
-        return withTransaction((session) => issueWithin(invoice, input, ids, session)).catch(
-            readWinner(() =>
-                input.refundId === undefined
-                    ? Promise.resolve(null)
-                    : invoicingRepository.findCreditNoteByRefundId(input.refundId)
-            )
-        );
+        return withTransaction((session) => issueWithin(invoice, input, ids, session))
+            .then((note) => {
+                // The event goes out now, not at the next sweep.
+                nudgeOutbox();
+                return note;
+            })
+            .catch(
+                readWinner(() =>
+                    input.refundId === undefined
+                        ? Promise.resolve(null)
+                        : invoicingRepository.findCreditNoteByRefundId(input.refundId)
+                )
+            );
     });
 
 /**
