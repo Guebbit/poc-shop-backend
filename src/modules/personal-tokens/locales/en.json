@@ -4,12 +4,13 @@
         "expiry-past": "The end date must be in the future.",
         "expiry-too-far": "A personal token may expire at most one year from now.",
         "limit-reached": "You already hold the most personal tokens allowed. Revoke one first.",
+        "email-link-label": "Open your personal tokens",
         "email-created": {
             "subject": "A personal token was created on your account",
             "meta-title": "Personal token created",
             "greeting": "Hello!",
             "body": "A personal token named \"{{name}}\" ({{credential}}) was created on your account. It stops working on {{expires}}.",
-            "advice": "If this was not you, revoke it from your personal tokens and change your password now."
+            "advice": "If this was not you, sign out, then reset your password with \"Forgot password\" on the sign-in page. A reset signs every device out and revokes your API keys and personal tokens. If you sign in with Google or GitHub, secure that account too."
         },
         "email-revoked": {
             "subject": "Your personal tokens were revoked",

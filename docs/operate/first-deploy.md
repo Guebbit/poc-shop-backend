@@ -8,7 +8,7 @@ audience: [operator]
 The deployment shape of this stack, not the development one. `compose.override.yaml` (loaded with `compose.yaml` when you run no `-f`) bind-mounts the
 working tree and brings up the dev services (the optional ones sit behind profiles) because seeing everything is the point
 of a dev box. `compose.production.yaml` is the other half, always run as `-f compose.yaml -f compose.production.yaml`: it runs the **built** image, binds
-the API port to loopback only, and keeps to what a host needs: `app`, `worker`, `worker-heavy`, `cron`, the one-shot `setup`, the datastores (`database`, `cache`, `limits`, `queue`), with `database`, `cache`, `limits` and `queue` in the `bundled` profile, on by default (`COMPOSE_PROFILES=bundled` in `.env-example`), and four opt-in profiles: `backup` (the backup job), `restore-drill` (the restore drill), `monitoring` (`prometheus`, `alertmanager`, `node-exporter`) and `logs` (`loki`, `alloy`, which needs `monitoring`) — see [Monitoring and alerts](./first-deploy-monitoring.md#monitoring-and-alerts).
+the API port to loopback only, and keeps to what a host needs: `app`, `worker`, `worker-heavy`, `cron`, the one-shot `setup`, the stores (`database`, `cache`, `limits`, `queue`, `media`), with those five in the `bundled` profile, on by default (`COMPOSE_PROFILES=bundled` in `.env-example`), and six opt-in profiles: `backup` (the backup job), `restore-drill` (the restore drill), `monitoring` (`prometheus`, `alertmanager`, `node-exporter`), `logs` (`loki`, `alloy`, which needs `monitoring`), `faro` (`alloy-faro`, the browser telemetry receiver, which needs `logs`) and `helpdesk` (a self-hosted Zammad, [Zammad](./zammad.md)) — see [Monitoring and alerts](./first-deploy-monitoring.md#monitoring-and-alerts).
 
 ## Before you start
 
@@ -35,7 +35,7 @@ flowchart TD
     Name --> Secrets["fill in every MUST SET value —\nboot refuses and names the first missing one"]
     Secrets --> Up["docker/deploy.sh acme\n(build, start, check, undo on failure)"]
     Up --> Setup["setup runs once:\nindexes + the media bucket"]
-    Setup --> Running(["app, cron, database, cache, limits, queue\npublished to 127.0.0.1 only"])
+    Setup --> Running(["app, worker, worker-heavy, cron\nbundled profile: database, cache, limits, queue, media\npublished to 127.0.0.1 only"])
     Running --> Proxy["reverse proxy terminates TLS\nin front — the app does not"]
 
     classDef step fill:#dbeafe,stroke:#2563eb,color:#111827;
@@ -64,8 +64,8 @@ which goes stale the moment a new setting is added — boot itself tells you wha
 stack with the shipped placeholders still in place and it refuses, naming the first one it hit.
 
 `.env-example`'s own `MUST SET` markers (Part A) and its production-only block (Part D6) are the
-complete list; `MONGO_ROOT_USER` defaults to `root`, `MONGO_APP_USER` and `MONGO_DB` default to
-`api`, `RABBITMQ_USER` defaults to `guest`. The root account is maintenance-only — the app itself
+complete list; `MONGO_ROOT_USER` defaults to `root`; `MONGO_APP_USER`, `MONGO_DB` and `RABBITMQ_USER`
+default to `api`. The root account is maintenance-only — the app itself
 authenticates as `MONGO_APP_USER`, a `readWrite` user scoped to `MONGO_DB` and created by
 `docker/mongo-init.js` the first time the volume is empty.
 
@@ -84,39 +84,65 @@ flowchart LR
         redis["redis_password"]
         limits_file["limits_password"]
         rabbit["rabbitmq_password"]
-        keys["token_access, token_refresh,<br/>totp / pii / webhook keys,<br/>pseudonym_key, metrics_token,<br/>device_cookie_secret, media_secret_key"]
-        integrations["integration secrets:<br/>payment_webhook_secret, oauth_*,<br/>antibot_*, posthog_personal_api_key"]
+        keys["token_access, token_refresh,<br/>totp / pii / webhook keys,<br/>pseudonym_key,<br/>device_cookie_secret"]
+        metrics["metrics_token"]
+        media_key["media_secret_key"]
+        integrations["integration secrets:<br/>payment_webhook_secret, oauth_*,<br/>antibot_*, posthog_personal_api_key,<br/>zammad_api_token"]
+        zammad_db["zammad_postgres_password"]
+        zammad_root["zammad_postgres_superuser_password"]
         smtp["smtp_password"]
         alerts["alert_webhook_url, alert_heartbeat_token,<br/>alert_ntfy_*, alert_telegram_bot_token,<br/>alert_pushover_*"]
         beat["backup_heartbeat_token"]
     end
+    workers["worker, worker-heavy"]
     root --> database
     root --> rsinit["mongo-rs-init"]
     appdb --> database
     appdb --> app
+    appdb --> workers
     appdb --> cron
     appdb --> setup
     redis --> cache
     redis --> app
+    redis --> workers
     redis --> cron
     limits_file --> limits
     limits_file --> app
+    limits_file --> workers
     limits_file --> cron
     rabbit --> queue
     rabbit --> app
+    rabbit --> workers
     rabbit --> cron
     keys --> app
+    keys --> workers
     keys --> cron
     keys --> setup
+    metrics --> app
+    metrics --> workers
+    metrics --> cron
+    metrics --> setup
+    metrics --> prometheus
+    media_key --> app
+    media_key --> workers
+    media_key --> cron
+    media_key --> setup
+    media_key --> backup
     integrations --> app
+    integrations --> workers
     integrations --> cron
     integrations --> setup
     smtp --> app
+    smtp --> workers
     smtp --> cron
     smtp --> setup
     smtp --> alertmanager
     alerts --> alertmanager
     beat --> backup
+    zammad_db --> zammad_postgres["zammad-postgres"]
+    zammad_db --> zammad_app["zammad-init, -railsserver,<br/>-scheduler, -websocket"]
+    zammad_db --> backup
+    zammad_root --> zammad_postgres
 ```
 
 Create them once, before the first `up`. Hex output, because Redis reads its password from a
@@ -152,8 +178,8 @@ done
   a copy off the host. The same goes for the key files: they are not in the backups, so
   [keep their own copy](backups.md). The `backup` profile also mounts `restic_repository_env` (the repository's own
   login as `NAME=value` lines; create it empty with `: > clients/acme/secrets/restic_repository_env`).
-- **Media:** `media_secret_key` is the secret key of the image bucket's one key: the app, the workers and the
-  backup read it as a file. Garage reads its own copy from the environment only, so put the same content in the
+- **Media:** `media_secret_key` is the secret key of the image bucket's one key: the app, the workers, `cron`,
+  `setup` and the backup read it as a file. Garage reads its own copy from the environment only, so put the same content in the
   client's `.env` as `MEDIA_SECRET_KEY=` (`.env-example`); a missing value stops compose before anything starts.
   `media_rpc_secret` is Garage's cluster-internal handshake key, any random string ([Garage](garage.md)).
 - **Modes:** the files are `0644` inside a `0700` directory. Compose ignores `uid`/`mode` for a file
@@ -183,14 +209,15 @@ done
   printed on invoices and the public `NODE_POSTHOG_API_KEY` ingestion key.
 - **RabbitMQ:** the 4.x image refuses `RABBITMQ_DEFAULT_PASS_FILE`, so the password goes into a
   config file the broker reads; **Redis** gets it the same way, never on a command line.
-- **Rotating** a Mongo or broker password: [security.md](../understand/security.md#database-credential-and-key-rotation);
-  then rewrite the file and recreate the services that mount it.
+- **Rotating** a Mongo or broker password: change it inside the store first, then in the file. A rewritten
+  file alone changes nothing in the store and locks the app out: [Rotate keys and credentials](key-rotation.md).
 
 **Bundled or managed backing services.** `COMPOSE_PROFILES=bundled` (`.env-example`'s default)
-starts the `database`/`cache`/`queue` containers below. Pointing at a managed MongoDB, Redis or
-RabbitMQ instead is two edits, not a compose-file change: set `NODE_DB_URI`/`NODE_REDIS_URL`/
-`NODE_RABBITMQ_URL` to the managed connection string, and clear `COMPOSE_PROFILES` so the bundled
-containers never start. The bundled `database` requires TLS and its default `NODE_DB_URI` already
+starts the `database`/`cache`/`limits`/`queue`/`media` containers. Pointing at managed MongoDB, Redis and
+RabbitMQ and a hosted bucket instead is two edits, not a compose-file change: set
+`NODE_DB_URI`/`NODE_REDIS_URL`/`NODE_RATE_LIMIT_REDIS_URL`/`NODE_RABBITMQ_URL` and
+`NODE_MEDIA_S3_ENDPOINT`/`_BUCKET`/`_REGION` (key id in `MEDIA_ACCESS_KEY_ID`, secret in
+`secrets/media_secret_key`), and take `bundled` out of `COMPOSE_PROFILES` so the bundled containers never start. The bundled `database` requires TLS and its default `NODE_DB_URI` already
 carries `tls=true&tlsCAFile=/ca-dir/...` against the self-signed CA `mongo-entrypoint.sh` mints
 ([Reaching the store](../understand/defences/data-layer.md#reaching-the-store)) — a managed provider's own
 connection string supplies its own TLS, so this is a bundled-default concern only.
@@ -217,9 +244,9 @@ substitutions in the compose file itself; `env_file:` is what the container rece
 one of them silently gives every client the same application config.
 
 That builds the `runtime` stage of `docker/Dockerfile` (multi-stage: type-checks in a build stage, ships only
-production dependencies in the runtime stage), runs `setup` once — indexes and what each module seeds, see
-[the first admin](./first-deploy-after-launch.md#the-first-admin) — then starts the API, `cron`, and (bundled profile) `database`, `cache`,
-`limits` and `queue` — the production names for Mongo, the cache Redis, the rate-limit Redis and RabbitMQ. No bind mount, no hot reload:
+production dependencies in the runtime stage), runs `setup` once — indexes, what each module seeds and the media bucket, see
+[the first admin](./first-deploy-after-launch.md#the-first-admin) — then starts the API, `worker`, `worker-heavy`, `cron`, and (bundled profile) `database`, `cache`,
+`limits`, `queue` and `media` — the production names for Mongo, the cache Redis, the rate-limit Redis, RabbitMQ and Garage. No bind mount, no hot reload:
 what's running is exactly what was built.
 
 ### 3 · Check it worked {#check-it-worked}

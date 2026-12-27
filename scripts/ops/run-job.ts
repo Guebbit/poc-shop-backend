@@ -18,6 +18,7 @@ import '@infrastructure/config/dotenv';
 // Before any model loads: Mongoose defaults are read at schema build.
 import '@infrastructure/runtime/mongoose-boot';
 import { parseArgs } from 'node:util';
+import { stopCache } from '@infrastructure/adapters/cache';
 import { stopPubSub } from '@infrastructure/adapters/pubsub';
 import { boundQueueRetries, stopQueue } from '@infrastructure/adapters/queue';
 import { startJob, stopDatabase } from '@infrastructure/runtime/database';
@@ -75,6 +76,9 @@ boundQueueRetries();
 void runScript(
     job.lease ? undefined : job.name,
     () => execute(job),
-    // Pub/sub last: a queued consumer that is still draining may publish, and the connection reopens on demand.
-    () => Promise.all([stopDatabase(), stopQueue()]).then(() => stopPubSub())
+    // Cache and pub/sub last: a queued consumer that is still draining may use either, and both reopen on demand.
+    () =>
+        Promise.all([stopDatabase(), stopQueue()]).then(() =>
+            Promise.all([stopCache(), stopPubSub()])
+        )
 );

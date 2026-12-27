@@ -8,7 +8,8 @@
  * staff's screen owns it, and editing the file changes nothing here. Without an entry every sale is
  * kept as a sale record.
  *
- * Run before `app`/`cron` start, after `tax-rules:bootstrap` — see `deploy:setup` in `package.json`.
+ * Run before `app`, `worker`, `worker-heavy` and `cron` start, after `tax-rules:bootstrap` — see
+ * `deploy:setup` in `package.json`.
  *
  * @see docs/modules/invoicing.md#settings
  */

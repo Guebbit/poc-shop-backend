@@ -7,7 +7,8 @@
  * holds no entry at all, as the system actor; run again, it adds nothing. Once any entry exists the
  * staff's screen owns the kind, and editing the file changes nothing here.
  *
- * Run before `app`/`cron` start, after `access:bootstrap` — see `deploy:setup` in `package.json`.
+ * Run before `app`, `worker`, `worker-heavy` and `cron` start, after `access:bootstrap` — see
+ * `deploy:setup` in `package.json`.
  *
  * @see docs/modules/tax-rules.md#starting-values
  */

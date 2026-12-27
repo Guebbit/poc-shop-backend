@@ -1,39 +1,47 @@
 /**
  * @module
- * `scripts/ops/run-job.ts` through its real entry point: what it closes when the job is done, and in
- * which order. The jobs themselves are the modules' own tests; here the job and every connection
- * are stubbed, so only the teardown is under test.
+ * `scripts/ops/run-job.ts` through its real entry point: a job that used the cache must leave no
+ * connection open, or its process never ends. The cache adapter is the real one, over a stub Redis
+ * client; the job is a stub too, because no job of this tier reads the cache.
  */
+import { setEnvironment } from '@tests/environment';
 
-import { stopPubSub } from '@infrastructure/adapters/pubsub';
-import { stopQueue } from '@infrastructure/adapters/queue';
+/** The stub client's `close`. */
+const mockClose = jest.fn().mockResolvedValue(undefined);
 
-// Node's `parseArgs` reads the real process arguments, which the test sandbox cannot set: the job
-// name the command line would carry is handed in here instead.
-jest.mock('node:util', () => ({
-    ...jest.requireActual<typeof import('node:util')>('node:util'),
-    parseArgs: () => ({ positionals: ['test:job'] })
+/** The stub job's work, set by each case before the script is loaded. */
+let mockRun: () => Promise<unknown>;
+
+/** Node's `parseArgs` defaults to the runner's own arguments, not to the ones a case sets here. */
+jest.mock('node:util', () => {
+    const actual = jest.requireActual<typeof import('node:util')>('node:util');
+    return {
+        ...actual,
+        parseArgs: (config: object) => actual.parseArgs({ args: process.argv.slice(2), ...config })
+    };
+});
+jest.mock('redis', () => ({
+    createClient: () => ({
+        on: jest.fn(),
+        connect: jest.fn().mockResolvedValue(undefined),
+        get: jest.fn().mockResolvedValue(null),
+        close: mockClose,
+        isReady: true
+    })
+}));
+jest.mock('../../../../src/app/jobs', () => ({
+    appJobs: [{ name: 'read:cache', connectFirst: false, run: () => mockRun() }]
 }));
 jest.mock('../../../../src/modules', () => ({ enabledModules: [] }));
-jest.mock('../../../../src/app/jobs', () => ({
-    appJobs: [{ name: 'test:job', run: jest.fn().mockResolvedValue(undefined) }]
-}));
-jest.mock('../../../../scripts/ops/prepare-job', () => ({
-    prepareJob: jest.fn().mockResolvedValue(undefined),
-    runJobWork: jest.fn().mockResolvedValue(undefined)
-}));
 jest.mock('@infrastructure/runtime/database', () => ({
     startJob: jest.fn().mockResolvedValue(undefined),
     stopDatabase: jest.fn().mockResolvedValue(undefined)
 }));
-jest.mock('@infrastructure/adapters/queue', () => ({
-    boundQueueRetries: jest.fn(),
-    stopQueue: jest.fn()
-}));
-jest.mock('@infrastructure/adapters/pubsub', () => ({ stopPubSub: jest.fn() }));
-// The outcome record is a database write: `run-script.test.ts` owns it.
 jest.mock('@infrastructure/persistence/lease', () => ({
     recordJobOutcome: jest.fn().mockResolvedValue(undefined)
+}));
+jest.mock('@infrastructure/adapters/logger', () => ({
+    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 // The environment gate and the development doubles are `run-script.test.ts`'s.
 jest.mock('@app/config', () => ({ assertProcessConfig: jest.fn() }));
@@ -41,42 +49,57 @@ jest.mock('@app/development-doubles', () => ({
     loadDevelopmentDoubles: jest.fn().mockResolvedValue(undefined)
 }));
 
-/** The exit code as found, put back after each case. */
+/** The exit code and argv as found, put back after each case. */
 const ORIGINAL_EXIT_CODE = process.exitCode;
+
+/** The process arguments as found. */
+const ORIGINAL_ARGV = process.argv;
+
+beforeEach(() => {
+    setEnvironment({ NODE_REDIS_URL: 'redis://localhost:6379', NODE_REDIS_CACHE_ENABLED: '1' });
+});
 
 afterEach(() => {
     process.exitCode = ORIGINAL_EXIT_CODE;
+    process.argv = ORIGINAL_ARGV;
     jest.clearAllMocks();
 });
 
-describe('scripts/ops/run-job.ts teardown', () => {
-    it('stops pub/sub only after the queue has stopped, since a queued consumer may still publish', async () => {
-        /** What happened, in order, across the two stubs under watch. */
-        const calls: string[] = [];
-        jest.mocked(stopQueue).mockImplementation(
-            () =>
-                new Promise<void>((resolve) => {
-                    setTimeout(() => {
-                        calls.push('queue stopped');
-                        resolve();
-                    }, 20);
-                })
-        );
-        jest.mocked(stopPubSub).mockImplementation(() => {
-            calls.push('pub/sub stopped');
-            return Promise.resolve();
-        });
+/**
+ * Loads the script as `npm run job read:cache` would, in a fresh module registry, and waits for the
+ * Redis client to be closed.
+ *
+ * @param outcome - what the job does once it has read the cache
+ */
+const runJob = (outcome: () => Promise<unknown>): Promise<void> => {
+    process.argv = [...ORIGINAL_ARGV.slice(0, 2), 'read:cache'];
+    mockRun = () =>
+        import('@infrastructure/adapters/cache')
+            .then(({ getCacheValue }) => getCacheValue('any'))
+            .then(outcome);
+    return jest.isolateModulesAsync(async () => {
+        await import('../../../../scripts/ops/run-job');
+        for (let waited = 0; mockClose.mock.calls.length === 0; waited += 1) {
+            if (waited > 200) throw new Error('the job never closed its cache connection');
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+        }
+    });
+};
 
-        await jest.isolateModulesAsync(async () => {
-            await import('../../../../scripts/ops/run-job');
-            for (let waited = 0; calls.length < 2; waited += 1) {
-                if (waited > 500) throw new Error('the script never reached its cleanup');
-                await new Promise((resolve) => {
-                    setTimeout(resolve, 5);
-                });
-            }
-        });
+describe('scripts/ops/run-job.ts, a job that used the cache', () => {
+    it('closes the cache connection after a success', async () => {
+        await runJob(() => Promise.resolve());
 
-        expect(calls).toEqual(['queue stopped', 'pub/sub stopped']);
+        expect(mockClose).toHaveBeenCalledTimes(1);
+        expect(process.exitCode).toBe(ORIGINAL_EXIT_CODE);
+    });
+
+    it('closes it after a failure too, and exits 1', async () => {
+        await runJob(() => Promise.reject(new Error('the work failed')));
+
+        expect(mockClose).toHaveBeenCalledTimes(1);
+        expect(process.exitCode).toBe(1);
     });
 });

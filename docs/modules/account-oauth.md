@@ -80,6 +80,12 @@ A double-submit cookie, not server-side state: the value is minted and handed to
 `state` in the **same response** that sets it as `__Host-oauth_state`, and the callback trusts a request
 only when the two agree. No new server secret, unlike a signed token would need.
 
+The value names the provider it was made for (`google.<random>`), and another provider's callback
+refuses it with the same 400, even when cookie and query agree. With several providers, each request
+must remember which one it was sent to
+([RFC 9700 §4.4.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.4.2)). So a provider name must
+hold no dot.
+
 - 128 bits, from `randomBytes(16)` — the same entropy every one-time token carries.
 - 5 minutes: long enough to pick a Google account, short enough to bound reuse.
 - `httpOnly` / `sameSite: 'lax'`, `secure` always, no `Domain`, path `/` — the `__Host-` prefix's rules,
@@ -115,9 +121,10 @@ trust the `code` and the access token already rest on. Google's issuer is pinned
 `https://accounts.google.com`; the bare `accounts.google.com` spelling its documentation also
 mentions is refused. Google's discovery document says it sends `iss` on the redirect
 (RFC 9207), and the static metadata says so too (`authorization_response_iss_parameter_supported`),
-so a callback with no `iss`, or another one, is refused as well. GitHub sends none and is not asked
-for one. GitHub answers a failed exchange with HTTP 200 and an `error` body, which the
-library reads as the failure it is.
+so a callback with no `iss`, or another one, is refused as well. GitHub
+[publishes the same](https://github.com/.well-known/oauth-authorization-server/login/oauth), with
+`https://github.com/login/oauth` as its issuer, and is checked like Google. GitHub answers a failed
+exchange with HTTP 200 and an `error` body, which the library reads as the failure it is.
 
 ## What else rides the round trip: `continue` and `locale`
 

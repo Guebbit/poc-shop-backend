@@ -277,7 +277,7 @@ The shared [Deployment hardening](./deployment-hardening.md) and [Getting Starte
 - **Managed Mongo, Redis or RabbitMQ:** compose refuses to start a service whose secret file is
   missing. Put the managed password **in the file** and leave it out of the URL: a password left
   inside the URL sits in `.env`, and so in `docker inspect`. Leaving the file **empty** reads as
-  unset, and the password in your `NODE_DB_URI` / `NODE_REDIS_URL` / `NODE_RABBITMQ_URL` stands.
+  unset, and the password in your `NODE_DB_URI` / `NODE_REDIS_URL` / `NODE_RATE_LIMIT_REDIS_URL` / `NODE_RABBITMQ_URL` stands.
 
 ## The helpdesk profile beside a second stack {#the-helpdesk-profile}
 

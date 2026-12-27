@@ -12,11 +12,13 @@
 # A bare `docker compose up` on a server would load it, which is why `docker/deploy.sh` always names both.
 #
 # This file is the deployment. It runs the image built by the `runtime` stage of `docker/Dockerfile`, mounts
-# no source, exposes no database port to the host, and stops at the four services the application
-# cannot run without. Its `setup` service runs `deploy:setup` (the indexes, the access bootstrap and the media bucket) and
-# NEVER the demo seeder — `scenarios/apply.ts` refuses NODE_ENV=production outright, so a
-# production database starts empty and fills with real rows. Telemetry is exported over OTLP to a collector that is deliberately NOT
-# defined here — see the note at the bottom.
+# no source, exposes no database port to the host, and starts only the app's services and, with the
+# `bundled` profile, their stores; the rest is opt-in. Its `setup` service runs `deploy:setup` (the
+# indexes, the access bootstrap, the starting VAT rates and invoicing settings, and the media bucket)
+# and NEVER the demo seeder — `scenarios/apply.ts` refuses NODE_ENV=production outright, so a
+# production database starts empty and fills with real rows.
+# Telemetry is exported over OTLP to a collector that is deliberately NOT defined here — see the note
+# at the bottom.
 #
 #   docker/deploy.sh acme                 # build, start, check it is healthy, undo it when it is not
 #   docker/deploy.sh acme --rollback      # run the previous good image again
@@ -24,8 +26,8 @@
 #   docker compose --env-file "clients/acme/.env" -f compose.yaml -f compose.production.yaml logs -f app
 #   docker compose --env-file "clients/acme/.env" -f compose.yaml -f compose.production.yaml down  # -v: data too
 #
-# `APP_IMAGE` names the image `app`, `cron` and `setup` run and has no default: a `latest` tag was
-# overwritten by every build, so there was nothing to go back to. `docker/deploy.sh` sets it.
+# `APP_IMAGE` names the image `app`, `worker`, `worker-heavy`, `cron` and `setup` run and has no default:
+# a `latest` tag was overwritten by every build, so there was nothing to go back to. `docker/deploy.sh` sets it.
 #
 # One stack serves ONE client: many clients means many stacks, each with its own database and domain.
 # `COMPOSE_PROJECT_NAME` is the client's name; it namespaces every container, network and volume and
@@ -82,8 +84,9 @@ x-hardening: &hardening
         - /tmp:mode=1777,size=64m,noexec,nosuid
 
 # ── DATA-SERVICE HARDENING, ONCE ────────────────────────────────────────────────────────────────
-# Merged into `database`, `mongo-rs-init`, `cache` and `queue` with `<<: *data-hardening`. A
-# SEPARATE block from `x-hardening`: those three run our own code and can afford `read_only`, but
+# Merged into `database`, `mongo-rs-init`, `cache`, `limits`, `queue`, `zammad-postgres`,
+# `zammad-redis` and `zammad-memcached` with `<<: *data-hardening`.
+# A SEPARATE block from `x-hardening`: the app containers run our own code and can afford `read_only`, but
 # the official data images start as root, `chown` their data directory and then drop to their own
 # user, so their entrypoints need a few capabilities and a writable root.
 #
@@ -213,7 +216,7 @@ x-app-env: &app-env
     # A SECOND Redis, on purpose: rate-limit counters and single-use claims must never be evicted,
     # and eviction is per instance. There is no fallback from this to `NODE_REDIS_URL`.
     NODE_RATE_LIMIT_REDIS_URL: '${NODE_RATE_LIMIT_REDIS_URL:-redis://limits:6379}'
-    NODE_RABBITMQ_URL: '${NODE_RABBITMQ_URL:-amqp://${RABBITMQ_USER:-guest}@queue:5672}'
+    NODE_RABBITMQ_URL: '${NODE_RABBITMQ_URL:-amqp://${RABBITMQ_USER:-api}@queue:5672}'
     # Every service that runs this image dials Mongo, so every one gets this password.
     NODE_DB_PASSWORD_FILE: '/run/secrets/mongo_app_password'
     # Images live in the `media` bucket, not on a volume: every replica and every worker reads and writes
@@ -222,8 +225,8 @@ x-app-env: &app-env
     NODE_MEDIA_S3_ENDPOINT: '${NODE_MEDIA_S3_ENDPOINT:-http://media:3900}'
     NODE_MEDIA_S3_ACCESS_KEY_ID: '${MEDIA_ACCESS_KEY_ID:-GK6d6564696100000000000000}'
 
-# The app's own keys and integration secrets, as `_FILE` variables — merged into `app`, `cron` and
-# `setup`, which all hold the same set of secret files (see the header). Each file is named in
+# The app's own keys and integration secrets, as `_FILE` variables — merged into `app`, `worker`,
+# `worker-heavy`, `cron` and `setup`, which all hold these secret files. Each file is named in
 # `secrets:` below. An integration file may be empty: empty means unset (`secret-files.ts`).
 x-app-key-env: &app-key-env
     NODE_TOKEN_ACCESS_FILE: '/run/secrets/token_access'
@@ -244,14 +247,16 @@ x-app-key-env: &app-key-env
     NODE_ZAMMAD_API_TOKEN_FILE: '/run/secrets/zammad_api_token'
     NODE_MEDIA_S3_SECRET_ACCESS_KEY_FILE: '/run/secrets/media_secret_key'
 
-# The queue, cache and limits clients: `app` and `cron` reach both Redis instances and RabbitMQ,
-# `setup` (the one-shot that prepares the database and the bucket) does not, and so is given no password.
+# The queue, cache and limits clients: `app`, `worker`, `worker-heavy` and `cron` reach both Redis
+# instances and RabbitMQ, `setup` (the one-shot that prepares the database and the bucket) does not,
+# and so is given no password.
 x-backing-env: &backing-env
     NODE_REDIS_PASSWORD_FILE: '/run/secrets/redis_password'
     NODE_RATE_LIMIT_REDIS_PASSWORD_FILE: '/run/secrets/limits_password'
     NODE_RABBITMQ_PASSWORD_FILE: '/run/secrets/rabbitmq_password'
 
-# The secret files `app` and `cron` hold. A YAML anchor on a list, since compose cannot merge two.
+# The secret files `app`, `worker`, `worker-heavy` and `cron` hold. A YAML anchor on a list, since
+# compose cannot merge two.
 x-service-secrets: &service-secrets
     - mongo_app_password
     - redis_password
@@ -358,10 +363,11 @@ services:
     app:
         logging: *logging
         networks: [default, helpdesk]
-        # `image:` alongside `build:`: the image this build produces is tagged once, and `cron`/
-        # `setup` reference that same tag by `image:` alone — one build, three containers running
-        # it, never three separate builds of the same Dockerfile drifting apart. `build:` is the
-        # no-registry path (`docker/deploy.sh`); with a registry, `APP_IMAGE` names a pushed digest.
+        # `image:` alongside `build:`: the image this build produces is tagged once, and `worker`,
+        # `worker-heavy`, `cron` and `setup` reference that same tag by `image:` alone — one build,
+        # five containers running it, never five separate builds of the same Dockerfile drifting
+        # apart. `build:` is the no-registry path (`docker/deploy.sh`); with a registry, `APP_IMAGE`
+        # names a pushed digest.
         image: '${APP_IMAGE:?set APP_IMAGE, or deploy with docker/deploy.sh <client>}'
         # `context` and `dockerfile` are in compose.yaml.
         build:
@@ -698,9 +704,10 @@ services:
     # tenant, `tax-rules:bootstrap` writes the starting VAT rates into an empty table,
     # `invoicing:bootstrap` writes the starting invoicing settings into an empty store,
     # `db:sync-media` switches the media bucket's website on and carries the
-    # fixture images into it. `app`/`cron` both wait on this finishing successfully before they
-    # start — the Compose-native form of an orchestrator's initContainer/one-off Job, a shape that
-    # carries over unchanged to a Kubernetes deployment of the same image.
+    # fixture images into it. `app`, `cron` and the workers all wait on this finishing
+    # successfully before they start — the Compose-native form of an orchestrator's
+    # initContainer/one-off Job, a shape that carries over unchanged to a Kubernetes deployment of
+    # the same image.
     #
     # `image:`, not `build:` — same image `app` built, never a separate build of the same
     # Dockerfile. `docker/deploy.sh` builds `app` first, so the image exists before this runs.
@@ -765,7 +772,8 @@ services:
 
     # The media bucket: Garage (AGPL-3.0, docs/operate/garage.md), a single-node S3-compatible store,
     # holding every promoted image. Started with `bundled`, like `database`; a deployment on a managed
-    # bucket leaves the profile off, sets `NODE_MEDIA_S3_*` and drops this service.
+    # bucket leaves the profile off, sets `NODE_MEDIA_S3_ENDPOINT`/`_BUCKET`/`_REGION` (key id in
+    # `MEDIA_ACCESS_KEY_ID`) and drops this service.
     # `--single-node --default-bucket` lays the cluster out and creates the `media` bucket and its one
     # key on first start; `setup` then switches the bucket's website on and carries the fixture images in.
     #
@@ -880,7 +888,7 @@ services:
             - mongo-data:/data/db
             - mongo-keyfile-dir:/keyfile-dir
             # Read-write here — `mongo-entrypoint.sh` is what copies the CA's public cert out to
-            # this volume; every OTHER mount of it (`app`/`cron`/`setup`/`mongo-rs-init`) is `:ro`.
+            # this volume; every OTHER mount of it (the app containers, `mongo-rs-init` and `backup`) is `:ro`.
             - mongo-ca-dir:/ca-dir
             - ./docker/mongo-entrypoint.sh:/mongo-entrypoint.sh:ro
             # First-run only, same as the Umami init script: creates MONGO_APP_USER against an
@@ -1037,6 +1045,9 @@ services:
         logging: *logging
         networks: [default]
         image: docker.io/library/rabbitmq:4-alpine@sha256:3dbd31cb9e4d45dac44de7b73cc45b848028494e98bcab71477386cbd4dc7f56
+        # RabbitMQ names its data folder after its host. With no fixed name each replaced container starts on
+        # a new, empty folder and the waiting jobs are lost. https://www.rabbitmq.com/docs/clustering#issues-hostname
+        hostname: queue
         restart: unless-stopped
         # Started only when `COMPOSE_PROFILES` includes `bundled` — see the note above `x-app-env`.
         profiles: [bundled]
@@ -1047,6 +1058,8 @@ services:
         # the Erlang cookie it creates. Then the file is handed to `rabbitmq` and the image's own
         # entrypoint takes over (it drops root with `su-exec`). `$$` is compose's escape for `$`.
         # https://www.rabbitmq.com/docs/configure#config-file
+        # The same file takes the `administrator` tag off that user. RabbitMQ reads both only when it creates
+        # the user, on an empty data folder (docs/understand/rabbitmq.md#the-production-broker).
         secrets:
             - rabbitmq_password
         entrypoint:
@@ -1054,11 +1067,11 @@ services:
             - '-c'
             - >-
                 (umask 077 &&
-                printf 'default_pass = %s\n' "$$(cat /run/secrets/rabbitmq_password)" > /etc/rabbitmq/conf.d/20-secret.conf) &&
+                printf 'default_pass = %s\ndefault_user_tags.administrator = false\n' "$$(cat /run/secrets/rabbitmq_password)" > /etc/rabbitmq/conf.d/20-secret.conf) &&
                 chown rabbitmq:rabbitmq /etc/rabbitmq/conf.d/20-secret.conf &&
                 exec docker-entrypoint.sh rabbitmq-server
         environment:
-            RABBITMQ_DEFAULT_USER: '${RABBITMQ_USER:-guest}'
+            RABBITMQ_DEFAULT_USER: '${RABBITMQ_USER:-api}'
         volumes:
             - rabbitmq-data:/var/lib/rabbitmq
         # Runs as `rabbitmq`, never root. The CLI creates `/var/lib/rabbitmq/.erlang.cookie` when it
