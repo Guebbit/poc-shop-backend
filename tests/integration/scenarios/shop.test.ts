@@ -42,6 +42,7 @@ import { DEPLOYMENT_TENANT_ID } from '@kernel/access/tenant';
 import { auditLogModel } from '@modules/audit-logs/model';
 import { addressBookModel } from '@modules/addresses/model';
 import { decryptAddressItem } from '@modules/addresses/pii';
+import { personalTokenRepository } from '@modules/personal-tokens/repository';
 import { reservationModel, stockLevelModel, stockMovementModel } from '@modules/inventory/model';
 import { Types } from 'mongoose';
 import { settleOutboxNudges } from '@kernel/outbox';
@@ -439,6 +440,14 @@ describe('each subject names a row that really has the property', () => {
             .findOne({ orderId: subjects['order.deliveredTwoLines'] })
             .exec();
         expect(payment?.method).toBe('card');
+    });
+
+    it('the demo customer keeps one live personal token', async () => {
+        // The relay revokes after the sign-out has answered.
+        await settleOutboxNudges();
+
+        const live = await personalTokenRepository.findLiveByOwner(SEED_USER_ID);
+        expect(live.map(({ name }) => name)).toEqual(['My locale script']);
     });
 
     it('leaves no to-do about an unverified buyer country', async () => {

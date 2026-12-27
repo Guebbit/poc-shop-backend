@@ -378,6 +378,26 @@ describe('a credit note stays inside what each VAT row has left', () => {
         ]);
     });
 
+    it('writes no note worth 0.00 when a returned book finds nothing left on any row', async () => {
+        const { orderId, productIds } = await invoicedLines([
+            { price: '100.00', quantity: 1, taxClass: 'standard' },
+            { price: '15.00', quantity: 4, taxClass: 'reduced' }
+        ]);
+        await credit(orderId, { amount: '160.00' });
+
+        const returned = await credit(orderId, {
+            amount: '15.00',
+            goods: { lines: [{ productId: productIds[1], quantity: 1 }], shipping: '0.00' }
+        });
+
+        expect(returned).toBeUndefined();
+        expect(await shortEvents()).toEqual([
+            expect.objectContaining({ asked: '15.00', credited: '0.00', uncovered: '15.00' })
+        ]);
+        const counter = await creditNoteNumberCounterModel.findOne().lean();
+        expect(counter?.seq).toBe(1);
+    });
+
     it('returns the note a redelivered refund already has, and reports nothing short', async () => {
         const { orderId, invoice } = await invoicedLines([{ price: '25.00', quantity: 2 }]);
         const first = await credit(orderId, {

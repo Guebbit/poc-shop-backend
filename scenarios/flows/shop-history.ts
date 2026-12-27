@@ -299,18 +299,27 @@ const banOneCustomer = (owner: Caller): Promise<void> =>
     owner.call('POST', `/users/${SEED_CUSTOMER_IDS.marcus}/deactivate`).then(() => undefined);
 
 /**
- * Every caller signs out of every device — `DELETE /account/sessions`.
+ * Every caller ends the session it opened. Never `DELETE /account/sessions`: that also revokes
+ * the personal tokens the demo seeds.
  *
- * Not housekeeping: a login writes a refresh token onto the user document, and twelve accounts
- * signed in at build time would ship twelve phantom sessions in the demo dataset. They are an
- * artifact of HOW the shop was built, not part of the story it tells — the customer who ordered
- * in March is not still logged in — and the paired frontend's sessions screen counts what it
- * finds.
+ * Not housekeeping: a login stores a row in `sessions`, and twelve accounts signed in at build
+ * time would ship twelve phantom sessions in the demo dataset. They are an artifact of HOW the
+ * shop was built, not part of the story it tells — the customer who ordered in March is not still
+ * logged in — and the paired frontend's sessions screen counts what it finds.
  */
 const signOutEveryone = (callers: Caller[]): Promise<void> =>
-    Promise.all(callers.map((caller) => caller.call('DELETE', '/account/sessions'))).then(
-        () => undefined
-    );
+    Promise.all(
+        callers.map((caller) =>
+            caller
+                .call<{ sessions: { id: string }[] }>('GET', '/account/sessions')
+                // Each account signed in once, so the list holds this caller's session and no other.
+                .then(({ sessions }) =>
+                    Promise.all(
+                        sessions.map(({ id }) => caller.call('DELETE', `/account/sessions/${id}`))
+                    )
+                )
+        )
+    ).then(() => undefined);
 
 /**
  * The signed-in caller shopping as `who` — one of the customer base. Never the shop owner: an

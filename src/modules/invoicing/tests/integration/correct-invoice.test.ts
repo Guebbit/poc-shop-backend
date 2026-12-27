@@ -538,6 +538,32 @@ describe('the reissue shows the products again', () => {
         expect(event).toMatchObject({ orderId, invoiceId: String(live?._id), currency: 'EUR' });
     });
 
+    it('leaves off a returned book even when all of its money had moved to another rate', async () => {
+        const { orderId, productIds } = await invoicedLines([
+            { price: '100.00', quantity: 1, taxClass: 'standard' },
+            { price: '15.00', quantity: 4, taxClass: 'reduced' }
+        ]);
+        await credit(orderId, '40.00');
+        await credit(orderId, '45.00', [{ productId: productIds[1], quantity: 3 }]);
+        await credit(orderId, '15.00', [{ productId: productIds[1], quantity: 1 }]);
+
+        await correct(orderId);
+        await waitForNotes(orderId, 4);
+        await settleOutboxNudges();
+
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(live?.lines.map((line) => [line.quantity, line.unitPrice, line.taxRate])).toEqual([
+            [1, '100.00', 0.22],
+            [-1, '40.00', 0.22]
+        ]);
+        expect(live?.grandTotal).toBe('60.00');
+        expect(await adjustedEvents()).toEqual([
+            expect.objectContaining({
+                adjustments: [{ category: 'S', rate: 0.22, amount: '-40.00' }]
+            })
+        ]);
+    });
+
     it('keeps the delivery each rate was issued with, minus what a note took back', async () => {
         const { orderId } = await invoicedLines(
             [

@@ -222,6 +222,8 @@ describe('a key outlives its owner', () => {
             .set('Authorization', admin)
             .send({ role: 'editor' })
             .expect(200);
+        // Recipients are read when an event is handled: handle this one before the ban below.
+        await drain();
         await api()
             .post(`/users/${banned.user.id}/deactivate`)
             .set('Authorization', admin)
@@ -233,6 +235,11 @@ describe('a key outlives its owner', () => {
         await waitForMail(bystander.email, 'api-keys.replace');
         expect(mailsTo(bystander.email, 'api-keys.replace')).toHaveLength(2);
         expect(mailsTo(demoted.user.email, 'api-keys.replace')).toHaveLength(0);
-        expect(mailsTo(banned.user.email, 'api-keys.replace')).toHaveLength(0);
+        // One: the demoted owner's key, mailed before the ban; a mail about their own key makes two.
+        expect(mailsTo(banned.user.email, 'api-keys.replace')).toHaveLength(1);
+        // The mail names a key by its prefix: `sk_` and eight characters of the secret.
+        expect(JSON.stringify(mailsTo(banned.user.email, 'api-keys.replace'))).toContain(
+            demoted.key.slice('Bearer '.length, 'Bearer sk_'.length + 8)
+        );
     });
 });

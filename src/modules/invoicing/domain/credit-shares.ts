@@ -12,7 +12,8 @@
  *           the goods that came back is reduced, at the rate they were sold at). A refund below the
  *           goods' value (a deduction) spreads the shortfall by value. Over a row's room, the rest
  *           moves to the rows with room, as a line labelled with the product that was cut; what no
- *           row can take is `uncovered`.
+ *           row can take is `uncovered`. A product whose whole amount moved keeps its line, with
+ *           its units, at zero.
  * Goodwill: a refund tied to no goods weighs every row by what it has left (the pro-rata rule for
  *           a price reduction across a mixed-rate invoice). Over a row's room, the rest moves to the
  *           rows with room left.
@@ -220,13 +221,13 @@ const goodsSplit = (
         lines: [
             ...returned.flatMap((item, index): FrozenLine[] => {
                 const share = capGoods.get(index) ?? NO_MONEY;
-                if (share <= NO_MONEY) return [];
                 const whole = share === item.value;
                 return [
                     {
                         ...item.line,
-                        // Full value keeps the invoice's own quantity and unit price; a shortfall is one line.
-                        quantity: whole ? item.units : 1,
+                        // Full value keeps the invoice's own quantity and unit price; a shortfall is
+                        // one line; nothing left of it keeps the units, at zero.
+                        quantity: whole || share === NO_MONEY ? item.units : 1,
                         unitPrice: whole ? item.line.unitPrice : toDecimalString(share, currency),
                         returnedUnits: item.units
                     }
