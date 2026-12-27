@@ -1,8 +1,8 @@
 /**
  * @module
- * Token CRUD: list and read (own, or every person's for staff), create (validates the rules,
- * makes, audits, mails), revoke (soft, audits, mails when staff did it), and what an owner's
- * erasure does to their tokens. Tenant-scoped throughout.
+ * Token CRUD: list and read (own, or every person's for staff), what a creation accepts, create
+ * (validates the rules, makes, audits, mails), revoke (soft, audits, mails when staff did it), and
+ * what an owner's erasure does to their tokens. Tenant-scoped throughout.
  *
  * The own reads and revokes filter on `userId = caller.id` in the query itself, never through
  * `accessibleFilterFor`: `readAll` and `deleteAll` also answer the plain verbs, so an
@@ -23,8 +23,10 @@ import { logger } from '@infrastructure/adapters/logger';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import { getDefaultLocale, longUtcDateTime } from '@infrastructure/i18n';
 import { readAll, MAX_CONFIGURED_PAGE_SIZE } from '@infrastructure/persistence/search';
+import { toStoredId } from '@infrastructure/persistence/create-repository';
 import { latestExpiry } from '@infrastructure/security/opaque-credential';
-import { permitsOnRows, mayHoldOnCredential } from '@kernel/ability';
+import { heldRules, permitsOnRows, mayHoldOnCredential } from '@kernel/ability';
+import { PERSONAL_TOKEN_PREFIX } from '@kernel/authentication';
 import { systemCallerContext } from '@kernel/permissions';
 import { userService, isAuthenticatable } from '@modules/users';
 import { sessionIsCurrent, madeByEndedSession } from '@modules/account/friends/personal-tokens';
@@ -34,6 +36,7 @@ import type {
     ExportPersonalToken,
     PersonalToken,
     PersonalTokenCreated,
+    PersonalTokenOptions,
     PersonalTokensResponse,
     TenantCallerContext
 } from '@types';
@@ -122,10 +125,15 @@ const withStatus = (
         })
     );
 
-/**
- * The caller's own tokens, newest first unless `sort` says otherwise. Never a secret.
- * `maxExpiresAt` is the latest expiry a creation accepts now.
- */
+/** What a creation accepts from this caller right now: the rules, sorted, and the latest expiry. */
+export const creationOptions = (context: TenantCallerContext): PersonalTokenOptions => ({
+    permissions: [...heldRules(context.caller)]
+        .filter((id) => mayHoldOnCredential(id, 'personal_token', context.caller))
+        .toSorted(),
+    maxExpiresAt: latestExpiry().toISOString()
+});
+
+/** The caller's own tokens, newest first unless `sort` says otherwise. Never a secret. */
 export const listOwn = (
     context: TenantCallerContext,
     filters: { page?: unknown; pageSize?: unknown; sort?: string[] }
@@ -133,27 +141,35 @@ export const listOwn = (
     personalTokenRepository
         .search(filters, { tenant: context.caller.tenantId, userId: context.caller.id })
         .then(({ items, meta }) =>
-            withStatus(items, context, false).then((rows) => ({
-                items: rows,
-                meta,
-                maxExpiresAt: latestExpiry().toISOString()
-            }))
+            withStatus(items, context, false).then((rows) => ({ items: rows, meta }))
         );
 
 /** Every person's tokens, with the owner's name: the staff list. */
 export const listAll = (
     context: TenantCallerContext,
-    filters: { page?: unknown; pageSize?: unknown; sort?: string[] }
-): Promise<PersonalTokensResponse> =>
-    personalTokenRepository
-        .search(filters, { tenant: context.caller.tenantId })
+    filters: {
+        page?: unknown;
+        pageSize?: unknown;
+        sort?: string[];
+        credential?: string;
+        owner?: string;
+    }
+): Promise<PersonalTokensResponse> => {
+    // Stored without `pat_`. A bare `pat_` stays: stripped it is blank, and blank means "no filter".
+    const typed = filters.credential?.trim();
+    const credential =
+        typed?.startsWith(PERSONAL_TOKEN_PREFIX) && typed !== PERSONAL_TOKEN_PREFIX
+            ? typed.slice(PERSONAL_TOKEN_PREFIX.length)
+            : typed;
+    // A stored id is lower case; one typed in upper case must still find it.
+    const owner = filters.owner === undefined ? undefined : toStoredId(filters.owner.trim());
+
+    return personalTokenRepository
+        .search({ ...filters, credential, owner }, { tenant: context.caller.tenantId })
         .then(({ items, meta }) =>
-            withStatus(items, context, true).then((rows) => ({
-                items: rows,
-                meta,
-                maxExpiresAt: latestExpiry().toISOString()
-            }))
+            withStatus(items, context, true).then((rows) => ({ items: rows, meta }))
         );
+};
 
 /**
  * The caller's own token, or `null`: another person's, an unknown id and another tenant's all
@@ -186,16 +202,24 @@ export const getOwn = (
         );
     });
 
+/** The 409 both limit checks in {@link create} answer with. */
+const rejectLimitReached = (): ResponseReject =>
+    generateReject(409, [
+        {
+            code: ERROR_CODES.PERSONAL_TOKEN_LIMIT_REACHED,
+            message: t('personal-tokens.limit-reached')
+        }
+    ]);
+
 /**
- * Make a token. `body.permissions` must be a non-empty set of rules the caller holds right now and
- * a token can hold, checked once, here. The token then holds those rules, capped at what its owner
- * holds at each call.
+ * Make a token. `body.permissions`: rules the caller holds now and a token can hold, checked once,
+ * here; each call then caps them at what the owner holds.
  *
- * Ending every session also ends the tokens they made (a plain logout does not): the row stores
- * the creating session's epoch, and the wholesale revoke takes every token made under an earlier
- * one, however late the row was stamped. The session is also read once more after the insert: when
- * the epoch has already moved the row is deleted unanswered and the secret never leaves, which also
- * catches a row inserted after the revoke ran.
+ * Ending every session (not a plain logout) ends the tokens they made, by the session epoch each
+ * row stores. After the insert the session is read again: a moved epoch deletes the row, secret
+ * unsent, even one inserted after the revoke ran. The tokens are then counted again, so requests
+ * sent together leave no more than 50 unless that count or its delete fails. A burst past 50 may
+ * be refused while places are free: trying again is enough.
  *
  * @returns a 422 on `expiresAt` that is not in the future or is more than a year ahead, a 422
  *   naming the refused rules, a 409 `PERSONAL_TOKEN_LIMIT_REACHED` past 50 live tokens, and a 401
@@ -239,13 +263,7 @@ export const create = (
     if (sessionEpoch === undefined) return Promise.resolve(generateReject(401));
 
     return personalTokenRepository.countLiveByOwner(userId).then((live) => {
-        if (live >= MAX_LIVE_TOKENS)
-            return generateReject(409, [
-                {
-                    code: ERROR_CODES.PERSONAL_TOKEN_LIMIT_REACHED,
-                    message: t('personal-tokens.limit-reached')
-                }
-            ]);
+        if (live >= MAX_LIVE_TOKENS) return rejectLimitReached();
 
         const { plaintext, publicPrefix, hash } = mintPersonalToken();
         return personalTokenRepository
@@ -265,18 +283,25 @@ export const create = (
                         return personalTokenRepository
                             .deleteOne(token)
                             .then(() => generateReject(401));
-                    notifyCreated(userId, token);
-                    recordAudit(context, {
-                        action: personalTokensAuditActions.AUTH_PERSONAL_TOKEN_CREATED,
-                        outcome: 'success',
-                        targetType: 'personal_token',
-                        targetId: String(token._id),
-                        metadata: { permissions: body.permissions }
+                    // Again, with this row in it: requests sent together all passed the count above.
+                    return personalTokenRepository.countLiveByOwner(userId).then((stored) => {
+                        if (stored > MAX_LIVE_TOKENS)
+                            return personalTokenRepository
+                                .deleteOne(token)
+                                .then(rejectLimitReached);
+                        notifyCreated(userId, token);
+                        recordAudit(context, {
+                            action: personalTokensAuditActions.AUTH_PERSONAL_TOKEN_CREATED,
+                            outcome: 'success',
+                            targetType: 'personal_token',
+                            targetId: String(token._id),
+                            metadata: { permissions: body.permissions }
+                        });
+                        return generateSuccess(
+                            { ...presentPersonalToken(token), secret: plaintext },
+                            201
+                        );
                     });
-                    return generateSuccess(
-                        { ...presentPersonalToken(token), secret: plaintext },
-                        201
-                    );
                 })
             );
     });

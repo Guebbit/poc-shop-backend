@@ -27,6 +27,8 @@ links:
         order: "orders/{id}",
         # Pre-filled for an account question: the way to ask a person about a purchase hold (GDPR Art. 22(3)).
         contact: contact?category=account,
+        # The person's own tokens page; the three mails about tokens link to it.
+        personalTokens: account/personal-tokens,
         product: "products/{id}",
         # The privacy notice, `site`'s page; `users`' mails link to it.
         privacy: privacy

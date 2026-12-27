@@ -118,7 +118,7 @@ is actually running.
 
 **Where it stands in this repo:** the "produce" side is closed.
 
-- `.github/workflows/image-scan.yml` runs Syft into Grype over every image this repo builds (a report
+- `.github/workflows/image-scan.yml` runs Syft and Grype over every image this repo builds (a report
   on a push or a pull request, a gate on the Saturday schedule, 01:52 UTC).
 - The `publish-image` job in `.github/workflows/ci.yml` pushes the image with an SBOM and signs the
   pushed **digest** with `actions/attest-build-provenance` (`push-to-registry`, keyless through
@@ -146,19 +146,19 @@ registry, not yet against a real one.
 | `dev`                     | `docker/Dockerfile`, target `dev`                                                                                                                                                    | not scanned: no production file uses it |
 
 A "gate" gates the Saturday schedule only. A push to `main` or `core`, and a pull request, that changes the Dockerfiles,
-the compose files, `k8s/`, `.github/grype/` or `package-lock.json` runs the same scan as a report: its table is in the job log
-and the artifact, and its findings go to the Security tab like any other run's.
+the compose files, `k8s/`, `.github/grype/` or `package-lock.json` runs the same scan as a report: its table is in the job
+summary and the artifact, and its findings go to the Security tab like any other run's.
 
-A red weekly run opens an issue and comments on it every Saturday, listing the failed cells (the
-image); the next green run closes it ([the alarm](../reference/ops.md#the-red-run-alarm)). A cell that
-failed to build or scan is listed under a different heading from one that found a vulnerability, so a
+A red weekly run opens an issue and comments on it every Saturday, naming each program, its hole and the version
+that repairs it ([the report](../build/image-scan.md#the-report)); the next green run closes it
+([the alarm](../reference/ops.md#the-red-run-alarm)). An image that failed to build or scan is listed apart, so a
 broken build is not read as a CVE to patch.
 
-The `backup` cell carries a short, dated list of known findings, `.github/grype/backup-known.yaml`:
-the x/net inside mongo-tools, scoped to its binary and listed by id. The cell is green while only
-those remain and any new finding turns it red. The `known-until` date in that file is read by
-`npm run check:expiry`, which warns 14 days ahead and fails the commit check once it has passed. The
-Security tab still shows every finding.
+The `backup` cell carries a short, dated list of accepted holes, `.github/grype/backup-known.yaml`: those of
+restic, the MongoDB tools and rclone that wait for their makers' next release, one line per hole and program. The
+cell is green while only those remain, and any new hole turns it red. Once the `known-until` date of that file has
+passed, the Saturday run fails, and so does `npm run check:expiry` in the commit check, which warns 14 days ahead. A new
+line or a later date needs the owner's yes. The Security tab still shows every finding.
 
 CI scans a rebuild from the same sources, not the bytes a deploy host builds itself (the no-registry
 path of `docker/deploy.sh`); only a registry-pushed digest is the very image that runs.
@@ -173,28 +173,52 @@ the repository's first push.
 ### Reviewing the weekly scan
 
 Each Saturday the scan reports. A finding in a third-party image shows in the Security tab, the job summary and the
-`image-scan-third-party-<slug>` artifact, and never fails the run: we do not build those images, so the fix is a
-newer pin. When Dependabot opens an image PR and CI is green, merge it. Our own images (`runtime`, `backup`,
-`docs`, the published one) still gate: a fixable `high` finding turns the run red and opens the issue. The
-Auto-merging the image PRs comes later, once `main` is protected.
+`image-scan-third-party-<slug>` artifact; a critical one also at the top of the weekly
+[pending-updates issue](../build/dependency-vetting.md#pending-updates). It never fails the run: we do not build those images, so the fix is a
+newer pin. The shop's Dependabot opens that PR only for Zammad, its Postgres and its Memcached, and a person merges it;
+every other pin comes in with the merge from core. Our own images (`runtime`, `backup`,
+`docs`, the published one) still gate: a fixable `high` finding turns the run red and opens the issue.
 
 ```mermaid
 flowchart LR
     Fri["Saturday scan"] --> Own{"own image red?"}
-    Own -->|"yes"| Fix["fix it, the issue lists the cell"]
-    Own -->|"no"| Rep["third-party findings: Security tab only"]
+    Own -->|"yes"| Fix["fix it, the issue names program, hole and repair"]
+    Own -->|"no"| Rep["third-party: Security tab,<br/>critical ones in the pending-updates issue"]
     Dep["Dependabot image PR"] --> CI{"CI green?"}
     CI -->|"yes"| Merge["merge it"]
 ```
 
-The bump PRs come from Dependabot, in three entries per tier: `docker-compose` for the compose files,
+Core's bump PRs come from Dependabot, in three entries, on the `main` of `boilerplate-node-backend`: `docker-compose` for the compose files,
 `docker` for the Dockerfiles, and `docker` for `/k8s/base` and `/k8s/overlays/*`. The last one reads
 every `*.yaml` of those folders and takes every `image:` string, so the kind rig's node image
 (`kind-cluster.yaml`) is covered too. Two things are left to hand: mongo, whose patch PR comes from
 the compose entry and moves `k8s/base/mongo.yaml` and `package.json` with it
 (`tests/cross-cutting/mongo-version-pin.test.ts` keeps the three in step), and a `kindest/node`
 minor or major, which must match the kind CLI `k8s/rig.sh` runs. A pin the compose files and
-`k8s/base` share otherwise lands as one PR per entry: move the other by hand.
+`k8s/base` share lands as one PR per entry, and only the compose one may merge by itself: merge the Kubernetes one too.
+
+An image that core has and empty has not gets no pull request there: Grafana, Tempo, the
+OpenTelemetry collector and webhook-tester are bumped by hand on core. So is a second pin of an image that `main` has once:
+`alloy-faro` in `compose.production.yaml`, and Caddy for `webhook-tester-tls` in `compose.override.yaml`; an update
+of the first pin leaves them behind. A test keeps Alloy's two in step; nothing checks Caddy's.
+
+### After a RabbitMQ update {#after-a-rabbitmq-update}
+
+The broker keeps its data across an update, so the new version runs on the old one's. Once the deploy of a new
+`rabbitmq` image is healthy, switch its new features on, with `COMPOSE_PROJECT_NAME` exported:
+
+```bash
+docker compose --env-file "clients/$COMPOSE_PROJECT_NAME/.env" -f compose.yaml -f compose.production.yaml \
+  exec -u rabbitmq queue rabbitmqctl enable_feature_flag all
+```
+
+- **Every time.** A later version may refuse to start on data whose features were never switched on
+  ([feature flags](https://www.rabbitmq.com/docs/feature-flags#how-to-enable-feature-flags)).
+- **Not every jump is allowed.** 4.0 and 4.1 must first go to 4.2, and only then to 4.3 or later
+  ([upgrade paths](https://www.rabbitmq.com/docs/upgrade#rabbitmq-version-upgradability)).
+- **There is no way back.** RabbitMQ does
+  [not support downgrades](https://www.rabbitmq.com/docs/upgrade#downgrades), and `docker/deploy.sh --rollback`
+  changes the app's image only.
 
 ## Edge rate limiting and WAF
 

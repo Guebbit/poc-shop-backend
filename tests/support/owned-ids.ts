@@ -163,6 +163,10 @@ export const NOT_A_LIST: readonly NotAList[] = [
     ...of('returns', ['GET /returns/options']).map((entry) => ({
         ...entry,
         reason: 'needs an orderId; the foreign id is held by OWNED_BODY (`GET /returns/options#orderId`)'
+    })),
+    ...of('personal-tokens', ['GET /account/personal-tokens/options']).map((entry) => ({
+        ...entry,
+        reason: 'what the caller may put on a token, worked out from the session; it reads no stored row'
     }))
 ];
 
