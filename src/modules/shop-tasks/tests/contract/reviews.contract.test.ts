@@ -18,6 +18,7 @@ import {
     canceledWithoutRefundOpening,
     consentDueOpening,
     creditNoteShortOpening,
+    creditedTwiceOpening,
     digitalCountryUnverifiedOpening,
     digitalNearPauseOpening,
     digitalPausedOpening,
@@ -139,7 +140,25 @@ const openings = (): ShopOpening[] => {
                 credited: '30.00',
                 uncovered: '10.00',
                 currency: 'EUR',
-                overRefunded: false
+                overRefunded: false,
+                byHandNotes: [{ number: '2030/000002', total: '30.00', reversible: false }]
+            },
+            NOW
+        ),
+        creditedTwiceOpening(
+            {
+                orderId: 'o1',
+                currency: 'EUR',
+                notes: [
+                    {
+                        number: '2030/000002',
+                        issuedAt: '2030-05-01T10:00:00.000Z',
+                        total: '15.00',
+                        byHand: true,
+                        reversible: true
+                    }
+                ],
+                units: [{ title: 'Book', credited: 2, back: 1 }]
             },
             NOW
         ),
@@ -229,6 +248,47 @@ describe('GET /tasks — the shop reviews', () => {
                 .filter((reason) => reason !== TaskReason.export_failed)
                 .toSorted()
         );
+    });
+
+    it('answers a double credit with an uncovered amount and no units, and a short one with no note by hand', async () => {
+        const { bearer } = await authenticateAs('admin');
+        await taskService.openSystemTask(
+            creditedTwiceOpening(
+                {
+                    orderId: 'o1',
+                    currency: 'EUR',
+                    notes: [],
+                    units: [],
+                    uncovered: '40.00'
+                },
+                NOW
+            ),
+            { eventId: 'uncovered' }
+        );
+        await taskService.openSystemTask(
+            creditNoteShortOpening(
+                {
+                    orderId: 'o2',
+                    paymentId: 'p4',
+                    asked: '40.00',
+                    credited: '30.00',
+                    uncovered: '10.00',
+                    currency: 'EUR',
+                    overRefunded: false,
+                    byHandNotes: []
+                },
+                NOW
+            ),
+            { eventId: 'no-hand-notes' }
+        );
+
+        const stored = await findAllTasks();
+        for (const task of stored)
+            await api()
+                .get(`/tasks/${String(task._id)}`)
+                .set('Authorization', bearer)
+                .expect(200);
+        expect(stored).toHaveLength(2);
     });
 
     it('keeps a figure object with nothing in it: a success that reported no figure', async () => {

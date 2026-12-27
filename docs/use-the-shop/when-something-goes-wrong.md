@@ -53,6 +53,7 @@ The shop does not guess in a case like these. It shows you what it knows, gives 
 | A new shop has no VAT rates at all                                     | [A shop with no rates](./when-something-goes-wrong-invoices-and-vat.md#no-rates-at-all)                     |
 | An e-invoice was rejected by the network                               | [An e-invoice was rejected](./when-something-goes-wrong-invoices-and-vat.md#einvoice-rejected)              |
 | A reissued invoice carries an adjustment line                          | [An adjustment line](./when-something-goes-wrong-invoices-and-vat.md#invoice-reissue-review)                |
+| A refund may have credited the same as a note issued by hand           | [Possible double credit](./when-something-goes-wrong-refunds.md#credited-twice)                             |
 | A credit note came out smaller than the refund                         | [A credit note smaller than the refund](./when-something-goes-wrong-invoices-and-vat.md#credit-note-short)  |
 | Recording a payment is refused: no VAT rate on the day it arrived      | [The payment day has no VAT rate](./when-something-goes-wrong-invoices-and-vat.md#payment-day-no-rate)      |
 | An invoice line needs a VAT category                                   | [A line's VAT category is unknown](./when-something-goes-wrong-invoices-and-vat.md#tax-category-review)     |

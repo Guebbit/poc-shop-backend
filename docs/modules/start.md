@@ -106,6 +106,7 @@ flowchart TD
     invoicing --> browser
     invoicing --> orders
     invoicing --> payments
+    invoicing --> returns
     invoicing --> shop
     invoicing --> site
     invoicing --> tax_rules
@@ -182,14 +183,14 @@ flowchart TD
 | `shop-tasks`      | cart, delivery, inventory, invoicing, notifications, orders, payments, products, returns, shop, stock-alerts, tasks, tax-rules, wishlist | —                                                                                                       |
 | `cart`            | addresses, delivery, inventory, invoicing, orders, payments, products, shop, tax-rules, users                                            | shop-tasks, wishlist                                                                                    |
 | `shop`            | site                                                                                                                                     | cart, delivery, inventory, invoicing, orders, payments, products, returns, shop-tasks, stats, tax-rules |
+| `invoicing`       | browser, orders, payments, returns, shop, site, tax-rules                                                                                | cart, shop-tasks, stats                                                                                 |
 | `users`           | access                                                                                                                                   | account, api-keys, cart, notifications, orders, personal-tokens, stock-alerts, tasks, zammad            |
-| `invoicing`       | browser, orders, payments, shop, site, tax-rules                                                                                         | cart, shop-tasks, stats                                                                                 |
 | `products`        | shop, tax-rules                                                                                                                          | cart, delivery, inventory, orders, shop-tasks, stock-alerts, wishlist                                   |
 | `inventory`       | products, shop                                                                                                                           | cart, delivery, orders, returns, shop-tasks, stock-alerts                                               |
 | `payments`        | orders, shop, tax-rules                                                                                                                  | cart, invoicing, returns, shop-tasks, stats                                                             |
+| `returns`         | delivery, inventory, orders, payments, shop                                                                                              | invoicing, shop-tasks, stats                                                                            |
 | `account`         | access, users                                                                                                                            | account-tasks, api-keys, orders, personal-tokens, zammad                                                |
 | `delivery`        | inventory, orders, products, shop                                                                                                        | cart, returns, shop-tasks                                                                               |
-| `returns`         | delivery, inventory, orders, payments, shop                                                                                              | shop-tasks, stats                                                                                       |
 | `tax-rules`       | shop                                                                                                                                     | cart, invoicing, orders, payments, products, shop-tasks                                                 |
 | `tasks`           | access, users                                                                                                                            | account-tasks, notifications, shop-tasks, zammad                                                        |
 | `access`          | —                                                                                                                                        | account, api-keys, notifications, tasks, users                                                          |

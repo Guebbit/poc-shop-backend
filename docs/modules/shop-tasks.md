@@ -63,6 +63,7 @@ flowchart LR
     delivery -. "shipment.shipped" .-> shop_tasks
     inventory -. "inventory.hold_orphaned" .-> shop_tasks
     invoicing -. "invoicing.credit_note_short" .-> shop_tasks
+    invoicing -. "invoicing.credited_twice" .-> shop_tasks
     invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
     invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
     invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks

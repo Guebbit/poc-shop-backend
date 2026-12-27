@@ -18,6 +18,7 @@ import { scrubReturnText } from './retention';
 import { mailReturnRequested, mailReturnDecided, mailReturnClosed } from './notify';
 import { returnedBuckets, returnedByProduct, returnedSeries } from './stats';
 import { returnsDigest } from './digest';
+import { unitsBackOf } from './units-back';
 
 export type { CreateReturnInput, CreateReturnOutcome } from './create';
 export type { ReceiveReturnInput } from './receive';
@@ -42,6 +43,7 @@ export const returnService = {
     returnedBuckets,
     returnedByProduct,
     returnedSeries,
+    unitsBackOf,
     collectPersonalData,
     mailReturnRequested,
     mailReturnDecided,

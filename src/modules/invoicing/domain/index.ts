@@ -24,3 +24,12 @@ export { buyerRetentionEnd, isBuyerRetentionOver, buyerRetentionScanBound } from
 export { stampOf, type StampRule } from './stamp';
 export { countsTowardDigitalThreshold, type DigitalLineFacts } from './digital';
 export { documentKindFor, type ConsumerInvoicePolicy } from './document-kind';
+export {
+    creditedTwice,
+    overCreditedProducts,
+    returnedInFull,
+    type CountedGoods,
+    type CountedNote,
+    type OverCreditedProduct,
+    type ReturnedInFull
+} from './credited-twice';

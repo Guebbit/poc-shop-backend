@@ -1,8 +1,9 @@
 /**
  * @module
  * `POST /orders/{id}/credit-notes`: staff issue a credit note for goods that came back or for a
- * goodwill amount. No money moves: a refund, when there is one, is made on the payment. The note
- * stays inside what the invoice has left per VAT row, and a request over it is refused, never capped.
+ * goodwill amount. No money moves: a settled refund issues its own credit note, so this is for a
+ * credit no refund will follow. The note stays inside what the invoice has left per VAT row, and a
+ * request over it is refused, never capped.
  *
  * @see docs/modules/invoicing.md#issuing-a-document
  */

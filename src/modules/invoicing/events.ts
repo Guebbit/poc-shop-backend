@@ -1,7 +1,7 @@
 /**
  * @module
- * Domain events this module emits, declared in `./asyncapi.domain-events.yaml`. All six go through
- * the outbox. Five are written in the transaction of the document they are about;
+ * Domain events this module emits, declared in `./asyncapi.domain-events.yaml`. All seven go through
+ * the outbox. Six are written in the transaction of the document they are about;
  * `line_category_blocked` in one of its own, after the correction it refused aborted.
  */
 
@@ -9,6 +9,9 @@ import type { DomainEventName } from '@kernel/events';
 
 /** See the `invoicing.credit_note_short` channel in `asyncapi.domain-events.yaml`. */
 export const INVOICING_CREDIT_NOTE_SHORT = 'invoicing.credit_note_short' satisfies DomainEventName;
+
+/** See the `invoicing.credited_twice` channel in `asyncapi.domain-events.yaml`. */
+export const INVOICING_CREDITED_TWICE = 'invoicing.credited_twice' satisfies DomainEventName;
 
 /** See the `invoicing.einvoice_rejected` channel in `asyncapi.domain-events.yaml`. */
 export const INVOICING_EINVOICE_REJECTED = 'invoicing.einvoice_rejected' satisfies DomainEventName;

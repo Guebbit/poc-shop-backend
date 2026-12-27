@@ -35,6 +35,7 @@ import {
 import { reencryptInvoices } from './reencrypt';
 import { eraseDueBuyers } from './retention';
 import { sweepTransmissions } from './transmission';
+import { returnedInFull } from './credited-twice';
 
 export type { RefundedInput } from './issue-credit-note';
 export type { BuyerErasureReport } from './retention';
@@ -57,6 +58,7 @@ export const invoicingService = {
     renderDebitNotePdf,
     moneyBuckets,
     stampDutyByQuarter,
+    returnedInFull,
     creditedLines,
     creditedUnits,
     digitalSalesCount,

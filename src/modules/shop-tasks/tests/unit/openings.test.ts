@@ -16,6 +16,7 @@ import {
     canceledWithoutRefundOpening,
     consentDueOpening,
     creditNoteShortOpening,
+    creditedTwiceOpening,
     digitalCountryUnverifiedOpening,
     digitalNearPauseOpening,
     digitalPausedOpening,
@@ -310,7 +311,8 @@ const ROWS: [TaskReason, ShopOpening | undefined, Expected][] = [
                 credited: '30.00',
                 uncovered: '10.00',
                 currency: 'EUR',
-                overRefunded: true
+                overRefunded: true,
+                byHandNotes: [{ number: '2030/000002', total: '30.00', reversible: true }]
             },
             NOW
         ),
@@ -322,10 +324,52 @@ const ROWS: [TaskReason, ShopOpening | undefined, Expected][] = [
                     credited: '30.00',
                     uncovered: '10.00',
                     currency: 'EUR',
-                    overRefunded: true
+                    overRefunded: true,
+                    byHandNotes: [{ number: '2030/000002', total: '30.00', reversible: true }]
                 }
             },
             links: [PAYMENT, ORDER],
+            routeSet: 'CreditNoteIssuing',
+            dueAt: inDays(5)
+        }
+    ],
+    [
+        TaskReason.credited_twice,
+        creditedTwiceOpening(
+            {
+                orderId: 'o1',
+                currency: 'EUR',
+                notes: [
+                    {
+                        number: '2030/000002',
+                        issuedAt: '2030-05-01T10:00:00.000Z',
+                        total: '15.00',
+                        byHand: true,
+                        reversible: true
+                    }
+                ],
+                units: [{ title: 'Book', credited: 2, back: 1 }]
+            },
+            NOW
+        ),
+        {
+            review: {
+                reason: TaskReason.credited_twice,
+                params: {
+                    currency: 'EUR',
+                    notes: [
+                        {
+                            number: '2030/000002',
+                            issuedAt: '2030-05-01T10:00:00.000Z',
+                            total: '15.00',
+                            byHand: true,
+                            reversible: true
+                        }
+                    ],
+                    units: [{ title: 'Book', credited: 2, back: 1 }]
+                }
+            },
+            links: [ORDER],
             routeSet: 'CreditNoteIssuing',
             dueAt: inDays(5)
         }

@@ -10,6 +10,7 @@ audience: [staff, owner]
 | Something odd happened                                              | Go to                                                                                                  |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | A refund is owed and the money must be paid back by hand            | [A refund owed by hand](#refund-owed-by-hand)                                                          |
+| A refund may have credited what a note by hand already did          | [Possible double credit](#credited-twice)                                                              |
 | A refund went out but its credit note is smaller                    | [A refund only partly on a credit note](#refund-partly-credited)                                       |
 | A credit note is owed and no refund will follow                     | [Issue a credit note yourself](#issue-credit-note)                                                     |
 | A warning says the goodwill-VAT window has passed                   | [A late goodwill refund](#late-goodwill)                                                               |
@@ -94,7 +95,17 @@ clear by itself: check the books.
 
 **What you see.** A to-do "Credit note smaller than the refund". The refund went out in full, but its credit note stops short: the invoice had less left than the refund (an earlier credit note, a deduction).
 
-**What to do.** The money is not the problem. Ask your accountant how the rest is documented, issue it with **Issue credit note** on the order page, then resolve the to-do.
+**What to do.** The money is not the problem. The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
+
+## Possible double credit {#credited-twice}
+
+**What you see.** A to-do "Possible double credit". A refund wrote its own credit note (or credit record, on an order with only a sale record), and a note issued by hand may already cover the same money or goods. The to-do lists the notes and, for goods, how many units of each product were credited and how many came back or were cancelled before shipping.
+
+**What to do.** For each note issued by hand: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. If every note is right, reverse nothing. Resolve the to-do when you have finished: a reversal does not close it. It closes by itself only once the whole payment is back and nothing is left invoiced.
+
+A note you issued by hand for money the bank took (a lost chargeback) still opens this, since money the bank took is no refund. If the note is right, resolve the to-do.
+
+**Whose job.** Whoever issues credit notes. → [A note by hand, then a refund's note](../modules/invoicing.md#credited-twice)
 
 ## Issue a credit note yourself {#issue-credit-note}
 

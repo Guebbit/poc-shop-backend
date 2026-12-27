@@ -20,6 +20,7 @@ import { invoicingService } from '@modules/invoicing';
 import {
     accountReviewOpening,
     canceledWithoutRefundOpening,
+    creditedTwiceOpening,
     creditNoteShortOpening,
     digitalCountryUnverifiedOpening,
     digitalNearPauseOpening,
@@ -96,6 +97,17 @@ const guarded = (name: string, work: () => Promise<void>): Promise<void> =>
         logger.error({ message: `shop-tasks: could not handle ${name}`, error });
         throw error;
     });
+
+/**
+ * Whether the refunds have returned the whole payment and left nothing invoiced: below it, or with
+ * something still to credit, a credit-note review stands. `invoicing` owns both facts.
+ *
+ * @param orderId - whose refunds and invoice are asked about
+ */
+const returnedInFull = (orderId: string) =>
+    invoicingService
+        .hasCreditLeft(orderId)
+        .then((left) => (left ? 'no' : invoicingService.returnedInFull(orderId)));
 
 /**
  * The legal deadline as a review states it: the rule, and the day on the shop's calendar.
@@ -216,7 +228,7 @@ export const shopTasks = {
             )
         ),
 
-    /** `payment.refunded` and `payment.refund_canceled`: the refund no longer owes anything. */
+    /** The refund no longer owes anything: `payment.refund_canceled`, and `payment.refunded` below. */
     onRefundClosed: (payload: { refundId: string }) =>
         guarded('refund closed', () =>
             taskService.clearSystemTasks(
@@ -228,6 +240,29 @@ export const shopTasks = {
                 { type: TaskLinkType.refund, id: payload.refundId }
             )
         ),
+
+    /**
+     * `payment.refunded`: closes the refund's own reviews, then, for the refund that brings the
+     * refunds to the whole payment, the credit-note reviews. Past the payment, the extra money is
+     * real, so a short one stays. `invoicing` subscribes first, so the refund's note is written.
+     */
+    onRefundSettled: (payload: DomainEventMap['payment.refunded']): Promise<void> =>
+        shopTasks
+            .onRefundClosed(payload)
+            .then(() =>
+                guarded('payment.refunded', () =>
+                    returnedInFull(payload.orderId).then((standing) =>
+                        standing === 'no'
+                            ? undefined
+                            : taskService.clearSystemTasks(
+                                  standing === 'exactly'
+                                      ? [TaskReason.credited_twice, TaskReason.credit_note_short]
+                                      : [TaskReason.credited_twice],
+                                  { type: TaskLinkType.order, id: payload.orderId }
+                              )
+                    )
+                )
+            ),
 
     /** `payment.amount_mismatch`: staff close it themselves once they know why. */
     onAmountMismatch: (payload: DomainEventMap['payment.amount_mismatch'], meta: DomainEventMeta) =>
@@ -439,21 +474,48 @@ export const shopTasks = {
                 )
         ),
 
-    /** `invoicing.credit_note_short`: a refund asked for more than the invoice had left. */
+    /**
+     * `invoicing.credit_note_short`: a refund asked for more than the invoice had left. A later
+     * short refund replaces the open review. An earlier refund's event can arrive after the one
+     * that completed the payment, so it opens nothing then.
+     */
     onCreditNoteShort: (
         payload: DomainEventMap['invoicing.credit_note_short'],
         meta: DomainEventMeta
     ) =>
         guarded('invoicing.credit_note_short', () =>
-            paymentService
-                .isOverRefunded(payload.paymentId)
-                .then((overRefunded) =>
-                    open(
-                        creditNoteShortOpening({ ...payload, overRefunded }, new Date()),
-                        orderWork(payload.orderId),
-                        meta
-                    )
-                )
+            returnedInFull(payload.orderId).then((standing) =>
+                standing === 'exactly'
+                    ? undefined
+                    : paymentService
+                          .isOverRefunded(payload.paymentId)
+                          .then((overRefunded) =>
+                              open(
+                                  creditNoteShortOpening({ ...payload, overRefunded }, new Date()),
+                                  orderWork(payload.orderId),
+                                  meta,
+                                  { replaceOpen: true }
+                              )
+                          )
+            )
+        ),
+
+    /**
+     * `invoicing.credited_twice`: a refund's note may repeat one issued by hand. Asked again for the
+     * same reason as above: with the whole payment back there is nothing to check.
+     */
+    onCreditedTwice: (payload: DomainEventMap['invoicing.credited_twice'], meta: DomainEventMeta) =>
+        guarded('invoicing.credited_twice', () =>
+            returnedInFull(payload.orderId).then((standing) =>
+                standing === 'no'
+                    ? open(
+                          creditedTwiceOpening(payload, new Date()),
+                          orderWork(payload.orderId),
+                          meta,
+                          { replaceOpen: true }
+                      )
+                    : undefined
+            )
         ),
 
     /** `invoicing.einvoice_rejected`: the network refused an invoice. */

@@ -118,7 +118,7 @@ the same number and date go out again. If the buyer's side refused it, correct t
 
 **What you see.** A to-do "Credit note smaller than the refund". A refund was bigger than what its invoice still stands for, so its credit note was capped or not written.
 
-**What to do.** Ask your accountant how to document the rest, issue what is owed by hand with **Issue credit note** on the order page, then resolve the to-do.
+**What to do.** The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
 
 **Whose job.** Whoever issues credit notes.
 

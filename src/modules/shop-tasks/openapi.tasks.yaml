@@ -24,6 +24,7 @@ x-extends:
         - tax_rate_missing
         - consent_due
         - credit_note_short
+        - credited_twice
         - canceled_without_refund
         - einvoice_rejected
         - digital_cross_border_paused
@@ -47,6 +48,7 @@ x-extends:
         - TaskReviewTaxRateMissing
         - TaskReviewConsentDue
         - TaskReviewCreditNoteShort
+        - TaskReviewCreditedTwice
         - TaskReviewCanceledWithoutRefund
         - TaskReviewEinvoiceRejected
         - TaskReviewDigitalCrossBorderPaused
@@ -252,7 +254,7 @@ components:
         TaskCreditNoteShortParams:
             type: object
             additionalProperties: false
-            required: [asked, credited, uncovered, currency, overRefunded]
+            required: [asked, credited, uncovered, currency, overRefunded, byHandNotes]
             properties:
                 asked:
                     type: string
@@ -264,6 +266,63 @@ components:
                     type: string
                 overRefunded:
                     type: boolean
+                byHandNotes:
+                    type: array
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [number, total, reversible]
+                        properties:
+                            number:
+                                type: string
+                            total:
+                                type: string
+                            reversible:
+                                type: boolean
+                                description: Whether staff can reverse the note with a debit note; false once the refunds returned the whole payment.
+
+        TaskCreditedTwiceParams:
+            type: object
+            additionalProperties: false
+            required: [currency, notes, units]
+            properties:
+                currency:
+                    type: string
+                notes:
+                    type: array
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [number, issuedAt, total, byHand, reversible]
+                        properties:
+                            number:
+                                type: string
+                            issuedAt:
+                                type: string
+                                format: date-time
+                            total:
+                                type: string
+                            byHand:
+                                type: boolean
+                            reversible:
+                                type: boolean
+                                description: Whether staff could reverse the note when the event was written.
+                units:
+                    type: array
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [title, credited, back]
+                        properties:
+                            title:
+                                type: string
+                            credited:
+                                type: integer
+                            back:
+                                type: integer
+                uncovered:
+                    type: string
+                    description: Gross of the refund left without a credit note; absent when there is none.
 
         TaskEinvoiceRejectedParams:
             type: object
@@ -566,6 +625,18 @@ components:
                     enum: [credit_note_short]
                 params:
                     $ref: '#/components/schemas/TaskCreditNoteShortParams'
+
+        TaskReviewCreditedTwice:
+            type: object
+            additionalProperties: false
+            required: [reason, params]
+            description: A refund's credit note may repeat a note staff issued by hand.
+            properties:
+                reason:
+                    type: string
+                    enum: [credited_twice]
+                params:
+                    $ref: '#/components/schemas/TaskCreditedTwiceParams'
 
         TaskReviewCanceledWithoutRefund:
             type: object

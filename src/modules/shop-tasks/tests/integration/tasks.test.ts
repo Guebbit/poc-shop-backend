@@ -146,7 +146,24 @@ const CREDIT_SHORT: DomainEventMap['invoicing.credit_note_short'] = {
     asked: '30.00',
     credited: '10.00',
     uncovered: '20.00',
-    currency: 'EUR'
+    currency: 'EUR',
+    byHandNotes: []
+};
+
+/** A refund's note that may repeat a note staff issued by hand. */
+const DOUBLED: DomainEventMap['invoicing.credited_twice'] = {
+    orderId: ORDER,
+    currency: 'EUR',
+    notes: [
+        {
+            number: '2031-000001',
+            issuedAt: '2031-01-02T10:00:00.000Z',
+            total: '15.00',
+            byHand: true,
+            reversible: true
+        }
+    ],
+    units: [{ title: 'Book', credited: 2, back: 1 }]
 };
 
 /** An invoice the e-invoice network refused. */
@@ -321,6 +338,13 @@ const OPENERS = [
                 eventId: nextEventId()
             }),
         TaskReason.credit_note_short,
+        'CreditNoteIssuing',
+        `orders/${ORDER}`
+    ],
+    [
+        'invoicing.credited_twice',
+        () => emitDomainEvent('invoicing.credited_twice', DOUBLED, { eventId: nextEventId() }),
+        TaskReason.credited_twice,
         'CreditNoteIssuing',
         `orders/${ORDER}`
     ],
@@ -1657,9 +1681,121 @@ describe('the invoicing to-dos', () => {
             credited: '10.00',
             uncovered: '20.00',
             currency: 'EUR',
-            overRefunded: false
+            overRefunded: false,
+            byHandNotes: []
         });
     });
+
+    it('replaces the open short-credit review when a later refund is short by another amount', async () => {
+        await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, {
+            eventId: nextEventId()
+        });
+
+        await emitDomainEvent(
+            'invoicing.credit_note_short',
+            { ...CREDIT_SHORT, refundId: 'ref2', uncovered: '5.00' },
+            { eventId: nextEventId() }
+        );
+
+        const tasks = await allTasks();
+        const open = tasks.filter((task) => task.status === TaskStatus.new);
+        expect(open).toHaveLength(1);
+        expect(figuresOf(open[0])).toMatchObject({ uncovered: '5.00' });
+    });
+
+    it('replaces the open double-credit review when the figures changed, and only touches it when not', async () => {
+        await emitDomainEvent('invoicing.credited_twice', DOUBLED, { eventId: nextEventId() });
+        await emitDomainEvent('invoicing.credited_twice', DOUBLED, { eventId: nextEventId() });
+        expect(await allTasks()).toHaveLength(1);
+
+        await emitDomainEvent(
+            'invoicing.credited_twice',
+            { ...DOUBLED, uncovered: '40.00' },
+            { eventId: nextEventId() }
+        );
+
+        const tasks = await allTasks();
+        const open = tasks.filter((task) => task.status === TaskStatus.new);
+        expect(tasks).toHaveLength(2);
+        expect(open).toHaveLength(1);
+        expect(figuresOf(open[0])).toMatchObject({ uncovered: '40.00' });
+    });
+
+    it.each([
+        [
+            'closes both',
+            'exactly the payment, nothing left',
+            'exactly',
+            false,
+            ['cleared', 'cleared']
+        ],
+        ['closes only the double-credit', 'above the payment', 'above', false, ['cleared', 'new']],
+        [
+            'leaves open both',
+            'exactly the payment, something left',
+            'exactly',
+            true,
+            ['new', 'new']
+        ],
+        ['leaves open both', 'below the payment', 'no', false, ['new', 'new']]
+    ] as const)(
+        '%s credit reviews once the refunds are %s',
+        async (_outcome, _refunds, standing, left, expected) => {
+            jest.spyOn(invoicingService, 'returnedInFull').mockResolvedValue('no');
+            jest.spyOn(invoicingService, 'hasCreditLeft').mockResolvedValue(false);
+            await emitDomainEvent('invoicing.credited_twice', DOUBLED, { eventId: nextEventId() });
+            await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, {
+                eventId: nextEventId()
+            });
+            jest.spyOn(invoicingService, 'returnedInFull').mockResolvedValue(standing);
+            jest.spyOn(invoicingService, 'hasCreditLeft').mockResolvedValue(left);
+
+            await emitDomainEvent(
+                'payment.refunded',
+                { ...REFUND, full: false },
+                { eventId: nextEventId() }
+            );
+
+            const tasks = await allTasks();
+            expect(
+                tasks.map((task) => (task.status === TaskStatus.new ? 'new' : task.resolution))
+            ).toEqual(expected);
+        }
+    );
+
+    it.each([
+        ['opens no', 'exactly the payment', 'exactly', 0],
+        ['opens no', 'above the payment', 'above', 0],
+        ['opens a', 'below the payment', 'no', 1]
+    ] as const)(
+        '%s double-credit review for a late event once the refunds are %s',
+        async (_outcome, _refunds, standing, expected) => {
+            jest.spyOn(invoicingService, 'returnedInFull').mockResolvedValue(standing);
+            jest.spyOn(invoicingService, 'hasCreditLeft').mockResolvedValue(false);
+
+            await emitDomainEvent('invoicing.credited_twice', DOUBLED, { eventId: nextEventId() });
+
+            expect(await allTasks()).toHaveLength(expected);
+        }
+    );
+
+    it.each([
+        ['exactly', 0],
+        ['above', 1],
+        ['no', 1]
+    ] as const)(
+        'for a late event, opens a short-credit review unless the refunds are exactly the payment (%s)',
+        async (standing, expected) => {
+            jest.spyOn(invoicingService, 'returnedInFull').mockResolvedValue(standing);
+            jest.spyOn(invoicingService, 'hasCreditLeft').mockResolvedValue(false);
+
+            await emitDomainEvent('invoicing.credit_note_short', CREDIT_SHORT, {
+                eventId: nextEventId()
+            });
+
+            expect(await allTasks()).toHaveLength(expected);
+        }
+    );
 
     it('says so when the payment is also over-refunded', async () => {
         jest.spyOn(paymentService, 'isOverRefunded').mockResolvedValue(true);

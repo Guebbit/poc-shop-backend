@@ -123,9 +123,10 @@ paths:
             summary: Issue a credit note by hand (staff)
             description: >-
                 Issues a credit note for goods that came back, or for a goodwill amount, plus a reason. No money
-                moves: the refund, when there is one, is made on the payment. The note stays inside what the invoice
-                has left per VAT category and rate; a request over it is a 422. On an order that has only a sale
-                record it writes a credit record instead. Needs `create:CreditNote` and a recent re-authentication
+                moves: a refund issues its own credit note, so this is for a credit no refund will follow. The
+                note stays inside what the invoice has left per VAT category and rate; a request over it is a
+                422. On an order that has only a sale record it writes a credit record instead. Needs
+                `create:CreditNote` and a recent re-authentication
                 (`REAUTH_REQUIRED`). Safe to retry with an `Idempotency-Key`: the same key answers with the same
                 note and issues no second one.
             operationId: createOrderCreditNote
