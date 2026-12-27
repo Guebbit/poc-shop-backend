@@ -1303,6 +1303,7 @@ export const purchaseHoldRepository: {
         now: Date
     ) => Promise<boolean>;
     claimReview: (userId: string, now: Date, session?: ClientSession) => Promise<boolean>;
+    closeReview: (userId: string, closedAt: Date) => Promise<boolean>;
     placeStaffHold: (
         userId: string,
         hold: StaffHoldFields,
@@ -1430,6 +1431,25 @@ export const purchaseHoldRepository: {
                 )
                 .exec()
         ),
+
+    /**
+     * Clear a review flag raised at or before `closedAt` and restart the count from that moment, never
+     * earlier than it already restarts. A hold in force is left alone. One conditional update, so a
+     * late redelivery cannot clear a newer flag.
+     *
+     * @param userId - the account
+     * @param closedAt - when staff closed the review
+     * @returns whether this call cleared a flag
+     */
+    closeReview: (userId, closedAt) =>
+        purchaseHoldModel
+            .updateOne(
+                { userId: toObjectId(userId), flaggedAt: { $lte: closedAt } },
+                // https://www.mongodb.com/docs/manual/reference/operator/update/max/
+                { $max: { resetAt: closedAt }, $unset: { flaggedAt: 1 } }
+            )
+            .exec()
+            .then(({ modifiedCount }) => modifiedCount > 0),
 
     /**
      * End the hold and clear the flag, restarting the count from `now`. Conditional: only a row with

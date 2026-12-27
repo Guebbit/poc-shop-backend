@@ -1,6 +1,6 @@
 /**
  * @module
- * Turning a frozen invoice or credit note into its PDF bytes — the one place either document
+ * Turning a frozen invoice, credit note or debit note into its PDF bytes — the one place any document
  * reaches {@link resolveEInvoicingProvider}, so a controller never has to know the port exists.
  *
  * Rendered on the FIRST download, not at issue (an invoice nobody opens costs no Chromium and no
@@ -14,28 +14,49 @@ import { invoicingConfig } from '../config';
 import { decryptInvoiceParty, type InvoiceDocumentKind } from '../pii';
 import { resolveEInvoicingProvider } from '../providers';
 import type { EInvoicingDocument, EInvoicingDocumentKind } from '../providers';
-import type { InvoiceDocument, CreditNoteDocument } from '../model';
+import type { InvoiceDocument, CreditNoteDocument, DebitNoteDocument } from '../model';
+
+/** The port's kind of each stored kind. */
+const EINVOICING_KIND = {
+    invoice: 'invoice',
+    sale_record: 'saleRecord',
+    credit_note: 'creditNote',
+    credit_record: 'creditRecord',
+    debit_note: 'debitNote',
+    debit_record: 'debitRecord'
+} as const satisfies Record<
+    InvoiceDocument['kind'] | CreditNoteDocument['kind'] | DebitNoteDocument['kind'],
+    EInvoicingDocumentKind
+>;
 
 /**
  * A frozen document as the provider port needs it — see `FrozenTaxDocument`. The one place the
  * stored address is decrypted: a render or a send is the only reader of its plaintext.
  *
- * @param document - the stored invoice, sale record, credit note or credit record
+ * @param document - the stored invoice, sale record, credit note, credit record, debit note or debit record
  * @param kind - which collection holds `document`, for the address's AAD
  */
 export const einvoicingDocumentOf = (
-    document: InvoiceDocument | CreditNoteDocument,
+    document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument,
     kind: InvoiceDocumentKind
 ): EInvoicingDocument => ({
     id: String(document._id),
-    kind: ((): EInvoicingDocumentKind => {
-        if (kind === 'invoice') return document.kind === 'sale_record' ? 'saleRecord' : 'invoice';
-        return document.kind === 'credit_record' ? 'creditRecord' : 'creditNote';
-    })(),
-    ...(kind === 'credit-note' && 'invoiceNumber' in document
+    kind: EINVOICING_KIND[document.kind],
+    // Narrowed by the kind: only the credit side and the debit side name the invoice they belong to.
+    ...(document.kind === 'credit_note' || document.kind === 'credit_record'
         ? {
               reversalOf: {
                   number: document.invoiceNumber,
+                  reason: document.reason,
+                  ...(document.returnCode === undefined ? {} : { returnCode: document.returnCode })
+              }
+          }
+        : {}),
+    ...(document.kind === 'debit_note' || document.kind === 'debit_record'
+        ? {
+              debitOf: {
+                  invoiceNumber: document.invoiceNumber,
+                  creditNoteNumber: document.reversesCreditNoteNumber,
                   reason: document.reason,
                   ...(document.returnCode === undefined ? {} : { returnCode: document.returnCode })
               }
@@ -143,4 +164,14 @@ export const renderInvoicePdf = (invoice: InvoiceDocument): Promise<Buffer> =>
 export const renderCreditNotePdf = (creditNote: CreditNoteDocument): Promise<Buffer> =>
     storedOrRendered(storedDocumentName('credit-note', creditNote._id), () =>
         resolveEInvoicingProvider().render(einvoicingDocumentOf(creditNote, 'credit-note'))
+    );
+
+/**
+ * Renders one issued debit note's (or debit record's) PDF, printing which credit note it cancels.
+ * @param debitNote - the debit note to render
+ * @returns the rendered artefact's bytes
+ */
+export const renderDebitNotePdf = (debitNote: DebitNoteDocument): Promise<Buffer> =>
+    storedOrRendered(storedDocumentName('debit-note', debitNote._id), () =>
+        resolveEInvoicingProvider().render(einvoicingDocumentOf(debitNote, 'debit-note'))
     );

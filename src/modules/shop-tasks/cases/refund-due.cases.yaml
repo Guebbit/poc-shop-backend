@@ -1,0 +1,90 @@
+# When a refund to-do is due: a day before the law's limit or the payments window, whichever comes
+# first; with no legal limit, the window. A refund a bank dispute had held back is never already past:
+# once the day before has gone, it is due at the limit or the window, whichever comes first, and at the
+# window when the limit has gone too.
+# Both backends must answer these the same.
+#
+#   now               when the to-do is opened
+#   attentionMinutes  the payments window
+#   legalDueBy        the last instant the law allows; absent = the law sets no limit
+#   afterDispute      the refund waited for a dispute to end
+#   dueAt             the expected answer
+cases:
+    - {
+          name: with no legal limit the window applies,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          afterDispute: false,
+          dueAt: '2030-05-01T11:00:00Z'
+      }
+    - {
+          name: a limit far ahead leaves the window in charge,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          legalDueBy: '2030-05-15T10:00:00Z',
+          afterDispute: false,
+          dueAt: '2030-05-01T11:00:00Z'
+      }
+    - {
+          name: a day before the limit comes first when the window reaches past it,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 10080,
+          legalDueBy: '2030-05-04T10:00:00Z',
+          afterDispute: false,
+          dueAt: '2030-05-03T10:00:00Z'
+      }
+    - {
+          name: a limit under a day away is already due,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          legalDueBy: '2030-05-01T22:00:00Z',
+          afterDispute: false,
+          dueAt: '2030-04-30T22:00:00Z'
+      }
+    - {
+          name: a limit already past stays past,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          legalDueBy: '2030-04-20T10:00:00Z',
+          afterDispute: false,
+          dueAt: '2030-04-19T10:00:00Z'
+      }
+    - {
+          name: after a dispute a day before the limit still comes first,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 10080,
+          legalDueBy: '2030-05-04T10:00:00Z',
+          afterDispute: true,
+          dueAt: '2030-05-03T10:00:00Z'
+      }
+    - {
+          name: after a dispute a limit already past gives the window,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          legalDueBy: '2030-04-20T10:00:00Z',
+          afterDispute: true,
+          dueAt: '2030-05-01T11:00:00Z'
+      }
+    - {
+          name: after a dispute a limit under a day away that the window reaches past is the due date,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 10080,
+          legalDueBy: '2030-05-01T22:00:00Z',
+          afterDispute: true,
+          dueAt: '2030-05-01T22:00:00Z'
+      }
+    - {
+          name: after a dispute a limit under a day away but past the window gives the window,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          legalDueBy: '2030-05-01T22:00:00Z',
+          afterDispute: true,
+          dueAt: '2030-05-01T11:00:00Z'
+      }
+    - {
+          name: after a dispute with no legal limit the window applies,
+          now: '2030-05-01T10:00:00Z',
+          attentionMinutes: 60,
+          afterDispute: true,
+          dueAt: '2030-05-01T11:00:00Z'
+      }

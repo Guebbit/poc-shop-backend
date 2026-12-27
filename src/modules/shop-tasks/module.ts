@@ -34,6 +34,7 @@ import {
     INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE,
     INVOICING_EINVOICE_REJECTED,
     INVOICING_INVOICE_REISSUED_ADJUSTED,
+    INVOICING_LINE_CATEGORY_BLOCKED,
     INVOICING_STAMP_OUTSIDE_SDI
 } from '@modules/invoicing';
 import {
@@ -60,6 +61,7 @@ import {
 } from '@modules/payments';
 import { RETURN_CLOSED_BY_HAND, RETURN_REQUESTED } from '@modules/returns';
 import { STOCK_ALERT_SENT } from '@modules/stock-alerts';
+import { TASK_CLOSED } from '@modules/tasks';
 import { TAX_RATE_ADDED } from '@modules/tax-rules';
 import { WISHLIST_ITEMS_REMOVED } from '@modules/wishlist';
 import { shopTasksConfig } from './config';
@@ -122,6 +124,7 @@ export default {
             INVOICING_INVOICE_REISSUED_ADJUSTED,
             shopTasksService.onInvoiceReissuedAdjusted
         );
+        onDomainEvent(INVOICING_LINE_CATEGORY_BLOCKED, shopTasksService.onLineCategoryBlocked);
         onDomainEvent(ORDER_LINE_CATEGORY_UNRESOLVED, shopTasksService.onLineCategoryUnresolved);
         onDomainEvent(INVOICING_STAMP_OUTSIDE_SDI, shopTasksService.onStampOutsideSdi);
         onDomainEvent(SHIPMENT_SHIPPED, shopTasksService.onShipped);
@@ -142,6 +145,7 @@ export default {
         onDomainEvent(ORDER_PURCHASE_HOLD_PLACED, shopTasksService.onPurchaseHoldPlaced);
         onDomainEvent(PURCHASE_HOLD_REVIEW_FLAGGED, shopTasksService.onReviewFlagged);
         onDomainEvent(PURCHASE_HOLD_REVIEW_CLEARED, shopTasksService.onReviewCleared);
+        onDomainEvent(TASK_CLOSED, shopTasksService.onTaskClosed);
         onDomainEvent(RETURN_REQUESTED, shopTasksService.onReturnRequested);
     },
     locales: path.join(__dirname, 'locales'),

@@ -7,7 +7,7 @@
  * @see docs/modules/account-tasks.md#its-neighbourhood
  */
 
-import { TaskKind, TaskLinkType } from '@types';
+import { TaskLinkType, TaskReason } from '@types';
 import { logger } from '@infrastructure/adapters/logger';
 import { fillPath, linkTemplate, ownLinkRows } from '@infrastructure/http/frontend-link';
 import type { DomainEventMap, DomainEventMeta } from '@kernel/events';
@@ -47,7 +47,7 @@ export const accountTasks = {
     /** `account.export_ready`: a later export is what closes an earlier failure. */
     onExportReady: (payload: DomainEventMap['account.export_ready']) =>
         guarded('account.export_ready', () =>
-            taskService.clearSystemTasks([TaskKind.export_failed], {
+            taskService.clearSystemTasks([TaskReason.export_failed], {
                 type: TaskLinkType.user,
                 id: payload.userId
             })

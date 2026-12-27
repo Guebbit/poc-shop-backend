@@ -66,6 +66,7 @@ flowchart LR
     invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
     invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
     invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
+    invoicing -. "invoicing.line_category_blocked" .-> shop_tasks
     invoicing -. "invoicing.stamp_outside_sdi" .-> shop_tasks
     orders -. "order.canceled" .-> shop_tasks
     orders -. "order.line_category_unresolved" .-> shop_tasks
@@ -88,6 +89,7 @@ flowchart LR
     returns -. "return.closed_by_hand" .-> shop_tasks
     returns -. "return.requested" .-> shop_tasks
     stock_alerts -. "stock_alert.sent" .-> shop_tasks
+    tasks -. "task.closed" .-> shop_tasks
     tax_rules -. "tax_rate.added" .-> shop_tasks
     wishlist -. "wishlist.items_removed" .-> shop_tasks
 
@@ -108,8 +110,8 @@ flowchart LR
 `tasks` and `notifications` ship with every project: the contact form, the staff to-do inbox and the
 bell. Everything that talks about orders, payments, stock or deliveries lives here instead, so
 removing the shop removes it cleanly. The core never names a shop thing: this module adds its own
-to-do kinds, categories and notice codes to the contract by **fragments**, and hands its own routing
-to the core with each call.
+review reasons, outcomes, categories and notice codes to the contract by **fragments**, and hands its
+own routing to the core with each call.
 
 ```mermaid
 flowchart LR
@@ -117,14 +119,19 @@ flowchart LR
     S -->|"openSystemTask / clearSystemTasks"| T["tasks"]
     S -->|"create / notifyStaff<br/>writeSummary / clearSummary"| N["notifications"]
     T -. "task.opened · task.due_soon · task.overdue" .-> N
+    T -. "task.closed" .-> S
     S -. "x-extends" .-> C["contract fragments<br/>openapi.tasks.yaml<br/>openapi.notifications.yaml<br/>asyncapi.notifications.yaml"]
 ```
 
 ## The shop's to-dos {#the-shop-s-to-dos}
 
 One task per situation, opened by the event that starts it and cleared by the event that ends it.
-The dedup, the replay rules and the overdue sweep are the engine's: see
-[System tasks](./tasks.md#system-tasks).
+Each is a task of kind `review` with its own reason. The dedup, the replay rules and the overdue
+sweep are the engine's: see [System tasks](./tasks.md#system-tasks).
+
+A staff close by hand is announced too (`task.closed`), and this module reacts to one: closing the
+review `account_review` clears the account's review flag
+([purchase holds](./orders-withdrawal-and-hold.md)), so a later problem flags the account again.
 
 Full detail: [Shop to-dos by situation](./shop-tasks-todos.md#the-shop-s-to-dos).
 
@@ -179,5 +186,5 @@ Full detail: [Shop-tasks notices, digest and badge](./shop-tasks-notices.md#who-
 - [Shop to-dos by situation](./shop-tasks-todos.md) — a deeper page of this module
 - [Tasks](./tasks.md) — the engine these openers feed
 - [Notifications](./notifications.md) — the inbox, the bell and the work-notice engine
-- [Extending another module's contract](../build/contract-fragmentation.md#extending-another-modules-contract) — how the kinds and codes reach the contract
+- [Extending another module's contract](../build/contract-fragmentation.md#extending-another-modules-contract) — how the reasons and codes reach the contract
 - [Email & PDF Rendering](../understand/email-and-rendering.md) — the digest mail

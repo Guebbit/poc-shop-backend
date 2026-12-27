@@ -12,6 +12,10 @@ import { createUser } from '@modules/users/tests/factories';
  * `invoicingService`: only this module's own `payment.refunded` listener runs it in production.
  */
 export { issueCreditNote } from '../services/issue-credit-note';
+
+/** Staff's own two writes, for a sibling's test of what reads a goodwill note and its reversal. */
+export { issueCreditByHand } from '../services/credit-by-hand';
+export { reverseCreditNote } from '../services/reverse-credit-note';
 import { invoicingRepository, invoicingSettingRepository } from '../repository';
 import type { InvoicingSettingRow } from '../model';
 

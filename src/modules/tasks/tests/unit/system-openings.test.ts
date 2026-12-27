@@ -5,27 +5,30 @@
  */
 
 import { PERMISSION_SETS } from '@kernel/permissions';
-import { TaskKind, TaskLinkType } from '@types';
+import { TaskKind, TaskLinkType, TaskReason } from '@types';
 import { clear, openKeyOf, type SystemOpening } from '../../domain';
 
 /** The instant openings are judged at. */
 const NOW = new Date('2030-05-01T10:00:00Z');
 
-/** A sample opening of a kind `tasks` owns. */
+/** A sample opening of the reason `tasks` owns. */
 const opening: SystemOpening = {
-    kind: TaskKind.export_failed,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.export_failed },
     routeSet: 'UserErasure',
-    link: { type: TaskLinkType.user, id: 'u1' },
-    subject: 's',
-    message: 'm',
+    links: [{ type: TaskLinkType.user, id: 'u1' }],
     dueAt: NOW
 };
 
 describe('an opening', () => {
-    it('names a real kind and a declared route set, and its key is kind, type and id', () => {
-        expect(Object.values(TaskKind)).toContain(opening.kind);
+    it('names a declared reason and route set, and carries no text', () => {
+        expect(Object.values(TaskReason)).toContain(opening.review.reason);
         expect(PERMISSION_SETS.map((set) => set.name)).toContain(opening.routeSet);
-        expect(openKeyOf(opening.kind, opening.link)).toBe('export_failed:user:u1');
+        expect(openKeyOf(opening.review.reason, opening.links)).toBe(
+            'review:export_failed:user:u1'
+        );
+        expect(Object.keys(opening)).not.toContain('subject');
+        expect(Object.keys(opening)).not.toContain('message');
     });
 });
 
@@ -34,6 +37,12 @@ describe('clear — the system closes what the situation no longer owes', () => 
         expect(clear(NOW)).toEqual({
             set: { status: 'resolved', resolution: 'cleared', closedAt: NOW },
             unset: ['openKey']
+        });
+    });
+
+    it('stores the outcome when one is given', () => {
+        expect(clear(NOW, { code: 'replaced' }).set).toMatchObject({
+            outcome: { code: 'replaced' }
         });
     });
 });

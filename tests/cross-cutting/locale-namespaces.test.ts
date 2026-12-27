@@ -50,15 +50,21 @@ const moduleKeys = (): Map<string, string[]> => {
 /**
  * Namespaces more than one module writes into.
  *
- * - `tasks.task-kind.` and `tasks.task-category.`: the names belong to the staff mail that words
- *   them (`notifications`), the values to whoever adds a kind or a category (`shop-tasks`).
+ * - `tasks.task-kind.`, `tasks.task-category.` and `tasks.review-reason.`: the names belong to the
+ *   staff mail that words them (`notifications`), the values to whoever adds a category or a reason
+ *   (`shop-tasks`).
  * - `validation.attributes.`: a field's label is shared when two or more modules take the field; otherwise
  *   it belongs to the one module whose request takes it.
  *
  * So the PREFIX is co-owned while each KEY is still claimed by exactly one module (the test above
  * this one).
  */
-const CO_OWNED_NAMESPACES = ['tasks.task-kind.', 'tasks.task-category.', 'validation.attributes.'];
+const CO_OWNED_NAMESPACES = [
+    'tasks.task-kind.',
+    'tasks.task-category.',
+    'tasks.review-reason.',
+    'validation.attributes.'
+];
 
 describe('locale namespaces across modules', () => {
     it('finds dictionaries in every module that ships copy', () => {

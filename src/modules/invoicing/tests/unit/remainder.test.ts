@@ -5,7 +5,15 @@
  * makes the row come out exactly. Pure data in, lines out;
  * `src/modules/invoicing/tests/integration/correct-invoice.test.ts` covers it through a real correction.
  */
-import { remainderParts, type CreditableInvoice, type GrossRow } from '../../domain';
+import { toMinorUnits } from '@domain-primitives/money';
+import {
+    blockingOnRow,
+    remainderParts,
+    type BlockableNote,
+    type CreditableInvoice,
+    type FrozenLine,
+    type GrossRow
+} from '../../domain';
 
 /** An S row of a summary. */
 const row = (rate: number, grossAmount: string): GrossRow => ({ category: 'S', rate, grossAmount });
@@ -152,5 +160,84 @@ describe('remainderParts', () => {
         const everything = [{ taxSummary: invoice.taxSummary, shippingByRate: [], lines: [] }];
 
         expect(remainderParts(invoice, everything, 'Adjusts')).toBeUndefined();
+    });
+});
+
+/** A line with no product, as goodwill, a refund with no goods, a spill or an adjustment writes it. */
+const noProduct = (taxRate: number, unitPrice: string, quantity = 1): FrozenLine => ({
+    title: 'Goodwill',
+    quantity,
+    unitPrice,
+    taxRate
+});
+
+/** A credit note holding `lines`. */
+const note = (number: string, lines: FrozenLine[], reversible = true): BlockableNote => ({
+    id: `id-${number}`,
+    number,
+    total: toMinorUnits('40.00', 'EUR'),
+    reversible,
+    lines
+});
+
+describe('blockingOnRow', () => {
+    it('is nothing when no note holds an amount of no product', () => {
+        expect(blockingOnRow(invoice, [], X)).toBeUndefined();
+    });
+
+    it('names a goodwill note on the fixed product’s row, with its amount there and its total', () => {
+        const block = blockingOnRow(invoice, [note('CN-1', [noProduct(0.22, '20.00')])], X);
+
+        expect(
+            block?.notes.map((blocking) => [blocking.number, blocking.amount, blocking.total])
+        ).toEqual([['CN-1', toMinorUnits('20.00', 'EUR'), toMinorUnits('40.00', 'EUR')]]);
+        expect(block?.adjustment).toBeUndefined();
+    });
+
+    it('ignores a note whose no-product amount sits on another row', () => {
+        expect(
+            blockingOnRow(invoice, [note('CN-1', [noProduct(0.1, '20.00')])], X)
+        ).toBeUndefined();
+    });
+
+    it('ignores a return note’s goods line: it retags by product', () => {
+        const goods: FrozenLine = {
+            productId: X,
+            title: 'X',
+            quantity: 1,
+            unitPrice: '100.00',
+            taxRate: 0.22,
+            returnedUnits: 1
+        };
+
+        expect(blockingOnRow(invoice, [note('CN-1', [goods])], X)).toBeUndefined();
+    });
+
+    it('counts a spill line of a return note, a refund with no goods and a note staff cannot reverse alike', () => {
+        const block = blockingOnRow(
+            invoice,
+            [
+                note('CN-1', [noProduct(0.22, '5.00')]),
+                note('CN-2', [noProduct(0.22, '7.00')], false)
+            ],
+            X
+        );
+
+        expect(block?.notes.map((blocking) => [blocking.number, blocking.reversible])).toEqual([
+            ['CN-1', true],
+            ['CN-2', false]
+        ]);
+    });
+
+    it('names an adjustment line of the invoice itself on the row, signed', () => {
+        const reissued: CreditableInvoice = {
+            ...invoice,
+            lines: [...invoice.lines, noProduct(0.22, '20.00', -1)]
+        };
+
+        const block = blockingOnRow(reissued, [], X);
+
+        expect(block?.notes).toEqual([]);
+        expect(block?.adjustment).toBe(toMinorUnits('-20.00', 'EUR'));
     });
 });

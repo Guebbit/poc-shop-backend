@@ -8,8 +8,15 @@
 
 export { creditShares } from './credit-shares';
 export type { CreditableInvoice, RefundedGoods, CreditSplit } from './credit-shares';
-export { remainderParts, returnedUnitsOf } from './remainder';
-export type { Remainder, Adjustment, CreditedPart } from './remainder';
+export { blockingOnRow, remainderParts, returnedUnitsOf } from './remainder';
+export type {
+    Remainder,
+    Adjustment,
+    CreditedPart,
+    BlockableNote,
+    LineCategoryBlock
+} from './remainder';
+export { isReversibleNote, type ReversibleNote } from './reversal';
 export { roomPerRow, keyOfRow, lineOfRow } from './rows';
 export type { FrozenLine, GrossRow, ShippingShare, DocumentParts } from './rows';
 export { asTaxItems } from './tax-items';

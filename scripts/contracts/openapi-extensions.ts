@@ -7,7 +7,7 @@
  *
  * ```yaml
  * x-extends:
- *     TaskKind: [manual_refund_owed]           # an enum: values appended
+ *     TaskReason: [manual_refund_owed]         # an enum: values appended
  *     Notification: [ShopNoticeLowStock]       # a oneOf: schema names appended
  * components:
  *     schemas: { ShopNoticeLowStock: {...} }   # refs resolve like any module's, relative to the file

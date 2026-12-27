@@ -95,15 +95,15 @@ pass their modules to `createStop`.
 
 ## Chromium and its renders
 
-`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice` and `/credit-notes/{creditNoteId}` both answer `500` — see [Hosting](../operate/hosting.md) and the `runtime` stage of `docker/Dockerfile`, which installs Chromium where the `browser` module is. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
+`puppeteer-core` does **not** download Chromium. You must either install a system browser and point Puppeteer at it, or swap to the full `puppeteer` package. Without an executable, `GET /orders/{id}/invoice`, `/credit-notes/{creditNoteId}` and `/debit-notes/{debitNoteId}` all answer `500` — see [Hosting](../operate/hosting.md) and the `runtime` stage of `docker/Dockerfile`, which installs Chromium where the `browser` module is. The placed-order email carries no invoice at all (nothing is invoiced yet at that point), so it is unaffected either way.
 
-**In this repo.** Owned by the `browser` module and used for invoice and credit-note PDFs (`GET /orders/:id/invoice`), rendered on first download. The image builders install Chromium where the `browser` module is present, so the container has a browser available. Without `PUPPETEER_EXECUTABLE_PATH` pointing at a browser binary the invoice endpoint will error at request time; the rest of the API keeps running.
+**In this repo.** Owned by the `browser` module and used for invoice, credit-note and debit-note PDFs (`GET /orders/:id/invoice`), rendered on first download. The image builders install Chromium where the `browser` module is present, so the container has a browser available. Without `PUPPETEER_EXECUTABLE_PATH` pointing at a browser binary the invoice endpoint will error at request time; the rest of the API keeps running.
 
 **Renders are bounded, and a finished PDF is kept.** At most two Chromium processes run at once, up
 to 10 more renders wait, and the next is refused with `503` + `Retry-After` instead of queueing
 without limit; one render gets 30 seconds in all, after which its browser is closed and its slot
-freed. An invoice or credit note is rendered on its first download and then read from a private
-directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](invoicing.md#downloading-a-document).
+freed. An invoice, credit note or debit note is rendered on its first download and then read from a
+private directory for `NODE_INVOICE_PDF_RETENTION_DAYS` — see [Invoicing](invoicing.md#downloading-a-document).
 
 **Chromium inside the hardened container.** Production's `app` runs on a read-only filesystem with a
 256 MB `noexec` tmpfs at `/tmp`. Two settings in `launchOptions` (`browser/services/pdf.ts`) and one default fit that shape:

@@ -92,14 +92,15 @@ never pause anyone. The same limit and window only FLAG the account for a person
 are two doors to the same act, the cancel button and a withdrawal through `POST /returns` before
 dispatch, and both count.
 
-| Count                | What it counts                                                                                                                                             | What happens                                                                                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pause** (and flag) | UNPAID cancels by the buyer, by either door (cause `customer` or `withdrawal`), plus orders whose reservation ran out unpaid (cause `reservation_expired`) | checkout answers `409`, for at most 7 days; staff are mailed ("paused")                                                                                          |
-| **Flag only**        | PAID cancels by the buyer, by either door                                                                                                                  | nothing is paused; an `account_review` task opens (`purchase_hold.review_flagged`), and its notice reaches `PurchaseHoldManagement` staff by bell and mail, once |
-| Never counts         | a cancel by staff, an erasure, a payment mismatch; returns after delivery                                                                                  |                                                                                                                                                                  |
+| Count                | What it counts                                                                                                                                             | What happens                                                                                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pause** (and flag) | UNPAID cancels by the buyer, by either door (cause `customer` or `withdrawal`), plus orders whose reservation ran out unpaid (cause `reservation_expired`) | checkout answers `409`, for at most 7 days; staff are mailed ("paused")                                                                                             |
+| **Flag only**        | PAID cancels by the buyer, by either door                                                                                                                  | nothing is paused; the review `account_review` opens (`purchase_hold.review_flagged`), and its notice reaches `PurchaseHoldManagement` staff by bell and mail, once |
+| Never counts         | a cancel by staff, an erasure, a payment mismatch; returns after delivery                                                                                  |                                                                                                                                                                     |
 
 Both counts read the order timeline (`canceled` rows: `by` and, for the system's causes, `cause`),
-only the rows after the last hold was set or staff last acted on the account (set or lifted a hold),
+only the rows after the last hold was set or staff last acted on the account (set or lifted a hold,
+or closed its review),
 and split orders by whether money ever reached them (`paidAt`).
 
 ```mermaid
@@ -113,7 +114,7 @@ flowchart TD
     unpaid -- no --> paid{"paid pile<br/>reached the limit?"}
     paid -- yes --> flag["flagPurchaseHoldReview<br/>one atomic write: flag only"]
     flag --> flagged{"this call set it?"}
-    flagged -- yes --> notify2["audit row + account_review task<br/>(its notice mails PurchaseHoldManagement staff)"]
+    flagged -- yes --> notify2["audit row + review account_review<br/>(its notice mails PurchaseHoldManagement staff)"]
     flagged -- no --> done
     paid -- no --> done
 ```
@@ -128,7 +129,7 @@ looks at the flag before it ends: staff can lift it, or place a manual hold, whi
 (`until`, `reason`, the buyer's `note`, `setBy`, `setAt`), the review flag (`flaggedAt`) and the mark
 that restarts the count (`resetAt`). A hold is in force while `until` is in the future, so every reader
 ignores an expired one at once; the nightly job `reap:purchase-holds` then reduces it to `resetAt`, the
-later of its own `setAt` and the last staff lift, dropping the note and `setBy`. `setBy` (which staff
+later of its own `setAt` and the last staff lift or closed review, dropping the note and `setBy`. `setBy` (which staff
 member) is never in any output, the export included: the audit row names them. Every write is one
 conditional statement, so two cancellations racing to the limit take one hold and mail once.
 
@@ -156,9 +157,12 @@ as an automatic hold, or alone when only PAID cancellations reached the limit
 (`system.order.purchase_hold_flagged`; those are statutory withdrawals and never pause anyone). It
 outlives the hold, so an unreviewed pause does not drop off the staff list when it ends by itself; it
 stays until a staff member acts. Placing a hold or lifting one clears it and restarts the count from
-that moment, so the same cancellations never trigger a second hold. Setting the flag alone announces
+that moment, so the same cancellations never trigger a second hold. Staff closing the review's to-do
+by hand (resolve, mark as spam, delete) is the review done too: it clears the flag and restarts the
+count from the close (`system.order.purchase_hold_review_closed`), leaves a hold in force alone and
+announces nothing, so a later problem flags the account again. Setting the flag alone announces
 `purchase_hold.review_flagged` and clearing it `purchase_hold.review_cleared`, in the same transaction:
-[`shop-tasks`](./shop-tasks.md#the-shop-s-to-dos) opens and closes the review task from them. The
+[`shop-tasks`](./shop-tasks.md#the-shop-s-to-dos) opens and closes the review from them. The
 automatic hold announces neither; it has its own staff notice (`order.purchase_hold_placed` →
 [shop-tasks](./shop-tasks.md#the-notices): the bell, and one mail to each member who holds
 `PurchaseHoldManagement`).

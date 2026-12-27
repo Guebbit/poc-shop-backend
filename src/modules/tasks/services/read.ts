@@ -6,7 +6,7 @@
  * @see docs/modules/tasks.md#the-story
  */
 
-import type { CallerContext, SearchTasksRequest, Task, TaskListItem } from '@types';
+import type { CallerContext, SearchTasksRequest, Task, TaskLink, TaskListItem } from '@types';
 import {
     generateReject,
     generateSuccess,
@@ -62,12 +62,13 @@ const scopeOf = (
         ...(filters.category ? { category: filters.category } : {}),
         ...(filters.source ? { source: filters.source } : {}),
         ...(filters.kind ? { kind: filters.kind } : {}),
+        ...(filters.reason ? { 'review.reason': filters.reason } : {}),
         $and: clauses
     };
 };
 
 /**
- * Search tasks by status, kind, source, assignee, overdue, email fragment or free text,
+ * Search tasks by status, kind, reason, source, assignee, overdue, email fragment or free text,
  * paginated — inside the caller's jurisdiction. Rows are list items: a message preview, no notes.
  *
  * @param filters - the validated filters; `page`/`pageSize` may be strings, which
@@ -93,7 +94,7 @@ export const search = (
 
 /**
  * One task by id, inside the caller's jurisdiction, with its notes, its assignee's name and the
- * earlier tasks about the same record. A task outside the jurisdiction is a 404, not a 403: it
+ * earlier tasks about the same record (its first link). A task outside the jurisdiction is a 404, not a 403: it
  * does not admit to existing.
  *
  * @param id - the task
@@ -110,7 +111,7 @@ export const getById = (
 
         return Promise.all([
             assigneeNamesOf([task.assigneeId?.toString()]),
-            task.link ? earlierThan(task, context) : Promise.resolve([])
+            task.links?.length ? earlierThan(task, task.links[0], context) : Promise.resolve([])
         ]).then(([names, earlierTasks]) =>
             generateSuccess(
                 presentTask(task, {
@@ -126,14 +127,14 @@ export const getById = (
  * jurisdiction.
  *
  * @param task - the task being read
+ * @param link - the record it was opened for
  * @param context - the caller
  */
-const earlierThan = (task: TaskDocument, context: CallerContext) =>
+const earlierThan = (task: TaskDocument, link: TaskLink, context: CallerContext) =>
     taskRepository
         .findAll(
             {
-                'link.type': task.link?.type,
-                'link.id': task.link?.id,
+                links: { $elemMatch: { type: link.type, id: link.id } },
                 _id: { $ne: task._id },
                 createdAt: { $lte: task.createdAt },
                 ...jurisdictionScope(context.caller)
@@ -144,6 +145,7 @@ const earlierThan = (task: TaskDocument, context: CallerContext) =>
             rows.map((row) => ({
                 id: String(row._id),
                 kind: row.kind,
+                ...(row.review ? { reason: row.review.reason } : {}),
                 status: row.status,
                 createdAt: (row.createdAt ?? new Date(0)).toISOString()
             }))

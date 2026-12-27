@@ -10,7 +10,8 @@ import type { ClientSession } from 'mongoose';
 import { TaskSource } from '@types';
 import type { ExportSystemTask, ExportTask } from '@types';
 import type { AfterErase, PersonalDataSubject } from '@kernel/registry';
-import { getDefaultLocale } from '@infrastructure/i18n';
+import { getDefaultLocale, translator } from '@infrastructure/i18n';
+import { userService } from '@modules/users';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import { supportEmail } from '@infrastructure/adapters/config';
 import { readAll, MAX_CONFIGURED_PAGE_SIZE } from '@infrastructure/persistence/search';
@@ -73,8 +74,8 @@ const toExportTask = (task: Lean<TaskDocument>): ExportTask => ({
     id: String(task._id),
     ...(task.name === undefined ? {} : { name: task.name }),
     email: task.email ?? '',
-    subject: task.subject,
-    message: task.message,
+    subject: task.subject ?? '',
+    message: task.message ?? '',
     ...(task.category ? { category: task.category } : {}),
     ...(task.reference ? { reference: task.reference } : {}),
     status: task.status,
@@ -95,14 +96,23 @@ export const findOwnTasksForExport = (subject: PersonalDataSubject): Promise<Exp
 /**
  * {@link ExportSystemTask}: the system-task fields the person may read: no staff ids
  * (`assigneeId`, the notes' authors), no dedup key, no reminder stamps. A task is itself an
- * assessment of the person, so it is the person's to read (CJEU C-434/16, EDPB 01/2022).
+ * assessment of the person, so it is the person's to read (CJEU C-434/16, EDPB 01/2022). `label`
+ * words what it is about, since a review stores no text.
+ *
+ * @param words - the person's own translator
  */
-const toExportSystemTask = (task: Lean<TaskDocument>): ExportSystemTask => ({
+const toExportSystemTask = (
+    task: Lean<TaskDocument>,
+    words: ReturnType<typeof translator>
+): ExportSystemTask => ({
     id: String(task._id),
     kind: task.kind,
-    subject: task.subject,
-    message: task.message,
-    ...(task.link ? { link: { type: task.link.type, id: task.link.id } } : {}),
+    label: task.review
+        ? words(`tasks.review-reason.${task.review.reason}`)
+        : words(`tasks.task-kind.${task.kind}`),
+    ...(task.review ? { review: task.review } : {}),
+    ...(task.links ? { links: task.links.map(({ type, id }) => ({ type, id })) } : {}),
+    ...(task.outcome ? { outcome: task.outcome } : {}),
     routeSet: task.routeSet,
     status: task.status,
     ...(task.resolution ? { resolution: task.resolution } : {}),
@@ -124,17 +134,23 @@ const toExportSystemTask = (task: Lean<TaskDocument>): ExportSystemTask => ({
 export const findSystemTasksForExport = (
     subject: PersonalDataSubject
 ): Promise<ExportSystemTask[]> =>
-    readAll(
-        (page) =>
-            taskRepository.findAll(
-                { source: TaskSource.system, subjectId: toObjectId(subject.userId) },
-                {
-                    skip: (page - 1) * MAX_CONFIGURED_PAGE_SIZE,
-                    limit: MAX_CONFIGURED_PAGE_SIZE
-                }
-            ),
-        MAX_CONFIGURED_PAGE_SIZE
-    ).then((tasks) => tasks.map((task) => toExportSystemTask(task)));
+    Promise.all([
+        userService.getById(subject.userId),
+        readAll(
+            (page) =>
+                taskRepository.findAll(
+                    { source: TaskSource.system, subjectId: toObjectId(subject.userId) },
+                    {
+                        skip: (page - 1) * MAX_CONFIGURED_PAGE_SIZE,
+                        limit: MAX_CONFIGURED_PAGE_SIZE
+                    }
+                ),
+            MAX_CONFIGURED_PAGE_SIZE
+        )
+    ]).then(([user, tasks]) => {
+        const words = translator(user?.locale ?? getDefaultLocale());
+        return tasks.map((task) => toExportSystemTask(task, words));
+    });
 
 /**
  * Erase what the person owns — the `personalData.erase` hook, run only inside a hard delete's

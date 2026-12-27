@@ -18,8 +18,8 @@ paths:
                 One count per staff screen that has a badge: the same number the screen's own list
                 shows, so a badge and its screen never disagree. A count is present only when the
                 caller may open that screen; zero is sent as `0`, never left out. Every count is
-                read as the caller (a person's session, never an API key), so it is the caller's own
-                jurisdiction. Never cached: it is one person's view.
+                read as the caller (a person's session, never an API key or a personal token), so it is
+                the caller's own jurisdiction. Never cached: it is one person's view.
             operationId: getShopWorkSummary
             security:
                 - bearerAuth: []

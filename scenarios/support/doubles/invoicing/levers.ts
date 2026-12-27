@@ -2,7 +2,7 @@
  * @module
  * The demo profile's invoicing lever: `POST /__test/invoicing/einvoice-outcome`, which tells the
  * fake e-invoice network what to answer for an order's invoice the next time it is sent (accepted,
- * pending or rejected with a kind). The sweep (`POST /__test/jobs/sweep:einvoices`) then sends it.
+ * pending or rejected with a kind). The sweep (`POST /__test/jobs/sweep-einvoices`) then sends it.
  *
  * Its own file, beside `./fake`, because `invoicing` is a `tier:shop` module and the core tiers
  * carry no such folder. `../levers.generated.ts` is rebuilt from the folders that remain.

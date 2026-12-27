@@ -4,7 +4,8 @@
  * full design and why it is a module
  * of its own are the linked page's.
  *
- * Owns:        the `Invoice`/`CreditNote` collections and their own numbering series, outright.
+ * Owns:        the `Invoice`/`CreditNote`/`DebitNote` collections and their own numbering series
+ *              (a debit note takes the invoice series), outright.
  * Prints with: `browser`'s Chromium (`renderHtmlToPdf`), and keeps its own stored PDFs.
  * Shares:      the `/orders` URL prefix with `orders` — see `./routes.ts`; the
  * `account`/`addresses`
@@ -52,7 +53,8 @@ export default {
     reencrypt: invoicingService.reencryptInvoices,
     staffReadPurposes: {
         [invoicingAuditActions.ADMIN_INVOICE_VIEWED]: 'handling your invoice',
-        [invoicingAuditActions.ADMIN_CREDIT_NOTE_VIEWED]: 'handling your credit note'
+        [invoicingAuditActions.ADMIN_CREDIT_NOTE_VIEWED]: 'handling your credit note',
+        [invoicingAuditActions.ADMIN_DEBIT_NOTE_VIEWED]: 'handling your debit note'
     },
     personalData: [
         {

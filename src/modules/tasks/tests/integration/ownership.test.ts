@@ -14,7 +14,7 @@ import { taskRepository } from '@modules/tasks/repository';
 import { findAllTasks } from '../factories';
 import tasksModule from '@modules/tasks/module';
 import type { PersonalDataEraser } from '@kernel/registry';
-import { TaskKind, TaskLinkType, TaskSource } from '@types';
+import { TaskKind, TaskLinkType, TaskSource, TaskReason } from '@types';
 
 setupTestDb();
 
@@ -54,7 +54,7 @@ const fileTask = (email: string, message: string, subjectId?: string) =>
 
 /** Every message still stored, sorted. */
 const storedMessages = (): Promise<string[]> =>
-    taskRepository.findAll({}).then((rows) => rows.map((row) => row.message).toSorted());
+    taskRepository.findAll({}).then((rows) => rows.map((row) => row.message ?? '').toSorted());
 
 /** The valid-looking body of a contact submission. */
 const FORM = {
@@ -107,38 +107,47 @@ describe('POST /tasks records who sent it', () => {
     });
 });
 
-/** A system task about a record, optionally about the account under test. */
-const systemTask = (link: { type: TaskLinkType; id: string }, extra: object = {}) =>
+/** A review about one or more records, optionally about the account under test. */
+const systemTask = (links: { type: TaskLinkType; id: string }[], extra: object = {}) =>
     taskRepository.create({
         source: TaskSource.system,
-        kind: TaskKind.export_failed,
+        kind: TaskKind.review,
+        review: { reason: TaskReason.export_failed },
         routeSet: 'UserErasure',
-        subject: 'Review',
-        message: 'A person must look.',
-        link,
+        links,
         subjectId: new Types.ObjectId(ACCOUNT_ID),
         ...extra
     });
 
 describe('erasing the system tasks about a person', () => {
-    it('deletes a task that IS the person’s (its record is the account)', async () => {
-        const about = await systemTask({ type: TaskLinkType.user, id: ACCOUNT_ID });
+    it('deletes a task that IS the person’s: the account is one of its records', async () => {
+        const about = await systemTask([
+            { type: TaskLinkType.order, id: 'o1' },
+            { type: TaskLinkType.user, id: ACCOUNT_ID }
+        ]);
 
         await withTransaction((session) => erase(subject(true), session));
 
         expect(await taskRepository.findById(String(about._id))).toBeNull();
     });
 
+    it('keeps a task about an order, and detaches the person from it', async () => {
+        const about = await systemTask([{ type: TaskLinkType.order, id: 'o1' }]);
+
+        await withTransaction((session) => erase(subject(true), session));
+
+        const after = await taskRepository.findById(String(about._id));
+        expect(after).not.toBeNull();
+        expect(after?.subjectId).toBeUndefined();
+    });
+
     it('forgets an erased member of staff as assignee and as the author of notes', async () => {
         const staffId = new Types.ObjectId();
-        const worked = await systemTask(
-            { type: TaskLinkType.user, id: 'user-2' },
-            {
-                subjectId: new Types.ObjectId(OTHER_ACCOUNT_ID),
-                assigneeId: staffId,
-                notes: [{ authorId: staffId, body: 'looked into it', at: new Date() }]
-            }
-        );
+        const worked = await systemTask([{ type: TaskLinkType.user, id: 'user-2' }], {
+            subjectId: new Types.ObjectId(OTHER_ACCOUNT_ID),
+            assigneeId: staffId,
+            notes: [{ authorId: staffId, body: 'looked into it', at: new Date() }]
+        });
 
         await withTransaction((session) =>
             erase({ ...subject(true), userId: String(staffId) }, session)

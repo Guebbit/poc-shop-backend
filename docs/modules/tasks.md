@@ -41,6 +41,7 @@ flowchart LR
     tasks -. "task.due_soon" .-> notifications
     tasks -. "task.opened" .-> notifications
     tasks -. "task.overdue" .-> notifications
+    tasks -. "task.closed" .-> shop_tasks
 
     classDef core fill:#dbeafe,stroke:#2563eb,color:#111827;
     classDef supporting fill:#fef3c7,stroke:#d97706,color:#111827;
@@ -93,9 +94,10 @@ against anything). Both are the filer's own words, so the export includes them.
 
 ## The list row {#the-list-row}
 
-`GET /tasks` and `POST /tasks/search` answer a `TaskListItem`: the sender's name and email, subject,
-a `messagePreview` of the first 160 characters, category, reference, assignee, due date, status
-and `actions`. The whole message, the staff notes and the sender's account are `GET /tasks/{id}`, the
+`GET /tasks` and `POST /tasks/search` answer a `TaskListItem`: kind, assignee, due date, status and
+`actions`; a review's `review` (reason and figures), `links` and, once the system closed it,
+`outcome`; a contact message's sender name and email, subject, `messagePreview` (the first 160
+characters), category and reference. The whole message, the staff notes and the sender's account are `GET /tasks/{id}`, the
 audited read. See [a list row is a list item](../reference/responses.md#a-list-row-is-a-list-item).
 
 ## System tasks {#system-tasks}
@@ -106,11 +108,16 @@ A producer module announces a situation through the outbox; a module that listen
 `resolution: cleared`, so "the system closed it" shows, and its notes are kept. `tasks` itself
 subscribes to no producer and imports neither, and the producers never import `tasks`.
 
+Every task the system opens has the kind `review` and stores no text: it carries a **reason**, that
+reason's typed figures, up to three record links and, once closed by the system, sometimes a typed
+`outcome`. The frontend words the screen from them; the mail and the person's own export name the
+reason's label (`tasks.review-reason.<reason>`).
+
 Full detail: [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md#system-tasks).
 
 ## Jurisdiction {#jurisdiction}
 
-Each kind of task is routed to one **permission set**, frozen on the task when it opens
+Each task is routed to one **permission set**, frozen on the task when it opens
 (`domain/routing.ts`). A role is a bundle of sets, so routing to a set routes to every role that
 holds it, and the administrator holds every set, with no special case.
 
@@ -133,12 +140,17 @@ Full detail: [Task kinds, jurisdiction and lifecycle](./tasks-lifecycle.md#notes
 ## Who is told {#who-is-told}
 
 A task never mails anyone itself. A new one (spam excluded) is announced as `task.opened`
-`{ taskId, kind, routeSet, category?, work? }`, handing one to a colleague as `task.assigned`
-(taking your own announces nothing), an open one three days from its due date as `task.due_soon`
-and one that passes it as `task.overdue` (both with the payload of `task.opened`, see
-[the reminders](#the-overdue-reminder)).
+`{ taskId, kind, reason?, links?, routeSet, category?, work? }`, handing one to a colleague as
+`task.assigned` (taking your own announces nothing, unless a key or a personal token did it), an
+open one three days from its due date as `task.due_soon` and one that passes it as `task.overdue`
+(both with the payload of `task.opened`, see [the reminders](#the-overdue-reminder)).
 [`notifications`](./notifications.md#work-notices-for-staff) hears all four and does the telling,
-so a situation is one task kind or one notice code, never both.
+so a situation is one task reason or one notice code, never both.
+
+A staff close of an open task (resolve, mark as spam, delete) announces `task.closed`
+`{ tenantId, taskId, kind, reason?, links?, closedAt, resolution? }` (no `resolution` on a delete),
+so the module that owns the situation may react: [`shop-tasks`](./shop-tasks.md#the-shop-s-to-dos)
+clears an account's review flag. The system's own closes announce nothing.
 
 Full detail: [Task notices and the staff badge](./tasks-notices.md#who-is-told).
 
@@ -149,7 +161,7 @@ Full detail: [Task notices and the staff badge](./tasks-notices.md#who-is-told).
 An open task (`new` or `in_progress`) past its `dueAt` is announced once as `task.overdue`, by
 the daily job `sweep:tasks-overdue` (06:40 UTC, ten minutes after the staff digest). The same
 sweep announces once, three days ahead, an open task about to fall due as `task.due_soon`. The
-sweep lives here, not in a module's openers, because every kind has the same clock.
+sweep lives here, not in a module's openers, because every task has the same clock.
 
 Full detail: [Task notices and the staff badge](./tasks-notices.md#the-overdue-reminder).
 

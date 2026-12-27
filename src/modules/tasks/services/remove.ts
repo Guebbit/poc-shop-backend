@@ -14,14 +14,17 @@ import {
 } from '@infrastructure/http/response';
 import { t } from '@infrastructure/i18n';
 import { recordAudit } from '@infrastructure/observability/audit';
+import { announceInTransaction } from '@kernel/outbox';
 import { taskRepository } from '../repository';
 import { tasksAuditActions } from '../audit';
 import { inJurisdiction, mayDelete } from '../access';
+import { isOpen } from '../domain';
+import { closedFactOf, TASK_CLOSED } from '../events';
 
 /**
  * Loads a task by id and permanently removes it, then — on success — emits
  * `tasksAuditActions.ADMIN_TASK_DELETED`. Needs `delete:Task` and, for a system task,
- * its route set.
+ * its route set. Deleting an open task also announces `task.closed`.
  *
  * No soft-delete tier: this module has none, so unlike `orders`' `removeById` there is no
  * `hardDelete` flag to thread through.
@@ -39,7 +42,17 @@ export const removeById = (
         if (!mayDelete(context.caller, task))
             return generateReject(403, [t('generic.error-forbidden')]);
 
-        return taskRepository.deleteOne(task).then(() => {
+        return announceInTransaction(
+            (session) => taskRepository.deleteOne(task, session).then(() => task),
+            (deleted) =>
+                isOpen(deleted.status)
+                    ? {
+                          name: TASK_CLOSED,
+                          payload: closedFactOf(deleted, new Date()),
+                          aggregateId: id
+                      }
+                    : []
+        ).then(() => {
             recordAudit(context, {
                 action: tasksAuditActions.ADMIN_TASK_DELETED,
                 outcome: 'success',

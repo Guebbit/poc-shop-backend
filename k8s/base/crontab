@@ -33,9 +33,9 @@
 20 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:preorders
 # Drains every stale checkout hold (batches of 200) and cancels the order behind each.
 */5 * * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:reservations
-# Deletes stored invoice and credit-note PDFs past their retention window; the next download renders again.
+# Deletes stored invoice, credit-note and debit-note PDFs past their retention window; the next download renders again.
 8 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts reap:invoice-pdfs
-# Blanks an invoice's or credit note's buyer block once its tax retention has ended; the numbered document stays and its cached PDF is deleted.
+# Blanks an invoice's, credit note's or debit note's buyer block once its tax retention has ended; the numbered document stays and its cached PDF is deleted.
 14 2 * * * cd /app && node --import tsx scripts/ops/run-job.ts reap:invoices
 # Sends the invoices the e-invoice network has not accepted yet, and asks it again about the ones it is still deciding; a rejection opens a to-do for staff.
 */15 * * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:einvoices
@@ -55,7 +55,7 @@
 30 6 * * 1 cd /app && node --import tsx scripts/ops/run-job.ts sweep:staff-weekly
 # Answers waiting back-in-stock requests for a product that is no longer out of stock, asking inventory's availability read 100 products at a time.
 */5 * * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:stock-alerts
-# Tells the staff who work a task's kind, once, that an open task is three days from its due date and once more that it passed it; a task closed before the sweep is skipped, and one already told is never told again.
+# Tells the staff who can work a task, once, that an open task is three days from its due date and once more that it passed it; a task closed before the sweep is skipped, and one already told is never told again.
 40 6 * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:tasks-overdue
 # Re-enqueues a webhook delivery whose `nextAttemptAt` has come — the delayed-retry story's other half.
 * * * * * cd /app && node --import tsx scripts/ops/run-job.ts sweep:webhook-retries

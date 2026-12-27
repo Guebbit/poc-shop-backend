@@ -171,7 +171,7 @@ flowchart LR
 ```
 
 - A do-not-retry write that may or may not have happened is told in-process, not through an event: [Do-not-retry operations](../understand/idempotency.md#do-not-retry-operations).
-- To-do kinds, openers, closers, who works them: [Tasks](./tasks.md#who-is-told) and the kind table above.
+- Review reasons, openers, closers, who works them: [the shop's to-dos](./shop-tasks-todos.md#the-shop-s-to-dos).
 - Notice codes, sets and mail class: [Notifications](./notifications.md#work-notices-for-staff).
 - The daily and weekly counts: [the staff digest](#the-staff-digest) above.
 - Every mail, one row each: [Mails we send](../understand/email-and-rendering.md#mails-we-send).

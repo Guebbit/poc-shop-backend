@@ -100,12 +100,12 @@ to look at (`flaggedAt`, a timestamp and nothing else).
 
 **What is kept, and for how long.** While the hold is in force, all of it. After it ends, only one
 date: the nightly `reap:purchase-holds` reduces an ended hold to `resetAt` (the later of
-the hold's own `setAt` and the account's last staff lift) and removes the hold itself, note and staff
+the hold's own `setAt` and the account's last staff lift or closed review) and removes the hold itself, note and staff
 id included. That date is what stops the same cancellations triggering a second hold, so it has a
 purpose; the note and the staff member's id do not outlive the hold's end (Art. 5(1)(e)). The data
 export carries the hold while it is stored. Who set it is never exported (CJEU Pankki S, C-579/21);
 the audit log keeps that for 180 days. The review flag is kept until a staff member sets or lifts a hold
-on the account (the review is the purpose; it is a timestamp, no text and no staff id), and the data
+on the account, or closes its review (the review is the purpose; it is a timestamp, no text and no staff id), and the data
 export carries it in its own `purchaseHold` section.
 
 ```mermaid

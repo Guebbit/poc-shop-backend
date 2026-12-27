@@ -1,7 +1,8 @@
 /**
  * @module
  * Money per bucket for the stats: what was invoiced and what was credited, summed per currency.
- * Invoices and credit notes are the frozen, dated rows (`issuedAt`), which is why every money
+ * A debit note adds to what was invoiced: it cancels a credit note, as the AdE register reads it.
+ * Invoices, credit notes and debit notes are the frozen, dated rows (`issuedAt`), which is why every money
  * figure comes from here and not from orders or payments: an order stores no total, and a refund
  * holds one gross amount with no VAT or shipping split.
  *
@@ -65,14 +66,28 @@ const totalsOf = (row: DocumentBucketRow): DocumentTotals => ({
 });
 
 /**
- * Invoices and credit notes issued in a window, per currency and bucket.
+ * Two sums of documents, added.
+ * @param first - one sum
+ * @param second - the other
+ */
+const addTotals = (first: DocumentTotals, second: DocumentTotals): DocumentTotals => ({
+    documents: first.documents + second.documents,
+    goodsNet: addMoney(first.goodsNet, second.goodsNet),
+    shippingNet: addMoney(first.shippingNet, second.shippingNet),
+    tax: addMoney(first.tax, second.tax),
+    gross: addMoney(first.gross, second.gross)
+});
+
+/**
+ * Invoices, debit notes and credit notes issued in a window, per currency and bucket.
  * @param window - the half-open window and the bucket size
  */
 export const moneyBuckets = (window: ReportWindow): Promise<MoneyBucket[]> =>
     Promise.all([
         invoicingRepository.sumInvoices(window),
+        invoicingRepository.sumDebitNotes(window),
         invoicingRepository.sumCreditNotes(window)
-    ]).then(([invoices, creditNotes]) => {
+    ]).then(([invoices, debitNotes, creditNotes]) => {
         const merged = new Map<string, MoneyBucket>();
         const cellOf = (row: DocumentBucketRow): MoneyBucket => {
             const key = `${row.currency}|${row.bucket.toISOString()}`;
@@ -86,6 +101,10 @@ export const moneyBuckets = (window: ReportWindow): Promise<MoneyBucket[]> =>
             return cell;
         };
         for (const row of invoices) cellOf(row).invoiced = totalsOf(row);
+        for (const row of debitNotes) {
+            const cell = cellOf(row);
+            cell.invoiced = addTotals(cell.invoiced, totalsOf(row));
+        }
         for (const row of creditNotes) cellOf(row).credited = totalsOf(row);
         return [...merged.values()];
     });
@@ -98,8 +117,8 @@ export interface StampQuarter {
 }
 
 /**
- * The year's stamp duty by calendar quarter of the shop's zone, invoices plus credit notes: each
- * credit note carries a stamp of its own, owed too. "Via
+ * The year's stamp duty by calendar quarter of the shop's zone, invoices plus credit notes plus debit
+ * notes: each carries a stamp of its own, owed too. "Via
  * SdI" is the stamps of documents the network accepted: what the tax agency asks the shop to pay.
  * Every other frozen stamp (unsent, pending or rejected documents) is "frozen, not sent".
  *
@@ -117,8 +136,9 @@ export const stampDutyByQuarter = (
     };
     return Promise.all([
         invoicingRepository.sumInvoiceStamps(window, timezone),
-        invoicingRepository.sumCreditNoteStamps(window, timezone)
-    ]).then(([invoices, credits]) => {
+        invoicingRepository.sumCreditNoteStamps(window, timezone),
+        invoicingRepository.sumDebitNoteStamps(window, timezone)
+    ]).then(([invoices, credits, debits]) => {
         const sumOf = (
             rows: readonly { quarter: number; accepted: unknown; other: unknown }[],
             quarter: number,
@@ -137,12 +157,17 @@ export const stampDutyByQuarter = (
                 viaSdi: toDecimalString(
                     addMoney(
                         sumOf(invoices, quarter, 'accepted'),
-                        sumOf(credits, quarter, 'accepted')
+                        sumOf(credits, quarter, 'accepted'),
+                        sumOf(debits, quarter, 'accepted')
                     ),
                     currency
                 ),
                 frozenNotSent: toDecimalString(
-                    addMoney(sumOf(invoices, quarter, 'other'), sumOf(credits, quarter, 'other')),
+                    addMoney(
+                        sumOf(invoices, quarter, 'other'),
+                        sumOf(credits, quarter, 'other'),
+                        sumOf(debits, quarter, 'other')
+                    ),
                     currency
                 )
             }))

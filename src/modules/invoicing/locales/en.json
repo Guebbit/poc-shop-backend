@@ -2,6 +2,9 @@
     "invoicing": {
         "not-issued": "This order has not been invoiced yet.",
         "credit-note-not-issued": "This order has no credit note.",
+        "debit-note-not-issued": "This order has no debit note.",
+        "credit-note-not-reversible": "This credit note cannot be reversed: it is not on the live invoice, or it is for returned goods or a refund. Your accountant fixes it outside the app.",
+        "credit-note-already-reversed": "This credit note was already reversed.",
         "document": {
             "meta-title": "Invoice {{number}}",
             "credit-note-meta-title": "Credit note {{number}}",
@@ -46,6 +49,13 @@
             "credit-record-title": "[LEGAL TEXT NEEDED: the credit record's PDF title, written by the shop owner or a lawyer] Lorem ipsum",
             "credit-record-meta-title": "Credit record {{number}}",
             "credit-record-notice": "[LEGAL TEXT NEEDED: any line printed on the credit record, written by the shop owner or a lawyer] Lorem ipsum dolor sit amet.",
+            "debit-note-title": "Debit note",
+            "debit-note-meta-title": "Debit note {{number}}",
+            "debit-note-notice": "This debit note cancels credit note {{creditNote}} on invoice {{invoice}}.",
+            "debit-record-title": "[LEGAL TEXT NEEDED: the debit record's PDF title, written by the shop owner or a lawyer] Lorem ipsum",
+            "debit-record-meta-title": "Debit record {{number}}",
+            "debit-record-notice": "[LEGAL TEXT NEEDED: any line printed on the debit record, written by the shop owner or a lawyer] Lorem ipsum dolor sit amet.",
+            "debit-record-cancels": "Cancels credit record {{creditRecord}} of sale record {{saleRecord}}",
             "return-code": "Return code: {{code}}",
             "einvoice-copy-line": "[LEGAL TEXT NEEDED: the \"copy of the e-invoice\" line, written by a lawyer or the shop's accountant] Lorem ipsum dolor sit amet.",
             "stamp-line": "[LEGAL TEXT NEEDED: the stamp duty line, written by the shop's accountant] Lorem ipsum {{amount}}.",
@@ -61,6 +71,9 @@
         "category-reason-refused": "A zero-rated line takes no exemption reason.",
         "category-reason-unknown": "That exemption reason was not in force on the invoice's day.",
         "category-exempt-refused": "You may choose zero-rated only; exempt lines need a role that manages VAT.",
+        "line-category-blocked": "{{notes}}: an amount with no product sits on this line's VAT row, and the fix would leave it at the old VAT. Do this in order: 1. Reverse each credit note named here, on the order page. 2. Fix the category here. 3. Issue each one again for its full amount, the one in brackets.",
+        "line-category-blocked-accountant": "An amount with no product sits on this line's VAT row, and the app cannot reverse it: {{documents}}. Ask your accountant before you reverse anything. The repair is made outside the app, and this fix stays refused here even after it, because the app cannot record it.",
+        "line-category-blocked-also": "Also blocking this fix: {{notes}}.",
         "category-nothing-left": "Nothing is left invoiced to correct."
     },
     "validation": {

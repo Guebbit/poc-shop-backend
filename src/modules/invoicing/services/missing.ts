@@ -1,6 +1,6 @@
 /**
  * @module
- * The 404 a staff route answers when an order has no invoice or no such document. An order that
+ * The 404s a document route answers when an order has no invoice or no such document. An order that
  * is not there answers `orders.not-found` instead, the one answer a malformed order id gets too, so
  * nothing tells the two apart.
  */
@@ -39,3 +39,16 @@ export const missingDocument = (orderId: string): Promise<ResponseReject> =>
         .then((order) =>
             generateReject(404, [t(order ? 'invoicing.document-not-found' : 'orders.not-found')])
         );
+
+/**
+ * The refusal for a credit note the caller may not see, or that the order does not have.
+ *
+ * @returns a 404 `ORDER_CREDIT_NOTE_NOT_ISSUED`
+ */
+export const creditNoteNotIssued = (): ResponseReject =>
+    generateReject(404, [
+        {
+            code: ERROR_CODES.ORDER_CREDIT_NOTE_NOT_ISSUED,
+            message: t('invoicing.credit-note-not-issued')
+        }
+    ]);

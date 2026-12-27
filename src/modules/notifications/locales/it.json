@@ -27,6 +27,9 @@
     "tasks": {
         "task-kind": {
             "contact": "Messaggio di contatto",
+            "review": "Da verificare"
+        },
+        "review-reason": {
             "export_failed": "Esportazione dati non riuscita"
         },
         "task-category": {

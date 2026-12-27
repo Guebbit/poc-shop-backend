@@ -1,7 +1,7 @@
 /**
  * @module
  * What every fiscal document freezes beside its lines, written once for the four ways a document
- * is issued (an invoice, a credit note, a reissued invoice, a line-category fix): the stamp duty, the
+ * is issued (an invoice, a credit note, a debit note, a reissued invoice, a line-category fix): the stamp duty, the
  * cross-border digital sale it counts as, its delivery state, and the warnings staff are told of
  * in the same transaction (a stamp that never went through SdI, digital sales near the stop mark).
  *
@@ -25,6 +25,7 @@ import { countsTowardDigitalThreshold, stampOf } from '../domain';
 import { INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE, INVOICING_STAMP_OUTSIDE_SDI } from '../events';
 import type {
     CreditKind,
+    DebitKind,
     FrozenTaxDocument,
     InvoiceLine,
     InvoiceParty,
@@ -66,7 +67,7 @@ export const initialTransmission = (): Transmission => ({
 /**
  * Tell staff a stamped document did not go through SdI: written when the document carries a stamp,
  * its buyer is outside Italy and the configured provider does not deliver to SdI. One rule for every
- * stamped document (invoice, credit note, reissued invoice). Staff settle the stamp another way.
+ * stamped document (invoice, credit note, debit note, reissued invoice). Staff settle the stamp another way.
  *
  * @param document - what was issued
  * @param buyerCountry - the buyer's billing country, `undefined` when the document has no buyer block
@@ -77,7 +78,7 @@ export const announceStampOutsideSdi = (
         orderId: string;
         id: string;
         number: string;
-        kind: 'invoice' | 'credit_note';
+        kind: 'invoice' | 'credit_note' | 'debit_note';
         stampDuty?: { amount: string } | undefined;
     },
     buyerCountry: string | undefined,
@@ -179,9 +180,12 @@ const countOfYear = (year: number): Promise<string> => {
     const currency = shopCurrency();
     return invoicingRepository
         .sumDigitalSales(window)
-        .then(({ issued, credited }) =>
+        .then(({ issued, debited, credited }) =>
             toDecimalString(
-                subtractMoney(toMinorUnits(issued, currency), toMinorUnits(credited, currency)),
+                subtractMoney(
+                    addMoney(toMinorUnits(issued, currency), toMinorUnits(debited, currency)),
+                    toMinorUnits(credited, currency)
+                ),
                 currency
             )
         );
@@ -233,7 +237,8 @@ export const announceNearPause = (
                 orderId,
                 year: yearInZone(issuedAt, shopTimezone()),
                 count: toDecimalString(count, currency),
-                stopMark: toDecimalString(toMinorUnits(stopMark, currency), currency)
+                stopMark: toDecimalString(toMinorUnits(stopMark, currency), currency),
+                currency
             },
             orderId,
             session
@@ -262,6 +267,29 @@ export const creditTerms = (
     return frozenStamp(figures.lines, issuedAt, invoice.currency).then((stampDuty) => ({
         ...(stampDuty ? { stampDuty } : {}),
         ...(digitalSale ? { digitalSale } : {}),
+        transmission: initialTransmission()
+    }));
+};
+
+/**
+ * What a debit-side document freezes beside its lines: for a fiscal debit note its own stamp, its
+ * delivery state, and the digital sale of the credit note it cancels, given back whole. A debit
+ * record has only the digital sale.
+ *
+ * @param note - the credit note being cancelled, whose figures the debit document mirrors
+ * @param kind - what the debit document is
+ * @param issuedAt - the debit document's date
+ */
+export const debitTerms = (
+    note: Pick<FrozenTaxDocument, 'lines' | 'digitalSale' | 'currency'>,
+    kind: DebitKind,
+    issuedAt: Date
+): Promise<Pick<FrozenTaxDocument, 'stampDuty' | 'digitalSale' | 'transmission'>> => {
+    const digitalSale = note.digitalSale ? { digitalSale: note.digitalSale } : {};
+    if (kind === 'debit_record') return Promise.resolve(digitalSale);
+    return frozenStamp(note.lines, issuedAt, note.currency).then((stampDuty) => ({
+        ...(stampDuty ? { stampDuty } : {}),
+        ...digitalSale,
         transmission: initialTransmission()
     }));
 };

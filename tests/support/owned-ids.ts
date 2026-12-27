@@ -81,7 +81,9 @@ export const OWNED_PATH: readonly OwnedId[] = [
     ...of('invoicing', [
         'GET /orders/:id/invoice',
         'GET /orders/:id/credit-notes',
-        'GET /orders/:id/credit-notes/:creditNoteId'
+        'GET /orders/:id/credit-notes/:creditNoteId',
+        'GET /orders/:id/debit-notes',
+        'GET /orders/:id/debit-notes/:debitNoteId'
     ]),
     ...of('payments', [
         'GET /orders/:id/payments',

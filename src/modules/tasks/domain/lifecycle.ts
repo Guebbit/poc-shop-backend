@@ -15,6 +15,7 @@
  */
 
 import { TaskStatus } from '@types';
+import type { TaskLink, TaskOutcome, TaskReason } from '@types';
 import { DAY_MS } from '@domain-primitives/time';
 
 /** The facts a transition reads. */
@@ -24,8 +25,9 @@ export interface TaskFacts {
     respondedAt?: Date;
     assigned: boolean;
     openKey?: string;
-    kind: string;
-    link?: { type: string; id: string };
+    /** Absent on a contact message. */
+    reason?: TaskReason;
+    links?: readonly TaskLink[];
 }
 
 /** The write a transition owes: fields to set, fields to unset. */
@@ -57,14 +59,17 @@ export const OPEN_STATUSES: readonly TaskStatus[] = [TaskStatus.new, TaskStatus.
 export const isOpen = (status: TaskStatus): boolean => OPEN_STATUSES.includes(status);
 
 /**
- * The dedup key of an open system task: one open task per kind and record. A visitor message
- * has none (two people may ask the same thing).
+ * The dedup key of an open review: one per reason and set of links, in any order. A visitor
+ * message has none (two people may ask the same thing).
  *
- * @param kind - the task's kind
- * @param link - the record the task is about
+ * @param reason - why the review was opened
+ * @param links - the records it is about
  */
-export const openKeyOf = (kind: string, link: { type: string; id: string }): string =>
-    `${kind}:${link.type}:${link.id}`;
+export const openKeyOf = (reason: TaskReason, links: readonly TaskLink[]): string =>
+    `review:${reason}:${links
+        .map(({ type, id }) => `${type}:${id}`)
+        .toSorted()
+        .join('|')}`;
 
 /** The status a freshly filed task starts at: `spam` is closed at birth. */
 export const initialTaskStatus = (suspectedSpam: boolean): TaskStatus =>
@@ -115,8 +120,8 @@ export const markSpam = (task: TaskFacts, now: Date): Transition =>
 
 /**
  * Staff reopen a closed task: to `in_progress` when it has an assignee, else `new`. Unsets
- * `closedAt` (so the retention clock stops) and `resolution`, and restores the dedup key of a
- * linked task.
+ * `closedAt` (so the retention clock stops), `resolution` and `outcome`, and restores the dedup
+ * key of a review.
  *
  * @param task - its facts
  */
@@ -127,9 +132,9 @@ export const reopen = (task: TaskFacts): Transition =>
               patch: {
                   set: {
                       status: task.assigned ? TaskStatus.in_progress : TaskStatus.new,
-                      ...(task.link ? { openKey: openKeyOf(task.kind, task.link) } : {})
+                      ...(task.reason ? { openKey: openKeyOf(task.reason, task.links ?? []) } : {})
                   },
-                  unset: ['closedAt', 'resolution']
+                  unset: ['closedAt', 'resolution', 'outcome']
               }
           };
 
@@ -139,8 +144,14 @@ export const reopen = (task: TaskFacts): Transition =>
  * that is still open, so a task staff closed first is never touched; notes are kept.
  *
  * @param now - the clock
+ * @param outcome - how the situation ended, when there is more to say than "cleared"
  */
-export const clear = (now: Date): TaskPatch => ({
-    set: { status: TaskStatus.resolved, resolution: 'cleared', closedAt: now },
+export const clear = (now: Date, outcome?: TaskOutcome): TaskPatch => ({
+    set: {
+        status: TaskStatus.resolved,
+        resolution: 'cleared',
+        closedAt: now,
+        ...(outcome ? { outcome } : {})
+    },
     unset: ['openKey']
 });

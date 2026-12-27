@@ -171,7 +171,10 @@ describe('an overdue system task', () => {
         await settleOutboxNudges();
 
         await expect(overdueBellOf('moderator', moderator.id)).resolves.toMatchObject([
-            { code: 'notifications.staff.task-overdue', params: { kind: 'export_failed' } }
+            {
+                code: 'notifications.staff.task-overdue',
+                params: { kind: 'review', reason: 'export_failed' }
+            }
         ]);
         await expect(overdueBellOf('support', support.id)).resolves.toEqual([]);
         expect(overdueMails().map(([envelope]) => envelope.to)).toEqual(['mod@example.com']);

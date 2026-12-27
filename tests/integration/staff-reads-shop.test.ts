@@ -12,12 +12,18 @@ import { auditLogRepository, AUDIT_SORT } from '@modules/audit-logs/repository';
 import { createSystemTask, findAllTasks } from '@modules/tasks/tests/factories';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
+import { markPaid } from '@modules/orders/friends/payments';
+import { seedInvoicingSetting, waitForInvoice } from '@modules/invoicing/tests/factories';
 import { OrderStatus } from '@types';
 import { carryOrderTo } from '@modules/delivery/tests/factories';
 import { settleInlineExports } from '@modules/account/services/export';
 import { requestAndDownloadExport } from '@tests/account-export';
 import { emptyFileSandbox } from '@tests/file-sandbox';
 import { UNSCOPED } from '@infrastructure/persistence/create-repository';
+
+jest.mock('@modules/browser', () => ({
+    renderHtmlToPdf: jest.fn().mockResolvedValue(Buffer.from('pdf'))
+}));
 
 setupTestDb();
 
@@ -205,5 +211,45 @@ describe('the person whose record staff opened', () => {
             }
         ]);
         expect(JSON.stringify(consultations)).not.toContain(String(admin.user._id));
+    });
+
+    it('finds their debit note there too, and staff’s download of it with its own purpose', async () => {
+        await seedInvoicingSetting();
+        const customer = await authenticateAs('user');
+        const admin = await authenticateAs('admin');
+        const product = await createProduct({ price: '25.00' });
+        const order = await createOrder(customer.user, [toOrderItem(product, 1)]);
+        const orderId = String(order._id);
+        await markPaid(orderId, undefined, new Date());
+        await waitForInvoice(orderId);
+        const note = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', admin.bearer)
+            .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
+        const debit = await api()
+            .post(`/orders/${orderId}/credit-notes/${String(note.body.id)}/reverse`)
+            .set('Authorization', admin.bearer);
+        expect([note.status, debit.status]).toEqual([201, 201]);
+        const download = await api()
+            .get(`/orders/${orderId}/debit-notes/${String(debit.body.id)}`)
+            .set('Authorization', admin.bearer);
+        expect(download.status).toBe(200);
+        await waitForStoredRead(String(customer.user._id));
+
+        const { data } = await requestAndDownloadExport(customer.bearer);
+
+        const { consultations, invoicing } = data as {
+            consultations: { entries: Record<string, string>[] };
+            invoicing: { debitNotes: Record<string, string>[] };
+        };
+        expect(consultations.entries).toEqual([
+            expect.objectContaining({
+                targetId: String(debit.body.id),
+                purpose: 'handling your debit note'
+            })
+        ]);
+        expect(invoicing.debitNotes).toEqual([
+            expect.objectContaining({ number: debit.body.number, grandTotal: '5.00' })
+        ]);
     });
 });

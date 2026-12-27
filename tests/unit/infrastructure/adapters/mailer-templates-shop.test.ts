@@ -169,7 +169,7 @@ const contentFor = (locale: string): Record<string, EmailContent> => ({
         locale,
         {
             code: 'notifications.staff.task-opened',
-            params: { taskId: '6ad69a48f753b902e5b98dfe', kind: 'export_failed' }
+            params: { taskId: '6ad69a48f753b902e5b98dfe', kind: 'review', reason: 'export_failed' }
         },
         { template: 'tasks/{id}', parameters: { id: '6ad69a48f753b902e5b98dfe' } }
     ),

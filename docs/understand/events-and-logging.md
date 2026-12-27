@@ -171,7 +171,9 @@ helper that takes the target as a runtime parameter.
 | `inventory`       | `ADMIN_STOCK_ADJUSTED`                         | `admin.stock.adjusted`                         | —                      |
 | `inventory`       | `ADMIN_STOCK_RECEIVED`                         | `admin.stock.received`                         | —                      |
 | `invoicing`       | `ADMIN_CREDIT_NOTE_CREATED`                    | `admin.credit_note.created`                    | `credit_note`          |
+| `invoicing`       | `ADMIN_CREDIT_NOTE_REVERSED`                   | `admin.credit_note.reversed`                   | `credit_note`          |
 | `invoicing`       | `ADMIN_CREDIT_NOTE_VIEWED`                     | `admin.credit_note.viewed`                     | `credit_note`          |
+| `invoicing`       | `ADMIN_DEBIT_NOTE_VIEWED`                      | `admin.debit_note.viewed`                      | `debit_note`           |
 | `invoicing`       | `ADMIN_DOCUMENT_SENT`                          | `admin.document.sent`                          | —                      |
 | `invoicing`       | `ADMIN_INVOICE_LINE_CATEGORY_FIXED`            | `admin.invoice.line_category_fixed`            | `invoice`              |
 | `invoicing`       | `ADMIN_INVOICE_VIEWED`                         | `admin.invoice.viewed`                         | `invoice`              |
@@ -208,6 +210,7 @@ helper that takes the target as a runtime parameter.
 | `orders`          | `ORDER_STATUS_OVERRIDDEN`                      | `order.status_overridden`                      | `order`                |
 | `orders`          | `ORDER_UPDATED`                                | `order.updated`                                | `order`                |
 | `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_FLAGGED`           | `system.order.purchase_hold_flagged`           | `user`                 |
+| `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_REVIEW_CLOSED`     | `system.order.purchase_hold_review_closed`     | `user`                 |
 | `orders`          | `SYSTEM_ORDER_PURCHASE_HOLD_SET`               | `system.order.purchase_hold_set`               | `user`                 |
 | `payments`        | `ADMIN_PAYMENT_REFUND_CANCELED`                | `admin.payment.refund_canceled`                | `order`                |
 | `payments`        | `ADMIN_PAYMENT_REFUND_REQUESTED`               | `admin.payment.refund_requested`               | `order`                |

@@ -1,6 +1,6 @@
 /**
  * @module
- * The one response both private PDF downloads share: the invoice and the credit note.
+ * The one response the private PDF downloads share: invoice, credit note and debit note.
  */
 
 import type { Response } from 'express';

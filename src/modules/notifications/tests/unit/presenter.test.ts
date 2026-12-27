@@ -55,15 +55,15 @@ describe('presentNotification, per code', () => {
         },
         {
             code: 'notifications.staff.task-overdue',
-            params: { taskId: 't1', kind: 'export_failed', work: 'users/u1' }
+            params: { taskId: 't1', kind: 'review', reason: 'export_failed', work: 'users/u1' }
         },
         {
             code: 'notifications.staff.task-due-soon',
-            params: { taskId: 't1', kind: 'export_failed', work: 'users/u1' }
+            params: { taskId: 't1', kind: 'review', reason: 'export_failed', work: 'users/u1' }
         },
         {
             code: 'notifications.staff.task-assigned',
-            params: { taskId: 't1', kind: 'export_failed' }
+            params: { taskId: 't1', kind: 'review', reason: 'export_failed' }
         },
         {
             code: 'notifications.staff.outbox-dead',

@@ -45,8 +45,8 @@ import { decryptAddressItem } from '@modules/addresses/pii';
 import { reservationModel, stockLevelModel, stockMovementModel } from '@modules/inventory/model';
 import { Types } from 'mongoose';
 import { settleOutboxNudges } from '@kernel/outbox';
-import { findTasksOfKind } from '@modules/tasks/tests/factories';
-import { TaskKind } from '@types';
+import { findReviewsFor } from '@modules/tasks/tests/factories';
+import { TaskReason } from '@types';
 import { SEED_CUSTOMER_IDS } from '@scenarios/users';
 import {
     SEED_ADMIN_ID,
@@ -445,8 +445,8 @@ describe('each subject names a row that really has the property', () => {
         // The to-do is opened by the outbox relay, after the request that paid has answered.
         await settleOutboxNudges();
 
-        const tasks = await findTasksOfKind(TaskKind.digital_country_unverified);
-        expect(tasks.map(({ message }) => message)).toEqual([]);
+        const tasks = await findReviewsFor(TaskReason.digital_country_unverified);
+        expect(tasks).toEqual([]);
     });
 
     it('order.deliveredLongAgo was delivered at the start of the history, and its withdrawal window has closed', async () => {

@@ -693,6 +693,10 @@ describe('issuing an invoice — digital sales to another EU country', () => {
 
         const rows = await eventsNamed('invoicing.digital_cross_border_near_pause');
         expect(rows).toHaveLength(1);
-        expect(rows[0].payload).toMatchObject({ count: '600.00', stopMark: '650.00' });
+        expect(rows[0].payload).toMatchObject({
+            count: '600.00',
+            stopMark: '650.00',
+            currency: 'EUR'
+        });
     });
 });

@@ -1,14 +1,14 @@
 /**
  * @module
- * The invoice and credit-note Mongoose schemas, plus their own yearly numbering counters — the
+ * The invoice, credit-note and debit-note Mongoose schemas, plus their own yearly numbering counters — the
  * same `{ _id: year, seq }` convention `orders/model.ts`'s `OrderNumberCounterDocument` already
  * uses, one counter per series so a credit note's numbering can never borrow a number from the
- * invoice's own sequence. Both series are gap-free: see `services/numbering.ts`.
+ * invoice's own sequence (a debit note takes the invoice series). The series are gap-free: see `services/numbering.ts`.
  *
- * Both documents are FROZEN at issue: every field below is copied from the order (or the invoice,
- * for a credit note) at the moment it is written, never re-read or re-joined afterwards. Neither
- * is ever exposed as JSON — the only door onto either is a rendered PDF — so there is no
- * serialization transform here, unlike every other model in this codebase.
+ * Every document is FROZEN at issue: every field below is copied from the order (or the invoice, for
+ * a credit note; the credit note, for a debit note) at the moment it is written, never re-read or
+ * re-joined afterwards. None is ever exposed as JSON — the only door onto any is a rendered PDF — so
+ * there is no serialization transform here, unlike every other model in this codebase.
  */
 
 import { model, Schema, Types } from 'mongoose';
@@ -138,7 +138,7 @@ export interface FrozenTaxDocument {
     grandTotal: string;
     /**
      * The stamp duty frozen at issue (never part of the buyer's total), when the document's VAT-free
-     * lines pass the country's threshold. Absent otherwise, and on a sale record or credit record.
+     * lines pass the country's threshold. Absent otherwise, and on a sale, credit or debit record.
      */
     stampDuty?: { amount: string };
     /**
@@ -150,7 +150,7 @@ export interface FrozenTaxDocument {
     /** The settings' PDF title and notice at issue, printed on this document as they were then. */
     pdfTitle?: string;
     pdfNotice?: string;
-    /** Delivery to the e-invoice network. Absent on a sale record and a credit record, which are never sent. */
+    /** Delivery to the e-invoice network. Absent on a sale, credit and debit record, which are never sent. */
     transmission?: Transmission;
 }
 
@@ -197,6 +197,11 @@ export interface InvoiceDocument extends FrozenTaxDocument, Document {
     kind: InvoiceKind;
     /** The invoice this one replaced after a correction. Absent on a first issue. */
     replacesInvoiceId?: Types.ObjectId;
+    /**
+     * How many return codes a sale record has handed out: every credit record and debit record
+     * against it takes the next one, and writing this one row is what keeps two racing from sharing it.
+     */
+    returnSequence?: number;
 }
 
 /** Invoice model type. */
@@ -234,6 +239,36 @@ export interface CreditNoteDocument extends FrozenTaxDocument, Document {
 
 /** Credit note model type. */
 export type CreditNoteModel = Model<CreditNoteDocument>;
+
+/** What a debit-side document is: the fiscal debit note, or the non-fiscal debit record of a sale record. */
+export type DebitKind = 'debit_note' | 'debit_record';
+
+/** Why a debit note was issued. Its own type: {@link CreditNoteReason} has no value for it. */
+export type DebitNoteReason = 'credit_note_reversed';
+
+/**
+ * One issued debit note: the cancellation of ONE credit note (a TD05). It mirrors the credit
+ * note's lines, shipping rows, VAT summary and totals, all positive and recomputed by nothing, so
+ * the VAT of the two documents cancels to the cent.
+ */
+export interface DebitNoteDocument extends FrozenTaxDocument, Document {
+    /** A fiscal debit note, or the non-fiscal debit record of a sale record. */
+    kind: DebitKind;
+    /** A debit record's return code: the sale record's number and a sequence. Absent on a debit note. */
+    returnCode?: string;
+    reason: DebitNoteReason;
+    /** The invoice the reversed credit note belongs to. */
+    invoiceId: Types.ObjectId;
+    /** The invoice's own number, printed for cross-reference without a lookup. */
+    invoiceNumber: string;
+    /** The credit note this one cancels: unique, since a note is reversed only once. */
+    reversesCreditNoteId: Types.ObjectId;
+    /** The reversed credit note's number, printed for cross-reference without a lookup. */
+    reversesCreditNoteNumber: string;
+}
+
+/** Debit note model type. */
+export type DebitNoteModel = Model<DebitNoteDocument>;
 
 /** A frozen postal address, embedded on either document — `_id: false`, same as `orders`' own `OrderAddress` embed. */
 const partySchema = new Schema<InvoiceParty>(
@@ -366,7 +401,8 @@ const invoiceSchema = new Schema<InvoiceDocument, InvoiceModel>(
             required: true,
             default: 'invoice'
         },
-        replacesInvoiceId: { type: Schema.Types.ObjectId }
+        replacesInvoiceId: { type: Schema.Types.ObjectId },
+        returnSequence: { type: Number }
     },
     { timestamps: true }
 );
@@ -491,6 +527,64 @@ creditNoteSchema.index(
 export const creditNoteModel = model<CreditNoteDocument, CreditNoteModel>(
     'CreditNote',
     creditNoteSchema
+);
+
+/** Mongoose schema for an issued debit note: every credit-note field but the refund, plus the note it cancels. */
+const debitNoteSchema = new Schema<DebitNoteDocument, DebitNoteModel>(
+    {
+        ...frozenTaxDocumentFields,
+        invoiceId: { type: Schema.Types.ObjectId, required: true },
+        invoiceNumber: { type: String, required: true },
+        kind: { type: String, enum: ['debit_note', 'debit_record'], required: true },
+        returnCode: { type: String },
+        reason: { type: String, enum: ['credit_note_reversed'], required: true },
+        reversesCreditNoteId: { type: Schema.Types.ObjectId, required: true },
+        reversesCreditNoteNumber: { type: String, required: true }
+    },
+    { timestamps: true }
+);
+
+debitNoteSchema.plugin(decimalPlugin);
+
+/** One debit document per credit note: a note is reversed once, and a lost race aborts on this index. */
+debitNoteSchema.index(
+    { reversesCreditNoteId: 1 },
+    { name: 'debitNotes_reversesCreditNoteId', unique: true }
+);
+
+/**
+ * One debit record per return code, as for credit records. No index spans the two collections,
+ * so a credit record and a debit record racing for one sequence are kept apart by the write both
+ * take on the sale record (`returnSequence`).
+ */
+debitNoteSchema.index(
+    { returnCode: 1 },
+    {
+        name: 'debitNotes_returnCode',
+        unique: true,
+        partialFilterExpression: { returnCode: { $exists: true } }
+    }
+);
+
+// Backs the per-order list the documents read uses.
+debitNoteSchema.index({ orderId: 1, issuedAt: 1 }, { name: 'debitNotes_orderId_issuedAt' });
+
+// Range scan for the stats, as for the other two collections.
+debitNoteSchema.index({ issuedAt: 1 }, { name: 'debitNotes_issuedAt' });
+
+// The e-invoice sweep's read, as for invoices.
+debitNoteSchema.index(
+    { 'transmission.lastAttemptAt': 1 },
+    {
+        name: 'debitNotes_transmission',
+        partialFilterExpression: { 'transmission.status': 'pending' }
+    }
+);
+
+/** Mongoose model for issued debit notes. */
+export const debitNoteModel = model<DebitNoteDocument, DebitNoteModel>(
+    'DebitNote',
+    debitNoteSchema
 );
 
 /** One document per calendar year, holding a numbering series' running sequence. */

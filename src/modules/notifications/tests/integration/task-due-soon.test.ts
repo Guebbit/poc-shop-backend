@@ -81,9 +81,14 @@ describe('a task three days from its deadline', () => {
         await settleOutboxNudges();
 
         await expect(dueSoonBell(person.id)).resolves.toMatchObject([
-            { audience: 'staff', params: { taskId: String(task._id), kind: 'export_failed' } }
+            {
+                audience: 'staff',
+                params: { taskId: String(task._id), kind: 'review', reason: 'export_failed' }
+            }
         ]);
         expect(dueSoonMails().map(([envelope]) => envelope.to)).toEqual(['admin@example.com']);
+        // The mail names the review by its reason, not by its kind.
+        expect(dueSoonMails()[0][0].subject).toContain('Data export failed');
     });
 
     it('does not repeat when the event itself is delivered twice', async () => {
@@ -92,7 +97,8 @@ describe('a task three days from its deadline', () => {
         const fact = {
             tenantId: DEPLOYMENT_TENANT_ID,
             taskId: String(task._id),
-            kind: 'export_failed',
+            kind: 'review',
+            reason: 'export_failed',
             routeSet: 'UserErasure'
         };
 

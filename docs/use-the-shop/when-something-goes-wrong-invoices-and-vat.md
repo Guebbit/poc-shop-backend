@@ -18,6 +18,7 @@ audience: [staff, owner]
 | A credit note came out smaller than the refund            | [A credit note came out smaller](#credit-note-short)                 |
 | Recording a payment is refused: no rate that day          | [The payment day has no VAT rate](#payment-day-no-rate)              |
 | An invoice line needs a VAT category                      | [A line's VAT category is unknown](#tax-category-review)             |
+| A VAT category fix was refused                            | [A VAT category fix was refused](#line-category-blocked)             |
 | A stamp did not go through SdI                            | [A stamp was not paid through SdI](#stamp-outside-sdi)               |
 | The quarterly stamps to pay                               | [The quarterly stamps to pay](#quarterly-stamps)                     |
 | Digital sales to other EU countries paused or close to it | [Digital sales to other EU countries](#digital-cross-border)         |
@@ -109,7 +110,7 @@ the same number and date go out again. If the buyer's side refused it, correct t
 **What you see.** A to-do "Reissued invoice to check". Correcting the buyer reissued an invoice after a credit note had already taken part of it, and the new one carries an
 **adjustment line**: the money kept on a returned item, per VAT category and rate.
 
-**What to do.** Have your accountant check the adjustment line. If it is wrong, issue the credit note that corrects it with **Issue credit note** on the order page, then resolve the to-do.
+**What to do.** Have your accountant check the adjustment line. If it needs a credit, the order page has **Issue credit note**. Then resolve the to-do.
 
 **Whose job.** Whoever issues credit notes. → [A reissue with an adjustment](../modules/invoicing.md#reissue-adjustment)
 
@@ -136,14 +137,29 @@ before the day the money arrived. Then record the payment again.
 
 **What to do.** Ask your accountant which category (and, if exempt, which legal reason) applies. On the order page press **Fix a line's VAT category**, pick the line and the category (and the reason, if you may see the list), and the invoice is cancelled and
 reissued. Then resolve the to-do. The exempt category and its reasons are offered only to those who may read the VAT rules.
+If the fix is refused because a credit note put money on that line's VAT rate, see [A VAT category fix was refused](#line-category-blocked).
 
 **Whose job.** Whoever issues credit notes.
 
+## A VAT category fix was refused {#line-category-blocked}
+
+**What you see.** Fixing a line's VAT category is refused with a message that names what is in the way, and a to-do "A VAT category fix was refused" opens for the order. A credit note (a goodwill note, a refund with no goods) or an
+earlier adjustment line put an amount with no product on the line's VAT rate. The fix would leave that amount at the old VAT, so nothing was changed.
+
+**What to do.** The to-do lists what is in the way.
+
+- **Every item is a credit note you can reverse:** on the order page, in this order: press **Reverse** on each credit note listed (a debit note cancels it: it appears in the same list under **Tax documents**), fix the line's category again, then press **Issue credit note** again for each note's full amount. Reversing is allowed after the goodwill VAT window closed; the order page says when it did.
+- **Anything else is in the way** (a note paid back through a refund, a note for returned goods, an adjustment line): ask your accountant before you reverse anything. The repair is made outside the app, and the fix stays refused here even after it, because the app cannot record it.
+
+Resolve the to-do when you are done.
+
+**Whose job.** Whoever issues credit notes. → [Fix a line's VAT category](../modules/invoicing.md#line-category)
+
 ## A stamp was not paid through SdI {#stamp-outside-sdi}
 
-**What you see.** A to-do "Stamp duty to settle outside SdI": an invoice, credit note or reissued invoice to a buyer abroad carries a stamp and did not go through SdI.
+**What you see.** A to-do "Stamp duty to settle outside SdI": an invoice, credit note, debit note or reissued invoice to a buyer abroad carries a stamp and did not go through SdI.
 
-**What to do.** How such a stamp is paid: [LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
+**What to do.** The document did not go through SdI: ask the shop's accountant how the stamp duty on this document is paid.
 Record what you did in a note on the order, then resolve the to-do.
 
 **Whose job.** Whoever issues credit notes. → [Stamp duty](../modules/invoicing.md#stamp-duty)

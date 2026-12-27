@@ -1,8 +1,9 @@
 /**
  * @module
- * The three reads behind the invoice and credit-note routes, each answering a caller rather than an
+ * The reads behind the invoice, credit-note and debit-note routes, each answering a caller rather than an
  * id: the order is read through the caller's own scope first, so a stranger's answer is the
- * order's own 404, and the credit-note rule (who may see them) sits here with the lookup it guards.
+ * order's own 404, and the credit-note rule (who may see them, debit notes too) sits here with the
+ * lookup it guards.
  * The controller keeps what only a request can do: the staff-read audit and the PDF bytes.
  */
 
@@ -20,9 +21,11 @@ import { auditForbidden } from '@infrastructure/observability/forbidden';
 import { isBuyer, orderService, type OrderDocument } from '@modules/orders';
 import type { AuthContext, CallerContext } from '@types';
 import { ERROR_CODES } from '@api/error-codes';
-import type { CreditNoteDocument, InvoiceDocument } from '../model';
+import type { CreditNoteDocument, DebitNoteDocument, InvoiceDocument } from '../model';
+import { invoicingRepository } from '../repository';
 import { findInvoiceForOrder } from './issue-invoice';
 import { findCreditNoteForOrderById, findCreditNotesForOrder } from './issue-credit-note';
+import { creditNoteNotIssued } from './missing';
 
 /** A document read for a caller, with the order it belongs to (the staff-read audit names its buyer). */
 export interface ReadFor<TDocument> {
@@ -30,17 +33,17 @@ export interface ReadFor<TDocument> {
     order: OrderDocument;
 }
 
-/** The 404 for a credit note the caller may not see, or that does not exist. */
-const creditNoteNotIssued = (): ResponseReject =>
+/** The 404 for a debit note the caller may not see, or that does not exist. */
+const debitNoteNotIssued = (): ResponseReject =>
     generateReject(404, [
         {
-            code: ERROR_CODES.ORDER_CREDIT_NOTE_NOT_ISSUED,
-            message: t('invoicing.credit-note-not-issued')
+            code: ERROR_CODES.ORDER_DEBIT_NOTE_NOT_ISSUED,
+            message: t('invoicing.debit-note-not-issued')
         }
     ]);
 
 /**
- * Who may see an order's credit notes: the buyer, or staff who may also read the money. A credit
+ * Who may see an order's credit notes and debit notes: the buyer, or staff who may also read the money. A credit
  * note carries the refund amount and the billing address, so being able to read the ORDER (the
  * warehouse packs everyone's) is not enough: the warehouse is refused the refund list for the same
  * reason (`readAll:Payment`). A refusal is audited as a forbidden attempt, since no route guard
@@ -131,4 +134,48 @@ export const creditNoteForCaller = (
         return findCreditNoteForOrderById(String(order._id), creditNoteId).then((creditNote) =>
             creditNote ? generateSuccess({ document: creditNote, order }) : creditNoteNotIssued()
         );
+    });
+
+/**
+ * The order's debit notes, for a caller who may read the order. As for credit notes: staff who may
+ * read the order but not the money see none, and are not told there are any.
+ * @param context - the caller, for the audit entry of a refusal
+ * @returns the debit notes (empty when the caller may not see them), or a 404 for the order
+ */
+export const debitNotesForCaller = (
+    orderId: string,
+    authContext: AuthContext | undefined,
+    context: CallerContext
+): Promise<ResponseSuccess<DebitNoteDocument[]> | ResponseReject> =>
+    orderService.getForCaller(orderId, authContext).then((order) => {
+        if (!order) return generateReject(404, [t('orders.not-found')]);
+        if (!mayReadCreditNotes(order, authContext, context)) return generateSuccess([]);
+
+        return invoicingRepository
+            .findDebitNotesByOrderId(String(order._id))
+            .then((notes) => generateSuccess(notes));
+    });
+
+/**
+ * One debit note of the order, for a caller who may read both: {@link creditNoteForCaller}'s twin.
+ * @param debitNoteId - the debit note; unchecked, since a malformed one must answer "not issued"
+ * @param context - the caller, for the audit entry of a refusal
+ * @returns the debit note and its order, or a 404
+ */
+export const debitNoteForCaller = (
+    orderId: string,
+    debitNoteId: string | undefined,
+    authContext: AuthContext | undefined,
+    context: CallerContext
+): Promise<ResponseSuccess<ReadFor<DebitNoteDocument>> | ResponseReject> =>
+    orderService.getForCaller(orderId, authContext).then((order) => {
+        if (!order) return generateReject(404, [t('orders.not-found')]);
+        if (!isObjectIdString(debitNoteId) || !mayReadCreditNotes(order, authContext, context))
+            return debitNoteNotIssued();
+
+        return invoicingRepository
+            .findDebitNoteById(String(order._id), debitNoteId)
+            .then((debitNote) =>
+                debitNote ? generateSuccess({ document: debitNote, order }) : debitNoteNotIssued()
+            );
     });

@@ -15,7 +15,7 @@ import { addRate, dayFromToday } from '@modules/tax-rules/tests/factories';
 import { startOfShopDay } from '@modules/shop';
 import { resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
-import { TaskKind } from '@types';
+import { TaskReason } from '@types';
 import { orderService } from '../../services';
 import { countOrders } from '../factories';
 import { enabledModules } from '../../../../modules';
@@ -76,7 +76,7 @@ describe('create — a class with no rate in force', () => {
         );
 
         const all = await findAllTasks();
-        const tasks = all.filter(({ kind }) => kind === TaskKind.tax_rate_missing);
-        expect(tasks.map(({ link }) => link?.id)).toEqual(['reduced']);
+        const tasks = all.filter(({ review }) => review?.reason === TaskReason.tax_rate_missing);
+        expect(tasks.map(({ links }) => links?.[0].id)).toEqual(['reduced']);
     });
 });

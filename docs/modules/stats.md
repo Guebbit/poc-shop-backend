@@ -99,25 +99,25 @@ Shopify's metric names; the sale date and "paid orders only" are WooCommerce's d
 unpaid transfer that lapses has no reversal to offset it. Prices include VAT, so every "net" figure
 is the amount with VAT taken out.
 
-| Metric                   | Definition                                                                               | Source                                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Orders                   | orders paid in the period                                                                | `orders`, by `paidAt`                                                                        |
-| Gross sales              | goods net of VAT on invoices issued in the period, before shipping, discounts, reversals | invoices: `netTotal` (goods only; shipping's net is stored beside it as `shippingNetAmount`) |
-| Discounts                | none exist yet; kept in the formula at 0                                                 | none                                                                                         |
-| Reversals                | goods net of VAT on credit notes issued in the period                                    | credit notes, same formula                                                                   |
-| Net sales                | gross minus discounts minus reversals                                                    | computed                                                                                     |
-| Shipping                 | shipping net charged minus refunded                                                      | `shippingNetAmount`                                                                          |
-| Taxes                    | VAT charged minus VAT refunded                                                           | `taxTotal`                                                                                   |
-| Total sales              | net sales plus shipping plus taxes                                                       | computed                                                                                     |
-| Refunds                  | credit notes issued in the period, VAT included                                          | `grandTotal`                                                                                 |
-| Average order value      | (gross minus discounts) divided by orders                                                | computed                                                                                     |
-| Units                    | ordered, refunded, net; refunded units are the units on credit documents                 | order lines; credit-note lines                                                               |
-| Top products, categories | net sales from the frozen line price and rate, less the credit documents' net            | order lines; credit-note lines                                                               |
-| Payments mix             | payments that took money, by method and provider                                         | `payments`                                                                                   |
-| Cancellation rate        | orders placed in the period that ended cancelled, lost-and-refunded ones too (a cohort)  | `orders`, by `createdAt`                                                                     |
-| Return rate              | units received back divided by units ordered                                             | `returns`, `orders`                                                                          |
-| Customers                | accounts that paid in the period; new = first paid order falls in it                     | `orders`, by `userId`                                                                        |
-| Pipeline                 | transfers awaiting money (count, amount, nearest `payBy`), paid orders not shipped       | `orders`, a snapshot                                                                         |
+| Metric                   | Definition                                                                                               | Source                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Orders                   | orders paid in the period                                                                                | `orders`, by `paidAt`                                                                                        |
+| Gross sales              | goods net of VAT on invoices and debit notes issued in the period, before shipping, discounts, reversals | invoices and debit notes: `netTotal` (goods only; shipping's net is stored beside it as `shippingNetAmount`) |
+| Discounts                | none exist yet; kept in the formula at 0                                                                 | none                                                                                                         |
+| Reversals                | goods net of VAT on credit notes issued in the period                                                    | credit notes, same formula                                                                                   |
+| Net sales                | gross minus discounts minus reversals                                                                    | computed                                                                                                     |
+| Shipping                 | shipping net charged minus refunded                                                                      | `shippingNetAmount`                                                                                          |
+| Taxes                    | VAT charged minus VAT refunded                                                                           | `taxTotal`                                                                                                   |
+| Total sales              | net sales plus shipping plus taxes                                                                       | computed                                                                                                     |
+| Refunds                  | credit notes issued in the period, VAT included                                                          | `grandTotal`                                                                                                 |
+| Average order value      | (gross minus discounts) divided by orders                                                                | computed                                                                                                     |
+| Units                    | ordered, refunded, net; refunded units are the units on credit documents                                 | order lines; credit-note lines                                                                               |
+| Top products, categories | net sales from the frozen line price and rate, less the credit documents' net                            | order lines; credit-note lines                                                                               |
+| Payments mix             | payments that took money, by method and provider                                                         | `payments`                                                                                                   |
+| Cancellation rate        | orders placed in the period that ended cancelled, lost-and-refunded ones too (a cohort)                  | `orders`, by `createdAt`                                                                                     |
+| Return rate              | units received back divided by units ordered                                                             | `returns`, `orders`                                                                                          |
+| Customers                | accounts that paid in the period; new = first paid order falls in it                                     | `orders`, by `userId`                                                                                        |
+| Pipeline                 | transfers awaiting money (count, amount, nearest `payBy`), paid orders not shipped                       | `orders`, a snapshot                                                                                         |
 
 Money is grouped by currency and never converted. Every figure leaves as a decimal string at that currency's places (`toDecimalString`), computed averages included; only the rates stay numbers. One deployment has one currency
 (`NODE_DEFAULT_CURRENCY`), so a second group appears only after a config change. Money is stored as
@@ -172,7 +172,7 @@ passes a real zone name through `$dateTrunc` so the two cannot silently disagree
 ## Stamp duty by quarter {#stamp-duty}
 
 `GET /stats/stamp-duty?year=YYYY` (`read:Stats`, never cached) answers the year's four quarters of the shop's calendar, each with two figures: **via SdI**
-(the stamps frozen on documents the e-invoice network accepted, a credit note's own stamp added: what the tax agency asks the shop to pay each quarter)
+(the stamps frozen on documents the e-invoice network accepted, a credit note's and a debit note's own stamps added: what the tax agency asks the shop to pay each quarter)
 and **frozen, not sent** (every other frozen stamp: unsent, pending or rejected documents). A stamp is never part of the buyer's total. The owner's
 note on what the stamp is, when it applies and that the shop pays it by F24 each quarter is [LEGAL TEXT NEEDED: the stamp-duty notice, EN + IT. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.]
 The page in the app is `StatsStampDuty`; [the documents](./invoicing.md#stamp-duty) say how a stamp is frozen.

@@ -1,11 +1,11 @@
 /**
  * @module
- * Encrypts the buyer's address frozen on an invoice or a credit note — twin of the orders
+ * Encrypts the buyer's address frozen on an invoice, a credit note or a debit note — twin of the orders
  * module's codec,
  * same `NODE_PII_ENCRYPTION_KEY` ring. The document stays whole as the legal copy; only its
  * storage is protected (GDPR Art. 32).
  *
- * Writes: `issue-invoice.ts` and `issue-credit-note.ts`, under the new document's pre-allocated `_id`.
+ * Writes: `issue-invoice.ts`, `issue-credit-note.ts` and `reverse-credit-note.ts`, under the new document's pre-allocated `_id`.
  * Reads:  `render.ts` alone, the one place the plaintext is needed.
  */
 
@@ -14,8 +14,8 @@ import { encryptPii, decryptPii } from '@infrastructure/security/pii-encryption'
 import type { PostalAddressField } from '@domain-primitives/postal-address';
 import type { InvoiceParty } from './model';
 
-/** Which collection a document lives in; part of the AAD, so an invoice's address cannot pose as a credit note's. */
-export type InvoiceDocumentKind = 'invoice' | 'credit-note';
+/** Which collection a document lives in; part of the AAD, so an invoice's address cannot pose as a credit or debit note's. */
+export type InvoiceDocumentKind = 'invoice' | 'credit-note' | 'debit-note';
 
 /**
  * The party's fields, walked by both directions. Its own five postal ones plus the VAT number and

@@ -9,10 +9,10 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { renderCreditNotePdf, renderInvoicePdf } from '../../services/render';
+import { renderCreditNotePdf, renderDebitNotePdf, renderInvoicePdf } from '../../services/render';
 import { setEnvironment } from '@tests/environment';
 import { asStub } from '@tests/stub';
-import type { CreditNoteDocument, InvoiceDocument } from '../../model';
+import type { CreditNoteDocument, DebitNoteDocument, InvoiceDocument } from '../../model';
 import * as documentStore from '../../providers/document-store';
 
 /** Stands in for the PDF renderer; the cases assert what it was handed. */
@@ -72,6 +72,7 @@ const SELLER = {
 const anInvoice = (id: string) =>
     asStub<InvoiceDocument>({
         _id: id,
+        kind: 'invoice',
         number: 'INV-1',
         lines: [],
         seller: SELLER,
@@ -82,8 +83,23 @@ const anInvoice = (id: string) =>
 const aCreditNote = (id: string) =>
     asStub<CreditNoteDocument>({
         _id: id,
+        kind: 'credit_note',
         number: 'CN-1',
         invoiceNumber: 'INV-1',
+        lines: [],
+        seller: SELLER,
+        taxSummary: []
+    });
+
+/** A frozen debit note, as far as the renderer reads one. */
+const aDebitNote = (id: string) =>
+    asStub<DebitNoteDocument>({
+        _id: id,
+        kind: 'debit_note',
+        number: 'DN-1',
+        invoiceNumber: 'INV-1',
+        reason: 'credit_note_reversed',
+        reversesCreditNoteNumber: 'CN-1',
         lines: [],
         seller: SELLER,
         taxSummary: []
@@ -125,6 +141,7 @@ describe('the stored copy of a rendered invoice', () => {
     it('tells the provider why a credit note reverses its invoice, so a correction prints its own notice', async () => {
         const note = asStub<CreditNoteDocument>({
             _id: 'd'.repeat(24),
+            kind: 'credit_note',
             number: 'CN-2',
             invoiceNumber: 'INV-1',
             reason: 'correction',
@@ -137,6 +154,26 @@ describe('the stored copy of a rendered invoice', () => {
 
         expect(renderDocument).toHaveBeenCalledWith(
             expect.objectContaining({ reversalOf: { number: 'INV-1', reason: 'correction' } })
+        );
+    });
+
+    it('keeps a debit note in the same store, and tells the provider which credit note and invoice it cancels', async () => {
+        const id = 'a1'.repeat(12);
+
+        await renderDebitNotePdf(aDebitNote(id));
+        await renderDebitNotePdf(aDebitNote(id));
+
+        expect(await storedNames()).toEqual([`debit-note-${id}.pdf`]);
+        expect(renderDocument).toHaveBeenCalledTimes(1);
+        expect(renderDocument).toHaveBeenCalledWith(
+            expect.objectContaining({
+                kind: 'debitNote',
+                debitOf: {
+                    invoiceNumber: 'INV-1',
+                    creditNoteNumber: 'CN-1',
+                    reason: 'credit_note_reversed'
+                }
+            })
         );
     });
 

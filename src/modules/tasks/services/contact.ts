@@ -202,8 +202,9 @@ export const mailMainMailbox = (taskId: string, reminder?: ContactReminder): Pro
                   reference: task.reference,
                   name: task.name,
                   email: task.email,
-                  subject: task.subject,
-                  message: task.message,
+                  // The model requires both of a contact message.
+                  subject: task.subject ?? '',
+                  message: task.message ?? '',
                   category: task.category,
                   createdAt: task.createdAt?.toISOString(),
                   reminder

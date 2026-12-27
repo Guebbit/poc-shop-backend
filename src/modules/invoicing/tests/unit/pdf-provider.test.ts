@@ -177,6 +177,61 @@ describe('the invoice template', () => {
         expect(invoice).not.toContain('class="notice"');
     });
 
+    it('prints a debit note under its own title, naming the credit note and the invoice it cancels', async () => {
+        const html = await htmlOf({
+            ...DOCUMENT,
+            kind: 'debitNote',
+            number: '2026-000043',
+            debitOf: {
+                invoiceNumber: '2026-000041',
+                creditNoteNumber: '2026-000009',
+                reason: 'credit_note_reversed'
+            }
+        });
+
+        expect(html).toContain('Debit note');
+        expect(html).toContain(
+            'This debit note cancels credit note 2026-000009 on invoice 2026-000041.'
+        );
+        expect(html).toContain('2026-000043');
+    });
+
+    it('prints the shop’s own notice under a debit note, after the line naming the credit note', async () => {
+        const html = await htmlOf({
+            ...DOCUMENT,
+            kind: 'debitNote',
+            pdfNotice: 'Thank you for your order.',
+            debitOf: {
+                invoiceNumber: '2026-000041',
+                creditNoteNumber: '2026-000009',
+                reason: 'credit_note_reversed'
+            }
+        });
+
+        expect(html).toContain('Thank you for your order.');
+        expect(html.indexOf('This debit note cancels')).toBeLessThan(
+            html.indexOf('Thank you for your order.')
+        );
+    });
+
+    it('prints a debit record with what it cancels and its return code, and no invoice text', async () => {
+        const html = await htmlOf({
+            ...DOCUMENT,
+            kind: 'debitRecord',
+            number: '2026-14-3',
+            debitOf: {
+                invoiceNumber: '2026-14',
+                creditNoteNumber: '2026-14-1',
+                reason: 'credit_note_reversed',
+                returnCode: '2026-14-3'
+            }
+        });
+
+        expect(html).toContain('Cancels credit record 2026-14-1 of sale record 2026-14');
+        expect(html).toContain('Return code: 2026-14-3');
+        expect(html).not.toContain('This debit note cancels');
+    });
+
     it('says the buyer was erased where the address would be', async () => {
         const html = await htmlOf({
             ...DOCUMENT,

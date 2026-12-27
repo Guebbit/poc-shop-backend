@@ -20,6 +20,7 @@ import {
     reapExpiredPurchaseHolds,
     takeAutomaticPurchaseHold
 } from '../../services/purchase-hold-records';
+import { closePurchaseHoldReview } from '../../friends/shop-tasks';
 import { withTransaction } from '@infrastructure/runtime/database';
 import { ordersJobs } from '../../jobs';
 import { purchaseHoldRepository } from '../../repository';
@@ -496,6 +497,77 @@ describe('the review flag', () => {
         await expect(orderService.heldAccountView(buyer.id)).resolves.not.toHaveProperty(
             'flaggedAt'
         );
+    });
+});
+
+describe('closing the review to-do (the shop-tasks door)', () => {
+    it('clears the flag, restarts the count from that moment, audits it and announces nothing', async () => {
+        const recorded = observePort(auditPort.emitAuditEvent);
+        const closedAt = inDays(0);
+        const buyer = await createHeldUser({ flaggedAt: inDays(-1) });
+
+        await closePurchaseHoldReview(buyer.id, closedAt);
+
+        const stored = await storedRecord(buyer.id);
+        expect(stored?.flaggedAt).toBeUndefined();
+        expect(stored?.resetAt).toEqual(closedAt);
+        expect(recorded).toHaveBeenCalledWith(
+            auditedAction(ordersAuditActions.SYSTEM_ORDER_PURCHASE_HOLD_REVIEW_CLOSED)
+        );
+        expect(await announced()).toEqual([]);
+    });
+
+    it('leaves a hold in force as it is', async () => {
+        const until = inDays(3);
+        const buyer = await createHeldUser({
+            until,
+            reason: 'repeated_cancellations',
+            setAt: inDays(-2),
+            flaggedAt: inDays(-2)
+        });
+
+        await closePurchaseHoldReview(buyer.id, inDays(0));
+
+        await expect(orderService.purchaseHoldOf(buyer.id)).resolves.toMatchObject({ until });
+    });
+
+    it('leaves a flag raised after the to-do was closed, and writes no row', async () => {
+        const recorded = observePort(auditPort.emitAuditEvent);
+        const flaggedAt = inDays(-1);
+        const buyer = await createHeldUser({ flaggedAt });
+
+        await closePurchaseHoldReview(buyer.id, inDays(-2));
+
+        const stored = await storedRecord(buyer.id);
+        expect(stored?.flaggedAt).toEqual(flaggedAt);
+        expect(stored?.resetAt).toBeUndefined();
+        expect(recorded).not.toHaveBeenCalled();
+    });
+
+    it('never moves the count’s restart back', async () => {
+        const resetAt = inDays(-1);
+        const buyer = await createHeldUser({ flaggedAt: inDays(-5), resetAt });
+
+        await closePurchaseHoldReview(buyer.id, inDays(-3));
+
+        const stored = await storedRecord(buyer.id);
+        expect(stored?.flaggedAt).toBeUndefined();
+        expect(stored?.resetAt).toEqual(resetAt);
+    });
+
+    it('lets the account be flagged again afterwards', async () => {
+        const buyer = await createHeldUser({ flaggedAt: inDays(-1) });
+        await closePurchaseHoldReview(buyer.id, inDays(0));
+
+        await expect(flagPurchaseHoldReview(buyer.id, testCallerContext)).resolves.toBe(true);
+    });
+
+    it('does nothing for an account with no record', async () => {
+        const buyer = await createUser();
+
+        await closePurchaseHoldReview(buyer.id, inDays(0));
+
+        await expect(storedRecord(buyer.id)).resolves.toBeNull();
     });
 });
 

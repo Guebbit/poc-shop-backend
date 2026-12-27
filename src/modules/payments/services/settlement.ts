@@ -26,6 +26,7 @@ import { recordAudit } from '@infrastructure/observability/audit';
 import { withTransaction } from '@infrastructure/runtime/database';
 import type { ClientSession } from 'mongoose';
 import { enqueueOutboxEvent, nudgeOutbox } from '@kernel/outbox';
+import type { DomainEventMap } from '@kernel/events';
 import { paymentsAnalyticsEvents } from '../analytics';
 import { paymentsAuditActions } from '../audit';
 import { paymentAmountMismatchTotal, paymentUnknownSucceededTotal } from '../metrics';
@@ -87,6 +88,9 @@ interface Settlement {
     transitioned: boolean;
 }
 
+/** What a mismatch can name, as the event announces it. */
+type MismatchFields = DomainEventMap['payment.amount_mismatch']['fields'];
+
 /**
  * Which of amount, currency, payment id and capture time the provider's `succeeded` disagrees with
  * the payment on or leaves out. Empty means it matches. A field the provider did not report counts as differing: money that
@@ -97,8 +101,8 @@ interface Settlement {
  * @param payment - the payment, as frozen at the intent
  * @param state - what the provider reported
  */
-const receiptMismatch = (payment: PaymentDocument, state: ProviderPaymentState): string[] => {
-    const fields: string[] = [];
+const receiptMismatch = (payment: PaymentDocument, state: ProviderPaymentState): MismatchFields => {
+    const fields: MismatchFields = [];
     if (state.currency !== payment.currency) fields.push('currency');
     if (
         state.amountReceived === undefined ||
@@ -170,12 +174,12 @@ const mismatchFigures = (state: ProviderPaymentState): { amount?: string; curren
  *
  * @param payment - the payment, as frozen at the intent
  * @param state - the provider's `succeeded`
- * @param fields - which of amount, currency and paymentId disagreed
+ * @param fields - what disagreed, see {@link receiptMismatch}
  */
 const settleMismatch = (
     payment: PaymentDocument,
     state: ProviderPaymentState,
-    fields: readonly string[]
+    fields: MismatchFields
 ): Promise<Settlement> => {
     const orderId = String(payment.orderId);
 

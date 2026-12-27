@@ -287,8 +287,8 @@ buyer's express OK is needed. Staff ask for it by email by hand, and cancel with
 no OK within 30 days. See [before you sell](../use-the-shop/before-you-sell.md).
 
 The reminder is a task: a delay that the FTC rule covers (a shop in the United States or one of its
-territories, or a buyer shipped to one) opens a `consent_due` task for the staff who hold `OrderEditing`, due 30 days after the agreed date (or on
-the date the buyer last held), and shipping or cancelling closes it. The human rule above is
+territories, or a buyer shipped to one) opens a `consent_due` review for the staff who hold `OrderEditing`, due a day before the legal date (30 days
+after the agreed date, or the date the buyer last held), and shipping or cancelling closes it. The human rule above is
 unchanged. `promisedAt` on the fulfillment order is the date the buyer holds now; the rule is in
 [shop-tasks](shop-tasks.md#the-shop-s-to-dos).
 

@@ -5,7 +5,7 @@
  */
 
 import { PERMISSION_SETS, permissionsOfRole } from '@kernel/permissions';
-import { TaskKind, TaskLinkType } from '@types';
+import { TaskKind, TaskLinkType, TaskReason } from '@types';
 import { openKeyOf } from '@modules/tasks';
 import { exportFailedOpening } from '../../domain';
 
@@ -15,21 +15,26 @@ const NOW = new Date('2030-05-01T10:00:00Z');
 describe('exportFailedOpening', () => {
     const opening = exportFailedOpening({ userId: 'u1' }, NOW);
 
-    it('is an export_failed to-do about the person, keyed by that person', () => {
+    it('is an export_failed review about the person, keyed by that person', () => {
         expect(opening).toMatchObject({
-            kind: TaskKind.export_failed,
-            link: { type: TaskLinkType.user, id: 'u1' },
+            kind: TaskKind.review,
+            review: { reason: TaskReason.export_failed },
+            links: [{ type: TaskLinkType.user, id: 'u1' }],
             subjectId: 'u1'
         });
-        expect(openKeyOf(opening.kind, opening.link)).toBe('export_failed:user:u1');
+        expect(openKeyOf(opening.review.reason, opening.links)).toBe(
+            'review:export_failed:user:u1'
+        );
     });
 
     it('falls due 72 hours after it opens', () => {
         expect(opening.dueAt.getTime() - NOW.getTime()).toBe(72 * 60 * 60 * 1000);
     });
 
-    it('carries ids only, never an address or a name', () => {
-        expect(opening.message).not.toMatch(/@/);
+    it('carries no text and no figure, so no address or name', () => {
+        expect(opening.review).toEqual({ reason: TaskReason.export_failed });
+        expect(opening).not.toHaveProperty('subject');
+        expect(opening).not.toHaveProperty('message');
     });
 
     it('routes to a declared set, which an administrator holds', () => {

@@ -2,7 +2,7 @@
  * @module
  * `GET /stats/stamp-duty` — the year's stamp duty by quarter, in two columns: the stamps of
  * documents the e-invoice network accepted ("via SdI", what the tax agency asks the shop to pay) and
- * every other frozen stamp ("frozen, not sent"). A credit note counts with a minus.
+ * every other frozen stamp ("frozen, not sent"). A credit note and a debit note each add their own.
  */
 import '@tests/contract';
 import { setupTestDb } from '@tests/setup-test-db';
@@ -14,8 +14,11 @@ import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { invoicingService } from '@modules/invoicing';
 import { resetFakeEInvoice } from '@scenarios/support/doubles/invoicing/fake';
+import { callerContextAs } from '@tests/callers';
 import {
+    issueCreditByHand,
     issueCreditNote,
+    reverseCreditNote,
     buyer,
     seedInvoicingSetting,
     waitForInvoice
@@ -96,6 +99,24 @@ describe('GET /stats/stamp-duty', () => {
         const { body } = await read();
 
         expect(body.quarters[thisQuarter - 1]).toMatchObject({ viaSdi: '4.00' });
+    });
+
+    it('adds a debit note’s own stamp to the quarter, once the network accepted it', async () => {
+        const orderId = await stampedInvoice('fake');
+        const admin = callerContextAs('admin');
+        const goodwill = await issueCreditByHand(
+            orderId,
+            { reason: 'Late parcel', goodwillAmount: '100.00' },
+            admin
+        );
+        if (!goodwill.success) throw new Error('the goodwill note was refused');
+        await reverseCreditNote(orderId, String(goodwill.data._id), admin);
+        await invoicingService.sweepTransmissions();
+
+        const { body } = await read();
+
+        // The invoice's, the credit note's and the debit note's: 2.00 each.
+        expect(body.quarters[thisQuarter - 1]).toMatchObject({ viaSdi: '6.00' });
     });
 
     it('is closed to a buyer, and refuses a missing year', async () => {

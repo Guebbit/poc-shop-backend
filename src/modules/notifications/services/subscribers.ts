@@ -64,6 +64,7 @@ const alertSetsOf = ({ kind, routeSet }: DomainEventMap['task.opened']): string[
 const taskParametersOf = (fact: DomainEventMap['task.opened']) => ({
     taskId: fact.taskId,
     kind: fact.kind,
+    ...(fact.reason ? { reason: fact.reason } : {}),
     ...(fact.category ? { category: fact.category } : {}),
     ...(fact.work ? { work: fact.work } : {})
 });
@@ -75,7 +76,7 @@ type TaskAlertCode =
     | 'notifications.staff.task-due-soon';
 
 /**
- * Write one to-do notice to everyone who works its kind.
+ * Write one to-do notice to everyone who works its route set.
  *
  * @param code - which of the three notices
  * @param dedupePrefix - the dedupe key's front half; the task id is the back half
@@ -97,7 +98,7 @@ const notifyTaskStaff = (
     };
     /**
      * A contact message is answered from the main mailbox, so here it is the bell's alone: no
-     * mail to each person. The other kinds keep theirs.
+     * mail to each person. A review keeps it.
      */
     return notifyStaff(
         fact.kind === 'contact'
@@ -107,8 +108,8 @@ const notifyTaskStaff = (
 };
 
 /**
- * A task was opened: everyone who works its kind hears of it once, by id, kind, category and work
- * alone.
+ * A task was opened: everyone who works its route set hears of it once, by id, kind, reason,
+ * category and work alone.
  *
  * A contact message also goes, with the message in it, to the main mailbox: staff answer from
  * there, so that mailbox is the inbox whoever else was told.
@@ -148,7 +149,11 @@ export const onTaskAssigned = (assigned: DomainEventMap['task.assigned']): Promi
         tenantId: assigned.tenantId,
         body: {
             code: 'notifications.staff.task-assigned',
-            params: { taskId: assigned.taskId, kind: assigned.kind }
+            params: {
+                taskId: assigned.taskId,
+                kind: assigned.kind,
+                ...(assigned.reason ? { reason: assigned.reason } : {})
+            }
         },
         route: STAFF_ROUTES['notifications.staff.task-assigned'],
         sets: [assigned.routeSet],

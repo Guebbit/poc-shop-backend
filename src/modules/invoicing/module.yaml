@@ -1,4 +1,4 @@
-summary: 'Frozen invoice and credit-note documents, issued from payment and refund events.'
+summary: 'Frozen invoice, credit-note and debit-note documents, issued from payment and refund events and by staff.'
 subdomain: supporting
 tags: [tier:shop]
 dependsOn:
@@ -10,13 +10,14 @@ dependsOn:
     - tax-rules # the country's printing rules (exemption reasons, stamp) frozen on a document
 rateLimits:
     invoicingRender:
-        name: Invoice / credit-note renders
+        name: Invoice / credit-note / debit-note renders
         namespace: invoicing-render
         environmentVariable: NODE_INVOICING_RATE_LIMIT_MAX
         defaultMax: 20
         windowMs: shared
-        bounds: Renders against `GET /orders/{id}/invoice` and `GET
-            /orders/{id}/credit-notes/{creditNoteId}`, keyed on the ACCOUNT — every hit spawns a
+        bounds: Renders against `GET /orders/{id}/invoice`, `GET
+            /orders/{id}/credit-notes/{creditNoteId}` and `GET
+            /orders/{id}/debit-notes/{debitNoteId}`, keyed on the ACCOUNT — every hit spawns a
             Chromium launch, so an address-keyed budget would let one signed-in account behind a
             shared address starve every other caller on it.
         audited: true
@@ -31,10 +32,12 @@ jobs:
     reapInvoicePdfs:
         name: reap:invoice-pdfs
         schedule: 8 2 * * *
-        summary: Deletes stored invoice and credit-note PDFs past their retention window; the next
+        summary:
+            Deletes stored invoice, credit-note and debit-note PDFs past their retention window; the next
             download renders again.
     reapInvoices:
         name: reap:invoices
         schedule: 14 2 * * *
-        summary: Blanks an invoice's or credit note's buyer block once its tax retention has ended;
+        summary:
+            Blanks an invoice's, credit note's or debit note's buyer block once its tax retention has ended;
             the numbered document stays and its cached PDF is deleted.

@@ -1,7 +1,7 @@
 /**
  * @module
- * Controllers of the two staff writes that reissue a legal document: the credit note by hand and
- * the line-category fix. Both sit behind `create:CreditNote` and a recent re-authentication.
+ * Controllers of the three staff writes that issue or reissue a legal document: the credit note by
+ * hand, its reversal and the line-category fix. All sit behind `create:CreditNote` and a recent re-authentication.
  */
 
 import type { Request, Response } from 'express';
@@ -13,6 +13,7 @@ import { callerContextOf } from '@infrastructure/http/request';
 import { catchAs, parseBody, refused } from '@infrastructure/http/controller';
 import { issueCreditByHand } from '../services/credit-by-hand';
 import { fixLineCategory } from '../services/fix-line-category';
+import { reverseCreditNote } from '../services/reverse-credit-note';
 import { presentCreditNoteSummary, presentInvoiceRow } from '../presenter';
 
 /** POST /orders/:id/credit-notes (staff). */
@@ -32,6 +33,26 @@ export const postOrderCreditNote = (request: Request<{ id?: string }>, response:
             );
         })
         .catch(catchAs(response, 'postOrderCreditNote'));
+};
+
+/** POST /orders/:id/credit-notes/:creditNoteId/reverse (staff). */
+export const postOrderCreditNoteReversal = (
+    request: Request<{ id?: string; creditNoteId?: string }>,
+    response: Response
+) => {
+    const id = requireId(request, response, { notFound: 'orders.not-found' });
+    if (!id) return;
+
+    return reverseCreditNote(id, request.params.creditNoteId ?? '', callerContextOf(request))
+        .then((result) => {
+            if (refused(response, result)) return;
+            createdResponse<OrderDocument>(
+                response,
+                result.data,
+                `/orders/${id}/documents/${result.data.id}`
+            );
+        })
+        .catch(catchAs(response, 'postOrderCreditNoteReversal'));
 };
 
 /** POST /orders/:id/invoice/line-category (staff). */

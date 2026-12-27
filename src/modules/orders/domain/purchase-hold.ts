@@ -108,8 +108,8 @@ export const hasPurchaseHoldToClear = (facts: PurchaseHoldFacts | null | undefin
 
 /**
  * The instant cancellations stop counting toward a hold: whichever is later of the last hold being
- * set and the last staff lift. Cancellations at or before it were already answered, so they never
- * trigger a second hold.
+ * set and the last staff lift or closed review. Cancellations at or before it were already answered,
+ * so they never trigger a second hold.
  *
  * @param facts - the stored record, or nothing when the account has none
  * @returns the mark, or `undefined` when nothing has ever reset the count

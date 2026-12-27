@@ -158,7 +158,7 @@ money will not follow the usual way: the refund was canceled
 Shopify's `returnClose`.
 
 A receipt whose payment had nothing left to give opens no refund and leaves the return `received`:
-staff get a `return_refund_short` to-do, and **Close return** clears it.
+staff get a `return_refund_short` review, and **Close return** clears it.
 
 Full detail: [Declining, closing and cancelling a return](./returns-statuses-and-cancellation.md#closing-a-return-by-hand).
 

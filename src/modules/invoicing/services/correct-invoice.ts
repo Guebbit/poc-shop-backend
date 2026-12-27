@@ -18,7 +18,7 @@
  */
 
 import { Types, type ClientSession } from 'mongoose';
-import { toDecimalString } from '@domain-primitives/money';
+import { toDecimalString, toMinorUnits } from '@domain-primitives/money';
 import { withTransaction } from '@infrastructure/runtime/database';
 import { enqueueOutboxEvent } from '@kernel/outbox';
 import { orderService } from '@modules/orders';
@@ -44,14 +44,28 @@ import {
     initialTransmission
 } from './document-terms';
 import { currentSetting } from './settings';
-import { figuresOfParts, remainderOf, type DocumentFigures } from './figures';
-import type { Adjustment, FrozenLine } from '../domain';
+import { figuresOfParts, frozenLinesOf, remainderOf, type DocumentFigures } from './figures';
+import {
+    blockingOnRow,
+    isReversibleNote,
+    type Adjustment,
+    type FrozenLine,
+    type LineCategoryBlock
+} from '../domain';
 import type { CreditNoteDocument, InvoiceDocument, InvoiceParty } from '../model';
 
 /** The line a category fix retags, and what it becomes. */
 export interface LineFix {
     productId: string;
     fix: LineCategoryFix;
+}
+
+/** A line-category fix found money with no product on the line's VAT row, which it would leave behind at the old VAT. */
+export class LineCategoryBlockedError extends Error {
+    /** @param block - what stands in the way, for the refusal's message and the to-do */
+    constructor(readonly block: LineCategoryBlock) {
+        super("Money with no product sits on the fixed line's VAT row");
+    }
 }
 
 /** Everything one correction needs, decided before its transaction opens so a driver retry reuses it. */
@@ -120,7 +134,8 @@ const announceAdjusted = (
                       category: adjustment.category,
                       rate: adjustment.rate,
                       amount: toDecimalString(adjustment.amount, correction.invoice.currency)
-                  }))
+                  })),
+                  currency: correction.invoice.currency
               },
               String(correction.invoice.orderId),
               session
@@ -204,6 +219,28 @@ const correctWithin = async (
     // A product credited in full has no line left to retag: reissuing would change nothing.
     if (lineFix && remainder.parts.lines.every((line) => line.productId !== lineFix.productId))
         return undefined;
+    // An amount with no product on the row would stay at the old VAT: staff reverse it first.
+    const blocked =
+        lineFix &&
+        blockingOnRow(
+            { currency: invoice.currency, lines: frozenLinesOf(invoice) },
+            notes.map((note) => {
+                const lines = frozenLinesOf(note);
+                return {
+                    id: String(note._id),
+                    number: note.number,
+                    total: toMinorUnits(note.grandTotal, invoice.currency),
+                    reversible: isReversibleNote({
+                        reason: note.reason,
+                        refundId: note.refundId,
+                        lines
+                    }),
+                    lines
+                };
+            }),
+            lineFix.productId
+        );
+    if (blocked) throw new LineCategoryBlockedError(blocked);
     const cancelled = remainder.figures;
     const replacement = lineFix
         ? figuresOfParts(

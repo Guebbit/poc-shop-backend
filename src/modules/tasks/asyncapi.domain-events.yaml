@@ -30,11 +30,22 @@ channels:
                 $ref: '#/components/messages/TaskDueSoonDomainEvent'
     domain.task.assigned:
         address: task.assigned
-        description: Someone gave a task to a colleague (taking your own task does not emit this).
+        description:
+            'Someone gave a task to a colleague. Taking your own task does not emit this, unless an
+            API key or a personal token did it.'
         x-transport: outbox
         messages:
             TaskAssignedDomainEvent:
                 $ref: '#/components/messages/TaskAssignedDomainEvent'
+    domain.task.closed:
+        address: task.closed
+        description:
+            'Staff closed an open task, by resolving it, marking it spam or deleting it. A close the
+            system makes emits none: the module that owns the ending already knows.'
+        x-transport: outbox
+        messages:
+            TaskClosedDomainEvent:
+                $ref: '#/components/messages/TaskClosedDomainEvent'
 operations:
     domainTaskOpened:
         action: send
@@ -65,9 +76,16 @@ operations:
         action: send
         channel:
             $ref: '#/channels/domain.task.assigned'
-        summary: Someone gave a task to a colleague (taking your own task does not emit this).
+        summary: Someone gave a task to a colleague (taking your own emits it only through a key or a token).
         messages:
             - $ref: '#/channels/domain.task.assigned/messages/TaskAssignedDomainEvent'
+    domainTaskClosed:
+        action: send
+        channel:
+            $ref: '#/channels/domain.task.closed'
+        summary: Staff closed an open task (resolve, mark as spam or delete).
+        messages:
+            - $ref: '#/channels/domain.task.closed/messages/TaskClosedDomainEvent'
 components:
     messages:
         TaskOpenedDomainEvent:
@@ -90,6 +108,11 @@ components:
             title: Task assigned
             payload:
                 $ref: '#/components/schemas/TaskAssignedDomainEventPayload'
+        TaskClosedDomainEvent:
+            name: TaskClosedDomainEvent
+            title: Task closed
+            payload:
+                $ref: '#/components/schemas/TaskClosedDomainEventPayload'
     schemas:
         TaskOpenedDomainEventPayload:
             type: object
@@ -105,6 +128,22 @@ components:
                     type: string
                 kind:
                     type: string
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    description: The records a review is about; absent on a contact message.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [type, id]
+                        properties:
+                            type:
+                                type: string
+                            id:
+                                type: string
                 routeSet:
                     type: string
                     description: The permission set that works it; its holders are who hear of it.
@@ -131,6 +170,22 @@ components:
                     type: string
                 kind:
                     type: string
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    description: The records a review is about; absent on a contact message.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [type, id]
+                        properties:
+                            type:
+                                type: string
+                            id:
+                                type: string
                 routeSet:
                     type: string
                     description: The permission set that works it; its holders are who hear of it.
@@ -157,6 +212,22 @@ components:
                     type: string
                 kind:
                     type: string
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    description: The records a review is about; absent on a contact message.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [type, id]
+                        properties:
+                            type:
+                                type: string
+                            id:
+                                type: string
                 routeSet:
                     type: string
                     description: The permission set that works it; its holders are who hear of it.
@@ -185,6 +256,22 @@ components:
                     type: string
                 kind:
                     type: string
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    description: The records a review is about; absent on a contact message.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [type, id]
+                        properties:
+                            type:
+                                type: string
+                            id:
+                                type: string
                 routeSet:
                     type: string
                 assigneeId:
@@ -193,4 +280,40 @@ components:
                 assignedAt:
                     type: string
                     description: 'ISO instant of the assignment: a task handed back and forth tells each time.'
+            additionalProperties: false
+        TaskClosedDomainEventPayload:
+            type: object
+            required:
+                - tenantId
+                - taskId
+                - kind
+                - closedAt
+            properties:
+                tenantId:
+                    type: string
+                taskId:
+                    type: string
+                kind:
+                    type: string
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
+                links:
+                    type: array
+                    maxItems: 3
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [type, id]
+                        properties:
+                            type:
+                                type: string
+                            id:
+                                type: string
+                resolution:
+                    type: string
+                    description: How it was closed (`staff` or `spam`); absent when the task was deleted.
+                closedAt:
+                    type: string
+                    description: 'ISO instant of the close: a later flag on the record is newer than this and is left alone.'
             additionalProperties: false

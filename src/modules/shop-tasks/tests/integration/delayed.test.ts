@@ -13,8 +13,8 @@ import { emitDomainEvent, resetDomainEvents } from '@kernel/events';
 import type { DomainEventMap } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { notificationsService } from '@modules/notifications';
-import { findTasksOfKind } from '@modules/tasks/tests/factories';
-import { TaskKind } from '@types';
+import { findReviewsFor } from '@modules/tasks/tests/factories';
+import { TaskReason } from '@types';
 import { enabledModules } from '../../../../modules';
 
 setupTestDb();
@@ -51,7 +51,7 @@ describe('fulfillment_order.delayed', () => {
 
         await emitDomainEvent('fulfillment_order.delayed', delayFor(buyer.id), { eventId: 'e1' });
 
-        await expect(findTasksOfKind(TaskKind.consent_due)).resolves.toHaveLength(1);
+        await expect(findReviewsFor(TaskReason.consent_due)).resolves.toHaveLength(1);
         await expect(inboxOf(buyer.id)).resolves.toMatchObject([
             { code: 'shop-tasks.fulfillment-delayed' }
         ]);
@@ -65,14 +65,14 @@ describe('fulfillment_order.delayed', () => {
         // The bus logs the failing listener and moves on; the outbox would deliver it again.
         await emitDomainEvent('fulfillment_order.delayed', fact, { eventId: 'e1' });
         await expect(
-            findTasksOfKind(TaskKind.consent_due).then((found) => found.length)
+            findReviewsFor(TaskReason.consent_due).then((found) => found.length)
         ).resolves.toBe(1);
         await expect(inboxOf(buyer.id)).resolves.toEqual([]);
 
         await emitDomainEvent('fulfillment_order.delayed', fact, { eventId: 'e1' });
 
         await expect(
-            findTasksOfKind(TaskKind.consent_due).then((found) => found.length)
+            findReviewsFor(TaskReason.consent_due).then((found) => found.length)
         ).resolves.toBe(1);
         await expect(inboxOf(buyer.id)).resolves.toHaveLength(1);
     });

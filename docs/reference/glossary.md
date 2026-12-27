@@ -133,11 +133,11 @@ idea has the rest.
 
 ## `invoicing`
 
-| Term            | What it means here                                                                                                          |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Invoice**     | The legal record of a paid order, frozen at issue and never re-read from the order. Reached only as a rendered PDF.         |
-| **Credit note** | The reversal of ONE refund: a full refund mirrors the invoice, a partial one carries only the refunded share.               |
-| **Number**      | `{year}-{sequence}`, gap-free, one series per document kind — a credit note never borrows a number from the invoice series. |
+| Term            | What it means here                                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Invoice**     | The legal record of a paid order, frozen at issue and never re-read from the order. Reached only as a rendered PDF.                            |
+| **Credit note** | The reversal of ONE refund: a full refund mirrors the invoice, a partial one carries only the refunded share.                                  |
+| **Number**      | `{year}-{sequence}`, gap-free, the invoice and credit-note series are apart — a debit note takes the invoice series, a credit note never does. |
 
 ## `locales`
 

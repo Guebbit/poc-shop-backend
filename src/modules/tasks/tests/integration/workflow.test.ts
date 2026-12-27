@@ -16,9 +16,10 @@ import { taskService } from '@modules/tasks/services';
 import { taskRepository } from '@modules/tasks/repository';
 import { tasksAuditActions } from '@modules/tasks/audit';
 import { outboxEventModel } from '@kernel/outbox';
+import { clearSystemTasks } from '@modules/tasks/services/system';
 import * as auditPort from '@infrastructure/observability/audit';
 import type { TaskDocument } from '@modules/tasks/model';
-import { TaskKind, TaskLinkType, TaskSource, TaskStatus } from '@types';
+import { TaskKind, TaskLinkType, TaskSource, TaskStatus, TaskReason } from '@types';
 
 /* The audit port is replaced, not spied on — see `tests/support/ports.ts`. */
 jest.mock('@infrastructure/observability/audit', () =>
@@ -44,16 +45,15 @@ const fileContact = () =>
         message: 'The cart total is wrong.'
     });
 
-/** An open system task, as the system opens one. */
+/** An open review, as the system opens one. */
 const openFailedExportTask = (link = 'user-1') =>
     taskRepository.create({
         source: TaskSource.system,
-        kind: TaskKind.export_failed,
+        kind: TaskKind.review,
+        review: { reason: TaskReason.export_failed },
         routeSet: 'UserErasure',
-        subject: 'Data export failed',
-        message: 'Account user-1 needs a person.',
-        link: { type: TaskLinkType.export, id: link },
-        openKey: `export_failed:export:${link}`,
+        links: [{ type: TaskLinkType.export, id: link }],
+        openKey: `review:export_failed:export:${link}`,
         dueAt: new Date('2030-01-01T00:00:00Z')
     });
 
@@ -188,7 +188,7 @@ describe('reopen', () => {
         await taskService.reopen(String(task._id), admin);
 
         const row = await stored(task._id);
-        expect(row.openKey).toBe('export_failed:export:user-1');
+        expect(row.openKey).toBe('review:export_failed:export:user-1');
         expect(row.dueAt).toEqual(dueAt);
     });
 
@@ -238,6 +238,60 @@ describe('a door whose conditional write keeps losing the race', () => {
             expect(lost).toHaveBeenCalledTimes(3);
         }
     );
+});
+
+/** The `task.closed` notices written so far, as their payloads. */
+const closedNotices = (): Promise<unknown[]> =>
+    outboxEventModel
+        .find({ name: 'task.closed' })
+        .sort({ _id: 1 })
+        .lean()
+        .exec()
+        .then((rows) => rows.map(({ payload }) => payload));
+
+describe('task.closed: what a staff close tells the owning module', () => {
+    it.each([
+        ['resolve', taskService.resolve, 'staff'],
+        ['mark as spam', taskService.markSpam, 'spam'],
+        ['delete', taskService.removeById, undefined]
+    ] as const)('is written once by %s of an open review', async (_door, close, resolution) => {
+        const task = await openFailedExportTask();
+
+        await close(String(task._id), admin);
+
+        expect(await closedNotices()).toEqual([
+            {
+                tenantId: expect.any(String),
+                taskId: String(task._id),
+                kind: 'review',
+                reason: 'export_failed',
+                links: [{ type: 'export', id: 'user-1' }],
+                closedAt: expect.any(String),
+                ...(resolution ? { resolution } : {})
+            }
+        ]);
+    });
+
+    it('is not written when the system closes the review: its module already knows', async () => {
+        await openFailedExportTask();
+
+        await clearSystemTasks([TaskReason.export_failed], {
+            type: TaskLinkType.export,
+            id: 'user-1'
+        });
+
+        expect(await closedNotices()).toEqual([]);
+    });
+
+    it('is not written again for a task that was closed already', async () => {
+        const task = await openFailedExportTask();
+        await taskService.resolve(String(task._id), admin);
+
+        await taskService.markSpam(String(task._id), admin);
+        await taskService.removeById(String(task._id), admin);
+
+        expect(await closedNotices()).toHaveLength(1);
+    });
 });
 
 describe('jurisdiction', () => {

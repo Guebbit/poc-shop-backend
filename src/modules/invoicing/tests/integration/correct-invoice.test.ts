@@ -32,6 +32,8 @@ import { decryptInvoiceParty } from '../../pii';
 import { invoicingRepository } from '../../repository';
 import { invoicingService } from '../../services';
 import { correctInvoice } from '../../services/correct-invoice';
+import { issueCreditByHand } from '../../services/credit-by-hand';
+import { reverseCreditNote } from '../../services/reverse-credit-note';
 import { collectPersonalData } from '../../services/personal-data';
 import { issueCreditNote, waitForInvoice, buyer } from '../factories';
 import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
@@ -163,6 +165,28 @@ describe('correcting the buyer of an invoiced order', () => {
         const adjustment = live?.lines.find((line) => line.quantity < 0);
         expect(adjustment?.title).toContain(invoice.number);
         expect(adjustment?.title).toContain(refund!.number);
+    });
+
+    it('cancels the whole invoice when a goodwill note was reversed: the debit note puts back what the note took off', async () => {
+        const { orderId } = await paidAndInvoiced();
+        const admin = callerContextAs('admin');
+        const goodwill = await issueCreditByHand(
+            orderId,
+            { reason: 'Late parcel', goodwillAmount: '5.00' },
+            admin
+        );
+        if (!goodwill.success) throw new Error('the goodwill note was refused');
+        await reverseCreditNote(orderId, String(goodwill.data._id), admin);
+
+        await correct(orderId);
+        const notes = await waitForNotes(orderId, 2);
+        const correction = notes.find((note) => note.reason === 'correction')!;
+        await settleOutboxNudges();
+
+        expect(correction.grandTotal).toBe('25.00');
+        const live = await invoicingService.findInvoiceForOrder(orderId);
+        expect(live?.grandTotal).toBe('25.00');
+        expect(live?.lines.some((line) => line.quantity < 0)).toBe(false);
     });
 
     it('credits a later refund against the live invoice', async () => {
@@ -511,7 +535,7 @@ describe('the reissue shows the products again', () => {
         // BR-27: the price stays positive, the quantity carries the sign.
         expect(adjustments?.every((line) => Number(line.unitPrice) > 0)).toBe(true);
         const [event] = await adjustedEvents();
-        expect(event).toMatchObject({ orderId, invoiceId: String(live?._id) });
+        expect(event).toMatchObject({ orderId, invoiceId: String(live?._id), currency: 'EUR' });
     });
 
     it('keeps the delivery each rate was issued with, minus what a note took back', async () => {

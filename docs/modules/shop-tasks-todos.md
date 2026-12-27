@@ -9,137 +9,150 @@ The to-do each payment, stock or delivery situation opens, and what closes it.
 
 ## The shop's to-dos {#the-shop-s-to-dos}
 
-One task per situation, opened by the event that starts it and cleared by the event that ends it.
-The dedup, the replay rules and the overdue sweep are the engine's: see
+One review per situation, opened by the event that starts it and cleared by the event that ends it.
+Each is a task of kind `review` with its own reason; the screen words it from the reason and its
+figures. The dedup, the replay rules and the overdue sweep are the engine's: see
 [System tasks](./tasks.md#system-tasks).
 
-| Kind                              | Opens on                                                                                                                                                                                                                                                                                                                                                                                                            | Cleared by                                                                                                                                                                                       | Due (`dueAt`)                                                                                          | Route set (`routeSet`)   | Told                      | `work` screen                  |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------ | ------------------------- | ------------------------------ |
-| `account_review`                  | `purchase_hold.review_flagged` (paid cancellations over the limit, no hold: see [the purchase hold](./orders-withdrawal-and-hold.md#the-purchase-hold))                                                                                                                                                                                                                                                             | `purchase_hold.review_cleared` (a hold placed or lifted)                                                                                                                                         | +72 h                                                                                                  | `PurchaseHoldManagement` | moderator, admin          | `sales/held-accounts`          |
-| `manual_refund_owed`              | `payment.refund_owed_by_hand`                                                                                                                                                                                                                                                                                                                                                                                       | `payment.refunded`, `payment.refund_canceled`                                                                                                                                                    | + `NODE_PAYMENT_ATTENTION_MINUTES`                                                                     | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `refund_refused`                  | `payment.refund_failed` with `final: true` (a `disputed` failure opens one only when no dispute is open: otherwise the dispute to-do carries it); `payment.refund_owed_after_dispute` for a refund a dispute held back, once it ended                                                                                                                                                                               | `payment.refunded`, `payment.refund_canceled`; replaced when a later dispute changes the outcome (`payment.refund_owed_after_dispute`)                                                           | the legal 14 days for a return refund (`refundLegalDueAt`), else + the attention window from now       | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `refund_reversed`                 | `payment.refund_reversed` (a `disputed` one opens one only when no dispute is open); `payment.refund_owed_after_dispute` for a bounced refund a dispute held back                                                                                                                                                                                                                                                   | `payment.refunded` (mark returned), `payment.refund_canceled`; replaced when a later dispute changes the outcome (`payment.refund_owed_after_dispute`)                                           | the legal 14 days for a return refund, which may already be past; else + the attention window from now | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `amount_mismatch`                 | `payment.amount_mismatch`                                                                                                                                                                                                                                                                                                                                                                                           | **never**: staff close it once they know why                                                                                                                                                     | + the attention window                                                                                 | `AuditDisplay`           | admin only                | `sales/payments`               |
-| `refund_unrecorded`               | `payment.refund_unrecorded`: a refund made in the provider's dashboard that the import gave up on, or that is in another currency                                                                                                                                                                                                                                                                                   | **never**: staff close it after "Re-sync refunds", or once the refund is in their books                                                                                                          | + the attention window                                                                                 | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `return_refund_short`             | `payment.return_refund_short`: a return asked for money and the payment gave less, or nothing (a receipt, a proof of sending, a canceled remainder, or `chargeback_lost`: the buyer's bank already took the money back)                                                                                                                                                                                             | `return.closed_by_hand`; otherwise staff close it                                                                                                                                                | + the attention window                                                                                 | `ReturnReceiving`        | manager, warehouse, admin | `returns/<returnId>`           |
-| `dispute`                         | `payment.dispute_opened` / `_updated` while it needs the shop's proof (`needs_response`)                                                                                                                                                                                                                                                                                                                            | the dispute leaves `needs_response`: proof sent, or decided early                                                                                                                                | the provider's `evidenceDueBy`                                                                         | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `dispute_awaiting_bank`           | `payment.dispute_updated` with `under_review`: proof sent, the bank decides                                                                                                                                                                                                                                                                                                                                         | a decided or closed dispute (`won`, `lost`, `accepted`, `closed`); the closing note names it, and for money the bank kept in another currency than the payment's tells staff to check the amount | opening + 75 days, the card networks' usual outer limit (`AWAITING_BANK_MS`)                           | `PaymentRefunding`       | moderator, admin          | `sales/payments?tab=attention` |
-| `paid_without_hold`               | `inventory.hold_orphaned` (the payment step only)                                                                                                                                                                                                                                                                                                                                                                   | `order.canceled`, `shipment.shipped`                                                                                                                                                             | +4 h                                                                                                   | `InventoryManagement`    | warehouse, admin          | `orders/<orderId>`             |
-| `tax_rate_missing`                | `order.tax_rate_missing`: a checkout or staff order was refused because a tax class has no VAT rate in force; one to-do per class (link type `tax_class`, the class name), for the holders of `TaxRuleManagement`; closed by `tax_rate.added` (any rate added for the class), see [`tax-rules`](./tax-rules.md#when-a-class-has-no-rate)                                                                            |
-| `consent_due`                     | `fulfillment_order.delayed`, see below                                                                                                                                                                                                                                                                                                                                                                              | `shipment.shipped`, `fulfillment_order.canceled`                                                                                                                                                 | `agreedAt` + 30 d, or the date the buyer holds                                                         | `OrderEditing`           | manager, moderator, admin | `orders/<orderId>`             |
-| `credit_note_review`              | `invoicing.credit_note_short`: a partial refund was bigger than what its invoice still stands for, so the credit note was capped or not written; or `order.canceled` by an operator with no refund while the invoice still stands; for the holders of `CreditNoteIssuing` (link: the payment; the order for the cancel); staff issue the rest by hand ([a credit note by hand](./invoicing.md#credit-note-by-hand)) |
-| `einvoice_rejected`               | `invoicing.einvoice_rejected`: the e-invoice network refused an invoice, for the holders of `OrderEditing` (link: the order); `never_issued` is fixed and sent again from the order page, `refused_by_buyer` through the billing address ([the port](./invoicing.md#the-e-invoicing-port))                                                                                                                          |
-| `digital_cross_border_paused`     | `cart.digital_cross_border_paused` (in-process: a refused checkout commits nothing for an outbox row to join): checkout refused a digital sale to another EU country because the stop mark or the EU-wide threshold of EUR 10 000 would be passed, for the holders of `InvoicingSettingManagement` (link: the year) ([cart-checkout](./cart-checkout.md#digital-sales-across-a-border))                             |
-| `digital_cross_border_near_pause` | `invoicing.digital_cross_border_near_pause`: this year's count reached 90 % of the stop mark, for the holders of `InvoicingSettingManagement` (link: the year) ([invoicing](./invoicing.md#digital))                                                                                                                                                                                                                |
-| `digital_country_unverified`      | `payment.digital_country_unverified`: digital goods were paid with no card country to check (a transfer, or an adapter that does not give one), for the holders of `OrderEditing` (link: the order) ([payments](./payments-settlement.md))                                                                                                                                                                          |
-| `invoice_reissue_review`          | `invoicing.invoice_reissued_adjusted`: a correction reissued the invoice with an adjustment line, for the holders of `CreditNoteIssuing` (link: the order); have the accountant check it ([invoicing](./invoicing.md#reissue-adjustment))                                                                                                                                                                           |
-| `tax_category_review`             | `order.line_category_unresolved`: a line taxed at checkout became 0 % before the money arrived, for the holders of `CreditNoteIssuing` (link: the order); fix its category with [the line-category action](./invoicing.md#line-category), then resolve the to-do ([orders](./orders.md))                                                                                                                            |
-| `stamp_outside_sdi`               | `invoicing.stamp_outside_sdi`: a stamp on a document that did not go through SdI, for the holders of `CreditNoteIssuing` (link: the order) ([stamp duty](./invoicing.md#stamp-duty))                                                                                                                                                                                                                                |
+| Reason                            | Links                    | Figures                                                                   | Opens on                                                                                                                                                                          | Closes on                                                                                            | Due (`dueAt`)                                                              | Set                          | Told                      | `work` screen                  |
+| --------------------------------- | ------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------- | ------------------------- | ------------------------------ |
+| `account_review`                  | user                     | -                                                                         | `purchase_hold.review_flagged` (paid cancellations over the limit, no hold: see [the purchase hold](./orders-withdrawal-and-hold.md#the-purchase-hold))                           | `purchase_hold.review_cleared` (a hold placed or lifted); staff, whose close clears the flag         | +72 h                                                                      | `PurchaseHoldManagement`     | moderator, admin          | `sales/held-accounts`          |
+| `manual_refund_owed`              | refund, order            | `amount`, `currency`, `legal?`                                            | `payment.refund_owed_by_hand`                                                                                                                                                     | `payment.refunded`, `payment.refund_canceled`                                                        | [the refund rule](#refund-due)                                             | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `refund_refused`                  | refund, order            | `failureReason?`, `legal?`, `afterDispute?`                               | `payment.refund_failed` with `final: true` (a `disputed` one only when no dispute is open); `payment.refund_owed_after_dispute` for a refund a dispute held back                  | `payment.refunded`, `payment.refund_canceled`; replaced when a later dispute changes the figures     | [the refund rule](#refund-due)                                             | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `refund_reversed`                 | refund, order            | as `refund_refused`                                                       | `payment.refund_reversed` (a `disputed` one only when no dispute is open); `payment.refund_owed_after_dispute` for a bounced refund a dispute held back                           | as `refund_refused`                                                                                  | [the refund rule](#refund-due)                                             | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `amount_mismatch`                 | payment, order           | `fields`, `expected`, `received`                                          | `payment.amount_mismatch`                                                                                                                                                         | staff only, once they know why                                                                       | + the attention window                                                     | `AuditDisplay`               | admin                     | `sales/payments`               |
+| `refund_unrecorded`               | payment, order           | `refundRef`, `amount`, `currency`, `cause`                                | `payment.refund_unrecorded`: a dashboard refund the import gave up on, or one in another currency                                                                                 | staff only, after "Re-sync refunds" or once it is in their books                                     | + the attention window                                                     | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `return_refund_short`             | return, order            | `asked`, `opened`, `currency`, `cause`                                    | `payment.return_refund_short`: a return asked for money and the payment gave less, or nothing                                                                                     | `return.closed_by_hand`; else staff                                                                  | + the attention window                                                     | `ReturnReceiving`            | manager, warehouse, admin | `returns/<returnId>`           |
+| `dispute_needs_proof`             | dispute, payment, order  | `disputeKind`, `disputeReason`, `evidenceDueBy?`                          | `payment.dispute_opened` / `_updated` with `needs_response`                                                                                                                       | `under_review` (outcome `proof_sent`), a decision (`dispute_ended`); replaced by a new evidence date | the provider's `evidenceDueBy`, else the attention window                  | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `dispute_awaiting_bank`           | dispute, payment         | -                                                                         | `payment.dispute_updated` with `under_review`                                                                                                                                     | a decision: `won`, `lost`, `accepted`, `closed` (outcome `dispute_ended`)                            | opening + 75 days (the card networks' usual outer limit), never "due soon" | `PaymentRefunding`           | moderator, admin          | `sales/payments?tab=attention` |
+| `paid_without_hold`               | order                    | -                                                                         | `inventory.hold_orphaned` (the payment step only)                                                                                                                                 | `order.canceled`, `shipment.shipped`                                                                 | +4 h                                                                       | `InventoryManagement`        | warehouse, admin          | `orders/<orderId>`             |
+| `tax_rate_missing`                | tax class                | -                                                                         | `order.tax_rate_missing`: a sale refused because a class has no VAT rate in force, one per class ([tax-rules](./tax-rules.md#when-a-class-has-no-rate))                           | `tax_rate.added` for the class                                                                       | +4 h                                                                       | `TaxRuleManagement`          | admin                     | `tax-rules`                    |
+| `consent_due`                     | fulfillment order, order | `legalDay`                                                                | `fulfillment_order.delayed`, see [below](#delay-reminder)                                                                                                                         | `shipment.shipped`, `fulfillment_order.canceled`                                                     | a day before `legalDay`                                                    | `OrderEditing`               | manager, moderator, admin | `orders/<orderId>`             |
+| `credit_note_short`               | payment, order           | `asked`, `credited`, `uncovered`, `currency`, `overRefunded`              | `invoicing.credit_note_short`: a partial refund bigger than what its invoice still stands for ([a credit note by hand](./invoicing.md#credit-note-by-hand))                       | staff only                                                                                           | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+| `canceled_without_refund`         | order                    | -                                                                         | `order.canceled` by an operator with no refund while the invoice still stands                                                                                                     | staff only                                                                                           | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+| `einvoice_rejected`               | order                    | `number`, `rejection`, `networkReason?`                                   | `invoicing.einvoice_rejected` ([the port](./invoicing.md#the-e-invoicing-port))                                                                                                   | staff only                                                                                           | +2 days                                                                    | `OrderEditing`               | manager, moderator, admin | `orders/<orderId>`             |
+| `digital_cross_border_paused`     | year                     | `cause`                                                                   | `cart.digital_cross_border_paused` (in-process: a refused checkout commits nothing for an outbox row to join) ([cart-checkout](./cart-checkout.md#digital-sales-across-a-border)) | staff only                                                                                           | +5 days                                                                    | `InvoicingSettingManagement` | admin                     | `invoicing/settings`           |
+| `digital_cross_border_near_pause` | year                     | `count`, `stopMark`, `currency`                                           | `invoicing.digital_cross_border_near_pause`: this year's count reached 90 % of the stop mark ([invoicing](./invoicing.md#digital))                                                | staff only                                                                                           | +5 days                                                                    | `InvoicingSettingManagement` | admin                     | `invoicing/settings`           |
+| `digital_country_unverified`      | order                    | -                                                                         | `payment.digital_country_unverified`: digital goods paid with no card country to check ([payments](./payments-settlement.md))                                                     | staff only                                                                                           | +5 days                                                                    | `OrderEditing`               | manager, moderator, admin | `orders/<orderId>`             |
+| `invoice_reissue_review`          | order                    | `number`, `adjustments`, `currency`                                       | `invoicing.invoice_reissued_adjusted`: a correction reissued the invoice with an adjustment line ([invoicing](./invoicing.md#reissue-adjustment))                                 | staff only; replaced by a later reissue                                                              | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+| `tax_category_review`             | order                    | `paidOn`, `lines`                                                         | `order.line_category_unresolved`: a taxed line was at 0 % before the money arrived ([the fix](./invoicing.md#line-category), [orders](./orders.md))                               | staff only                                                                                           | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+| `line_category_blocked`           | order, product           | `number`, `title`, `category`, `rate`, `currency`, `notes`, `adjustment?` | `invoicing.line_category_blocked`: a [line-category fix](./invoicing.md#line-category) was refused, an amount with no product sits on the line's VAT row                          | staff only; replaced by a later refusal of the same line with other figures                          | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+| `stamp_outside_sdi`               | order                    | `number`, `documentKind`                                                  | `invoicing.stamp_outside_sdi`: a stamp on a document that did not go through SdI ([stamp duty](./invoicing.md#stamp-duty))                                                        | staff only                                                                                           | +5 days                                                                    | `CreditNoteIssuing`          | moderator, admin          | `orders/<orderId>`             |
+
+### When a refund review is due {#refund-due}
+
+A duty the shop owes by law is due a day before the
+legal limit. So the three refund reviews are due on whichever comes first: the refund's stamped legal
+date minus one day, or the payments window (`NODE_PAYMENT_ATTENTION_MINUTES`). With no legal limit the
+window applies; a limit already past gives a past due date. A refund a dispute had held back is never
+already past: once the day before has gone it is due at the limit or the window, whichever comes first,
+and at the window when the limit has gone too. Both backends answer
+`src/modules/shop-tasks/cases/refund-due.cases.yaml` the same.
 
 **A refund the bank sends back.** A settled refund can come back weeks later (a closed card), and
-the shop owes the money again. `payment.refund_reversed` opens a `refund_reversed` to-do, "Refund
-sent back by the bank": agree a way with the buyer, pay, then mark the refund returned (which
-closes it). It is mailed on opening and gets a due-soon reminder like any other to-do with time
-left. Its date is the legal one only when the law sets one (a return refund's stamped legal deadline, which may
-already be past: then the opened and overdue mails both go, truthfully), never the refund's
-creation date.
-The `refund_refused` and `refund_reversed` to-dos say the rule beside the date: "Legal refund
-deadline (withdrawal): 2026-03-15" (a day on the shop's calendar), or "(faulty item): refund now".
+the shop owes the money again. `payment.refund_reversed` opens the review `refund_reversed`: agree a
+way with the buyer, pay, then mark the refund returned (which closes it). It is mailed on opening and
+gets a due-soon reminder like any other review with time left. It is due by [the refund rule](#refund-due),
+never counted from the refund's creation date; when that is already past, the opened and overdue mails
+both go. All three refund reviews carry the rule and the legal day (`legal`) as figures when the law
+sets one.
 
 **A refund the shop did not record.** A refund made in the provider's dashboard is imported by the
 refund event. When the import loses its race on every attempt, or the refund is in another currency
-than the payment (never converted), `payment.refund_unrecorded` opens a `refund_unrecorded` to-do on the
+than the payment (never converted), `payment.refund_unrecorded` opens the review `refund_unrecorded` on the
 payment: "Re-sync refunds" on the payment runs the import again, and for another currency staff
 record the refund themselves. Nothing closes it by event: a re-sync that works raises none, so staff
-close it. The text names the refund's provider id, amount and currency, so the one open to-do
+close it. Its figures are the refund's provider id, amount and currency, and the one open review
 for a payment keeps the first it was opened with. A refund the import cannot record (another currency)
-is announced again on every webhook or re-sync of that payment, so a closed to-do comes back while the
+is announced again on every webhook or re-sync of that payment, so a closed review comes back while the
 books still lack it.
 See [Refunds made outside the app](./payments-refunds.md#refunds-made-outside-the-app).
 
 **A return the payment could not pay in full.** Part of the payment can already be gone another way
 (a goodwill refund, a refund made in the provider's dashboard, a lost chargeback). When a return asks
 for money and `openReturnRefund` opens less than asked, or nothing, it writes
-`payment.return_refund_short` in the return's own transaction, and `shop-tasks` opens a
-`return_refund_short` to-do **linked to the return** (link type `return`, so two returns on one
-order are two to-dos): "Return R of order O: 100.00 EUR was owed, 70.00 EUR could be sent". The
-return keeps what it owes. Staff check whether the earlier money was for this return and pay any rest
-outside the app. The event carries a `cause`: `used_up` (the payment had less left, so "the rest already
-went back another way"), `no_payment` (no succeeded payment stands behind the order, so "nothing was
-sent") or `chargeback_lost` (the buyer's bank already gave the money back, so "do not refund again; close the
-return; ask your accountant whether a credit note is needed").
+`payment.return_refund_short` in the return's own transaction, and `shop-tasks` opens the review
+`return_refund_short` **linked to the return** (link type `return`, so two returns on one order are two
+reviews), with what was `asked`, what was `opened` and the `currency`. The return keeps what it owes.
+Staff check whether the earlier money was for this return and pay any rest outside the app. The
+`cause` says why: `used_up` (the payment had less left), `no_payment` (no succeeded payment stands
+behind the order) or `chargeback_lost` (the buyer's bank already gave the money back).
 
 - **Opened less than asked:** the record is sent and the return closes when it settles, as always.
-  The to-do stays until staff close it, or until they press **Close return** on it.
+  The review stays until staff close it, or until they press **Close return** on it.
 - **Opened nothing:** a receipt, or the goods arriving after a proof of sending, leaves the return
   `received`: no "refunded" mail, no `return.closed`. **Close return** (`return.closed_by_hand`,
-  internal) clears the to-do. A canceled remainder is born closed, so there is no return to close
-  by hand: staff close that to-do themselves.
+  internal) clears the review. A canceled remainder is born closed, so there is no return to close
+  by hand: staff close that review themselves.
   Which staff hear it is the set that holds `receive:Return`, the key the hand close needs.
   See [Closing a return by hand](./returns-statuses-and-cancellation.md#closing-a-return-by-hand).
 
 **A dispute ended and refunds waited on it.** A refund the bank's dispute refused (`disputed`) waits
 while any dispute is open. When the last one ends, `payments` writes one
 `payment.refund_owed_after_dispute` per refund still owed, in the transaction that records the end, and
-`shop-tasks` opens the refund to-do from each (the key is the refund, so two refunds are two to-dos and a
-redelivery opens none twice). The words lead with the outcome so staff do not pay twice: **the bank kept
-the money** ("the buyer already has it: pay nothing again, mark the refund returned"), or **the shop
-kept it** ("void the refund, then refund the buyer by card"; a refund the bank took back after it
-settled is never voided, so it says "agree a way with the buyer, pay, then mark it returned"). **The bank kept the money** means ANY dispute on the payment kept some, not only the one that just ended;
-the to-do then also says to check each dispute in the provider's dashboard. When
-the bank kept money in another currency than the payment's, the to-do also tells staff to check the amount
-in the provider's dashboard. Its date is the legal day only while that day is still ahead and sooner than
-the attention window; otherwise the attention window, so it never starts overdue. Nothing is raised when
-another dispute is still open, when no refund was refused as `disputed`, or when the refund settled or was
-voided meanwhile. The rules (which refunds, how it ended, the other currency) are `payments`'; this module
-only words them. See [Disputes](./payments-disputes-and-adapters.md#disputes).
+`shop-tasks` opens the refund review from each (the key is the refund, so two refunds are two reviews and a
+redelivery opens none twice). The figure `afterDispute` carries how it ended, so the screen can lead with it
+and staff do not pay twice: **the bank kept the money** (`bankKept`: the buyer already has it) or **the
+shop kept it** (void the refund, then refund the buyer by card; a refund the bank took back after it
+settled is never voided). **The bank kept the money** means ANY dispute on the payment kept some, not only
+the one that just ended. `otherCurrency` says the bank kept money in another currency than the payment's,
+so staff check the amount in the provider's dashboard. The review is due by the refund rule, never already
+past. Nothing is raised when another dispute is still open, when no refund was refused as `disputed`, or
+when the refund settled or was voided meanwhile. The rules (which refunds, how it ended, the other
+currency) are `payments`'; this module only records them. See
+[Disputes](./payments-disputes-and-adapters.md#disputes).
 
 **A won dispute after the refund was marked returned.** When the bank kept the money, staff mark the
 refund returned without paying (the buyer already has it). If that dispute is later **won**, the bank takes
 the money back from the buyer, so the refund is owed again. `payments` remembers on the refund which dispute
 it was marked returned against, and on the flip to `won` writes one more `payment.refund_owed_after_dispute`
-(`markedReturned`) for exactly those refunds. It opens a `refund_reversed` to-do: pay the buyer outside the
+(`markedReturned`) for exactly those refunds. It opens the review `refund_reversed`: pay the buyer outside the
 app, then close it. The refund is already settled, so nothing closes it by event, and there is no legal
 clock to name.
 
-**A later dispute changes the outcome.** The to-do a refund already has may say the opposite of the
-truth by now: "the buyer has the money: mark it returned" after a late win, or "refund by card" after a
-second dispute was lost. Every `payment.refund_owed_after_dispute` for a refund that is still refused
-(not the `markedReturned` ones) is opened with the tasks engine's `replaceOpen`. If the open to-do's
-words differ, it is closed (a system note says a dispute changed outcome, nothing about who has the
-money) and the new one opens, in one transaction after the redelivery check. If the words are the same,
-the open to-do is only touched, so staff keep it and its assignee. A redelivered event changes nothing,
-so the replacement stays open. A lost dispute flipped to won also says "first lost, then won" in the
-words (`followsFlip`). Nothing is raised when no refund is owed.
+**A later dispute changes the outcome.** The review a refund already has may say the opposite of the
+truth by now: the buyer has the money, after a late win, or refund by card, after a second dispute was
+lost. Every `payment.refund_owed_after_dispute` for a refund that is still refused (not the
+`markedReturned` ones) is opened with the tasks engine's `replaceOpen`. If the figures differ, the open
+review is closed as `cleared` with outcome `replaced` and the new one opens, in one transaction after the
+redelivery check. If they are the same, the open review is only touched, so staff keep it and its
+assignee. A redelivered event changes nothing, so the replacement stays open. A lost dispute flipped to
+won also sets `followsFlip`. Nothing is raised when no refund is owed.
 
-**A dispute is two to-dos.** `dispute` is the proof the shop owes; when the proof is sent
-(`under_review`) it is closed with the note "Proof sent; the bank is deciding" and one
-`dispute_awaiting_bank` opens, a wait with nothing to do unless the bank runs late. Opening it is
-the bell's alone (no mail), it gets no due-soon reminder, and past its 75 days the normal overdue
-notice goes out. A decision closes whichever is open, naming the outcome. Both are linked to the dispute (link type
-`dispute`, the provider's id), not the payment, so two disputes on one payment keep a to-do each and the
-first to end clears only its own. A redelivered event opens
-nothing twice, and a dispute decided straight from `needs_response` never opens the waiting one.
+**A dispute is two reviews.** `dispute_needs_proof` is the proof the shop owes; a new evidence date
+from the provider replaces it (outcome `replaced`). When the proof is sent (`under_review`) it closes
+with outcome `proof_sent` and one `dispute_awaiting_bank` opens, a wait with nothing to do unless the
+bank runs late. Opening it is the bell's alone (no mail), it gets no due-soon reminder, and past its 75
+days the normal overdue notice goes out. A decision closes whichever is open with outcome
+`dispute_ended`: the status, and both currencies when the bank kept money in another one than the
+payment's. Both are linked to the dispute (link type `dispute`, the provider's id), not the payment, so
+two disputes on one payment keep a review each and the first to end clears only its own. A redelivered
+event opens nothing twice, and a dispute decided straight from `needs_response` never opens the waiting
+one.
 
-The kinds, link types (`order`, `payment`, `refund`, `dispute`, `fulfillment_order`, `return`) and categories (`order`,
-`cancellation`, `return`, `payment`) are appended to the core's enums by
+The reasons with their figures, the outcomes `proof_sent` and `dispute_ended`, the link types (`order`,
+`payment`, `refund`, `dispute`, `fulfillment_order`, `return`, `tax_class`, `year`, `product`) and the categories
+(`order`, `cancellation`, `return`, `payment`) are appended to `tasks`' contract by
 `openapi.tasks.yaml`. Admin alone closes an `amount_mismatch` and an accepted `consent_due`: the
 other roles read the alert and open the screen, but only `TaskManagement` works a task. The route set
 says who is told and who may see the task; to be **assigned** one a person needs it _and_
 `update:Task`.
 
-**The delay reminder (`consent_due`, 16 CFR 435.2).** The shop never asks the buyer and never
-cancels; the task is the reminder that a person must, and by when. `delivery` keeps `promisedAt` on
+### The delay reminder (`consent_due`, 16 CFR 435.2) {#delay-reminder}
+
+The shop never asks the buyer
+and never cancels; the review is the reminder that a person must, and by when. It is due a day before
+the legal date, which it names (`legalDay`, on the shop's calendar). `delivery` keeps `promisedAt` on
 the fulfillment order, the date the buyer holds now: it starts as `agreedAt`, a later date from a
 notice replaces it, a "no date yet" notice removes it.
 
-| Before this notice                    | Opens when                             | Due               |
+| Before this notice                    | Opens when                             | Legal date        |
 | ------------------------------------- | -------------------------------------- | ----------------- |
 | the buyer holds the date they ordered | no new date, or past `agreedAt` + 30 d | `agreedAt` + 30 d |
 | the buyer holds a later date          | no new date, or past that date         | that date         |
-| the buyer was told "no date yet"      | never: the earlier task stands         | —                 |
+| the buyer was told "no date yet"      | never: the earlier review stands       |                   |
 
-A repeated delay while the task is still open opens nothing new and keeps its earlier due date
+A repeated delay while the review is still open opens nothing new and keeps its earlier due date
 ([dedup](./tasks.md)).
 
 The rule binds a shop in the United States or one of its territories (`FTC_JURISDICTIONS`: `US`,

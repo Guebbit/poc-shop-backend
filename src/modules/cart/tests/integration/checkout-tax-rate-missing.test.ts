@@ -19,7 +19,7 @@ import { startOfShopDay } from '@modules/shop';
 import { resetDomainEvents } from '@kernel/events';
 import { registerModules } from '@kernel/registry';
 import { settleOutboxNudges } from '@kernel/outbox';
-import { TaskKind, TaskStatus } from '@types';
+import { TaskReason, TaskStatus } from '@types';
 import { cartRepository } from '../../repository';
 import { cartService } from '../../services';
 import { enabledModules } from '../../../../modules';
@@ -69,7 +69,8 @@ const checkOut = (userId: string) => cartService.orderConfirm(userId, testCaller
 const openMissingRateTasks = () =>
     findAllTasks().then((tasks) =>
         tasks.filter(
-            ({ kind, status }) => kind === TaskKind.tax_rate_missing && status === TaskStatus.new
+            ({ review, status }) =>
+                review?.reason === TaskReason.tax_rate_missing && status === TaskStatus.new
         )
     );
 
@@ -103,10 +104,8 @@ describe('a checkout whose product has no rate in force', () => {
         const tasks = await openMissingRateTasks();
 
         expect(tasks).toHaveLength(1);
-        expect(tasks[0]).toMatchObject({
-            routeSet: 'TaxRuleManagement',
-            link: { type: 'tax_class', id: 'reduced' }
-        });
+        expect(tasks[0].routeSet).toBe('TaxRuleManagement');
+        expect(tasks[0].links).toMatchObject([{ type: 'tax_class', id: 'reduced' }]);
     });
 
     it('closes the to-do when a rate starting today is added, and the same cart then checks out', async () => {
@@ -159,7 +158,7 @@ describe('a shop with no rate at all', () => {
 
         expect(result.success).toBe(false);
         const awaited = await openMissingRateTasks();
-        expect(awaited.map(({ link }) => link?.id)).toEqual(['standard']);
+        expect(awaited.map(({ links }) => links?.[0].id)).toEqual(['standard']);
     });
 
     it('opens a to-do for each class that is missing, the standard one included', async () => {
@@ -169,6 +168,9 @@ describe('a shop with no rate at all', () => {
 
         const awaited = await openMissingRateTasks();
 
-        expect(awaited.map(({ link }) => link?.id).toSorted()).toEqual(['reduced', 'standard']);
+        expect(awaited.map(({ links }) => links?.[0].id).toSorted()).toEqual([
+            'reduced',
+            'standard'
+        ]);
     });
 });

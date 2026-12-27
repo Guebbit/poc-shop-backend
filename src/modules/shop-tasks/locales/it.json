@@ -32,26 +32,28 @@
         }
     },
     "tasks": {
-        "task-kind": {
+        "review-reason": {
             "account_review": "Account in verifica",
             "manual_refund_owed": "Rimborso da fare a mano",
             "refund_refused": "Rimborso rifiutato",
-            "amount_mismatch": "Importo del pagamento non corrispondente",
-            "dispute": "Contestazione di pagamento",
             "refund_reversed": "Rimborso restituito dalla banca",
-            "dispute_awaiting_bank": "Contestazione: in attesa della banca",
-            "paid_without_hold": "Ordine pagato senza riserva di stock",
-            "consent_due": "Consenso dell'acquirente al ritardo da ottenere",
+            "amount_mismatch": "Importo del pagamento non corrispondente",
             "refund_unrecorded": "Rimborso fatto presso il provider, non registrato",
             "return_refund_short": "Rimborso del reso inferiore al dovuto",
+            "dispute_needs_proof": "Contestazione: servono le prove",
+            "dispute_awaiting_bank": "Contestazione: in attesa della banca",
+            "paid_without_hold": "Ordine pagato senza riserva di stock",
             "tax_rate_missing": "Vendite bloccate: manca un'aliquota IVA",
-            "credit_note_review": "Nota di credito inferiore al rimborso",
+            "consent_due": "Consenso dell'acquirente al ritardo da ottenere",
+            "credit_note_short": "Nota di credito inferiore al rimborso",
+            "canceled_without_refund": "Ordine annullato senza rimborso",
             "einvoice_rejected": "Fattura elettronica rifiutata",
             "digital_cross_border_paused": "Vendite digitali verso altri paesi UE in pausa",
             "digital_cross_border_near_pause": "Vendite digitali vicine alla soglia di blocco",
             "digital_country_unverified": "Vendita digitale: paese della carta non verificato",
             "invoice_reissue_review": "Fattura riemessa da controllare",
             "tax_category_review": "Una riga di fattura richiede la categoria IVA",
+            "line_category_blocked": "Correzione della categoria IVA rifiutata",
             "stamp_outside_sdi": "Bollo da assolvere fuori da SdI"
         },
         "task-category": {

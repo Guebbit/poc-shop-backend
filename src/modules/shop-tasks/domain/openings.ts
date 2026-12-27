@@ -1,41 +1,49 @@
 /**
  * @module
- * What each shop situation opens, as pure data: the kind, the record it is about, the set that
- * works it, the words staff read and the date it is due. A payment, stock or delivery event goes
- * in; a task's first facts come out ({@link ShopOpening}). The dedup key and the
- * write are `tasks`' business.
- *
- * Texts are English and carry ids only, never a name or an address: they sit in the inbox of
- * every staff member who holds the set, and the linked record has the rest.
+ * What each shop situation opens, as pure data: a review's reason and figures, the records it is
+ * about, the set that works it and the date it is due. A payment, stock or delivery event goes in;
+ * a review's first facts come out ({@link ShopOpening}). The dedup key and the write are `tasks`'
+ * business; the words are the client's, from the reason and figures. No name or address is ever a
+ * figure.
  */
 
-import { RefundDueRule, RefundFailureReason, TaskKind, TaskLinkType } from '@types';
+import { RefundFailureReason, TaskKind, TaskLinkType, TaskReason } from '@types';
+import type {
+    DisputeKind,
+    DisputeReason,
+    TaskAmountMismatchParams,
+    TaskLegalDeadline,
+    TaskLineCategoryBlockedParams,
+    TaskLink,
+    TaskReview
+} from '@types';
 import type { PermissionSetName } from '@api/permission-vocabulary';
-import { DAY_MS, HOUR_MS } from '@domain-primitives/time';
+import { DAY_MS, HOUR_MS, dayInZone } from '@domain-primitives/time';
 
 /**
- * The first facts of a shop task: `tasks`' `SystemOpening` without `work`.
+ * The first facts of a shop review: `tasks`' `SystemOpening` without `work`.
  * Declared here, structurally, because a domain file may not import a sibling module. The
  * service adds the staff screen and hands the result to `tasks`, where the compiler checks the match.
  */
 export interface ShopOpening {
-    /** The situation. */
-    kind: TaskKind;
+    /** Every system task is a review. */
+    kind: typeof TaskKind.review;
+    /** Why it was opened, with that reason's figures. */
+    review: TaskReview;
     /** The permission set that works it; its holders are who hear of it. */
     routeSet: PermissionSetName;
-    /** The record it is about. */
-    link: { type: TaskLinkType; id: string };
+    /** The records it is about, the one it is opened for first. */
+    links: TaskLink[];
     /** The account it is about, when there is one: the export and erasure follow it. */
     subjectId?: string;
-    /** The inbox line. */
-    subject: string;
-    /** The task's body. */
-    message: string;
     /** When it is overdue. */
     dueAt: Date;
     /** Set for a wait on someone else: no "due soon" reminder, see `SystemOpening`. */
     noDueSoon?: true;
 }
+
+/** The link to an order, which most reviews name. */
+const order = (id: string): TaskLink => ({ type: TaskLinkType.order, id });
 
 /** How long a person has to look at an account flagged for review. */
 const REVIEW_WINDOW_MS = 72 * HOUR_MS;
@@ -56,22 +64,69 @@ const FTC_GRACE_MS = 30 * DAY_MS;
 export const FTC_JURISDICTIONS = ['US', 'PR', 'GU', 'VI', 'AS', 'MP'] as const;
 
 /**
+ * When a duty the shop owes by law is due: a day before the limit, so staff are not late on the
+ * day they are told.
+ *
+ * @param limit - the last instant the law allows
+ */
+const dayBefore = (limit: Date): Date => new Date(limit.getTime() - DAY_MS);
+
+/**
+ * When a refund review is due: a day before the law's limit or the payments page's threshold,
+ * whichever comes first; with no legal limit, the threshold. A limit already past is past due.
+ * The answers both backends give are in `../cases/refund-due.cases.yaml`.
+ *
+ * @param legalDueBy - the refund's stamped legal limit, when the law sets one
+ * @param attentionAt - now plus the payments threshold
+ */
+export const refundDueAt = (legalDueBy: Date | undefined, attentionAt: Date): Date => {
+    if (!legalDueBy) return attentionAt;
+    const legal = dayBefore(legalDueBy);
+    return legal < attentionAt ? legal : attentionAt;
+};
+
+/**
+ * The same, for a refund a dispute had held back: never already past, since the wait was the
+ * dispute's, not staff's. With the day before gone, it is due at the limit while that is still
+ * ahead and sooner than the threshold, never after it; else at the threshold.
+ *
+ * @param legalDueBy - the refund's stamped legal limit, when the law sets one
+ * @param attentionAt - now plus the payments threshold
+ * @param now - the clock
+ */
+export const refundAfterDisputeDueAt = (
+    legalDueBy: Date | undefined,
+    attentionAt: Date,
+    now: Date
+): Date => {
+    const dueAt = refundDueAt(legalDueBy, attentionAt);
+    if (dueAt > now) return dueAt;
+    return legalDueBy && legalDueBy > now && legalDueBy < attentionAt ? legalDueBy : attentionAt;
+};
+
+/**
  * A refund of a hand-recorded payment: the money goes back outside the app.
  *
- * @param refund - the refund and what it belongs to
- * @param refund.refundId - the refund record
- * @param refund.orderId - the order it pays back
+ * @param refund - the refund, what it belongs to and how much is owed
  * @param dueAt - when it is overdue
+ * @param legal - the legal deadline, when the law sets one
  */
 export const refundOwedOpening = (
-    refund: { refundId: string; orderId: string },
-    dueAt: Date
+    refund: { refundId: string; orderId: string; amount: string; currency: string },
+    dueAt: Date,
+    legal?: TaskLegalDeadline
 ): ShopOpening => ({
-    kind: TaskKind.manual_refund_owed,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.manual_refund_owed,
+        params: {
+            amount: refund.amount,
+            currency: refund.currency,
+            ...(legal ? { legal } : {})
+        }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.refund, id: refund.refundId },
-    subject: 'Refund owed by hand',
-    message: `Refund ${refund.refundId} on order ${refund.orderId} was paid by hand. Send the money back, then mark the refund returned.`,
+    links: [{ type: TaskLinkType.refund, id: refund.refundId }, order(refund.orderId)],
     dueAt
 });
 
@@ -85,28 +140,23 @@ export interface AmountMismatchFacts {
     paymentId: string;
     /** The order that was canceled. */
     orderId: string;
-    /** Which of amount, currency and paymentId disagreed. */
-    fields: string[];
+    /** What the provider's success disagreed on or left out. */
+    fields: TaskAmountMismatchParams['fields'];
     /** The figures frozen at the intent. */
     expected: { amount: string; currency: string };
     /** What the provider reported; a figure it left out is absent. */
     received: { amount?: string; currency?: string; paymentId?: string };
 }
 
-/** What a figure reads as when the provider left it out. */
-const reported = (value: string | undefined): string => value ?? 'not reported';
-
 /**
  * A provider success that is not the payment frozen for the order. Told to administrators only:
- * it is a question about the books, not a refund anyone else can settle.
- *
- * The order is already canceled and its refund open. The text names what disagreed and the real
- * doors to follow it; the provider's own payment id is shown as the plain text it is.
+ * it is a question about the books, not a refund anyone else can settle. The order is already
+ * canceled and its refund open.
  *
  * @param payment - the payment and what the provider reported against it
  * @param payment.paymentId - the payment that was frozen
  * @param payment.orderId - the order that was canceled
- * @param payment.fields - which of amount, currency and paymentId disagreed
+ * @param payment.fields - what the provider's success disagreed on or left out
  * @param payment.expected - the figures frozen at the intent
  * @param payment.received - what the provider reported; a figure it left out is absent
  * @param dueAt - when it is overdue
@@ -114,20 +164,21 @@ const reported = (value: string | undefined): string => value ?? 'not reported';
 export const amountMismatchOpening = (payment: AmountMismatchFacts, dueAt: Date): ShopOpening => {
     const { expected, received } = payment;
     return {
-        kind: TaskKind.amount_mismatch,
+        kind: TaskKind.review,
+        review: {
+            reason: TaskReason.amount_mismatch,
+            params: {
+                fields: [...payment.fields],
+                expected: { amount: expected.amount, currency: expected.currency },
+                received: {
+                    ...(received.amount === undefined ? {} : { amount: received.amount }),
+                    ...(received.currency === undefined ? {} : { currency: received.currency }),
+                    ...(received.paymentId === undefined ? {} : { paymentId: received.paymentId })
+                }
+            }
+        },
         routeSet: 'AuditDisplay',
-        link: { type: TaskLinkType.payment, id: payment.paymentId },
-        subject: 'Payment amount mismatch',
-        message: [
-            `The provider reported a success for order ${payment.orderId} that is not payment ${payment.paymentId} (differs: ${payment.fields.join(', ')}).`,
-            `Expected: ${expected.amount} ${expected.currency}. Received: ${reported(received.amount)} ${reported(received.currency)}, on payment id ${reported(received.paymentId)}.`,
-            // No amount reported: nothing was written over the frozen figures, so the refund asks for those.
-            received.amount === undefined
-                ? `The order was canceled. The refund is attempted with the original figures (${expected.amount} ${expected.currency}) and the provider may refuse it; the refund sweep retries, and a final refusal opens a refund_refused task.`
-                : 'The order was canceled and the money is being returned by itself: the refund sweep retries, and a final refusal opens its own task.',
-            `Next: GET /payments/${payment.paymentId} shows its refunds and whether the money went back; POST /payments/${payment.paymentId}/refunds/sync re-reads the provider's refunds; /audit holds the payment.amount_mismatch row; ask the provider why the figures differ.`,
-            'Close this once you know why.'
-        ].join(' '),
+        links: [{ type: TaskLinkType.payment, id: payment.paymentId }, order(payment.orderId)],
         dueAt
     };
 };
@@ -156,15 +207,18 @@ export const refundUnrecordedOpening = (
     },
     dueAt: Date
 ): ShopOpening => ({
-    kind: TaskKind.refund_unrecorded,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.refund_unrecorded,
+        params: {
+            refundRef: refund.refundRef,
+            amount: refund.amount,
+            currency: refund.currency,
+            cause: refund.reason
+        }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.payment, id: refund.paymentId },
-    subject: 'Refund made at the provider is not recorded',
-    message:
-        `A refund of ${refund.amount} ${refund.currency} (${refund.refundRef}) was made at the provider on payment ${refund.paymentId} of order ${refund.orderId}, and the shop has not recorded it. ` +
-        (refund.reason === 'lost_race'
-            ? 'Press "Re-sync refunds" on the payment, then close this.'
-            : 'It is in another currency than the payment, so "Re-sync refunds" will not import it: record it outside the app (your accountant), then close this. A later re-sync or refund on this payment reminds you again.'),
+    links: [{ type: TaskLinkType.payment, id: refund.paymentId }, order(refund.orderId)],
     dueAt
 });
 
@@ -174,7 +228,7 @@ export const refundUnrecordedOpening = (
  * earlier money was for this return and pay any rest outside the app.
  *
  * @param short - the return and the two figures
- * @param short.returnId - the return, the record the to-do links to
+ * @param short.returnId - the return, the record the review links to
  * @param short.orderId - the order it came from
  * @param short.asked - what the return owes the buyer, a decimal
  * @param short.opened - what the refund record opened for, a decimal (`0.00` when none was)
@@ -194,20 +248,18 @@ export const returnRefundShortOpening = (
     },
     dueAt: Date
 ): ShopOpening => ({
-    kind: TaskKind.return_refund_short,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.return_refund_short,
+        params: {
+            asked: short.asked,
+            opened: short.opened,
+            currency: short.currency,
+            cause: short.cause
+        }
+    },
     routeSet: 'ReturnReceiving',
-    link: { type: TaskLinkType.return, id: short.returnId },
-    subject: 'Return refund is smaller than owed',
-    message:
-        short.cause === 'chargeback_lost'
-            ? `Return ${short.returnId} of order ${short.orderId}: ${short.asked} ${short.currency} was owed. ` +
-              "The buyer's bank already gave the money back (lost chargeback). Do not refund again. Close the return. Ask your accountant whether a credit note is needed."
-            : `Return ${short.returnId} of order ${short.orderId}: ${short.asked} ${short.currency} was owed, ${short.opened} ${short.currency} could be sent; ` +
-              (short.cause === 'no_payment'
-                  ? 'no succeeded payment stands behind the order, so nothing was sent. '
-                  : 'the rest of the payment already went back another way. ') +
-              'Check whether the buyer got what this return is owed and pay any rest outside the app. ' +
-              'A return that is still received stays open until you press "Close return" on it, which clears this; otherwise close this yourself.',
+    links: [{ type: TaskLinkType.return, id: short.returnId }, order(short.orderId)],
     dueAt
 });
 
@@ -217,68 +269,27 @@ export const returnRefundShortOpening = (
  * @param now - the clock
  */
 export const paidWithoutHoldOpening = (orderId: string, now: Date): ShopOpening => ({
-    kind: TaskKind.paid_without_hold,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.paid_without_hold },
     routeSet: 'InventoryManagement',
-    link: { type: TaskLinkType.order, id: orderId },
-    subject: 'Paid order without stock set aside',
-    message: `Order ${orderId} is paid but no units were set aside for it. Find stock or cancel and refund it.`,
+    links: [order(orderId)],
     dueAt: new Date(now.getTime() + ORPHAN_WINDOW_MS)
 });
 
 /**
  * A tax class the shop cannot sell: it has no VAT rate in force. The staff who set the rates add
- * one; the to-do clears when a rate is added.
+ * one; the review clears when a rate is added.
  *
- * @param taxClass - the class with no rate, the to-do's record
+ * @param taxClass - the class with no rate, the review's record
  * @param now - the clock
  */
 export const taxRateMissingOpening = (taxClass: string, now: Date): ShopOpening => ({
-    kind: TaskKind.tax_rate_missing,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.tax_rate_missing },
     routeSet: 'TaxRuleManagement',
-    link: { type: TaskLinkType.tax_class, id: taxClass },
-    subject: `No VAT rate for the "${taxClass}" class`,
-    message: `Products in the "${taxClass}" tax class cannot be sold: the shop has no VAT rate in force for it. Add a rate on the VAT rates screen.`,
+    links: [{ type: TaskLinkType.tax_class, id: taxClass }],
     dueAt: new Date(now.getTime() + TAX_RATE_WINDOW_MS)
 });
-
-/** The legal deadline of a refund, as the to-do says it: the rule and the shop's calendar day. */
-export interface LegalDeadline {
-    /** Which rule sets the date. */
-    rule: RefundDueRule;
-    /** The deadline's day in the shop's zone, `YYYY-MM-DD`. */
-    day: string;
-}
-
-/**
- * The sentence that puts the rule beside the date, so staff see why it is due then. A faulty item
- * is due the moment the goods or the proof came, so the date has already passed: "refund now".
- *
- * @param legal - the refund's legal deadline, when the law sets one
- * @returns the sentence with its leading space, or an empty string
- */
-const legalDeadlineNote = (legal: LegalDeadline | undefined): string => {
-    if (!legal) return '';
-    return legal.rule === RefundDueRule.withdrawal
-        ? ` Legal refund deadline (withdrawal): ${legal.day}.`
-        : ' Legal refund deadline (faulty item): refund now.';
-};
-
-/**
- * The extra advice for a refund a dispute refused or took back while no dispute is open: the
- * dispute's outcome decides what staff do, and only the provider's dashboard shows it.
- *
- * @param failureReason - the closed code the provider gave
- * @param advice - what to do once the outcome is known
- * @returns the sentence with its leading space, or an empty string for any other reason
- */
-const disputeAdvice = (failureReason: string, advice: string): string =>
-    failureReason === RefundFailureReason.disputed
-        ? ` A dispute caused this and none is open: check it in the provider's dashboard first. ${advice}`
-        : '';
-
-/** What staff do with a refused refund once they know how the dispute ended. */
-const REFUSED_DISPUTE_ADVICE =
-    'If the bank kept the money, pay any small rest outside the app, then mark the refund returned; if the shop won, void the refund and refund by card.';
 
 /**
  * A refund the provider refused for good: the money has to go back another way.
@@ -291,15 +302,17 @@ const REFUSED_DISPUTE_ADVICE =
  * @param legal - the legal deadline and its rule, when the law sets one
  */
 export const refundRefusedOpening = (
-    refund: { refundId: string; orderId: string; failureReason: string },
+    refund: { refundId: string; orderId: string; failureReason: RefundFailureReason },
     dueAt: Date,
-    legal?: LegalDeadline
+    legal?: TaskLegalDeadline
 ): ShopOpening => ({
-    kind: TaskKind.refund_refused,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.refund_refused,
+        params: { failureReason: refund.failureReason, ...(legal ? { legal } : {}) }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.refund, id: refund.refundId },
-    subject: 'Refund refused by the provider',
-    message: `Refund ${refund.refundId} on order ${refund.orderId} was refused for good (${refund.failureReason}). Return the money another way, then mark the refund returned.${disputeAdvice(refund.failureReason, REFUSED_DISPUTE_ADVICE)}${legalDeadlineNote(legal)}`,
+    links: [{ type: TaskLinkType.refund, id: refund.refundId }, order(refund.orderId)],
     dueAt
 });
 
@@ -314,15 +327,17 @@ export const refundRefusedOpening = (
  * @param legal - the legal deadline and its rule, when the law sets one
  */
 export const refundReversedOpening = (
-    refund: { refundId: string; orderId: string; failureReason: string },
+    refund: { refundId: string; orderId: string; failureReason: RefundFailureReason },
     dueAt: Date,
-    legal?: LegalDeadline
+    legal?: TaskLegalDeadline
 ): ShopOpening => ({
-    kind: TaskKind.refund_reversed,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.refund_reversed,
+        params: { failureReason: refund.failureReason, ...(legal ? { legal } : {}) }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.refund, id: refund.refundId },
-    subject: 'Refund sent back by the bank',
-    message: `Refund ${refund.refundId} on order ${refund.orderId} settled, but the bank returned it (${refund.failureReason}). Agree a way with the buyer, pay, then mark the refund returned.${disputeAdvice(refund.failureReason, 'Do not pay twice: if the bank kept the money, the buyer already has it.')}${legalDeadlineNote(legal)}`,
+    links: [{ type: TaskLinkType.refund, id: refund.refundId }, order(refund.orderId)],
     dueAt
 });
 
@@ -346,77 +361,83 @@ export interface RefundOwedAfterDispute {
 }
 
 /**
- * What staff do with the refund now that its dispute is over, the outcome first.
+ * A refund that waited for its dispute to end, and is owed again now it has. Opens the same review
+ * as a refusal or a bounce, its figures saying how the dispute ended so staff do not pay twice.
+ *
+ * A figure is kept only where it changes what staff do, since a changed figure replaces the open
+ * review: `otherCurrency` when the bank kept money, `followsFlip` when the shop won.
  *
  * @param refund - the refund and how the dispute ended
- */
-const afterDisputeAdvice = (refund: RefundOwedAfterDispute): string => {
-    if (refund.markedReturned)
-        return 'The refund was marked returned because the bank had kept the money, but the dispute was then won: the bank took the money back from the buyer, so they are owed it again. Agree a way with the buyer, pay outside the app, then close this to-do.';
-    if (refund.bankKept)
-        return `The dispute ended and the bank kept the money, so the buyer already has it: pay nothing again, just mark the refund returned. If the payment has several disputes, check each one in the provider's dashboard first: the app cannot tell which of them held this refund.${
-            refund.otherCurrency
-                ? ` A dispute on this payment was in ${refund.otherCurrency}, not the payment's ${refund.currency}, so the app did not subtract it: check the amount in the provider's dashboard before any refund or return.`
-                : ''
-        }`;
-    if (refund.followsFlip)
-        return refund.reversed
-            ? 'The dispute was first lost, then won, so the money is back with the shop and any earlier advice to mark this returned is out of date. Agree a way with the buyer, pay, then mark the refund returned.'
-            : 'The dispute was first lost, then won, so the money is back with the shop and any earlier advice to mark this returned is out of date. Void the refund, then refund the buyer by card.';
-    return refund.reversed
-        ? "The dispute ended in the shop's favour, so the money stayed with the shop. Agree a way with the buyer, pay, then mark the refund returned."
-        : "The dispute ended in the shop's favour, so the money stayed with the shop. Void the refund, then refund the buyer by card.";
-};
-
-/**
- * A refund that waited for its dispute to end, and is owed again now it has. Opens the same to-do
- * as a refusal or a bounce, with the outcome first so staff do not pay twice.
- *
- * @param refund - the refund and how the dispute ended
- * @param dueAt - when it is overdue: never already past, see the handler
+ * @param dueAt - when it is overdue: never already past, see {@link refundAfterDisputeDueAt}
  * @param legal - the legal deadline and its rule, when the law sets one
  */
 export const refundOwedAfterDisputeOpening = (
     refund: RefundOwedAfterDispute,
     dueAt: Date,
-    legal?: LegalDeadline
+    legal?: TaskLegalDeadline
 ): ShopOpening => ({
-    kind: refund.reversed ? TaskKind.refund_reversed : TaskKind.refund_refused,
+    kind: TaskKind.review,
+    review: {
+        reason: refund.reversed ? TaskReason.refund_reversed : TaskReason.refund_refused,
+        params: {
+            ...(legal ? { legal } : {}),
+            afterDispute: {
+                amount: refund.amount,
+                currency: refund.currency,
+                bankKept: refund.bankKept,
+                ...(refund.bankKept && refund.otherCurrency !== undefined
+                    ? { otherCurrency: refund.otherCurrency }
+                    : {}),
+                ...(refund.markedReturned ? { markedReturned: true } : {}),
+                ...(!refund.bankKept && !refund.markedReturned && refund.followsFlip
+                    ? { followsFlip: true }
+                    : {})
+            }
+        }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.refund, id: refund.refundId },
-    subject: refund.reversed ? 'Refund sent back by the bank' : 'Refund refused by the provider',
-    message: `Refund ${refund.refundId} of ${refund.amount} ${refund.currency} on order ${refund.orderId} ${refund.markedReturned ? 'is owed again after a dispute.' : 'was held back by a dispute.'} ${afterDisputeAdvice(refund)}${legalDeadlineNote(legal)}`,
+    links: [{ type: TaskLinkType.refund, id: refund.refundId }, order(refund.orderId)],
     dueAt
 });
 
 /**
- * A dispute the buyer's bank opened (or reopened) on a payment.
+ * A dispute the buyer's bank opened (or reopened) on a payment: the shop owes its evidence.
  *
  * @param dispute - the dispute as the provider last reported it
  * @param dispute.paymentId - the disputed payment
- * @param dispute.disputeId - the provider's dispute id: the to-do is keyed by it, so two disputes on one payment keep a to-do each
+ * @param dispute.disputeId - the provider's dispute id: the review is keyed by it, so two disputes on one payment keep a review each
  * @param dispute.orderId - its order
  * @param dispute.kind - inquiry or chargeback
  * @param dispute.reason - the closed reason code
  * @param dispute.evidenceDueBy - the provider's deadline, an ISO instant, when it set one
  * @param fallbackDueAt - the date used when the provider set no deadline
  */
-export const disputeOpening = (
+export const disputeNeedsProofOpening = (
     dispute: {
         paymentId: string;
         disputeId: string;
         orderId: string;
-        kind: string;
-        reason: string;
+        kind: DisputeKind;
+        reason: DisputeReason;
         evidenceDueBy?: string | undefined;
     },
     fallbackDueAt: Date
 ): ShopOpening => ({
-    kind: TaskKind.dispute,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.dispute_needs_proof,
+        params: {
+            disputeKind: dispute.kind,
+            disputeReason: dispute.reason,
+            ...(dispute.evidenceDueBy ? { evidenceDueBy: dispute.evidenceDueBy } : {})
+        }
+    },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.dispute, id: dispute.disputeId },
-    subject: `Payment dispute (${dispute.kind})`,
-    message: `The buyer's bank opened a ${dispute.kind} on payment ${dispute.paymentId} of order ${dispute.orderId} (${dispute.reason}). Send the evidence in the provider's dashboard before the deadline.`,
+    links: [
+        { type: TaskLinkType.dispute, id: dispute.disputeId },
+        { type: TaskLinkType.payment, id: dispute.paymentId },
+        order(dispute.orderId)
+    ],
     dueAt: dispute.evidenceDueBy ? new Date(dispute.evidenceDueBy) : fallbackDueAt
 });
 
@@ -426,18 +447,20 @@ export const disputeOpening = (
  *
  * @param dispute - the dispute as the provider last reported it
  * @param dispute.paymentId - the disputed payment
- * @param dispute.disputeId - the provider's dispute id, the to-do's link
+ * @param dispute.disputeId - the provider's dispute id, the review's first link
  * @param now - the clock
  */
 export const disputeAwaitingBankOpening = (
     dispute: { paymentId: string; disputeId: string },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.dispute_awaiting_bank,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.dispute_awaiting_bank },
     routeSet: 'PaymentRefunding',
-    link: { type: TaskLinkType.dispute, id: dispute.disputeId },
-    subject: 'Dispute: waiting for the bank',
-    message: `Proof sent. Waiting for the bank's decision on payment ${dispute.paymentId}. Nothing to do unless it runs late.`,
+    links: [
+        { type: TaskLinkType.dispute, id: dispute.disputeId },
+        { type: TaskLinkType.payment, id: dispute.paymentId }
+    ],
     dueAt: new Date(now.getTime() + AWAITING_BANK_MS),
     noDueSoon: true
 });
@@ -472,19 +495,23 @@ const bindsThisShipment = (shopCountry?: string, shipCountry?: string): boolean 
  * The reminder that a person must ask the buyer's consent to a delay (16 CFR 435.2(b)). The shop
  * never asks and never cancels: this is the note that someone must, and by when.
  *
- * | Before this notice                   | Opens when                              | Due                  |
- * | ------------------------------------ | --------------------------------------- | -------------------- |
- * | the buyer holds the date they ordered | no new date, or one past agreed + 30 d  | agreed + 30 d        |
- * | the buyer holds a later date          | no new date, or one past that date      | that date            |
- * | the buyer was told "no date yet"      | never: the earlier task stands        |                      |
+ * | Before this notice                    | Opens when                             | Legal date    |
+ * | ------------------------------------- | -------------------------------------- | ------------- |
+ * | the buyer holds the date they ordered | no new date, or one past agreed + 30 d | agreed + 30 d |
+ * | the buyer holds a later date          | no new date, or one past that date     | that date     |
+ * | the buyer was told "no date yet"      | never: the earlier task stands         |               |
+ *
+ * The review is due a day before the legal date and names that date (`legalDay`).
  *
  * @param delay - the notice
  * @param shopCountry - the shop's own country: in the United States every destination counts
+ * @param timeZone - the shop's calendar, for the day the review names
  * @returns what to open, or `undefined` when no consent is owed
  */
 export const consentDueOpening = (
     delay: DelayFacts,
-    shopCountry?: string
+    shopCountry: string | undefined,
+    timeZone: string
 ): ShopOpening | undefined => {
     if (!bindsThisShipment(shopCountry, delay.shipCountry)) return undefined;
     // Told "no date yet" earlier: the task that was opened then still stands.
@@ -497,12 +524,17 @@ export const consentDueOpening = (
     if (delay.expectedAt && new Date(delay.expectedAt).getTime() <= held) return undefined;
 
     return {
-        kind: TaskKind.consent_due,
+        kind: TaskKind.review,
+        review: {
+            reason: TaskReason.consent_due,
+            params: { legalDay: dayInZone(new Date(held), timeZone) }
+        },
         routeSet: 'OrderEditing',
-        link: { type: TaskLinkType.fulfillment_order, id: delay.fulfillmentOrderId },
-        subject: 'Delay: the buyer must be asked',
-        message: `Order ${delay.orderId} will not ship by the date the buyer holds. Ask them whether they accept the delay; if they do not answer or refuse, cancel and refund by the due date (16 CFR 435.2).`,
-        dueAt: new Date(held)
+        links: [
+            { type: TaskLinkType.fulfillment_order, id: delay.fulfillmentOrderId },
+            order(delay.orderId)
+        ],
+        dueAt: dayBefore(new Date(held))
     };
 };
 
@@ -513,12 +545,11 @@ export const consentDueOpening = (
  * @param now - the clock
  */
 export const accountReviewOpening = (userId: string, now: Date): ShopOpening => ({
-    kind: TaskKind.account_review,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.account_review },
     routeSet: 'PurchaseHoldManagement',
-    link: { type: TaskLinkType.user, id: userId },
+    links: [{ type: TaskLinkType.user, id: userId }],
     subjectId: userId,
-    subject: 'Account flagged for review',
-    message: `Account ${userId} canceled paid orders over the limit. Review it: place a purchase hold, or lift the flag.`,
     dueAt: new Date(now.getTime() + REVIEW_WINDOW_MS)
 });
 
@@ -529,29 +560,58 @@ const INVOICE_REVIEW_WINDOW_MS = 5 * DAY_MS;
 const EINVOICE_WINDOW_MS = 2 * DAY_MS;
 
 /**
- * What an order's credit documents leave open: a refund bigger than what the invoice had left, or a
- * cancel by an operator with no refund while the invoice still stands. Staff decide whether a credit
- * note is owed.
+ * A refund that was bigger than what the invoice had left: the credit note covers less than the
+ * buyer was paid. Staff decide whether a credit note is owed for the rest.
  *
- * @param orderId - the order the credit is about
- * @param text - what to tell staff, after the order id
+ * @param short - the order, the refund's payment and the figures
+ * @param short.orderId - the order the credit is about
+ * @param short.paymentId - the payment the refund came off, the review's first link
+ * @param short.asked - what the refund asked for, a decimal
+ * @param short.credited - what the credit note covers
+ * @param short.uncovered - what has no credit note
+ * @param short.currency - of the three amounts
+ * @param short.overRefunded - whether the payment is also over-refunded
  * @param now - the clock
- * @param paymentId - the payment a refund came off: the to-do links it instead of the order
  */
-export const creditNoteReviewOpening = (
-    orderId: string,
-    text: string,
-    now: Date,
-    paymentId?: string
+export const creditNoteShortOpening = (
+    short: {
+        orderId: string;
+        paymentId: string;
+        asked: string;
+        credited: string;
+        uncovered: string;
+        currency: string;
+        overRefunded: boolean;
+    },
+    now: Date
 ): ShopOpening => ({
-    kind: TaskKind.credit_note_review,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.credit_note_short,
+        params: {
+            asked: short.asked,
+            credited: short.credited,
+            uncovered: short.uncovered,
+            currency: short.currency,
+            overRefunded: short.overRefunded
+        }
+    },
     routeSet: 'CreditNoteIssuing',
-    link:
-        paymentId === undefined
-            ? { type: TaskLinkType.order, id: orderId }
-            : { type: TaskLinkType.payment, id: paymentId },
-    subject: 'Credit note to review',
-    message: `Order ${orderId}: ${text} Issue a credit note on the order page if one is owed.`,
+    links: [{ type: TaskLinkType.payment, id: short.paymentId }, order(short.orderId)],
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * Staff canceled an order with no refund while its invoice still stands.
+ *
+ * @param orderId - whose invoice still stands
+ * @param now - the clock
+ */
+export const canceledWithoutRefundOpening = (orderId: string, now: Date): ShopOpening => ({
+    kind: TaskKind.review,
+    review: { reason: TaskReason.canceled_without_refund },
+    routeSet: 'CreditNoteIssuing',
+    links: [order(orderId)],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -577,16 +637,17 @@ export const einvoiceRejectedOpening = (
     },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.einvoice_rejected,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.einvoice_rejected,
+        params: {
+            number: rejected.number,
+            rejection: rejected.rejection,
+            ...(rejected.reason ? { networkReason: rejected.reason } : {})
+        }
+    },
     routeSet: 'OrderEditing',
-    link: { type: TaskLinkType.order, id: rejected.orderId },
-    subject: `E-invoice ${rejected.number} rejected`,
-    message:
-        `Invoice ${rejected.number} of order ${rejected.orderId} was rejected by the e-invoice network` +
-        (rejected.reason ? `: ${rejected.reason}. ` : '. ') +
-        (rejected.rejection === 'never_issued'
-            ? 'It was never issued: fix the data it complains about, then send it again from the order page (same number, same date).'
-            : "The buyer's side refused it: correct the billing address on the order, which cancels the invoice and issues a new one."),
+    links: [order(rejected.orderId)],
     dueAt: new Date(now.getTime() + EINVOICE_WINDOW_MS)
 });
 
@@ -603,15 +664,10 @@ export const digitalPausedOpening = (
     pause: { year: number; reason: 'last_year_over_threshold' | 'stop_mark' },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.digital_cross_border_paused,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.digital_cross_border_paused, params: { cause: pause.reason } },
     routeSet: 'InvoicingSettingManagement',
-    link: { type: TaskLinkType.tax_class, id: String(pause.year) },
-    subject: 'Digital sales to other EU countries are paused',
-    message:
-        (pause.reason === 'last_year_over_threshold'
-            ? `Last year (${String(pause.year - 1)}) the cross-border digital sales went over the EU-wide threshold, so checkout refuses them.`
-            : `This year (${String(pause.year)}) the cross-border digital sales reached the stop mark in the invoicing settings, so checkout refuses them.`) +
-        ' Ask your accountant whether to register for the EU one-stop shop (OSS), then change the stop mark in the invoicing settings when it is decided.',
+    links: [{ type: TaskLinkType.year, id: String(pause.year) }],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -622,17 +678,20 @@ export const digitalPausedOpening = (
  * @param near.year - the year counted
  * @param near.count - the counted net amount
  * @param near.stopMark - the stop mark in the settings
+ * @param near.currency - of the count and the mark
  * @param now - the clock
  */
 export const digitalNearPauseOpening = (
-    near: { year: number; count: string; stopMark: string },
+    near: { year: number; count: string; stopMark: string; currency: string },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.digital_cross_border_near_pause,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.digital_cross_border_near_pause,
+        params: { count: near.count, stopMark: near.stopMark, currency: near.currency }
+    },
     routeSet: 'InvoicingSettingManagement',
-    link: { type: TaskLinkType.tax_class, id: String(near.year) },
-    subject: 'Digital sales to other EU countries are near the pause',
-    message: `This year's cross-border digital sales are ${near.count}, close to the stop mark of ${near.stopMark}. At the stop mark checkout pauses them. Ask your accountant whether to register for the EU one-stop shop (OSS) before then.`,
+    links: [{ type: TaskLinkType.year, id: String(near.year) }],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -644,11 +703,10 @@ export const digitalNearPauseOpening = (
  * @param now - the clock
  */
 export const digitalCountryUnverifiedOpening = (orderId: string, now: Date): ShopOpening => ({
-    kind: TaskKind.digital_country_unverified,
+    kind: TaskKind.review,
+    review: { reason: TaskReason.digital_country_unverified },
     routeSet: 'OrderEditing',
-    link: { type: TaskLinkType.order, id: orderId },
-    subject: "Digital order: the buyer's country is not verified",
-    message: `Order ${orderId} has digital goods and was paid without a card country to check the billing country against. Check where the buyer lives and correct the billing address if it is wrong.`,
+    links: [order(orderId)],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -660,26 +718,33 @@ export const digitalCountryUnverifiedOpening = (orderId: string, now: Date): Sho
  * @param reissue.orderId - the order whose invoice was reissued
  * @param reissue.number - the new invoice's number
  * @param reissue.adjustments - what each adjustment line nets
+ * @param reissue.currency - of those amounts
  * @param now - the clock
  */
 export const invoiceReissueReviewOpening = (
     reissue: {
         orderId: string;
         number: string;
-        adjustments: readonly { category: string; rate: number; amount: string }[];
+        adjustments: readonly { category: 'S' | 'Z' | 'E'; rate: number; amount: string }[];
+        currency: string;
     },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.invoice_reissue_review,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.invoice_reissue_review,
+        params: {
+            number: reissue.number,
+            currency: reissue.currency,
+            adjustments: reissue.adjustments.map(({ category, rate, amount }) => ({
+                category,
+                rate,
+                amount
+            }))
+        }
+    },
     routeSet: 'CreditNoteIssuing',
-    link: { type: TaskLinkType.order, id: reissue.orderId },
-    subject: `Invoice ${reissue.number} was reissued with an adjustment`,
-    message:
-        `Order ${reissue.orderId}: invoice ${reissue.number} replaced a cancelled one and carries adjustment lines: ` +
-        reissue.adjustments
-            .map((line) => `${line.amount} at ${line.category} ${String(line.rate * 100)}%`)
-            .join(', ') +
-        '. Have your accountant check it. The order page has the credit-note action that corrects it.',
+    links: [order(reissue.orderId)],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -701,19 +766,61 @@ export const taxCategoryReviewOpening = (
     },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.tax_category_review,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.tax_category_review,
+        params: {
+            paidOn: unresolved.paidOn,
+            lines: unresolved.lines.map(({ productId, taxClass, zeroSince }) => ({
+                productId,
+                taxClass,
+                ...(zeroSince === undefined ? {} : { zeroSince })
+            }))
+        }
+    },
     routeSet: 'CreditNoteIssuing',
-    link: { type: TaskLinkType.order, id: unresolved.orderId },
-    subject: 'Pick the VAT category of a line',
-    message:
-        `Order ${unresolved.orderId}: paid on ${unresolved.paidOn}, ${String(unresolved.lines.length)} line(s) were at 0% VAT that day and kept the rate they were sold at: ` +
-        unresolved.lines
-            .map(
-                (line) =>
-                    `product ${line.productId} (${line.taxClass}${line.zeroSince === undefined ? '' : `, 0% since ${line.zeroSince}`})`
-            )
-            .join(', ') +
-        '. Ask your accountant whether each is zero-rated or exempt, then pick it on the order page; that reissues the invoice. Resolve this when done.',
+    links: [order(unresolved.orderId)],
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * A VAT category fix was refused: a credit note, or an earlier adjustment, put an amount with no
+ * product on the line's VAT row, and the fix would leave it at the old VAT. Linked to the order and
+ * the line's product, so each line has a review of its own. The notes are figures, not links: links
+ * are the dedup key, and a shorter note list would then open a second review.
+ *
+ * @param blocked - what the refusal saw
+ * @param now - the clock
+ */
+export const lineCategoryBlockedOpening = (
+    blocked: Omit<TaskLineCategoryBlockedParams, 'number'> & {
+        orderId: string;
+        invoiceNumber: string;
+        productId: string;
+    },
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.line_category_blocked,
+        params: {
+            number: blocked.invoiceNumber,
+            title: blocked.title,
+            category: blocked.category,
+            rate: blocked.rate,
+            currency: blocked.currency,
+            // The event also names each note by id: staff read numbers, so the id stays behind.
+            notes: blocked.notes.map(({ number, amount, total, reversible }) => ({
+                number,
+                amount,
+                total,
+                reversible
+            })),
+            ...(blocked.adjustment === undefined ? {} : { adjustment: blocked.adjustment })
+        }
+    },
+    routeSet: 'CreditNoteIssuing',
+    links: [order(blocked.orderId), { type: TaskLinkType.product, id: blocked.productId }],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
@@ -727,16 +834,19 @@ export const taxCategoryReviewOpening = (
  * @param now - the clock
  */
 export const stampOutsideSdiOpening = (
-    stamped: { orderId: string; number: string; documentKind: 'invoice' | 'credit_note' },
+    stamped: {
+        orderId: string;
+        number: string;
+        documentKind: 'invoice' | 'credit_note' | 'debit_note';
+    },
     now: Date
 ): ShopOpening => ({
-    kind: TaskKind.stamp_outside_sdi,
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.stamp_outside_sdi,
+        params: { number: stamped.number, documentKind: stamped.documentKind }
+    },
     routeSet: 'CreditNoteIssuing',
-    link: { type: TaskLinkType.order, id: stamped.orderId },
-    subject: `Stamp duty of ${stamped.number} did not go through SdI`,
-    message:
-        `The ${stamped.documentKind === 'invoice' ? 'invoice' : 'credit note'} ${stamped.number} of order ${stamped.orderId} carries a stamp duty and went to a buyer outside Italy without passing through SdI. ` +
-        "[LEGAL TEXT NEEDED: how a stamp on a non-SdI invoice is paid. Who writes it: the shop's accountant. Lorem ipsum dolor sit amet, consectetur adipiscing elit.] " +
-        'Note how you settled it on this to-do, then resolve it.',
+    links: [order(stamped.orderId)],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });

@@ -368,7 +368,7 @@ the difference, and net and VAT are re-split from the new rate. The line's VAT c
 - a line taxed at checkout and still taxed becomes no different; a line that was 0 % and is taxed that day becomes `S` and drops its reason;
 - a line taxed at checkout whose class is **0 % on the payment day** has no category to pick by itself. It keeps its checkout rate, the
   order is paid and invoiced, and `order.line_category_unresolved` (outbox, written in `markPaid`'s transaction, `lines[]` in its payload)
-  opens a `tax_category_review` to-do for the holders of `CreditNoteIssuing`: ask the accountant which category and reason apply, fix the
+  opens a `tax_category_review` review for the holders of `CreditNoteIssuing`: ask the accountant which category and reason apply, fix the
   line with [the line-category action](./invoicing.md#line-category), then resolve the to-do.
 
 A day with nothing in force is refused before the payment is written: `recordOfflinePayment` asks orders whether the order can be priced on
@@ -445,7 +445,7 @@ Full detail: [Withdrawal window, purchase hold and shop identity](./orders-withd
 | Event                                                                          | To-do                                                             | Who                                |
 | ------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------- |
 | `order.line_category_unresolved` (outbox, in `markPaid`'s transaction)         | `tax_category_review`: a taxed line was at 0 % on the payment day | the holders of `CreditNoteIssuing` |
-| `order.canceled` by an operator with no refund, while the invoice still stands | `credit_note_review`                                              | the holders of `CreditNoteIssuing` |
+| `order.canceled` by an operator with no refund, while the invoice still stands | `canceled_without_refund`                                         | the holders of `CreditNoteIssuing` |
 | `order.tax_rate_missing` (in-process)                                          | `tax_rate_missing`                                                | the holders of `TaxRuleManagement` |
 
 The buyer is told none of these. Staff guide: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
@@ -528,7 +528,7 @@ A class with no rate in force refuses the placing: `409 CART_TAX_RATE_MISSING` a
 `409 ORDER_TAX_RATE_MISSING` for a staff order, each with `details.lines`. It announces
 `order.tax_rate_missing` in-process (`{ taxClasses }`); [`shop-tasks`](./shop-tasks-todos.md) opens the
 to-do. `order.line_category_unresolved` is the other event this module writes about VAT, through the outbox in `markPaid`'s
-transaction (`{ orderId, paidOn, lines: [{ productId, taxClass, zeroSince }] }`); `shop-tasks` opens `tax_category_review`
+transaction (`{ orderId, paidOn, lines: [{ productId, taxClass, zeroSince }] }`); `shop-tasks` opens the review `tax_category_review`
 from it, naming the payment day, the day the class's 0 % entry started and "ask your accountant". Staff steps: [VAT and invoices that need a person](../use-the-shop/when-something-goes-wrong-invoices-and-vat.md).
 
 ## Order numbers {#order-numbers}

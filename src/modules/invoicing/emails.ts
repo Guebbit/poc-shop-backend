@@ -291,7 +291,9 @@ const TITLE_KEYS = {
     invoice: { title: 'title', meta: 'meta-title' },
     creditNote: { title: 'credit-note-title', meta: 'credit-note-meta-title' },
     saleRecord: { title: 'sale-record-title', meta: 'sale-record-meta-title' },
-    creditRecord: { title: 'credit-record-title', meta: 'credit-record-meta-title' }
+    creditRecord: { title: 'credit-record-title', meta: 'credit-record-meta-title' },
+    debitNote: { title: 'debit-note-title', meta: 'debit-note-meta-title' },
+    debitRecord: { title: 'debit-record-title', meta: 'debit-record-meta-title' }
 } as const;
 
 /**
@@ -329,13 +331,36 @@ const buildNotices = (t: TFunction, document: EInvoicingDocument): string[] => {
                 ? []
                 : [t('invoicing.document.return-code', { code: document.reversalOf.returnCode })])
         ];
+    if (document.kind === 'debitNote' && document.debitOf)
+        return [
+            t('invoicing.document.debit-note-notice', {
+                creditNote: document.debitOf.creditNoteNumber,
+                invoice: document.debitOf.invoiceNumber
+            }),
+            ...(document.pdfNotice === undefined ? [] : [document.pdfNotice])
+        ];
+    if (document.kind === 'debitRecord')
+        return [
+            t('invoicing.document.debit-record-notice'),
+            ...(document.debitOf === undefined
+                ? []
+                : [
+                      t('invoicing.document.debit-record-cancels', {
+                          creditRecord: document.debitOf.creditNoteNumber,
+                          saleRecord: document.debitOf.invoiceNumber
+                      })
+                  ]),
+            ...(document.debitOf?.returnCode === undefined
+                ? []
+                : [t('invoicing.document.return-code', { code: document.debitOf.returnCode })])
+        ];
     return document.pdfNotice === undefined ? [] : [document.pdfNotice];
 };
 
 /**
  * The lines printed under the totals once the network accepted the document: the copy-of-the-e-invoice
  * line and, on a document with a frozen stamp, the stamp line. Never on a document the network
- * has not accepted, a sale record or a credit record.
+ * has not accepted, nor on a sale, credit or debit record.
  *
  * @param t - the document's translator
  * @param document - every frozen field the provider was handed
@@ -351,9 +376,9 @@ const buildAcceptedLines = (t: TFunction, document: EInvoicingDocument): string[
         : [];
 
 /**
- * Render context for an invoice or credit-note PDF — the same shape either way, since a credit
- * note, full or partial, is the invoice's own shape over fewer or smaller lines rather than a
- * differently-structured document.
+ * Render context for an invoice, credit-note or debit-note PDF — the same shape each time, since a
+ * credit or debit note, full or partial, is the invoice's own shape over fewer or smaller lines
+ * rather than a differently-structured document.
  * @param locale - the document's own frozen language
  * @param document - every frozen field the provider was handed
  * @returns the EJS render context `templates/invoicing.document.ejs` interpolates

@@ -8,13 +8,16 @@
  */
 
 import '@tests/contract';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parse } from 'yaml';
 import { setupTestDb } from '@tests/setup-test-db';
 import { api, authenticateAs } from '@tests/http';
 import { MISSING_ID } from '@tests/ids';
 import { auditLogger } from '@infrastructure/adapters/logger';
 import { outboxEventModel } from '@kernel/outbox';
 import { createUser } from '@modules/users/tests/factories';
-import { findAllTasks } from '../factories';
+import { createSystemTask, findAllTasks } from '../factories';
 
 setupTestDb();
 
@@ -617,5 +620,60 @@ describe('GET /tasks — sort', () => {
             'zed@example.com'
         ]);
         expect(refused.status).toBe(422);
+    });
+});
+
+/** The parts of the bundled contract that name the reasons. */
+interface ReasonSchemas {
+    TaskReason: { enum: string[] };
+    TaskReview: { oneOf: { $ref: string }[] };
+    [variant: string]: {
+        enum?: string[];
+        oneOf?: { $ref: string }[];
+        properties?: { reason?: { enum?: string[] } };
+    };
+}
+
+describe('the review contract', () => {
+    it('has a TaskReview variant for every TaskReason, and no variant beside them', () => {
+        const document = parse(
+            readFileSync(path.resolve(__dirname, '../../../../../openapi.yaml'), 'utf8')
+        ) as { components: { schemas: ReasonSchemas } };
+        const { schemas } = document.components;
+
+        const variants = schemas.TaskReview.oneOf.flatMap(
+            ({ $ref }) => schemas[$ref.split('/').at(-1) ?? ''].properties?.reason?.enum ?? []
+        );
+
+        expect(variants.toSorted()).toEqual(schemas.TaskReason.enum.toSorted());
+    });
+
+    it('answers a review within the contract, and filters the list by its reason', async () => {
+        const { bearer } = await authenticateAs('admin');
+        const review = await createSystemTask();
+        await createContactTask();
+
+        const one = await api()
+            .get(`/tasks/${String(review._id)}`)
+            .set('Authorization', bearer);
+        const listed = await api().get('/tasks?reason=export_failed').set('Authorization', bearer);
+        const searched = await api()
+            .post('/tasks/search')
+            .set('Authorization', bearer)
+            .send({ reason: 'export_failed' });
+
+        expect(one.status).toBe(200);
+        expect(one.body).toMatchObject({ kind: 'review', review: { reason: 'export_failed' } });
+        expect(one.body).not.toHaveProperty('subject');
+        for (const response of [listed, searched])
+            expect(response.body.items).toMatchObject([{ id: String(review._id) }]);
+    });
+
+    it('422s a reason outside the list', async () => {
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api().get('/tasks?reason=nonsense').set('Authorization', bearer);
+
+        expect(response.status).toBe(422);
     });
 });

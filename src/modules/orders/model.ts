@@ -866,13 +866,14 @@ export interface PurchaseHoldDocument extends Document {
     /** When the pause was placed. Set and unset with `until`; it is also where counting restarts. */
     setAt?: Date;
     /**
-     * When staff last lifted a hold: cancellations up to this instant are not counted again. With
-     * `setAt` it is the "count from here" mark. Never on the wire.
+     * When staff last lifted a hold or closed its review by hand: cancellations up to this instant
+     * are not counted again. With `setAt` it is the "count from here" mark. Never on the wire.
      */
     resetAt?: Date;
     /**
      * When the shop's rule flagged the account for a person to look at: set with an automatic hold
-     * or on its own (paid cancellations never pause), cleared only when staff set or lift a hold.
+     * or on its own (paid cancellations never pause), cleared only when staff set or lift a hold,
+     * or close its review.
      */
     flaggedAt?: Date;
 }

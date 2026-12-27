@@ -41,6 +41,11 @@ export const ordersAuditActions = {
      * point the count restarts from. `metadata.inForce` tells the two apart.
      */
     ADMIN_ORDER_PURCHASE_HOLD_LIFTED: 'admin.order.purchase_hold_lifted',
+    /**
+     * A review flag cleared because staff closed its to-do by hand; the task's own row names who.
+     * No hold is touched.
+     */
+    SYSTEM_ORDER_PURCHASE_HOLD_REVIEW_CLOSED: 'system.order.purchase_hold_review_closed',
     /** The shop paused checkout after repeated cancellations: nobody at the keyboard, so `system.*`. */
     SYSTEM_ORDER_PURCHASE_HOLD_SET: 'system.order.purchase_hold_set',
     /** The shop's rule flagged an account for staff review without pausing it (paid cancellations). */

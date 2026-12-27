@@ -4,7 +4,7 @@
  * past the domain rules a service enforces (so tests, and only tests, reach it).
  */
 
-import { TaskKind, TaskLinkType, TaskResolution, TaskSource, TaskStatus } from '@types';
+import { TaskKind, TaskLinkType, TaskReason, TaskResolution, TaskSource, TaskStatus } from '@types';
 import { toObjectId } from '@infrastructure/persistence/create-repository';
 import type { TaskDocument } from '../model';
 import { taskRepository } from '../repository';
@@ -12,7 +12,7 @@ import { taskModel } from '../model';
 import { DAY_MS, HOUR_MS } from '@domain-primitives/time';
 
 /**
- * Persist an open system task about a failed data export, the kind routed to `UserErasure`.
+ * Persist an open review about a failed data export, the reason routed to `UserErasure`.
  *
  * @param subjectId - the account the task is about, when it is about one
  * @returns the stored task
@@ -20,16 +20,15 @@ import { DAY_MS, HOUR_MS } from '@domain-primitives/time';
 export const createSystemTask = (subjectId?: string): Promise<TaskDocument> =>
     taskRepository.create({
         source: TaskSource.system,
-        kind: TaskKind.export_failed,
+        kind: TaskKind.review,
+        review: { reason: TaskReason.export_failed },
         routeSet: 'UserErasure',
-        subject: 'A data export failed',
-        message: 'Export e1 needs a person.',
         work: 'users/u1',
         ...(subjectId === undefined ? {} : { subjectId: toObjectId(subjectId) })
     });
 
 /**
- * Persist an open system task pointing at a record, about one account.
+ * Persist an open review pointing at a record, about one account.
  *
  * @param link - the record it points at
  * @param subjectId - the account the task is about
@@ -41,11 +40,10 @@ export const createSystemTaskAbout = (
 ): Promise<TaskDocument> =>
     taskRepository.create({
         source: TaskSource.system,
-        kind: TaskKind.export_failed,
+        kind: TaskKind.review,
+        review: { reason: TaskReason.export_failed },
         routeSet: 'UserErasure',
-        subject: 'A task about a record',
-        message: 'A person must look.',
-        link,
+        links: [link],
         subjectId: toObjectId(subjectId)
     });
 
@@ -102,9 +100,9 @@ export const findAllTasks = (): Promise<TaskDocument[]> =>
     taskModel.find().sort({ createdAt: 1 }).exec();
 
 /**
- * The tasks of one kind, read straight from storage.
+ * The reviews opened for one reason, read straight from storage.
  *
- * @param kind - the situation they were opened for
+ * @param reason - the situation they were opened for
  */
-export const findTasksOfKind = (kind: TaskKind): Promise<TaskDocument[]> =>
-    taskModel.find({ kind }).exec();
+export const findReviewsFor = (reason: TaskReason): Promise<TaskDocument[]> =>
+    taskModel.find({ 'review.reason': reason }).exec();

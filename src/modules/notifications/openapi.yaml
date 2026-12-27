@@ -209,7 +209,10 @@ components:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
                 kind:
                     type: string
-                    description: The task's kind (`contact`, `export_failed`, ...).
+                    description: The task's kind (`contact` or `review`).
+                reason:
+                    type: string
+                    description: Why a review was opened (`refund_refused`, ...); absent on a contact message.
                 category:
                     type: string
                     description: A contact task's category, when the visitor chose one.
@@ -231,6 +234,9 @@ components:
                 kind:
                     type: string
                     description: The task's kind.
+                reason:
+                    type: string
+                    description: Why a review was opened; absent on a contact message.
 
         NotificationStaffTaskOpened:
             type: object
