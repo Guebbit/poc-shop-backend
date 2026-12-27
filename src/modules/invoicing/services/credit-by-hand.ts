@@ -25,38 +25,10 @@ import {
 } from '@infrastructure/http/response';
 import { recordAudit } from '@infrastructure/observability/audit';
 import { invoicingAuditActions } from '../audit';
-import { returnedUnitsOf } from '../domain';
-import { invoicingRepository } from '../repository';
-import { frozenLinesOf } from './figures';
 import type { CreditNoteDocument, InvoiceDocument } from '../model';
-import { CreditOverRoomError, issueCredit } from './issue-credit-note';
+import { CreditOverRoomError, CreditOverUnitsError, issueCredit } from './issue-credit-note';
 import { missingInvoice } from './missing';
 import { findInvoiceForOrder } from './issue-invoice';
-
-/**
- * Whether the request returns more units of a product than the invoice has left: the units on its
- * lines, less what earlier credit notes took back, summed over every line of the request.
- *
- * @param invoice - the invoice being credited
- * @param goods - the returned goods asked for
- * @param notes - the credit notes already issued against the invoice
- */
-const asksMoreUnitsThanLeft = (
-    invoice: { lines: readonly { productId?: unknown; quantity: number }[] },
-    goods: readonly { productId: string; quantity: number }[],
-    notes: readonly CreditNoteDocument[]
-): boolean => {
-    const taken = returnedUnitsOf(notes.map((note) => ({ lines: frozenLinesOf(note) })));
-    const asked = new Map<string, number>();
-    for (const { productId, quantity } of goods)
-        asked.set(productId, (asked.get(productId) ?? 0) + quantity);
-    return [...asked].some(([productId, units]) => {
-        const invoiced = invoice.lines
-            .filter((line) => String(line.productId) === productId)
-            .reduce((sum, line) => sum + line.quantity, 0);
-        return units > invoiced - (taken.get(productId) ?? 0);
-    });
-};
 
 /**
  * Issue the credit document staff asked for.
@@ -79,18 +51,15 @@ export const issueCreditByHand = (
 
     return findInvoiceForOrder(orderId).then((invoice) => {
         if (!invoice) return missingInvoice(orderId);
-        return invoicingRepository
-            .findCreditNotesByInvoiceId(invoice._id)
-            .then((notes) => issueAgainst(invoice, notes));
+        return issueAgainst(invoice);
     });
 
     /**
-     * The request checked against the invoice and the notes already issued, then frozen.
+     * The request checked against the invoice, then frozen.
      *
      * @param invoice - the live invoice of the order
-     * @param notes - the credit notes already issued against it
      */
-    function issueAgainst(invoice: InvoiceDocument, notes: readonly CreditNoteDocument[]) {
+    function issueAgainst(invoice: InvoiceDocument) {
         const { currency } = invoice;
         const goods = body.goods?.map((returned) => ({
             ...returned,
@@ -98,8 +67,6 @@ export const issueCreditByHand = (
         }));
         if (goods?.some((returned) => !returned.line))
             return generateReject(422, [fieldError('goods', t('invoicing.credit-goods-unknown'))]);
-        if (body.goods && asksMoreUnitsThanLeft(invoice, body.goods, notes))
-            return generateReject(422, [fieldError('goods', t('invoicing.credit-over-room'))]);
 
         const amount =
             body.goodwillAmount ??
@@ -146,6 +113,10 @@ export const issueCreditByHand = (
                 return generateSuccess(note);
             },
             (error: unknown) => {
+                if (error instanceof CreditOverUnitsError)
+                    return generateReject(422, [
+                        fieldError('goods', t('invoicing.credit-over-units'))
+                    ]);
                 if (error instanceof CreditOverRoomError)
                     return generateReject(422, [
                         fieldError(

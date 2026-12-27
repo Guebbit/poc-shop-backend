@@ -237,7 +237,9 @@ every earlier note's.
 
 `POST /orders/{id}/credit-notes` (`create:CreditNote`, fresh sign-in): either the returned `goods` (product and quantity) or a
 `goodwillAmount`, plus a reason. **No money moves**: use it only when no refund will follow, because a settled refund issues its own credit note. A request over what the
-invoice has left is refused (422), never capped. The page for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
+invoice has left is refused (422), never capped: the units of each product, and the money per VAT row. Both are checked while the note
+is saved, and each has its own sentence; two notes at the same moment are under [Correcting the buyer](#correcting-the-buyer). The page
+for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
 
 ### Reversing a credit note {#reversing-a-credit-note}
 
@@ -370,6 +372,12 @@ a refund's credit note re-reads its invoice in its own (`status: issued`). Both 
 the two conflict and the loser runs again: a correction then sees the refund's credit note and cancels only the
 rest, and a refund that finds its invoice already cancelled throws, so the outbox retries it against the new one.
 The same money is never credited twice.
+
+**Two notes by hand at the same moment.** The units and the money left are both read inside the note's own
+transaction. Every note takes a number, so two saved at once write the same counter and conflict: the yearly credit-note counter for an
+invoice, `returnSequence` for a sale record. The loser runs again from the top, sees the winner's note and is refused if nothing is left.
+The limit: two requests on either side of New Year's midnight take numbers from two years' counters, so on an invoice they do not
+collide, and both can pass.
 
 **At-least-once.** The outbox may deliver the event twice, and a second delivery would burn two numbers of a
 gap-free series. The event's id is stored on the credit note as `correctionKey`, behind a partial
