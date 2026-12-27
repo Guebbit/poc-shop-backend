@@ -489,7 +489,7 @@ describe('POST /orders/{id}/invoice/line-category', () => {
 
         it('never offers to reverse a return note, even one that spilled whole onto another row', async () => {
             // The goodwill takes 15.00 of the books' row, so three returned books fill what is left and
-            // the fourth lands entirely on the lamp's row: no line of its note names a product.
+            // the fourth's money lands entirely on the lamp's row.
             const { orderId, bearer, bookId, refused } = await goodwillOverTwoRates('15.00', 4);
             const returnBooks = (quantity: number) =>
                 api()

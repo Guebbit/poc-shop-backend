@@ -15,6 +15,7 @@ import { createAdminUser } from '@modules/users/tests/factories';
 import { observePort } from '@tests/ports';
 import * as auditPort from '@infrastructure/observability/audit';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
+import { creditNoteNumberCounterModel } from '../../model';
 import { invoicingRepository, invoicingSettingRepository } from '../../repository';
 import { invoicingAuditActions } from '../../audit';
 import { seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
@@ -237,6 +238,58 @@ describe('POST /orders/{id}/credit-notes', () => {
         const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
         expect(notes).toHaveLength(1);
         expect(notes[0].lines[0]).toMatchObject({ returnedUnits: 1 });
+    });
+
+    it('counts a book whose money all moved to the lamp’s rate, and refuses one more', async () => {
+        const user = await buyer();
+        const lamp = await createProduct({ price: '100.00', taxClass: 'standard' });
+        const book = await createProduct({ price: '15.00', taxClass: 'reduced' });
+        const order = await createOrder(user, [toOrderItem(lamp, 1), toOrderItem(book, 4)]);
+        const orderId = String(order._id);
+        await markPaid(orderId, undefined, new Date());
+        await waitForInvoice(orderId);
+        const { bearer } = await authenticateAs('admin');
+        const post = (body: object) =>
+            api().post(`/orders/${orderId}/credit-notes`).set('Authorization', bearer).send(body);
+        const books = (quantity: number) =>
+            post({ reason: 'Came back', goods: [{ productId: String(book._id), quantity }] });
+        // The goodwill takes 15.00 of the books' row, so three of them empty it.
+        await post({ reason: 'Late parcel', goodwillAmount: '40.00' });
+        await books(3);
+
+        const fourth = await books(1);
+        const fifth = await books(1);
+
+        expect([fourth.status, fifth.status]).toEqual([201, 422]);
+        expect(fifth.body.errors[0].details.field).toBe('goods');
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(notes).toHaveLength(3);
+        expect([notes[2].grandTotal, notes[2].taxTotal, notes[2].netTotal]).toEqual([
+            '15.00',
+            '2.70',
+            '12.30'
+        ]);
+    });
+
+    it('refuses a free product that comes back alone, and burns no number', async () => {
+        const user = await buyer();
+        const lamp = await createProduct({ price: '25.00' });
+        const sample = await createProduct({ price: '0.00' });
+        const order = await createOrder(user, [toOrderItem(lamp, 1), toOrderItem(sample, 1)]);
+        const orderId = String(order._id);
+        await markPaid(orderId, undefined, new Date());
+        await waitForInvoice(orderId);
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Came back', goods: [{ productId: String(sample._id), quantity: 1 }] });
+
+        expect(response.status).toBe(422);
+        expect(response.body.errors[0].details.field).toBe('goods');
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+        expect(await creditNoteNumberCounterModel.findOne().lean()).toBeNull();
     });
 
     it('refuses goods and a goodwill amount together, and neither', async () => {

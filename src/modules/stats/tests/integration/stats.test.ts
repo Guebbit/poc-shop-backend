@@ -442,6 +442,51 @@ describe('the breakdowns', () => {
         expect(sales.currencies[0].totals).toMatchObject({ unitsReversed: 2 });
     });
 
+    it('counts a returned unit even when all of its money moved to another VAT rate', async () => {
+        const lamp = await createProduct({ price: '100.00', taxClass: 'standard' });
+        const book = await createProduct({ price: '15.00', taxClass: 'reduced' });
+        const order = await createOrder(
+            await customer(),
+            [toOrderItem(lamp, 1), toOrderItem(book, 4)],
+            { status: OrderStatus.paid, paidAt: '2026-03-10T10:00:00Z' }
+        );
+        await issuedAt('2026-03-10T10:00:00Z', () => invoicingService.issueInvoice(order));
+        const credit = (refundId: string, amount: string, quantity?: number) =>
+            issuedAt('2026-03-12T10:00:00Z', () =>
+                issueCreditNote({
+                    orderId: String(order._id),
+                    refundId,
+                    paymentId: 'payment-x',
+                    amount,
+                    full: false,
+                    ...(quantity === undefined
+                        ? {}
+                        : {
+                              goods: {
+                                  lines: [{ productId: String(book._id), quantity }],
+                                  shipping: '0.00'
+                              }
+                          })
+                })
+            );
+        await credit('refund-goodwill', '40.00');
+        await credit('refund-three', '45.00', 3);
+        await credit('refund-fourth', '15.00', 1);
+
+        const { products } = await statsService.getProductStats(
+            periodOf('2026-03-09', '2026-03-13'),
+            10
+        );
+        const sales = await statsService.getSalesStats(periodOf('2026-03-09', '2026-03-13'));
+
+        expect(products.find((row) => row.productId === String(book._id))).toMatchObject({
+            unitsOrdered: 4,
+            unitsReversed: 4,
+            netUnits: 0
+        });
+        expect(sales.currencies[0].totals).toMatchObject({ unitsReversed: 4 });
+    });
+
     it('gives a product refunded in a later period its own row, ranked after the merge', async () => {
         const product = await createProduct({ price: '122.00', categories: ['shoes'] });
         const order = await paidOrder({

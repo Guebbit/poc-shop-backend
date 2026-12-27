@@ -228,7 +228,8 @@ every earlier note's.
 - **Goods** (a return): one line per returned product, copied from its invoice line at the row it was sold in, plus the delivery it
   refunds, split the way the invoice split it (VAT Directive Art. 90). A refund below the goods' value spreads the shortfall by value.
   Over a row's room, the rest moves to the rows with room, as a line labelled with the product that was cut; only what no row can take is
-  `uncovered`, and then the note is capped and `invoicing.credit_note_short` tells staff (outbox).
+  `uncovered`, and then the note is capped and `invoicing.credit_note_short` tells staff (outbox). A product whose whole amount
+  moved keeps its line with its units, at €0.00. A note worth €0.00 in all is not issued.
 - **Goodwill** (tied to no goods): every row weighs what it collected; over a row's room, the rest moves to the rows with room.
 - **"Full" means what is left**, not the invoice's total.
 

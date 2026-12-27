@@ -2,7 +2,7 @@
  * @module
  * Which credit notes staff may reverse with a debit note. Only a note that took an amount back with
  * no product behind it: goodwill, or a note with no goods. A note for returned goods is never
- * reversed, even when all of it spilled and no line names a product. Its goods lines retag with a
+ * reversed, even when all of its money spilled onto another row. Its goods lines retag with a
  * category fix, its spill lines stay behind and block it. A refund-backed note's money went back to
  * the buyer, and a correction's cancelling note belongs to an invoice already gone.
  *

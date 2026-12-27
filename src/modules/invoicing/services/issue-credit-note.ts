@@ -100,11 +100,10 @@ const creditOf = (
         room,
         input.goods
     );
-    if (split.lines.length === 0 && split.shipping.length === 0) return undefined;
-    return {
-        figures: figuresOfParts(split, currency),
-        uncovered: toDecimalString(split.uncovered, currency)
-    };
+    // A note worth nothing is not issued: a line at zero alone records units, it credits no money.
+    const figures = figuresOfParts(split, currency);
+    if (toMinorUnits(figures.grandTotal, currency) === NO_MONEY) return undefined;
+    return { figures, uncovered: toDecimalString(split.uncovered, currency) };
 };
 
 /**

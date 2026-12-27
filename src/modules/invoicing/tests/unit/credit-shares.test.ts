@@ -260,3 +260,92 @@ describe('creditShares — a refund for specific goods', () => {
         expect(lines.map((line) => line.unitPrice)).toEqual(['24.20', '71.00']);
     });
 });
+
+/** What the note says of each line, the product and the units included. */
+const told = (lines: ReturnType<typeof creditShares>['lines']) =>
+    lines.map((line) => [
+        line.productId,
+        line.quantity,
+        line.unitPrice,
+        line.taxRate,
+        line.returnedUnits
+    ]);
+
+describe('creditShares — goods whose whole amount moved, or that were free', () => {
+    const LAMP = '64b64c4f4f4f4f4f4f4f4f02';
+    const BOOK = '64b64c4f4f4f4f4f4f4f4f01';
+    const SAMPLE = '64b64c4f4f4f4f4f4f4f4f03';
+
+    /** A lamp at 22% (1 x 100.00) and four books at 10% (4 x 15.00). */
+    const books: CreditableInvoice = {
+        currency: 'EUR',
+        lines: [
+            { productId: LAMP, title: 'Lamp', quantity: 1, unitPrice: '100.00', taxRate: 0.22 },
+            { productId: BOOK, title: 'Book', quantity: 4, unitPrice: '15.00', taxRate: 0.1 }
+        ],
+        shippingByRate: [],
+        taxSummary: [row(0.1, '60.00'), row(0.22, '100.00')]
+    };
+
+    it('keeps the product and its unit, at zero, when all of its money moved to another row', () => {
+        // 40.00 of goodwill took 15.00 at 10%, then three books took the other 45.00.
+        const room = roomOf(books, [[row(0.1, '15.00'), row(0.22, '25.00')], [row(0.1, '45.00')]]);
+
+        const { lines, uncovered } = creditShares(books, '15.00', 'Refund', room, {
+            lines: [{ productId: BOOK, quantity: 1 }],
+            shipping: '0.00'
+        });
+
+        expect(told(lines)).toEqual([
+            [BOOK, 1, '0.00', 0.1, 1],
+            [undefined, 1, '15.00', 0.22, undefined]
+        ]);
+        expect(uncovered).toBe(0);
+    });
+
+    it('keeps the quantity of two units on the line at zero', () => {
+        // 80.00 of goodwill took 30.00 at 10%, then two books took the other 30.00.
+        const room = roomOf(books, [[row(0.1, '30.00'), row(0.22, '50.00')], [row(0.1, '30.00')]]);
+
+        const { lines } = creditShares(books, '30.00', 'Refund', room, {
+            lines: [{ productId: BOOK, quantity: 2 }],
+            shipping: '0.00'
+        });
+
+        expect(told(lines)).toEqual([
+            [BOOK, 2, '0.00', 0.1, 2],
+            [undefined, 1, '30.00', 0.22, undefined]
+        ]);
+    });
+
+    it('records a free product that came back beside a paid one', () => {
+        const withSample: CreditableInvoice = {
+            currency: 'EUR',
+            lines: [
+                { productId: LAMP, title: 'Lamp', quantity: 2, unitPrice: '100.00', taxRate: 0.22 },
+                {
+                    productId: SAMPLE,
+                    title: 'Sample',
+                    quantity: 2,
+                    unitPrice: '0.00',
+                    taxRate: 0.22
+                }
+            ],
+            shippingByRate: [],
+            taxSummary: [row(0.22, '200.00')]
+        };
+
+        const { lines } = creditShares(withSample, '100.00', 'Refund', roomOf(withSample), {
+            lines: [
+                { productId: LAMP, quantity: 1 },
+                { productId: SAMPLE, quantity: 1 }
+            ],
+            shipping: '0.00'
+        });
+
+        expect(told(lines)).toEqual([
+            [LAMP, 1, '100.00', 0.22, 1],
+            [SAMPLE, 1, '0.00', 0.22, 1]
+        ]);
+    });
+});
