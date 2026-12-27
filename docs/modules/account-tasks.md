@@ -64,8 +64,7 @@ flowchart LR
 
 The to-do links to the person (`{ type: 'user', id }`), not to the export, so there is one open
 to-do per person however many exports failed: a second failure touches the open one. Its `work`
-link is the person's staff page, the `user` row of `users`' `frontend-links.yaml`. To-dos opened
-before the link moved keep their `export` link; staff close them by hand.
+link is the person's staff page, the `user` row of `users`' `frontend-links.yaml`.
 
 The dedup, the replay rules and the overdue sweep are the engine's: see
 [System tasks](./tasks.md#system-tasks).
@@ -78,5 +77,5 @@ Opening is `tasks`' announcement, `task.opened`; `notifications` tells every sta
 ## Read next
 
 - [Tasks](./tasks.md) — the engine this module feeds
-- [Task lifecycle](./tasks-lifecycle.md#system-tasks) — the kinds, their opening and ending events
+- [Task lifecycle](./tasks-lifecycle.md#system-tasks) — the review reasons, their opening and ending events
 - [Account](./account.md) — the module whose events it hears

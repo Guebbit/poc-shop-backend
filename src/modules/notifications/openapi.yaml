@@ -7,7 +7,9 @@ info:
 tags:
     - name: Notifications
       x-family: Core
-      description: The signed-in user's in-app notifications, their own and the site's work notices for staff.
+      description: >-
+          The signed-in user's in-app notifications, their own and the site's work notices for staff.
+          An account's open live streams are capped, these and the observability ones together (`RATE_LIMITED`).
 
 # This module's section of the account data export (`POST /account/export`): the bundler
 # adds it to `AccountExportResponse`. Removing the module removes the section.

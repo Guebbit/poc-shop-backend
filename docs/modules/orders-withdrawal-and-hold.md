@@ -176,7 +176,8 @@ free text. A mail that cannot be built or queued is logged and never undoes the 
 
 Audit: `admin.order.purchase_hold_set`; `admin.order.purchase_hold_lifted` (`metadata.inForce` says
 whether a hold was still running, so "reviewed, no hold" is audited too; a lift with nothing to clear
-is refused, so it writes no row); `system.order.purchase_hold_set`; `system.order.purchase_hold_flagged`.
+is refused, so it writes no row); `system.order.purchase_hold_set`; `system.order.purchase_hold_flagged`;
+`system.order.purchase_hold_review_closed` (staff closed the review's to-do by hand).
 
 What it never blocks: paying an order that already exists, cancelling your own unpaid orders, a
 withdrawal or a return, delivery of paid orders, and the account's own data rights (access, export,

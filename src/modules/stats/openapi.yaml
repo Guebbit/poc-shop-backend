@@ -53,7 +53,7 @@ paths:
                 calendar. Each quarter has two figures: "via SdI", the stamps of documents the e-invoice network
                 accepted (what the tax agency asks the shop to pay each quarter), and "frozen, not sent", every
                 other frozen stamp (unsent, pending or rejected documents). A stamp is never part of the buyer's
-                total. Credit notes count with a minus. Needs `read:Stats`. Never cached.
+                total. Needs `read:Stats`. Never cached.
             operationId: getStampDutyStats
             security:
                 - bearerAuth: ['read:Stats']

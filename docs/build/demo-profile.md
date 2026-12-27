@@ -110,7 +110,9 @@ On a tier that has the `account` module the token signing secrets are made the s
 
 ## How a scenario is built
 
-A scenario is SEEDED: every module's fixtures (`moduleFixtures`), the rows the app starts with. Nothing drives the application over HTTP while it is built, so what using the app produces is produced by using it.
+The `furnished` scenario is SEEDED: every module's fixtures (`moduleFixtures`), the rows the app starts with. Nothing drives the application over HTTP while it is built, so what using the app produces is produced by using it.
+
+The `shop` scenario, the default here, starts from the same rows and is then DRIVEN: `scenarios/flows/shop-history.ts` places, pays, ships and refunds its orders through the application's own routes, over a loopback listener that closes when it is done.
 
 ```mermaid
 flowchart LR

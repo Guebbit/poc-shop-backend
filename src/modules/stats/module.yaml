@@ -2,7 +2,7 @@ summary: 'Sales numbers, read on demand from the modules that own them.'
 subdomain: supporting
 tags: [tier:shop]
 dependsOn:
-    - invoicing # every money figure: invoices and credit notes are the frozen, dated rows
+    - invoicing # every money figure: invoices, credit notes and debit notes are the frozen, dated rows
     - orders # counts, units, products, customers and the open pipeline
     - payments # the payments mix
     - returns # units that came back

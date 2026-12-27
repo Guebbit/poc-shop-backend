@@ -17,7 +17,9 @@ Odd cases that land on you: [an order stuck in processing](./when-something-goes
 
 ## An order's life
 
-An order is never edited. It **moves**, one step at a time, and everyone can see where it is:
+What was bought is never edited: a placed order keeps its products, quantities and prices, and you
+can only correct its email and its addresses. The order **moves**, one step at a time, and everyone
+can see where it is:
 
 Four kinds of hands move an order along — colour-coded below: the **customer** (blue), the
 **payment system** (green, nobody clicks anything), the **warehouse** (amber), and **you**, the
@@ -31,7 +33,7 @@ flowchart LR
     PR -->|"📦 warehouse records<br/>the last parcel's handover"| SH["shipped"]
     SH -->|"📦 warehouse records<br/>the parcel's arrival"| DE["delivered"]
     P -.->|"customer cancels,<br/>or 15 min passed"| CA["canceled"]
-    PA -.->|"🧑‍💼 you cancel it"| CA
+    PA -.->|"customer cancels,<br/>or 🧑‍💼 you do"| CA
     CA -.->|"money goes back<br/>unless you say otherwise"| RF["payment shows<br/>refunded<br/><i>(a payment status, not an order status)</i>"]
 
     classDef open fill:#fef3c7,stroke:#d97706,color:#111827;

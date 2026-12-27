@@ -144,11 +144,14 @@ back: the shop is not asking "would you like to pay again", it already has the m
 - **They can download an invoice** as a PDF. It shows the VAT charged on each item, on the
   shipping fee (charged at the same rate as the goods it delivered, split across rates if the
   basket mixed two), and a summary table totalling every rate on the order at a glance.
-- **They can cancel** while the order is still pending or paid. Once packing has started, only
-  staff (or a withdrawal) can cancel it. If they paid by card, the money goes back
+- **They can cancel** with **Cancel order** while the order is still pending or paid. Once it is
+  in progress that button is gone, but until anything ships they can still press **Withdraw from
+  contract here**: the order is cancelled and refunded in full, except for made-to-order goods,
+  which stay. Once a first parcel has left, **Cancel what has not shipped** cancels and refunds
+  the rest, with the same exception. If they paid by card, the money goes back
   automatically; if they paid by an offline method (a bank transfer an operator recorded by hand),
-  an operator has to confirm the money actually came back before the order's payment shows refunded. Past
-  that point the money does not come back on its own: it goes back when the goods do (or when an
+  an operator has to confirm the money actually came back before the order's payment shows refunded. Once
+  goods have left, their money does not come back on its own: it goes back when the goods do (or when an
   operator chooses to refund), in whole or in part — see [Payments](../modules/payments.md).
 - **They can withdraw from the purchase** once it has arrived, without giving a reason. The delivery
   email, the order's history and the withdrawal box all name the same last day, written as "until
@@ -160,11 +163,12 @@ back: the shop is not asking "would you like to pay again", it already has the m
 ## When an order is late
 
 A preorder or backorder can be late: its date moves later, is taken away, or passes with the goods
-still not here. The shopper gets an **email** (and a note in their inbox) with the new date, or
-"no new date yet", and the way to cancel: they can **cancel from their order page for a full refund**
-any time before it ships. They are never asked a question and never have to answer. **If they are
-happy to wait they do nothing**, and the shop never cancels their order for them. If it is very late,
-a person from the shop may write to them. → [Delivery](../modules/delivery.md#preorders-and-a-moved-date)
+still not here. The shopper gets an **email** (and a note in their inbox) with the new date, or "no
+new date yet", and the way to cancel: they can **cancel from their order page for a full refund**
+until it ships, with the buttons described in [Afterwards](#afterwards). They are never asked a
+question and never have to answer. **If they are happy to wait they do nothing**, and the shop never
+cancels their order for them. If it is very late, a person from the shop may write to them. →
+[Delivery](../modules/delivery.md#preorders-and-a-moved-date)
 
 ## When checkout is paused
 

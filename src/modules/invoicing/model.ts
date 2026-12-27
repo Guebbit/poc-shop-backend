@@ -496,9 +496,8 @@ creditNoteSchema.index(
 );
 
 /**
- * One credit record per return code — the code is the sale record's number and a sequence read off
- * a count, so two records issued together would otherwise both take the same one. The loser aborts
- * on this index and its event is retried against the new count, as a lost invoice number is.
+ * One credit record per return code: the sale record's number and the next value of its
+ * `returnSequence`. This index is the backstop.
  */
 creditNoteSchema.index(
     { returnCode: 1 },

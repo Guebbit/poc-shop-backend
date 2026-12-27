@@ -64,13 +64,13 @@ today. See [products](../modules/products.md#writing-translated-content) for the
 
 ## What this role cannot reach, and why each one is a different reason
 
-| Cannot touch           | Because                                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| **Stock**              | A different area, which this role holds no permission in.                                       |
-| **A delivery rule**    | Delivery pricing is a fixed table, not a product field.                                         |
-| **An order**           | No permission to see every order: an editor reads only its own orders, and has none.            |
-| **An account**         | No permission on users: cannot see who bought anything.                                         |
-| **The action history** | No access to the audit log: that is [the moderator's](./moderator.md) permission, not this one. |
+| Cannot touch           | Because                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| **Stock**              | A different area, which this role holds no permission in.                                    |
+| **A delivery rule**    | Delivery pricing is a fixed table, not a product field.                                      |
+| **An order**           | No permission to see every order: an editor reads only its own orders, and has none.         |
+| **An account**         | No permission on users: cannot see who bought anything.                                      |
+| **The action history** | No access to the audit log: only an admin reads it. → [Audit logs](../modules/audit-logs.md) |
 
 Try it: sign in as the editor and open the list of users. It is refused, and that is not a bug in the demo: it is the whole
 reason this account exists rather than everyone sharing the owner's. The order list answers differently:

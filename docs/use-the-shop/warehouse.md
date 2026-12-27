@@ -135,9 +135,9 @@ bottom of that list looks like.
 ## Goods that are late
 
 Stock that has not arrived by its date leaves the order **waiting**; the buyer has already been
-emailed, and may cancel any time before it ships. When stock does arrive, record it as usual: the
-waiting orders take it in the order they were paid. Which orders are late, and the weekly check, are
-the manager's: see [Late orders](./manager.md#late-orders).
+emailed, and may cancel or withdraw until it ships ([how](./shopper.md#afterwards)). When stock does
+arrive, record it as usual: the waiting orders take it in the order they were paid. Which orders are
+late, and the weekly check, are the manager's: see [Late orders](./manager.md#late-orders).
 
 ## Getting parcels out of the door
 
@@ -180,7 +180,8 @@ the status field, or send the email.
 ::: tip Starting work on a paid order
 Marking an order in progress is optional: recording the handover of
 a paid order moves it from paid to processing by itself (you need the start permission too). The
-one thing "in progress" changes is that the customer can no longer cancel the order themselves.
+one thing "in progress" changes is that the customer loses the **Cancel order** button; until it
+ships they can still withdraw from the purchase, except for made-to-order goods.
 :::
 
 **There is no courier simulation.** Recording the arrival is a real action on a real

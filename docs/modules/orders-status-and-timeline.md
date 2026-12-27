@@ -504,7 +504,7 @@ flowchart LR
         P[payments<br/>declines, refunds]
         D[delivery<br/>shipments, holds, remainder]
         R[returns<br/>request to close]
-        I[invoicing<br/>invoice, credit note]
+        I[invoicing<br/>invoice, credit note, debit note]
     end
     N[staff note<br/>note_added] -- own transaction --> E
     M -- same transaction --> E[(orderevents)]
