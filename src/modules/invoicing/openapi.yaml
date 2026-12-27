@@ -401,7 +401,8 @@ paths:
                 Every document issued for the order, oldest first: its invoices (a corrected one stays beside
                 its replacement), its sale record, its credit notes and credit records, its debit notes and debit records. Each row carries the
                 number, the kind, the date, the total and, for an invoice, its sending status. A credit
-                note's row says why it was issued (`reason`) and whether staff may reverse it (`reversible`). Staff only:
+                note's row says why it was issued (`reason`) and whether staff may reverse it (`reversible`),
+                names the products it took back (`goods`) and says whether it was reversed (`reversed`). Staff only:
                 needs `readAll:Payment`. `id` is what `GET /orders/{id}/documents/{documentId}` reads and
                 `POST /orders/{id}/documents/{documentId}/send` sends again.
             operationId: listOrderDocuments
@@ -581,6 +582,30 @@ components:
                     type: string
                     enum: [refund, correction, goodwill, return]
                     description: Why a credit note or credit record was issued, as on `CreditNoteSummary`. Absent on every other kind.
+                goods:
+                    type: array
+                    description: >-
+                        The products a credit note or credit record took back, with their units. Empty for goodwill, a
+                        `correction`, and a refund of part of the payment that names no goods. A refund of the whole
+                        payment lists every product the invoice had left. Absent on every other kind.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [productId, title, units]
+                        properties:
+                            productId:
+                                $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                            title:
+                                type: string
+                                description: The product's title as frozen on the document.
+                            units:
+                                type: integer
+                                minimum: 1
+                reversed:
+                    type: boolean
+                    description: >-
+                        Whether a debit note or debit record already cancelled this credit note or credit record. Not `reversible`,
+                        which says whether staff may still cancel it. Absent on every other kind.
                 sendable:
                     type: boolean
                     description: Whether `POST /orders/{id}/documents/{documentId}/send` would send it again.

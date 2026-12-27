@@ -3,7 +3,8 @@
  * The staff view of an order's tax documents: the list, one row, and the send-again. Each row is
  * the same shape whatever the document is (an invoice, a sale record, a credit note, a credit
  * record, a debit note, a debit record), with its sending status when the document is one the
- * network receives. A credit-side row also says why it was issued and whether staff may reverse it.
+ * network receives. A credit-side row also says why it was issued, what it took back, whether it
+ * was reversed and whether staff may reverse it.
  *
  * @see docs/modules/invoicing.md#documents
  */
@@ -69,18 +70,34 @@ const reversibleIn = (note: CreditNoteDocument, state: ReversalState): boolean =
     isReversibleNote({ reason: note.reason, refundId: note.refundId, lines: frozenLinesOf(note) });
 
 /**
+ * The products a credit note took back. Counted by `returnedUnits`, never `quantity`, which is 1 on a
+ * cut line whatever came back.
+ *
+ * @param note - the credit note or credit record
+ * @returns one entry per goods line, in line order; empty when it names no product
+ */
+export const goodsOf = (note: CreditNoteDocument): NonNullable<OrderDocumentRow['goods']> =>
+    frozenLinesOf(note).flatMap(({ productId, title, returnedUnits }) =>
+        productId === undefined || returnedUnits === undefined
+            ? []
+            : [{ productId, title, units: returnedUnits }]
+    );
+
+/**
  * One stored document as a row of the staff list.
  *
  * @param document - the stored document
- * @param options - `reversible`: whether staff may reverse it (a credit note or credit record only);
- *   `transmission`: its delivery state to show, when it differs from the stored one
+ * @param options - `reversible`: whether staff may reverse it, and `reversed`: whether a debit note
+ *   cancelled it (both of a credit note or credit record only); `transmission`: its delivery state to
+ *   show, when it differs from the stored one
  */
 export const rowOf = (
     document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument,
     {
         reversible,
+        reversed,
         transmission = document.transmission
-    }: { reversible: boolean; transmission?: Transmission | undefined }
+    }: { reversible: boolean; reversed: boolean; transmission?: Transmission | undefined }
 ): OrderDocumentRow => ({
     id: String(document._id),
     kind: document.kind,
@@ -102,9 +119,9 @@ export const rowOf = (
               }
           }
         : {}),
-    // Narrowed by the kind: only the credit side says why it was issued.
+    // Narrowed by the kind: only the credit side says why it was issued and what it took back.
     ...(document.kind === 'credit_note' || document.kind === 'credit_record'
-        ? { reason: document.reason }
+        ? { reason: document.reason, goods: goodsOf(document), reversed }
         : {}),
     sendable: isSendable(transmission),
     reversible
@@ -131,10 +148,13 @@ const rowOfFound = (
         ? reversalStateOf(orderId).then((state) =>
               rowOf(found.document, {
                   reversible: reversibleIn(found.document, state),
+                  reversed: state.reversedIds.has(String(found.document._id)),
                   transmission
               })
           )
-        : Promise.resolve(rowOf(found.document, { reversible: false, transmission }));
+        : Promise.resolve(
+              rowOf(found.document, { reversible: false, reversed: false, transmission })
+          );
 
 /** What the audit row of a send names the document as. */
 const AUDIT_TARGETS = {
@@ -168,7 +188,8 @@ export const listOrderDocuments = (
                             reversible:
                                 (document.kind === 'credit_note' ||
                                     document.kind === 'credit_record') &&
-                                reversibleIn(document, state)
+                                reversibleIn(document, state),
+                            reversed: state.reversedIds.has(String(document._id))
                         })
                     )
             )

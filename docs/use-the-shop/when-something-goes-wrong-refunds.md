@@ -101,6 +101,7 @@ clear by itself: check the books.
 **What you see.** A credit note is owed and **no refund will follow**: goods came back after the bank already repaid the buyer, an order was cancelled without a refund and your accountant wants a note, or you give a goodwill amount with no refund (also again, after reversing its note).
 
 **What to do.** On the order page, under **Tax documents**, press **Issue credit note**. Pick **Returned goods** and give the quantity of each line, or **Goodwill amount** and the amount (VAT included), then a reason, and send. No money moves here.
+The window lists the credit notes already issued on this order, with their products, and how many of each product are already credited. It leaves out a note reversed since, and the note a correction of the invoice issued to cancel it. Read it first: a colleague may have issued the note. If a note appeared since you opened the window, nothing is sent: check it, then press again if yours is still needed.
 If you still have to refund, stop: refund or receive the return, and the credit note is issued by itself. Use this only when no refund will follow.
 After a lost chargeback that left nothing to refund, receiving the return opens no refund: the bank already repaid the buyer, so a credit note by hand is right there. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
 
