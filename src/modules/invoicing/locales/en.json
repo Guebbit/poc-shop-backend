@@ -65,6 +65,7 @@
         "document-not-sendable": "Only an invoice the e-invoice network rejected as never issued can be sent again.",
         "credit-nothing": "Say which goods came back, or a goodwill amount: one of them, not both.",
         "credit-over-room": "The invoice does not have that much left to credit.",
+        "credit-over-units": "You asked to credit more items than the invoice has left. Some may already be credited: check the order's credit notes.",
         "credit-goods-unknown": "One of the returned products is not on the invoice.",
         "line-not-found": "The invoice has no line for that product.",
         "category-reason-required": "An exempt line needs the reason it is exempt.",

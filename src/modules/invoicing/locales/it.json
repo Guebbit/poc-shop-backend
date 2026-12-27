@@ -65,6 +65,7 @@
         "document-not-sendable": "Si può inviare di nuovo solo una fattura che la rete di fatturazione elettronica ha respinto come mai emessa.",
         "credit-nothing": "Indica quali merci sono tornate, oppure un importo di cortesia: una delle due cose, non entrambe.",
         "credit-over-room": "La fattura non ha tanto margine da stornare.",
+        "credit-over-units": "Hai chiesto di stornare più articoli di quanti ne restano in fattura. Alcuni potrebbero essere già stornati: controlla le note di credito dell'ordine.",
         "credit-goods-unknown": "Uno dei prodotti resi non è nella fattura.",
         "line-not-found": "La fattura non ha una riga per quel prodotto.",
         "category-reason-required": "Una riga esente richiede il motivo dell'esenzione.",

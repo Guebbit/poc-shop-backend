@@ -13,12 +13,14 @@ import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { createAdminUser } from '@modules/users/tests/factories';
 import { observePort } from '@tests/ports';
+import { t } from '@infrastructure/i18n';
 import * as auditPort from '@infrastructure/observability/audit';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { creditNoteNumberCounterModel } from '../../model';
 import { invoicingRepository, invoicingSettingRepository } from '../../repository';
 import { invoicingAuditActions } from '../../audit';
 import { seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
+import { issueCreditNote } from '../../services/issue-credit-note';
 
 jest.mock('@infrastructure/observability/audit', () =>
     jest.requireActual<typeof import('@tests/ports')>('@tests/ports').auditPortMock()
@@ -54,6 +56,62 @@ const invoicedTwoRates = async () => {
     await waitForInvoice(orderId);
     return { orderId, lampId: String(lamp._id), bookId: String(book._id) };
 };
+
+/** From now on a sale gets a sale record instead of an invoice. */
+const sellWithSaleRecords = () =>
+    invoicingSettingRepository.create({
+        consumerInvoicePolicy: 'never',
+        askedIds: [],
+        stopMark: '9000.00',
+        createdAt: new Date(Date.now() + 60_000),
+        createdBy: 'test'
+    });
+
+/** A promise, and the call that resolves it. */
+const gate = () => {
+    let release: (() => void) | undefined;
+    const opened = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    return { opened, open: () => release?.() };
+};
+
+/**
+ * Send the same request twice at one instant: the second is held once its transaction has read the
+ * notes, the first runs to its end, then the second goes on. A third read inside a transaction is
+ * the second running again, which only a collision of the two writes makes it do.
+ *
+ * @param post - sends one request
+ * @returns the answers, the one that saved first in front, and how often a transaction read the notes
+ */
+const postAtOnce = async <T>(post: () => PromiseLike<T>) => {
+    const real = invoicingRepository.findCreditNotesByInvoiceId;
+    const reached = gate();
+    const resume = gate();
+    let reads = 0;
+    jest.spyOn(invoicingRepository, 'findCreditNotesByInvoiceId').mockImplementation(
+        async (invoiceId, session) => {
+            const notes = await real(invoiceId, session);
+            if (session && ++reads === 1) {
+                reached.open();
+                await resume.opened;
+            }
+            return notes;
+        }
+    );
+    const second = post().then((response) => response);
+    await reached.opened;
+    const first = await post();
+    resume.open();
+    return { responses: [first, await second] as const, reads };
+};
+
+/** One unit of a product coming back, asked for by an admin. */
+const returnOne = (orderId: string, bearer: string, productId: string) => () =>
+    api()
+        .post(`/orders/${orderId}/credit-notes`)
+        .set('Authorization', bearer)
+        .send({ reason: 'Came back', goods: [{ productId, quantity: 1 }] });
 
 describe('POST /orders/{id}/credit-notes', () => {
     it('issues a credit note for returned goods, taking the units back', async () => {
@@ -184,6 +242,7 @@ describe('POST /orders/{id}/credit-notes', () => {
             .send({ reason: 'Too much', goodwillAmount: '60.00' });
 
         expect(response.status).toBe(422);
+        expect(response.body.errors[0].message).toBe(t('invoicing.credit-over-room'));
         expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
     });
 
@@ -198,6 +257,7 @@ describe('POST /orders/{id}/credit-notes', () => {
 
         expect(response.status).toBe(422);
         expect(response.body.errors[0].details.field).toBe('goods');
+        expect(response.body.errors[0].message).toBe(t('invoicing.credit-over-units'));
         expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
     });
 
@@ -235,9 +295,85 @@ describe('POST /orders/{id}/credit-notes', () => {
 
         expect([first.status, second.status]).toEqual([201, 422]);
         expect(second.body.errors[0].details.field).toBe('goods');
+        expect(second.body.errors[0].message).toBe(t('invoicing.credit-over-units'));
         const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
         expect(notes).toHaveLength(1);
         expect(notes[0].lines[0]).toMatchObject({ returnedUnits: 1 });
+    });
+
+    it('lets one of two notes for the only lamp through when both are sent at once', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+
+        const { responses, reads } = await postAtOnce(returnOne(orderId, bearer, lampId));
+
+        expect(reads).toBe(3);
+        expect(responses.map(({ status }) => status)).toEqual([201, 422]);
+        expect(responses[1].body.errors[0].details.field).toBe('goods');
+        expect(responses[1].body.errors[0].message).toBe(t('invoicing.credit-over-units'));
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(1);
+        expect(await creditNoteNumberCounterModel.find().lean()).toMatchObject([{ seq: 1 }]);
+    });
+
+    it('lets one of two credit records for the only lamp through when both are sent at once', async () => {
+        await sellWithSaleRecords();
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+
+        const { responses, reads } = await postAtOnce(returnOne(orderId, bearer, lampId));
+
+        expect(reads).toBe(3);
+        expect(responses.map(({ status }) => status)).toEqual([201, 422]);
+        expect(responses[1].body.errors[0].message).toBe(t('invoicing.credit-over-units'));
+        const sale = await invoicingRepository.findInvoiceByOrderId(orderId);
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(notes.map((note) => note.returnCode)).toEqual([`${sale?.number}-1`]);
+        expect(sale?.returnSequence).toBe(1);
+    });
+
+    it('lets two notes for the two lamps bought both through when sent at once', async () => {
+        const { orderId, productId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const { responses, reads } = await postAtOnce(returnOne(orderId, bearer, productId));
+
+        expect(reads).toBe(3);
+        expect(responses.map(({ status }) => status)).toEqual([201, 201]);
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(2);
+    });
+
+    it('names the units, not the money, when a request is over both', async () => {
+        const { orderId, productId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+
+        const response = await api()
+            .post(`/orders/${orderId}/credit-notes`)
+            .set('Authorization', bearer)
+            .send({ reason: 'Came back', goods: [{ productId, quantity: 3 }] });
+
+        expect(response.status).toBe(422);
+        expect(response.body.errors[0].details.field).toBe('goods');
+        expect(response.body.errors[0].message).toBe(t('invoicing.credit-over-units'));
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(0);
+    });
+
+    it('still issues a refund’s own note for a unit already credited by hand', async () => {
+        const { orderId, lampId } = await invoicedTwoRates();
+        const { bearer } = await authenticateAs('admin');
+        const byHand = await returnOne(orderId, bearer, lampId)();
+
+        const note = await issueCreditNote({
+            orderId,
+            refundId: 'refund-after-hand',
+            paymentId: 'payment-1',
+            amount: '100.00',
+            full: false,
+            goods: { lines: [{ productId: lampId, quantity: 1 }], shipping: '0.00' }
+        });
+
+        expect(byHand.status).toBe(201);
+        expect(note?.grandTotal).toBe('100.00');
+        expect(await invoicingRepository.findCreditNotesByOrderId(orderId)).toHaveLength(2);
     });
 
     it('counts a book whose money all moved to the lamp’s rate, and refuses one more', async () => {
@@ -380,13 +516,7 @@ describe('POST /orders/{id}/credit-notes', () => {
     });
 
     it('writes a credit record on an order that has only a sale record', async () => {
-        await invoicingSettingRepository.create({
-            consumerInvoicePolicy: 'never',
-            askedIds: [],
-            stopMark: '9000.00',
-            createdAt: new Date(Date.now() + 60_000),
-            createdBy: 'test'
-        });
+        await sellWithSaleRecords();
         const { orderId } = await invoicedOrder();
         const { bearer } = await authenticateAs('admin');
 

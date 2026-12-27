@@ -18,13 +18,14 @@ import { translator } from '@infrastructure/i18n';
 import { invoicingRepository } from '../repository';
 import { findInvoiceForOrder } from './issue-invoice';
 import { allocateCreditSideNumber, readWinner } from './numbering';
-import { creditShares, roomPerRow, type RefundedGoods } from '../domain';
+import { creditShares, returnedUnitsOf, roomPerRow, type RefundedGoods } from '../domain';
 import { INVOICING_CREDIT_NOTE_SHORT } from '../events';
 import { creditHeader, buyerOfInvoice } from './credit-header';
 import { announceStampOutsideSdi, creditTerms } from './document-terms';
 import {
     creditableOf,
     figuresOfParts,
+    frozenLinesOf,
     countingUnitsReturned,
     mirrorOf,
     remainderOf,
@@ -52,6 +53,9 @@ export interface CreditInput {
 /** A staff-issued credit asked for more than the invoice has left per VAT row. */
 export class CreditOverRoomError extends Error {}
 
+/** A staff-issued credit asked for more units of a product than the invoice has left. */
+export class CreditOverUnitsError extends Error {}
+
 /** The refund a credit note is issued for — `PAYMENT_REFUNDED`'s payload, as this module needs it. */
 export type RefundedInput = Omit<CreditInput, 'reason' | 'refundId' | 'paymentId'> &
     Required<Pick<CreditInput, 'refundId' | 'paymentId'>>;
@@ -62,6 +66,31 @@ interface Credit {
     /** Gross the request asked for that no row had room for. */
     uncovered: string;
 }
+
+/**
+ * Whether the request returns more units of a product than the invoice has left: the units on its
+ * lines, less what earlier credit notes took back, summed over every line of the request.
+ *
+ * @param invoice - the invoice being credited
+ * @param goods - the returned goods asked for
+ * @param notes - the credit notes already issued against the invoice
+ */
+const asksMoreUnitsThanLeft = (
+    invoice: { lines: readonly { productId?: unknown; quantity: number }[] },
+    goods: readonly { productId: string; quantity: number }[],
+    notes: readonly CreditNoteDocument[]
+): boolean => {
+    const taken = returnedUnitsOf(notes.map((note) => ({ lines: frozenLinesOf(note) })));
+    const asked = new Map<string, number>();
+    for (const { productId, quantity } of goods)
+        asked.set(productId, (asked.get(productId) ?? 0) + quantity);
+    return [...asked].some(([productId, units]) => {
+        const invoiced = invoice.lines
+            .filter((line) => String(line.productId) === productId)
+            .reduce((sum, line) => sum + line.quantity, 0);
+        return units > invoiced - (taken.get(productId) ?? 0);
+    });
+};
 
 /**
  * Work out what a credit document carries, inside what each VAT row of the invoice still has.
@@ -209,6 +238,12 @@ const issueWithin = async (
     if (already) return already;
 
     const notes = await invoicingRepository.findCreditNotesByInvoiceId(invoice._id, session);
+    // Units are counted while saving, before the money. Two savings collide on the note's number
+    // (`numbering.ts`: the yearly counter for an invoice, `returnSequence` for a sale record) and the
+    // loser's whole callback runs again, reads included. Limit: an invoice's two requests on either
+    // side of New Year's midnight take two years' counters, so they do not collide.
+    if (input.exact && input.goods && asksMoreUnitsThanLeft(invoice, input.goods.lines, notes))
+        throw new CreditOverUnitsError(`Invoice ${invoice.number} has fewer units left than asked`);
     const credit = creditOf(invoice, notes, input);
     if (input.exact && (!credit || toMinorUnits(credit.uncovered, invoice.currency) > NO_MONEY))
         throw new CreditOverRoomError(`Invoice ${invoice.number} has less left than asked`);
