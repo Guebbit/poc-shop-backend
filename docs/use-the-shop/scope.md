@@ -27,14 +27,17 @@ New here? Start at [the overview](./start.md).
 - **One shop, one organisation, one country's VAT.** This isn't a marketplace or a multi-tenant
   platform — it's the shop a single business runs.
 - **Three shipping methods** (standard, express and pickup), each at a flat rate. No live carrier rates. An order can ship in several shipments, so partial shipments exist.
-- **Every order belongs to a signed-in account.** Guest checkout is not offered.
+- **Every order placed at checkout belongs to a signed-in account.** Guest checkout is not offered. A
+  manager or an admin can also make an order for a buyer with no account, such as
+  [a counter sale](./manager.md#counter-sale).
 - **No coupons, no discounts.** A price is the price.
 - **A card dispute (chargeback) is shown, not fought.** The shop receives it from the payment
   provider, shows it with its deadline, alerts staff and stops refunds while it is open. You answer it
   in the provider's own dashboard: the shop sends no evidence for you.
 - **No partial payments.** An order is paid in full, in one attempt, or it isn't paid.
-- **Editing a placed order is its own separate action**, not a return trip through checkout — the
-  shop and the customer see the same trail of what changed and when.
+- **A placed order keeps its products, quantities and prices.** Staff can correct its email, the
+  shipping address of what has not left yet, the billing address and a line's VAT category; the
+  buyer cannot edit it. An address correction shows in the order's history to staff only.
 - **A real invoice and credit-note lifecycle**, minted only once an order
   is paid and immutable from that moment, numbered in its own series — separate from the honest
   order-confirmation receipt every order gets at checkout.
@@ -58,7 +61,7 @@ Decided, or partly built, but not the whole story yet:
   checkout acknowledgement that ends the withdrawal right once a download starts.
 - **Discounts and coupons**, once returns and the invoice lifecycle are settled — a discount has to
   net out of the same VAT breakdown both of those already touch.
-- **Guest checkout**, and editing an order as a draft rather than a separate follow-up action.
+- **Guest checkout**, and editing the products of an order after it is placed.
 - **Gift cards and store credit**, authorise-then-capture payments, compare-at ("was/now") pricing, a category tree, and product bundles — real shop
   features, not built yet.
 

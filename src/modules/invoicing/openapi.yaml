@@ -290,7 +290,8 @@ paths:
                 and a recent re-authentication (`REAUTH_REQUIRED`). Safe to retry with an `Idempotency-Key`: the
                 same key answers with the same invoice and issues no second correction. Refused with a 409
                 when a credit note (or an earlier reissue's adjustment line) put an amount with no product on the
-                line's VAT row: the message names the documents and the steps, and a to-do tells the staff.
+                line's VAT row: the message names the documents and gives the steps, or, when the steps do not
+                cover one of them, sends staff to the accountant; a to-do tells the staff.
             operationId: fixOrderLineCategory
             x-error-codes:
                 '401': [REAUTH_REQUIRED]

@@ -7,8 +7,8 @@ dependsOn:
     - invoicing # subscribes to its events, a credit note short, an e-invoice rejected, a stamp outside SdI; reads what an order cancel leaves to credit, and whether the refunds returned the whole payment
     - inventory # subscribes to its event, a paid order with no stock set aside; the digest counts low stock
     - notifications # writes the buyer's messages and staff notices, and the digest rows
-    - orders # subscribes to its events; the digest counts its orders
-    - payments # subscribes to its refund and dispute events, the refund-owed-after-dispute one among them (payments decides which refunds and whether any dispute kept money; this only words it); the digest counts stale refunds; names a payment's order
+    - orders # subscribes to its events; clears an account's review flag when staff close its to-do; the digest counts its orders
+    - payments # subscribes to its refund and dispute events, the refund-owed-after-dispute one among them (payments decides which refunds and whether any dispute kept money; this only opens the to-do); the digest counts stale refunds; names a payment's order
     - products # names the product of a stock movement whose outcome is unknown
     - returns # subscribes to its two events, a return requested and one closed by hand; the digest counts its returns
     - shop # the shop's country, which decides who owes a delay-consent reminder

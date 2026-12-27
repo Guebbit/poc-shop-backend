@@ -281,7 +281,7 @@ One use of Redis here is not a cache: pub/sub, in `src/infrastructure/adapters/p
 
 ## Urgent mail
 
-The mails a person waits on a screen for go to `worker.email.urgent` ([how the queue works](../understand/rabbitmq.md#urgent-mail)): here the verification link, the password-reset link, a two-factor code, the export-ready link and the account-deletion link. Security notices (a password changed, an email-change undo link) stay on `worker.email.send`.
+The mails a person waits on a screen for go to `worker.email.urgent` ([how the queue works](../understand/rabbitmq.md#urgent-mail)): here the verification link, the password-reset link, a two-factor code, the export-ready link, the account-deletion link and the link mailed after an email change was undone. Security notices (a password changed, an email-change undo link) stay on `worker.email.send`.
 
 ## Read next
 

@@ -22,6 +22,7 @@
         "refund-opened-on-proof": "Il rimborso è stato aperto quando è stata registrata la prova di spedizione, quindi non si può trattenere nulla per la gestione. Chiedilo all'acquirente a parte.",
         "cancellation-invalid": "Un annullamento deve indicare l'ordine di evasione da annullare e non inviare righe: si annulla tutto il resto.",
         "nothing-to-cancel": "Qui non resta nulla da annullare. Se non è ancora partito nulla, annulla l'intero ordine.",
+        "nothing-more-to-cancel": "Qui non c'è altro da annullare. Se vuoi chiederci qualcosa su ciò che resta, scrivici.",
         "email": {
             "greeting": "Ciao, {{name}}!",
             "postage-consumer": "La restituzione della merce è a tuo carico.",
@@ -50,6 +51,8 @@
                 "subject": "Abbiamo registrato il tuo recesso",
                 "body": "Abbiamo registrato il tuo recesso dall'ordine {{order}}. Ce l'hai comunicato il {{date}} (UTC), tramite {{via}}. Il nostro team l'ha annotato il {{recorded}} (UTC)."
             },
+            "withdrawal-canceled": "Questi articoli sono annullati e non verranno spediti: {{- lines}}.",
+            "withdrawal-kept": "Il tuo ordine comprende ancora: {{- lines}}. Se vuoi chiederci qualcosa su questi articoli, scrivici.",
             "return-opened": {
                 "subject": "Abbiamo aperto il tuo reso",
                 "body": "Dopo la tua richiesta del {{date}} (UTC), abbiamo aperto un reso per l'ordine {{order}}. Puoi spedire la merce ora."

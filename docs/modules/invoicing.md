@@ -393,7 +393,8 @@ goodwill, and €60 stays invoiced.
   refunded €117 and €122, the second bounced: reversing says "Lamp ×1", and €122 stays invoiced where €127 is right.
 - **A refund opened but not settled yet does not count.** Three lamps, two by hand on one note, both returned, one refund
   settled and the other on its way: reversing says "Lamp ×1". When the second settles, the invoice stands at €0.00 where
-  €122.00 is right, and the "Possible double credit" to-do opens.
+  €122.00 is right, and the "Possible double credit" to-do opens. Reverse the new note as well, when the to-do opens: the
+  invoice is back at €122.00.
 - **A second reversal on an order with a return that had no refund**: the app cannot tell the goods issued again after the first
   from goods credited for that return, and asks for too much. Two lamps, goodwill €10 and €234, one lamp refunded €122 and
   €10 refunded with no goods, the other lamp back with no refund: reversing the €234 is right; reversing the €10 next says
@@ -691,9 +692,9 @@ keeps the state. The development double (`scenarios/support/doubles/invoicing/le
 `GET /orders/{id}/documents` lists every document of an order for staff
 (`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work; a credit note's row also says
 why it was issued (`reason`) and whether staff may reverse it (`reversible`). It also names the products the note took
-back with their units (`goods`, empty when it names none; a refund's product the live invoice no longer lists is left out, see [double credit](#credited-twice)) and whether a debit note cancelled it (`reversed`, not
-`reversible`). The item route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes
-are unchanged.
+back with their units (`goods`, empty when it names none; a refund's product the live invoice no longer lists is left out,
+see [double credit](#credited-twice)) and whether a debit note cancelled it (`reversed`, not `reversible`). The item route
+reads one. They are the staff view; the shopper's own `invoice`, `credit-notes` and `debit-notes` routes are separate.
 
 ## The order timeline
 

@@ -55,7 +55,7 @@ export const STAFF_ROUTES = {
         severity: NotificationSeverity.warning
     },
     /**
-     * A task opened: whoever works its kind takes it. Mailed now because a person waits on it
+     * A task opened: whoever works its route set takes it. Mailed now because a person waits on it
      * (a refund owed, a legal clock). A contact message is the exception: `notifyTaskStaff` makes
      * it the bell's alone, and the main mailbox gets the mail.
      */

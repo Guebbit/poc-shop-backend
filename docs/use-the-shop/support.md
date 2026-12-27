@@ -202,7 +202,8 @@ a gesture, a goodwill **Refund**. A bank dispute is different: it arrives from t
 The law accepts any clear statement, and counts it from the day it was **sent**, not the day you read
 it. On the order press **Record withdrawal**, give the day the buyer sent it and how (phone, email,
 letter, other). The shop then does everything their own button does, and emails them the day they
-stated it and the day you recorded it: their proof.
+stated it and the day you recorded it: their proof. On an order in progress from which nothing has
+left, made-to-order goods stay: the email tells the buyer which ones.
 
 The shop asks you to confirm your password first: it is a legal record, and before dispatch it
 cancels the order and sends the money back (that needs the refund and order keys, which the
@@ -244,18 +245,19 @@ current step, the tracking code once it ships, and a PDF invoice to download.
 A customer who writes in quotes the order number from their mail (for example 2026-000041, often typed 2026-41).
 Paste it into the Orders list's order number box: the list finds that one order.
 
-If they want to cancel, they can — and a paid order refunds itself when they do. Nobody has to
-process it.
+If they want to cancel before it ships, they can ([which button](./shopper.md#afterwards)), and a
+paid order refunds itself when they do. Nobody has to process it.
 → [The customer](./shopper.md) · [Orders](../modules/orders.md)
 
 ## "My order is late"
 
-The customer already got an email and an inbox note when the date moved or would be missed. It says the new
-date (or that there is none yet), and that they can **cancel from their order page for a full
-refund** any time before it ships. Nothing is asked of them and the shop never cancels for them:
-silence means they keep waiting. Staff look at the **Late** list weekly
-([the weekly routine](./manager.md#late-orders)). A customer who writes in about it is told the same,
-and if they want out, a staff member cancels and refunds with the ordinary cancel.
+The customer already got an email and an inbox note when the date moved or would be missed. It says
+the new date (or that there is none yet), and that they can
+**cancel from their order page for a full refund** until it ships
+([which button](./shopper.md#afterwards)). Nothing is asked of them and the shop never cancels for
+them: silence means they keep waiting. Staff look at the **Late** list weekly
+([the weekly routine](./manager.md#late-orders)). A customer who writes in about it is told the
+same, and if they want out, a staff member cancels and refunds with the ordinary cancel.
 → [Delivery](../modules/delivery.md#what-staff-do-about-a-late-order)
 
 ## Leaving a note on an order {#order-notes}
@@ -317,10 +319,10 @@ switch; nothing on the shopper's side needs fixing.
 There is a health page that answers plainly. The live activity view that updates by itself is the
 platform operator's, not this desk's (the support role holds no observability permission).
 
-And there is the **180-day record of every staff action**: who changed that price, who cancelled that
-order, when. Most "what happened here?" questions end there, but not from this desk: the record is
-[the moderator's](./moderator.md) and [the manager's](./manager.md) to read, and the desk asks one
-of them. Neither is the platform-wide view a developer or operator would use instead.
+And there is the **180-day record of every staff action**: who changed that price, who cancelled
+that order, when. Most "what happened here?" questions end there, but not from this desk: only an
+admin reads the record, and the desk asks one. It is not the platform-wide view a developer or
+operator would use instead.
 
 → [Observability](../modules/observability.md) · [Audit logs](../modules/audit-logs.md)
 

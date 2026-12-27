@@ -69,7 +69,7 @@ const taskParametersOf = (fact: DomainEventMap['task.opened']) => ({
     ...(fact.work ? { work: fact.work } : {})
 });
 
-/** The to-do notices that go to the people who work a kind: the same sets, the same link. */
+/** The to-do notices that go to the people who work a route set: the same sets, the same link. */
 type TaskAlertCode =
     | 'notifications.staff.task-opened'
     | 'notifications.staff.task-overdue'

@@ -62,7 +62,7 @@ export interface PurchaseHoldFacts {
     reason?: PurchaseHoldReason;
     note?: string;
     setAt?: Date;
-    /** The staff lift that restarted the count. */
+    /** The staff lift or closed review that restarted the count. */
     resetAt?: Date;
     /** The shop's rule flagged the account for review. */
     flaggedAt?: Date;

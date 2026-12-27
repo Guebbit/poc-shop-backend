@@ -11,7 +11,13 @@
 import { logger } from '@infrastructure/adapters/logger';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import type { DomainEventMap } from '@kernel/events';
-import { orderService } from '@modules/orders';
+import { deliveryService } from '@modules/delivery';
+import {
+    hasShopStarted,
+    isBeforeDispatch,
+    isExcludedFromWithdrawal,
+    orderService
+} from '@modules/orders';
 import { returnAddress } from '@modules/shop';
 import { isGuaranteeReason } from '../domain';
 import { returnNoticeEmail, type ReturnNoticeInput, type ReturnNoticeKind } from '../emails';
@@ -60,6 +66,53 @@ const sendNotice = (
         void enqueueEmail({ to: order.email, subject: mail.subject }, mail.template, mail.data);
     });
 
+/** A line as a notice lists it: `2 × Shirt`. */
+const listed = ({ quantity, title }: { quantity: number; title: string }): string =>
+    `${quantity} × ${title}`;
+
+/**
+ * What a withdrawal before dispatch cancelled and what stays, for its acknowledgement; nothing when
+ * the whole order was withdrawn (its record has no lines) or something has left since.
+ *
+ * A failed read never rejects: the acknowledgement is owed by law, so it still goes and names what
+ * was cancelled. A rejection would reach `withReturn`, which swallows it and sends nothing.
+ * @param found - the withdrawal's record
+ */
+const partialOf = (found: ReturnDocument): Promise<ReturnNoticeInput['partial']> => {
+    const canceled = found.lines.map((line) => listed(line));
+    if (canceled.length === 0) return Promise.resolve(undefined);
+
+    const orderId = String(found.orderId);
+    return orderService
+        .getById(orderId)
+        .then((order) => {
+            if (!order || !isBeforeDispatch(order)) return undefined;
+            if (!hasShopStarted(order.status)) return { canceled, kept: [] };
+
+            const excluded = new Set(
+                order.items
+                    .filter((item) => isExcludedFromWithdrawal(item))
+                    .map((item) => String(item.product._id))
+            );
+            return deliveryService.remainderOptions(orderId, true).then((groups) => ({
+                canceled,
+                kept: groups
+                    .flatMap(({ lines }) => lines)
+                    .filter(({ productId }) => excluded.has(productId))
+                    .map((line) => listed(line))
+            }));
+        })
+        .catch((error: unknown) => {
+            // Stryker disable all
+            logger.error({
+                message: `Returns: could not read what stays on order ${orderId}`,
+                error
+            });
+            // Stryker restore all
+            return { canceled, kept: [] };
+        });
+};
+
 /**
  * Acknowledge a return that was just opened. A withdrawal gets the Art. 11a acknowledgement; any
  * other reason a plain "received". A return born closed (a withdrawal before dispatch, or a
@@ -83,10 +136,13 @@ export const mailReturnRequested = ({
         };
         if (found.closedAt && !found.receivedAt)
             return withdrawal
-                ? sendNotice(kind, found, {
-                      at,
-                      ...(kind === 'withdrawal-recorded' ? recorded : {})
-                  })
+                ? partialOf(found).then((partial) =>
+                      sendNotice(kind, found, {
+                          at,
+                          ...(kind === 'withdrawal-recorded' ? recorded : {}),
+                          ...(partial ? { partial } : {})
+                      })
+                  )
                 : Promise.resolve();
 
         return sendNotice(withdrawal ? kind : 'return-requested', found, {
