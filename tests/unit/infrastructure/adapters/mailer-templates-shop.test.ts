@@ -159,7 +159,8 @@ const contentFor = (locale: string): Record<string, EmailContent> => ({
     'returns.notice': returnNoticeEmail('withdrawal-acknowledged', locale, 'Ada', {
         orderRef: '2026-000041',
         returnPostage: 'consumer',
-        at: new Date('2026-08-06T10:30:00Z')
+        at: new Date('2026-08-06T10:30:00Z'),
+        partial: { canceled: ['2 × Shirt'], kept: ['1 × Mug'] }
     }),
     'shop-tasks.staff-digest': staffDigestEmail(locale, [
         { code: 'shop-tasks.staff.unshipped', count: 3 },
@@ -321,6 +322,17 @@ describe('email templates render in every supported locale', () => {
             expect(html).not.toMatch(/>[^<>]*\b[a-z]+(?:\.[\da-z-]+){2,}\b[^<>]*</);
         }
     );
+
+    it.each([
+        ['en', 'still includes'],
+        ['it', 'comprende ancora']
+    ])('prints what a partial withdrawal cancelled and what stays, in %s', async (locale, kept) => {
+        const html = await render('returns.notice', locale);
+
+        expect(html).toContain('2 × Shirt');
+        expect(html).toContain(kept);
+        expect(html).toContain('1 × Mug');
+    });
 
     it('shows no empty quote for a hold notice that carries no staff message', async () => {
         const html = await render('delivery.hold-notice', 'en', minimalContentFor('en'));

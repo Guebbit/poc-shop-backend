@@ -5,6 +5,8 @@
 <main class="centered">
     <h1><%= greeting %></h1>
     <p><%= body %></p>
+    <% if (typeof canceled !== "undefined") { %><p><%= canceled %></p><% } %>
+    <% if (typeof kept !== "undefined") { %><p><%= kept %></p><% } %>
     <% if (typeof postage !== "undefined") { %><p><%= postage %></p><% } %>
     <% if (typeof address !== "undefined") { %><p><%= address %></p><% } %>
     <% if (typeof remedyNotice !== "undefined") { %><p><%= remedyNotice %></p><% } %>

@@ -18,6 +18,7 @@ import {
 import { onDomainEvent, resetDomainEvents } from '@kernel/events';
 import { outboxEventModel, settleOutboxNudges } from '@kernel/outbox';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
+import { translator } from '@infrastructure/i18n';
 import { OrderStatus } from '@types';
 import { inventoryService } from '@modules/inventory';
 import { invoicingService } from '@modules/invoicing';
@@ -331,6 +332,213 @@ const buyerWithdraws = (user: { id: string }, orderId: string) =>
         asCustomer(user.id),
         callerContextAs('customer', user.id)
     );
+
+/** The `returns.notice` mails queued since the last clear, once the outbox has drained. */
+const noticesSent = () =>
+    settleOutboxNudges().then(() =>
+        mockEnqueueEmail.mock.calls
+            .filter(([, template]) => template === 'returns.notice')
+            .map(([{ subject }, , data]) => ({ subject, data }))
+    );
+
+/** What one notice's two sentences about a partial withdrawal must hold. */
+const naming = (canceled: string, kept?: string) => ({
+    canceled: expect.stringContaining(canceled),
+    kept: kept === undefined ? undefined : expect.stringContaining(kept)
+});
+
+/** The buyer cancels one group of their order alone, by withdrawing. */
+const buyerCancelsGroup = (user: { id: string }, orderId: string, fulfillmentOrderId: string) =>
+    returnService.createReturn(
+        { orderId, reason: 'withdrawal', kind: 'cancellation', fulfillmentOrderId },
+        asCustomer(user.id),
+        callerContextAs('customer', user.id)
+    );
+
+describe('the acknowledgement of a withdrawal that cancels only some goods', () => {
+    // A queued `Once` a failing case never consumed would answer the next one.
+    afterEach(() => jest.restoreAllMocks());
+
+    it('names what the buyer’s withdrawal cancelled and what stays', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+        mockEnqueueEmail.mockClear();
+
+        await buyerWithdraws(user, orderId);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject(naming('2 × Shirt', '1 × Mug'));
+    });
+
+    it('names the same two when staff record the withdrawal', async () => {
+        const { orderId } = await processingWithMadeToOrder();
+        mockEnqueueEmail.mockClear();
+
+        await returnService.createReturn(
+            { orderId, reason: 'withdrawal', requestedAt: new Date(), statedVia: 'phone' },
+            asModerator(),
+            callerContextAs('moderator')
+        );
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].subject).toBe('We recorded your withdrawal');
+        expect(notices[0].data).toMatchObject(naming('2 × Shirt', '1 × Mug'));
+    });
+
+    it('names each cancelled group’s own goods, and only the made-to-order ones as staying', async () => {
+        const { user, orderId } = await processingWithPreorderAndMadeToOrder();
+        mockEnqueueEmail.mockClear();
+
+        await buyerWithdraws(user, orderId);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(2);
+        expect(notices.map(({ data }) => data)).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining(naming('1 × Shirt', '1 × Mug')),
+                expect.objectContaining(naming('2 × Game', '1 × Mug'))
+            ])
+        );
+        for (const { data } of notices) expect(data?.kept).not.toMatch(/Shirt|Game/);
+    });
+
+    it('names the one group cancelled alone, and not the other goods that stay', async () => {
+        const { user, orderId, preorderGroup } = await processingWithPreorderAndMadeToOrder();
+        mockEnqueueEmail.mockClear();
+
+        await buyerCancelsGroup(user, orderId, preorderGroup);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject(naming('2 × Game', '1 × Mug'));
+        // The shirt stays too, so the sentence must not read as the whole list.
+        expect(notices[0].data?.kept).toContain('still includes');
+        expect(`${String(notices[0].data?.canceled)} ${String(notices[0].data?.kept)}`).not.toMatch(
+            /Shirt/
+        );
+    });
+
+    it('says nothing about what stays for one group cancelled while the order is only paid', async () => {
+        const { user, orderId, shirtsGroup } = await processingWithMadeToOrder();
+        await forceOrderStatus(orderId, OrderStatus.paid);
+        mockEnqueueEmail.mockClear();
+
+        await buyerCancelsGroup(user, orderId, shirtsGroup);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject(naming('2 × Shirt'));
+    });
+
+    it('adds neither sentence when the whole order goes', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+        await forceOrderStatus(orderId, OrderStatus.paid);
+        mockEnqueueEmail.mockClear();
+
+        await buyerWithdraws(user, orderId);
+        const notices = await noticesSent();
+
+        expect(await statusOf(orderId)).toBe(OrderStatus.canceled);
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject({ canceled: undefined, kept: undefined });
+    });
+
+    it('adds neither sentence once something has shipped', async () => {
+        const { user, orderId, shirtsGroup, preorderGroup } =
+            await processingWithPreorderAndMadeToOrder();
+        const shipped = await deliveryService.shipFulfillmentOrder(
+            shirtsGroup,
+            {},
+            asAdmin(),
+            callerContextAs('admin')
+        );
+        expect(shipped.success).toBe(true);
+        await settleOutboxNudges();
+        mockEnqueueEmail.mockClear();
+
+        await buyerCancelsGroup(user, orderId, preorderGroup);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject({ canceled: undefined, kept: undefined });
+    });
+
+    it('still names what was cancelled when what stays cannot be read', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+        const read = deliveryService.remainderOptions.bind(deliveryService);
+        // The withdrawal reads the live groups, the group's cancel reads them again, the mail last.
+        jest.spyOn(deliveryService, 'remainderOptions')
+            .mockImplementationOnce(read)
+            .mockImplementationOnce(read)
+            .mockRejectedValueOnce(new Error('database gone'));
+        mockEnqueueEmail.mockClear();
+
+        await buyerWithdraws(user, orderId);
+        const notices = await noticesSent();
+
+        expect(notices).toHaveLength(1);
+        expect(notices[0].data).toMatchObject(naming('2 × Shirt'));
+    });
+});
+
+/** A 409 `RETURN_NOTHING_TO_CANCEL` saying this. */
+const refusedSaying = (message: string) => ({
+    success: false,
+    status: 409,
+    errors: [{ code: 'RETURN_NOTHING_TO_CANCEL', message }]
+});
+
+/** What the buyer read before this refusal had its own text, and staff and a remainder still do. */
+const CANCEL_THE_ORDER_INSTEAD =
+    'There is nothing left to cancel here. If nothing has shipped yet, cancel the whole order instead.';
+
+describe('a second withdrawal once only made-to-order goods are left', () => {
+    it('tells the buyer there is nothing more to cancel, and mails nothing', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+        await buyerWithdraws(user, orderId);
+        await settleOutboxNudges();
+        mockEnqueueEmail.mockClear();
+
+        const again = await buyerWithdraws(user, orderId);
+
+        expect(again).toMatchObject(
+            refusedSaying(
+                'There is nothing more to cancel here. If you want to ask about what is left, write to us.'
+            )
+        );
+        expect(await noticesSent()).toEqual([]);
+    });
+
+    it.each(['en', 'it'])('gives that text no reason in terms of a right, in %s', (locale) => {
+        const message = translator(locale)('returns.nothing-more-to-cancel');
+
+        expect(message).not.toBe('returns.nothing-more-to-cancel');
+        expect(message).not.toMatch(/right|diritto/i);
+    });
+
+    it('keeps the old text for staff recording it, who may cancel the whole order', async () => {
+        const { user, orderId } = await processingWithMadeToOrder();
+        await buyerWithdraws(user, orderId);
+
+        const recorded = await returnService.createReturn(
+            { orderId, reason: 'withdrawal', requestedAt: new Date(), statedVia: 'phone' },
+            asModerator(),
+            callerContextAs('moderator')
+        );
+
+        expect(recorded).toMatchObject(refusedSaying(CANCEL_THE_ORDER_INSTEAD));
+    });
+
+    it('keeps the old text for a group that is already cancelled', async () => {
+        const { user, orderId, shirtsGroup } = await processingWithMadeToOrder();
+        await buyerWithdraws(user, orderId);
+
+        const again = await buyerCancelsGroup(user, orderId, shirtsGroup);
+
+        expect(again).toMatchObject(refusedSaying(CANCEL_THE_ORDER_INSTEAD));
+    });
+});
 
 describe('a withdrawal once the shop has started on made-to-order goods', () => {
     it('cancels the whole order when staff already canceled the made-to-order group, and records what was left to refund', async () => {

@@ -4,8 +4,8 @@
  * `@modules/account/emails`: the language is an argument, the output is finished text, and whatever
  * renders it later resolves nothing.
  *
- * One template (`returns.notice`) carries every notice: a greeting, a body, and a postage line when
- * one applies. What
+ * One template (`returns.notice`) carries every notice: a greeting, a body, and the further
+ * paragraphs that apply (what was cancelled and what stays, postage, return address, remedy). What
  * differs between them is copy, and copy lives in the locale files.
  */
 
@@ -50,6 +50,12 @@ export interface ReturnNoticeInput {
     returnAddress?: ShopAddress;
     /** A faulty or wrong item: tell the buyer they choose the remedy, and what a repair adds (2024/1799). */
     remedyChoice?: boolean;
+    /**
+     * A withdrawal that cancelled only some goods, before anything left: what it cancelled, and the
+     * made-to-order goods that stay (empty when none do, or when they could not be read), each as
+     * `2 × Shirt`.
+     */
+    partial?: { canceled: readonly string[]; kept: readonly string[] };
 }
 
 /**
@@ -75,6 +81,19 @@ const declineSentence = (t: ReturnType<typeof translator>, input: ReturnNoticeIn
     const sentence = t(`returns.email.decline-reason.${input.declineReason}`);
     return input.declineMessage ? `${sentence} ${input.declineMessage}` : sentence;
 };
+
+/**
+ * One sentence about a partial withdrawal, or none when it has no goods to list.
+ * @param t - the recipient's translator
+ * @param key - which sentence
+ * @param lines - the goods it lists
+ */
+const goodsSentence = (
+    t: ReturnType<typeof translator>,
+    key: 'withdrawal-canceled' | 'withdrawal-kept',
+    lines: readonly string[] = []
+): string | undefined =>
+    lines.length > 0 ? t(`returns.email.${key}`, { lines: lines.join(', ') }) : undefined;
 
 /**
  * A notice about a return or a withdrawal, in the customer's own language.
@@ -127,6 +146,8 @@ export const returnNoticeEmail = (
             pageMetaTitle: t(`returns.email.${kind}.subject`),
             greeting: t('returns.email.greeting', { name }),
             body: t(`returns.email.${kind}.body`, parameters),
+            canceled: goodsSentence(t, 'withdrawal-canceled', input.partial?.canceled),
+            kept: goodsSentence(t, 'withdrawal-kept', input.partial?.kept),
             postage,
             address,
             remedyNotice: input.remedyChoice ? t('returns.email.remedy-notice') : undefined,

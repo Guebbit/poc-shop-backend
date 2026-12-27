@@ -147,7 +147,7 @@ back: the shop is not asking "would you like to pay again", it already has the m
 - **They can cancel** with **Cancel order** while the order is still pending or paid. Once it is
   in progress that button is gone, but until anything ships they can still press **Withdraw from
   contract here**: the order is cancelled and refunded in full, except for made-to-order goods,
-  which stay. Once a first parcel has left, **Cancel what has not shipped** cancels and refunds
+  which stay: the question before they confirm and the email name them. Once a first parcel has left, **Cancel what has not shipped** cancels and refunds
   the rest, with the same exception. If they paid by card, the money goes back
   automatically; if they paid by an offline method (a bank transfer an operator recorded by hand),
   an operator has to confirm the money actually came back before the order's payment shows refunded. Once

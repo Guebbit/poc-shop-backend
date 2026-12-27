@@ -22,6 +22,7 @@
         "refund-opened-on-proof": "The refund was opened when the proof of sending was recorded, so no handling deduction can come out of it. Claim it from the buyer separately.",
         "cancellation-invalid": "A cancellation must name the fulfillment order to cancel, and send no lines — the whole remainder is cancelled.",
         "nothing-to-cancel": "There is nothing left to cancel here. If nothing has shipped yet, cancel the whole order instead.",
+        "nothing-more-to-cancel": "There is nothing more to cancel here. If you want to ask about what is left, write to us.",
         "email": {
             "greeting": "Hello, {{name}}!",
             "postage-consumer": "Returning the goods is at your own cost.",
@@ -50,6 +51,8 @@
                 "subject": "We recorded your withdrawal",
                 "body": "We recorded your withdrawal from order {{order}}. You told us on {{date}} (UTC), by {{via}}. Our team wrote it down on {{recorded}} (UTC)."
             },
+            "withdrawal-canceled": "These items are cancelled and will not be sent: {{- lines}}.",
+            "withdrawal-kept": "Your order still includes: {{- lines}}. If you want to ask about these items, write to us.",
             "return-opened": {
                 "subject": "We opened your return",
                 "body": "Following your request of {{date}} (UTC), we opened a return for order {{order}}. You can send the goods back now."

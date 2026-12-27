@@ -54,6 +54,49 @@ describe('returnNoticeEmail — withdrawal-acknowledged', () => {
         expect(italian.data.body).toContain('recesso');
         expect(italian.data.locale).toBe('it');
     });
+
+    const partial = { canceled: ['2 × Shirt'], kept: ['1 × Mug'] };
+
+    it.each(['withdrawal-acknowledged', 'withdrawal-recorded'] as const)(
+        '%s names what a partial withdrawal cancelled and what stays, in both languages',
+        (kind) => {
+            const english = returnNoticeEmail(kind, 'en', 'Ada', { ...INPUT, partial });
+            const italian = returnNoticeEmail(kind, 'it', 'Ada', { ...INPUT, partial });
+
+            expect(english.data.canceled).toContain('2 × Shirt');
+            expect(english.data.kept).toContain('1 × Mug');
+            expect(english.data.kept).toContain('still includes');
+            expect(english.data.kept).toContain('write to us');
+            expect(italian.data.canceled).toContain('2 × Shirt');
+            expect(italian.data.kept).toContain('comprende ancora');
+            expect(italian.data.kept).toContain('scrivici');
+            // Why they stay is not said: no words for it were given.
+            expect(english.data.kept).not.toMatch(/right/i);
+            expect(italian.data.kept).not.toMatch(/diritto/i);
+        }
+    );
+
+    it('says nothing about what stays when nothing does', () => {
+        const none = returnNoticeEmail('withdrawal-acknowledged', 'en', 'Ada', {
+            ...INPUT,
+            partial: { ...partial, kept: [] }
+        });
+
+        expect(none.data.canceled).toContain('2 × Shirt');
+        expect(none.data.kept).toBeUndefined();
+    });
+
+    it('adds both sentences beside the body, and neither without a partial withdrawal', () => {
+        const whole = returnNoticeEmail('withdrawal-acknowledged', 'en', 'Ada', INPUT);
+        const some = returnNoticeEmail('withdrawal-acknowledged', 'en', 'Ada', {
+            ...INPUT,
+            partial
+        });
+
+        expect(whole.data.canceled).toBeUndefined();
+        expect(whole.data.kept).toBeUndefined();
+        expect(some.data.body).toBe(whole.data.body);
+    });
 });
 
 describe('returnNoticeEmail — the other notices', () => {

@@ -172,6 +172,15 @@ export const nothingToCancel = (): CreateReturnOutcome =>
         }
     ]);
 
+/** The same 409 for a buyer whose withdrawal finds no group left: the whole order is not theirs. */
+export const nothingMoreToCancel = (): CreateReturnOutcome =>
+    generateReject(409, [
+        {
+            code: ERROR_CODES.RETURN_NOTHING_TO_CANCEL,
+            message: t('returns.nothing-more-to-cancel')
+        }
+    ]);
+
 /**
  * Writes `return.requested` for a return just created — in the creating transaction, so the
  * event exists exactly when the return does. Keyed on the order: its events stay in order.

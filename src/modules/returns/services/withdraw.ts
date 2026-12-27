@@ -34,6 +34,7 @@ import {
     enqueueClosed,
     enqueueRequested,
     forbidden,
+    nothingMoreToCancel,
     nothingToCancel,
     opened,
     recordOpened,
@@ -134,17 +135,19 @@ const cancelAndRecord = (
  * @param input - the request, whose stated date and channel ride along on every cancellation
  * @param authContext - the buyer, or the staff member recording the withdrawal
  * @param context - for audit
+ * @param byStaff - whether staff are recording it: decides which text answers when no group is left
  * @returns the last cancellation written, or the first refusal; nothing-to-cancel when no
- *   eligible group is left live
+ *   eligible group is left live, in the buyer's own words for the buyer
  */
 const withdrawEligibleGroups = async (
     orderId: string,
     eligible: RemainderOption[],
     input: CreateReturnInput,
     authContext: AuthContext,
-    context: CallerContext
+    context: CallerContext,
+    byStaff: boolean
 ): Promise<CreateReturnOutcome> => {
-    let outcome: CreateReturnOutcome = nothingToCancel();
+    let outcome: CreateReturnOutcome = byStaff ? nothingToCancel() : nothingMoreToCancel();
     // One after another: each cancel takes the order's lock row.
     for (const group of eligible) {
         outcome = await createCancellation(
@@ -217,6 +220,8 @@ export const withdrawBeforeDispatch = (
             ? deliveryService.remainderOptions(orderId, true)
             : Promise.resolve([]);
 
+    const byStaff = opener.staffId !== undefined;
+
     return liveGroups.then((groups) => {
         const startedMadeToOrder = groups.filter(({ lines }) =>
             lines.some(({ productId }) => excluded.has(productId))
@@ -227,10 +232,10 @@ export const withdrawBeforeDispatch = (
                 groups.filter((group) => !startedMadeToOrder.includes(group)),
                 input,
                 authContext,
-                context
+                context,
+                byStaff
             );
 
-        const byStaff = opener.staffId !== undefined;
         const missing = byStaff ? missingKeyOf(authContext) : undefined;
         if (missing) return forbidden(order, missing, context);
 

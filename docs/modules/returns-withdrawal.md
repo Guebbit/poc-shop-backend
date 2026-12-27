@@ -214,12 +214,18 @@ so changing the product later cannot rewrite what a customer was sold.
       "The shop has started on made-to-order goods" is decided from the **live fulfillment groups**
       (`deliveryService.remainderOptions(orderId, true)`), not from the order's lines: a live group
       still holding an excluded product.
+    - The question on the order page and the acknowledgement mail then name what is cancelled and the
+      made-to-order goods that stay (`partialOf` in `services/notify.ts`), and say that the buyer can write to the shop about
+      it. A single group cancelled alone before anything ships gets the same mail: its own goods, and
+      the made-to-order ones that stay once the order is `processing`. If the read of what stays
+      fails, the mail names only what was cancelled.
     - When no live group holds one any more (staff canceled the made-to-order group, or the buyer did
       while the order was only `paid`), nothing is left that is the shop's work, so the whole order
       is cancelled as above and the record names what the payment still owed back.
     - An edge the flag cannot see: when the eligible groups are already cancelled but the made-to-order
       group is live, the button still shows (the order's lines are frozen) and a second withdrawal
-      answers `RETURN_NOTHING_TO_CANCEL`.
+      answers `RETURN_NOTHING_TO_CANCEL`. The buyer reads that there is nothing more to cancel and
+      that they can write about what is left; staff recording one are told to cancel the whole order.
     - A group that ships between the read and the cancel is refused by the cancel and that refusal is the
       answer; the shipped group stays returnable.
 - `OrderActions.withdraw` is `false` on an order made only of excluded goods (`withdrawBlocked:

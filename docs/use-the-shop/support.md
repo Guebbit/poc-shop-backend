@@ -202,7 +202,8 @@ a gesture, a goodwill **Refund**. A bank dispute is different: it arrives from t
 The law accepts any clear statement, and counts it from the day it was **sent**, not the day you read
 it. On the order press **Record withdrawal**, give the day the buyer sent it and how (phone, email,
 letter, other). The shop then does everything their own button does, and emails them the day they
-stated it and the day you recorded it: their proof.
+stated it and the day you recorded it: their proof. On an order in progress from which nothing has
+left, made-to-order goods stay: the email tells the buyer which ones.
 
 The shop asks you to confirm your password first: it is a legal record, and before dispatch it
 cancels the order and sends the money back (that needs the refund and order keys, which the

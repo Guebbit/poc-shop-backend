@@ -24,10 +24,10 @@ Fixed `ObjectId` values keep the data repeatable and predictable across resets, 
 
 The runner lives in `scenarios/apply.ts` and uses the Mongoose repository layer (not raw Mongo), so pre-save hooks such as password hashing run normally. Like the server, `scenario:apply` waits at most `WEB_SERVER_SELECTION_TIMEOUT_MS` (5 s) for a reachable Mongo.
 
-| Script                                | What it does                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `npm run scenario:apply [name]`       | Seed an empty database with a scenario (`furnished` by default, or `blank`) |
-| `npm run scenario:apply:reset [name]` | Empty the database first, then seed                                         |
+| Script                                | What it does                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `npm run scenario:apply [name]`       | Seed an empty database with a scenario (`shop` by default, or `furnished`, or `blank`) |
+| `npm run scenario:apply:reset [name]` | Empty the database first, then seed                                                    |
 
 ## Conformance is a test, not a build step
 
