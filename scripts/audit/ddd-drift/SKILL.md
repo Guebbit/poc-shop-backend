@@ -44,8 +44,8 @@ with, and a hand-kept fix is the whole point.
 
 ## Tier words (D9)
 
-The boilerplate ships in three tiers: `empty`, `core` and `shop`. Core adds ten modules to empty and
-drops `admin-key`; the shop adds the shop modules.
+The boilerplate ships in three tiers: `empty`, `core` and `shop`. Core adds the modules of its row below to
+empty and drops `admin-key`; the shop adds the shop modules.
 A file shared by the tiers reads the same on each, and neither lint nor `tsc` reads words. A comment
 in `src/kernel` that names `orders` is true on the shop tier and false on the other two. The rule is
 `docs/understand/branches-and-forks.md#no-shop-words-in-core-modules`.
@@ -88,15 +88,11 @@ tier lacks, and a name worded "on a tier that has …" there is the house form.
 
 ### The parity of the shared files
 
-Words are one half of "a shared file reads the same on each tier". The other half is a script:
-`npm run audit:tier-parity` compares `src/` outside the modules, `scripts/`, `shared/` and the root
-files across the tier branches (`main`, `core`, `demo-shop`), minus what
-`scripts/audit/tier-parity/tier-parity.yaml` allows with a reason. It needs those three branches in
-this checkout; a missing one stops it, and the report says `not run` and why.
-
-Paste its output as a _Tier parity_ section of the report. Every unexplained difference is a
-candidate for step 3: judge it against `docs/understand/branches-and-forks.md`. A stale allow-list
-entry is a finding too. The script reports, it never edits a branch.
+Words are one half of "a shared file reads the same on each tier". The other half is the files themselves:
+`git diff --stat boilerplate/core main -- src scripts shared ':!src/modules'` lists the shared files the shop holds
+differently from core (`boilerplate` is the remote of `boilerplate-node-backend`; without the ref, the report says
+`not run`).
+A difference is fine when only the shop's own modules need it. Else it is a finding: the change belongs on core.
 
 ## The drift classes
 

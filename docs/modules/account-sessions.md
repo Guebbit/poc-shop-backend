@@ -75,8 +75,9 @@ document shape — that is what keeps `kernel` below `modules` in the tier order
 
 ::: warning Two failures that are not the same failure
 A **bad token** rejects. A **valid token whose user is gone** resolves `undefined`. The guard turns
-that distinction into the same `401` for both (the miss reason is what is counted and audited), so
-the answer never tells an attacker whether an account exists.
+that distinction into the same `401` for both, so the answer never tells an attacker whether an
+account exists. Only the trail tells them apart: a miss under its own reason, counted; a gone user
+as `nobody`, logged only (a stream opened by cookie logs `not_authenticated`).
 :::
 
 ## `jwt` mode: two tokens, two lifetimes, two homes {#jwt-mode-two-tokens-two-lifetimes-two-homes}
@@ -326,14 +327,16 @@ A response that already carries a `Set-Cookie` (the dead-session clear `getAuth`
 ## Why the SSE endpoints authenticate by cookie
 
 `EventSource` — the only way a browser consumes SSE — **cannot set request headers**. That is a
-limitation of the browser API, not an oversight, so `isAuth`, which reads `Authorization: Bearer`,
-can never be satisfied by an SSE connection.
+limitation of the browser API, not an oversight, so in `jwt` mode, where a
+session is read only from `Authorization: Bearer`, `isAuth` can never be satisfied by an SSE
+connection.
 
 What `EventSource` does send, given `withCredentials: true`, is cookies, and this app already
-issues an `HttpOnly` refresh cookie at login. So `requirePermissionViaCookie` takes the same
-action and subject every other guard takes and verifies that cookie exactly as `POST /account/refresh`
-does — signature **and** presence on the user document — so a revoked or
-logged-out token is rejected, not merely an expired one.
+issues an `HttpOnly` session cookie at login (`__Host-session`: the refresh token in `jwt` mode, the
+session id in `cookie` mode). So `requirePermissionViaCookie` takes the same
+action and subject every other guard takes and checks that cookie against its stored
+`sessions` row (in `jwt` mode the token's signature too), so a revoked or logged-out session is
+rejected, not merely an expired one.
 
 A stream of the caller's own data (a per-user stream) asks no rule, only a signed-in
 account, so it mounts `requireSessionViaCookie`: the same cookie check, no rule. Its 30-second

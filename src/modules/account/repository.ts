@@ -583,13 +583,15 @@ const spendVerificationToken = (
  *
  * @param userId - the account
  * @param types - the kinds to remove
+ * @param session - the transaction the removal joins, if any
  */
 const removeVerificationTokens = (
     userId: string,
-    types: readonly VerificationTokenType[]
+    types: readonly VerificationTokenType[],
+    session?: ClientSession
 ): Promise<void> =>
     verificationTokenModel
-        .deleteMany({ userId: toObjectId(userId), type: { $in: [...types] } })
+        .deleteMany({ userId: toObjectId(userId), type: { $in: [...types] } }, { session })
         .exec()
         .then(() => undefined);
 
@@ -612,22 +614,6 @@ const lastVerificationTokenSentAt = (
         .then((row) => row?.sentAt);
 
 /**
- * The accounts holding a live token of this kind — the nightly previous-email sweep keeps exactly
- * these, since their undo link still works.
- *
- * @param type - the kind
- * @param now - the moment to compare expiry against
- */
-const userIdsWithLiveVerificationToken = (
-    type: VerificationTokenType,
-    now: Date
-): Promise<string[]> =>
-    verificationTokenModel
-        .distinct('userId', { type, expiresAt: { $gt: now } })
-        .exec()
-        .then((ids) => ids.map(String));
-
-/**
  * Delete every token an account holds — what a hard account deletion owes this collection.
  *
  * @param userId - the erased account
@@ -646,7 +632,6 @@ export const verificationTokenRepository: {
     spend: typeof spendVerificationToken;
     removeOfTypes: typeof removeVerificationTokens;
     lastSentAt: typeof lastVerificationTokenSentAt;
-    userIdsWithLive: typeof userIdsWithLiveVerificationToken;
     removeAll: typeof removeAllVerificationTokens;
 } = {
     issue: issueVerificationToken,
@@ -654,7 +639,6 @@ export const verificationTokenRepository: {
     spend: spendVerificationToken,
     removeOfTypes: removeVerificationTokens,
     lastSentAt: lastVerificationTokenSentAt,
-    userIdsWithLive: userIdsWithLiveVerificationToken,
     removeAll: removeAllVerificationTokens
 };
 

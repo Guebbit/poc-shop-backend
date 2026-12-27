@@ -23,10 +23,10 @@ import {
 } from '@infrastructure/surfaces/create-search-controller';
 
 /**
- * Extends the orval-generated `SearchProductsBody` (kept in sync with openapi.yaml), coercing
- * page/pageSize from strings since GET carries them as query text, not JSON
- * numbers, and reading a blank price bound as absent. `page`/`pageSize` come from the shared schemas so all four search endpoints agree on
- * what's legal; absent stays absent, since `normalizePagination` owns the defaults.
+ * Extends the orval-generated `SearchProductsBody` (kept in sync with openapi.yaml), reading a blank
+ * price bound as absent. `page`/`pageSize` come from the shared schemas so all four search endpoints
+ * agree on what's legal; the search factory decodes their GET text. Absent stays absent, since
+ * `normalizePagination` owns the defaults.
  */
 const searchProductsQuerySchema = SearchProductsBody.extend({
     page: pageSchema,

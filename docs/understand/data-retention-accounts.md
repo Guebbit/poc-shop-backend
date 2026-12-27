@@ -98,14 +98,16 @@ person restored and an erased one comes back:
 
 ## The previous email after a change
 
-A confirmed email change keeps the old address in `previousEmail`, for one purpose: the 7-day undo
-link mailed to that old address. When the link lapses the purpose is over, so the address goes.
+A confirmed change of a proved address keeps the old one in `previousEmail`, for one purpose: the
+7-day undo link mailed to it, and the [reservation that protects that link](../modules/account-proof-and-export.md#undo-window).
+Two dates go with it: `emailUndoUntil`, when the window ends, and `emailChangeRequestedAt`, the first
+request of the run of links. When the window ends the purpose is over, so all three go.
 
-- **Who clears it:** the nightly `reap:previous-emails` job, under its own lease.
-  It unsets `previousEmail` on every account that holds one and has no live undo token.
-- **Why that test:** the link's own expiry is the window, so the clock is the one the user was told.
-  A link that was spent or revoked ends the window early, and the same test catches that too.
-- **The undo itself** still clears it at once; the sweep only covers the case nobody undid.
+- **Who clears them:** the nightly `reap:previous-emails` job, under its own lease. It also drops a
+  change still waiting at that date, and a `previousEmail` that has no date.
+- **Why that test:** `emailUndoUntil` is never earlier than the link's own end, so the clock is the one
+  the user was told.
+- **The undo itself** clears them at once; the sweep only covers the case nobody undid.
 
 The states are in [Proving an address](../modules/account.md#proving-an-address).
 
@@ -139,8 +141,9 @@ flowchart LR
 The ledger is a layer of one design, not a rival of the standards: a deletion concept (this page,
 ISO/IEC 27555), a ledger that outlives the backups, a quarantine restore (SDM Baustein 60, M60.S10:
 erase again **immediately, before use**) and a restoration log (ISO/IEC 27701). The earlier
-`auditlogs` and Loki sources are no longer-lived than the backups (180 days and 7 by default), which is why
-they are only the fallback for a lost host together with a lost newest snapshot.
+`auditlogs` and Loki sources are no ledger: a restore rolls the trail back, and log lines are no list to
+replay (180 days each by default, the audit lines being the ones Loki keeps that long). So they are only
+the fallback for a lost host together with a lost newest snapshot.
 
 **Deletion locks.** The ledger also records `scheduled` (with the promised `purgeAt`, stored so a
 changed grace setting cannot move it) and `canceled`. After a restore the latest event per account wins:

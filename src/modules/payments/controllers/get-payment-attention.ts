@@ -9,7 +9,7 @@ import { pageSchema, pageSizeSchema } from '@infrastructure/http/schemas';
 import { createSearchController } from '@infrastructure/surfaces/create-search-controller';
 import { paymentService } from '../services';
 
-/** The generated query schema, with `page` and `pageSize` read as the query-string text they are. */
+/** The generated query schema with the shared `page`/`pageSize`; the search factory decodes their text. */
 const listAttentionQuerySchema = ListPaymentAttentionQueryParams.extend({
     page: pageSchema,
     pageSize: pageSizeSchema

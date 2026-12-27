@@ -12,7 +12,17 @@
 
 import path from 'node:path';
 import { ConfigError, defineConfig } from '@infrastructure/config/define';
-import { choice, csv, email, flag, int, secret, text } from '@infrastructure/config/fields';
+import {
+    choice,
+    csv,
+    email,
+    flag,
+    int,
+    parseBooleanWord,
+    secret,
+    text,
+    type Presence
+} from '@infrastructure/config/fields';
 import type { Environment } from '@infrastructure/config/store';
 import { sharedDefaults } from '@infrastructure/config/defaults.generated';
 
@@ -83,6 +93,29 @@ export const supportEmail = (): string => {
 /** The mail slice's parsed values: what a transport is asked about itself. */
 export type MailConfig = ReturnType<typeof mailConfig>;
 
+/**
+ * Whether no broker URL is assembled from parts: `NODE_RABBITMQ_URL` carries its own login, no port
+ * means no broker, and a switched-off queue dials nothing. Blank is unset, as in the fields.
+ *
+ * @param environment - the environment being judged at boot
+ */
+const buildsNoBrokerUrl = (environment: Environment): boolean =>
+    Boolean(environment.NODE_RABBITMQ_URL?.trim()) ||
+    !environment.NODE_RABBITMQ_PORT?.trim() ||
+    parseBooleanWord(environment.NODE_RABBITMQ_ENABLED ?? '') === false;
+
+/**
+ * RabbitMQ's shipped login is `guest`/`guest`. It is right on a developer machine, so it stays the
+ * default below; a deployment that builds its URL from parts must name its own. `minLength: 1`
+ * because an UNSET value would become that default.
+ */
+const OWN_BROKER_LOGIN: Presence = {
+    minLength: 1,
+    placeholder: 'guest',
+    productionOnly: true,
+    skipWhen: buildsNoBrokerUrl
+};
+
 /** RabbitMQ: the connection, and the retry policy every queue inherits. */
 export const queueConfig = defineConfig({
     name: 'queue',
@@ -90,15 +123,22 @@ export const queueConfig = defineConfig({
         NODE_RABBITMQ_URL: text({ sensitive: true }),
         NODE_RABBITMQ_HOST: text({ default: '127.0.0.1' }),
         NODE_RABBITMQ_PORT: int({ min: 1, max: 65_535 }),
-        NODE_RABBITMQ_USER: text({ default: 'guest' }),
-        NODE_RABBITMQ_PASSWORD: text({ default: 'guest', sensitive: true }),
+        NODE_RABBITMQ_USER: text({ default: 'guest', required: OWN_BROKER_LOGIN }),
+        NODE_RABBITMQ_PASSWORD: text({
+            default: 'guest',
+            sensitive: true,
+            required: OWN_BROKER_LOGIN
+        }),
         NODE_RABBITMQ_ENABLED: flag({ default: true }),
         NODE_QUEUE_MAX_ATTEMPTS: int({ default: 5, min: 1 }),
         NODE_QUEUE_RETRY_DELAY_SECONDS: int({ default: 30, min: 1 })
     }
 });
 
-/** Redis: the connection shared by the cache and the rate limiter, and the cache's own switches. */
+/**
+ * Redis: the response cache's connection and its switches. The rate limiter and the single-use
+ * claims have their own (`NODE_RATE_LIMIT_REDIS_URL`).
+ */
 export const redisConfig = defineConfig({
     name: 'redis',
     shape: {
@@ -166,8 +206,14 @@ export const outboundConfig = defineConfig({
         ).map((port) => `NODE_OUTBOUND_ALLOWED_PORTS has ${port}, which is not a port number`)
 });
 
-/** The shortest HMAC secret an ALTCHA challenge may be signed with, in characters. */
-export const ALTCHA_SECRET_MIN_LENGTH = 16;
+/**
+ * Whether the ALTCHA secret is not needed: any provider but `altcha`. Reads the raw selector the
+ * way its own field does (trimmed, lower-cased); an unset one is `none`.
+ *
+ * @param environment - the environment being judged at boot
+ */
+const usesNoAltcha = (environment: Environment): boolean =>
+    (environment.NODE_ANTIBOT_PROVIDER?.trim().toLowerCase() ?? 'none') !== 'altcha';
 
 /** The anti-abuse ladder: email policy, and the human-challenge provider with its credentials. */
 export const antibotConfig = defineConfig({
@@ -177,7 +223,12 @@ export const antibotConfig = defineConfig({
         NODE_ANTIBOT_EMAIL_POLICY: choice(['off', 'disposable', 'mx'], { default: 'off' }),
         NODE_ANTIBOT_EMAIL_ALLOWLIST: csv({ case: 'lower' }),
         NODE_ANTIBOT_EMAIL_DENYLIST_EXTRA: csv({ case: 'lower' }),
-        NODE_ANTIBOT_ALTCHA_SECRET: text({ sensitive: true }),
+        NODE_ANTIBOT_ALTCHA_SECRET: secret({
+            minLength: 16,
+            minBytes: 32,
+            placeholder: 'your-altcha-signing-secret-here',
+            skipWhen: usesNoAltcha
+        }),
         NODE_ANTIBOT_ALTCHA_COST: int({ default: 100_000, min: 1 }),
         NODE_ANTIBOT_TURNSTILE_SITE_KEY: text(),
         NODE_ANTIBOT_TURNSTILE_SECRET: text({ sensitive: true })
@@ -187,10 +238,6 @@ export const antibotConfig = defineConfig({
          * Selecting a provider is a choice; selecting one without its secret is not. It would
          * throw on the first guarded request — a signup outage that reads as a bug.
          */
-        if (config.NODE_ANTIBOT_PROVIDER === 'altcha')
-            return (config.NODE_ANTIBOT_ALTCHA_SECRET ?? '').length < ALTCHA_SECRET_MIN_LENGTH
-                ? ['NODE_ANTIBOT_ALTCHA_SECRET']
-                : [];
         if (config.NODE_ANTIBOT_PROVIDER === 'turnstile')
             return [
                 ...(config.NODE_ANTIBOT_TURNSTILE_SITE_KEY

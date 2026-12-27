@@ -7,7 +7,15 @@
  * text, so subject and message are required of a contact message only.
  */
 import { taskModel, taskSchema } from '@modules/tasks/model';
-import { TaskKind, TaskStatus } from '@types';
+import {
+    TaskKind,
+    TaskStatus,
+    TaskOpenedDomainEventPayloadSchema,
+    TaskOverdueDomainEventPayloadSchema,
+    TaskDueSoonDomainEventPayloadSchema,
+    TaskAssignedDomainEventPayloadSchema,
+    TaskClosedDomainEventPayloadSchema
+} from '@types';
 import {
     defaultOf,
     enumOf,
@@ -113,5 +121,21 @@ describe('taskSchema', () => {
          * produces an index that silently never deletes anything.
          */
         expect(indexSpecs(taskSchema)).toContain('closedAt_1: closedAt+1');
+    });
+});
+
+describe('the task events’ links', () => {
+    it.each([
+        ['opened', TaskOpenedDomainEventPayloadSchema],
+        ['overdue', TaskOverdueDomainEventPayloadSchema],
+        ['due soon', TaskDueSoonDomainEventPayloadSchema],
+        ['assigned', TaskAssignedDomainEventPayloadSchema],
+        ['closed', TaskClosedDomainEventPayloadSchema]
+    ])('refuses a fourth link on the %s event, and takes three', (_event, schema) => {
+        const { links } = schema.shape;
+        const link = { type: 'order', id: '1' };
+
+        expect(links.safeParse([link, link, link]).success).toBe(true);
+        expect(links.safeParse([link, link, link, link]).success).toBe(false);
     });
 });

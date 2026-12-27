@@ -26,16 +26,10 @@ import {
     spendLiveToken
 } from './tokens';
 import { withTransaction } from '@infrastructure/runtime/database';
-import { logger } from '@infrastructure/adapters/logger';
-import { announceWithin, nudgeOutbox } from '@kernel/outbox';
 import { verifyRequestEmail, recipientLocale, greetableName } from '../emails';
 import { sendAccountMail } from './mail';
-import { revokeFor, purgePendingLinks, sessionsRevokedAnnouncement } from './revocation';
-import {
-    EMAIL_VERIFY_TOKEN_TYPE,
-    EMAIL_CHANGE_TOKEN_TYPE,
-    EMAIL_CHANGE_UNDO_TOKEN_TYPE
-} from '../token-types';
+import { revokeFor } from './revocation';
+import { EMAIL_VERIFY_TOKEN_TYPE, EMAIL_CHANGE_TOKEN_TYPE } from '../token-types';
 
 import { generateSuccess, generateReject } from '@infrastructure/http/response';
 import { cooldownRemaining, resendTooSoon } from '../cooldown';
@@ -47,7 +41,7 @@ import type { EmailVerificationRequested } from '@types';
 import { recordAudit } from '@infrastructure/observability/audit';
 import type { AuditAction } from '@infrastructure/observability/audit';
 import { accountAuditActions } from '../audit';
-import { emailChangeNext, emailChangeStateOf, undoRestoresPreviousEmail } from '../domain';
+import { emailChangeNext, emailChangeStateOf } from '../domain';
 import { auditRefusedWrite, recordAccountAudit, withOwnAccount } from './caller';
 import { StaleProofError } from '../session/mint-guard';
 import { sessionEnded } from '../domain/epoch';
@@ -79,18 +73,28 @@ const VERIFICATION_TARGETS: Record<
  * is the one that works". Both kinds share a lifetime, tunable because the safe direction is
  * SHORTER and how long an unclaimed mailbox stays trustworthy is a deployment's call.
  *
+ * A waiting email change ends with its undo link, so its confirmation link never outlives that.
+ *
  * @param userId - the account
  * @param type - which address the link proves
- * @param session - the transaction the link commits with, if any
+ * @param options - `session`: the transaction the link commits with; `endsAt`: the latest moment
+ *   the link may work to
  * @returns the plaintext token
  * @internal Mints a link for any account; only this module's flows may, so it stays off `accountService`.
  */
 export const issueVerificationLink = (
     userId: string,
     type: VerifyLinkType,
-    session?: ClientSession
-): Promise<string> =>
-    issueToken(userId, type, accountConfig().NODE_EMAIL_VERIFY_TTL_MS, { session });
+    { session, endsAt }: { session?: ClientSession; endsAt?: Date } = {}
+): Promise<string> => {
+    const ttlMs = accountConfig().NODE_EMAIL_VERIFY_TTL_MS;
+    return issueToken(
+        userId,
+        type,
+        endsAt ? Math.min(ttlMs, endsAt.getTime() - Date.now()) : ttlMs,
+        { session }
+    );
+};
 
 /**
  * Enqueue the mail that carries an issued link.
@@ -282,12 +286,13 @@ export const resendPendingEmailVerificationFor = (
 ): Promise<ResponseSuccess<EmailVerificationRequested> | ResponseReject> =>
     withOwnAccount(userId, (user) => {
         const { pendingEmail } = user;
-        if (emailChangeNext(emailChangeStateOf(user), 'resend') === undefined || !pendingEmail)
+        const state = emailChangeStateOf(user, new Date());
+        if (emailChangeNext(state, 'resend') === undefined || !pendingEmail)
             return generateSuccess<EmailVerificationRequested>({ resendAfter: 0 }, 200);
 
         // The recipient is the stored pending address.
         return pacedSend(user, EMAIL_CHANGE_TOKEN_TYPE, pendingEmail, context, () =>
-            issueVerificationLink(user.id, EMAIL_CHANGE_TOKEN_TYPE)
+            issueVerificationLink(user.id, EMAIL_CHANGE_TOKEN_TYPE, { endsAt: user.emailUndoUntil })
                 .then((token) =>
                     withdrawIfSessionsEnded(user.id, context.sessionEpoch, token).then(() =>
                         mailVerificationLink(user, context, EMAIL_CHANGE_TOKEN_TYPE, token)
@@ -334,8 +339,10 @@ export const markVerified = (user: UserDocument): void => {
  * @param context - the caller context, for the audit record
  * @param action - which flow this proof completes
  * @returns `user`, unchanged — so callers can keep chaining on it
+ * @internal Records a proof its caller made; only this module's link flows may, so it stays off
+ *   `accountService`.
  */
-const auditProvenAddress = (
+export const auditProvenAddress = (
     user: UserDocument,
     context: CallerContext,
     action: AuditAction
@@ -354,83 +361,9 @@ const auditProvenAddress = (
  * @param user - the link's holder, loaded with credentials (`pendingEmail`)
  */
 const swappableEmail = (user: UserDocument): string | undefined =>
-    emailChangeNext(emailChangeStateOf(user), 'confirm') === undefined
+    emailChangeNext(emailChangeStateOf(user, new Date()), 'confirm') === undefined
         ? undefined
         : user.pendingEmail;
-
-/**
- * The write of an undo link: put the account back as it was before the change. While the change is
- * still pending it is canceled; once the new address was confirmed the previous one is restored.
- * Nothing to undo (the change was already canceled) is not an error: the account is as the caller
- * wants it.
- *
- * Reads the account INSIDE the transaction: whether the change was confirmed is decided from what
- * is stored now, not from a copy taken before the spend. A confirmation that lands between the
- * link's lookup and the spend must be restored, not skipped.
- *
- * @param userId - the link's holder
- * @param session - the transaction that also deletes the link
- * @returns the saved account, or `undefined` when it no longer exists
- * @throws a duplicate-key error when another account took the previous address since
- */
-const undoWrite = (userId: string, session: ClientSession): Promise<UserDocument | undefined> =>
-    accountUserService.findByIdWithCredentials(userId, session).then((fresh) => {
-        if (!fresh) return undefined;
-
-        return undoRestoresPreviousEmail(emailChangeStateOf(fresh))
-            ? accountUserService.restorePreviousEmail(fresh, session)
-            : accountUserService.cancelPendingEmail(fresh, session);
-    });
-
-/**
- * End the sessions for an undone email change and say so, inside the caller's transaction: the
- * epoch moves, and the `account.sessions_revoked` row carries the value stored.
- *
- * @param userId - the account
- * @param session - the transaction both writes join
- */
-const revokeForUndo = (userId: string, session: ClientSession): Promise<Date> =>
-    announceWithin(
-        session,
-        (own) => accountUserService.bumpSessionEpoch(userId, new Date(), own),
-        (endedAt) => sessionsRevokedAnnouncement(userId, 'email-change-undo', endedAt)
-    );
-
-/**
- * Spend an undo link: epoch, event and restore in ONE transaction, so subscribers cannot read
- * the account before its old address is back. The event is written first: the relay sends one
- * account's rows in order, and a failing `user.profile_changed` consumer must not hold it back.
- *
- * When that does not go through (a refused restore, a link gone since the lookup), epoch and
- * event are written on their own: what a thief holds must stop working all the same.
- *
- * @param token - the token from the mailed link
- * @param userId - the link's holder
- * @returns the saved account, or `undefined` when this request did not win the spend
- * @throws the restore's own error; a failure of the stand-in revoke is only logged beside it
- */
-const spendUndoLink = (token: string, userId: string): Promise<UserDocument | undefined> => {
-    const revokeAlone = () =>
-        withTransaction((session) => revokeForUndo(userId, session)).then(() => nudgeOutbox());
-
-    return spendThen(EMAIL_CHANGE_UNDO_TOKEN_TYPE, token, (session) =>
-        revokeForUndo(userId, session).then(() => undoWrite(userId, session))
-    ).then(
-        (saved) => saved ?? revokeAlone().then(() => undefined),
-        (error: unknown) =>
-            revokeAlone()
-                .catch((revokeError: unknown) => {
-                    logger.error({
-                        message: 'Email undo failed, and so did ending the sessions.',
-                        userId,
-                        error: revokeError
-                    });
-                })
-                .then(() => {
-                    throw error;
-                })
-    );
-};
 
 /**
  * `POST /account/email-verification/confirm` — spend the verification link and mark the address
@@ -467,8 +400,8 @@ export const confirmEmailVerification = (
  * @param token - the token from the mailed link
  * @param context - the caller
  * @returns success, or a 422 for a link that is unknown, expired or already used
- * @throws a duplicate-key error when another account took the new address meanwhile; the link
- *   stays live
+ * @throws `EmailTakenError` when the new address is taken or reserved by now, or a
+ *   duplicate-key error when the unique index catches a race; the link stays live
  */
 export const confirmEmailChange = (
     token: string,
@@ -502,46 +435,3 @@ export const confirmEmailChange = (
                 .then(() => generateSuccess(undefined, 200));
         });
     });
-
-/**
- * `POST /account/email-change/undo` — spend the undo link mailed to the OLD address and put the
- * account back as it was. Refusals are recorded like every other flow's: the endpoint is public
- * and the token is the credential.
- *
- * Order: find, purge the pending links, {@link spendUndoLink}, then delete the session rows. The
- * links go first: a confirmation link left live would swap back in the address the owner just
- * refused. A failed restore (409) rolls the spend back, so the undo link stays live for a retry.
- *
- * Accepted limit: after a failed restore the account still holds the refused address, so the list
- * of what was revoked (names and public ids, no secret) is mailed there.
- *
- * @param token - the token from the mailed link
- * @param context - the caller
- * @returns success, or a 422 for a link that is unknown, expired or already used
- * @throws a duplicate-key error when another account took the previous address meanwhile
- */
-export const undoEmailChangeByToken = (
-    token: string,
-    context: CallerContext
-): Promise<ResponseSuccess<undefined> | ResponseReject> =>
-    findLiveToken(EMAIL_CHANGE_UNDO_TOKEN_TYPE, token).then((user) =>
-        user
-            ? purgePendingLinks(user.id)
-                  .then(() => spendUndoLink(token, user.id))
-                  // Restored or not, the rows go (and any link asked for meanwhile).
-                  .finally(() => revokeFor('email-change-undo', user.id))
-                  .then((saved) =>
-                      saved
-                          ? auditProvenAddress(
-                                saved,
-                                context,
-                                accountAuditActions.AUTH_EMAIL_CHANGE_UNDONE
-                            ).then(() => generateSuccess(undefined, 200))
-                          : refuseLink(
-                                context,
-                                'email_change_undo',
-                                'account.email-change.token-not-found'
-                            )
-                  )
-            : refuseLink(context, 'email_change_undo', 'account.email-change.token-not-found')
-    );

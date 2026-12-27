@@ -135,7 +135,7 @@ describe('the notifications stream', () => {
     it('opens as an event stream that no proxy may buffer', () => {
         const fake = open('user-1');
 
-        expect(fake.headers['Content-Type']).toBe('text/event-stream');
+        expect(fake.headers['Content-Type']).toBe('text/event-stream; charset=utf-8');
         expect(fake.headers['Cache-Control']).toBe('no-store, no-transform');
         expect(fake.headers.Connection).toBe('keep-alive');
     });

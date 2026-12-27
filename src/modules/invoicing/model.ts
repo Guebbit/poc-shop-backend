@@ -13,7 +13,8 @@
 
 import { model, Schema, Types } from 'mongoose';
 import type { Document, Model } from 'mongoose';
-import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
+import { moneyPath } from '@infrastructure/persistence/money-field';
+import { decimalPlugin } from '@infrastructure/persistence/decimal-field';
 import { applySerialization } from '@infrastructure/persistence/serialize';
 import {
     OrderVatCategory,
@@ -407,9 +408,9 @@ const invoiceSchema = new Schema<InvoiceDocument, InvoiceModel>(
 );
 
 /**
- * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/money-field`.
+ * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/decimal-field`.
  */
-invoiceSchema.plugin(moneyPlugin);
+invoiceSchema.plugin(decimalPlugin);
 
 /**
  * One LIVE invoice per order — `repository.ts`'s own duplicate-key guard is what makes a redelivered
@@ -461,9 +462,9 @@ const creditNoteSchema = new Schema<CreditNoteDocument, CreditNoteModel>(
 );
 
 /**
- * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/money-field`.
+ * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/decimal-field`.
  */
-creditNoteSchema.plugin(moneyPlugin);
+creditNoteSchema.plugin(decimalPlugin);
 
 /**
  * One credit note per REFUND — `PAYMENT_REFUNDED` is fired from an at-most-once write, but the
@@ -543,7 +544,7 @@ const debitNoteSchema = new Schema<DebitNoteDocument, DebitNoteModel>(
     { timestamps: true }
 );
 
-debitNoteSchema.plugin(moneyPlugin);
+debitNoteSchema.plugin(decimalPlugin);
 
 /** One debit document per credit note: a note is reversed once, and a lost race aborts on this index. */
 debitNoteSchema.index(

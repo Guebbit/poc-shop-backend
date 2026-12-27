@@ -14,9 +14,9 @@ import { pageSchema, pageSizeSchema } from '@infrastructure/http/schemas';
 import { createSearchController } from '@infrastructure/surfaces/create-search-controller';
 
 /**
- * Extends the orval-generated SearchOrdersBody with page/pageSize coerced from query-string text.
- * Both come from `@infrastructure/http/schemas` so every search endpoint agrees on what's legal;
- * an absent value stays absent for `normalizePagination` to default.
+ * Extends the orval-generated SearchOrdersBody with the shared `page`/`pageSize` schemas, so every
+ * search endpoint agrees on what's legal; the search factory decodes the GET form's text. An absent
+ * value stays absent for `normalizePagination` to default.
  */
 export const searchOrdersQuerySchema = SearchOrdersBody.extend({
     page: pageSchema,

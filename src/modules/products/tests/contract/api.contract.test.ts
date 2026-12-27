@@ -97,7 +97,7 @@ describe('GET /products', () => {
      * rewrote an out-of-range request instead of rejecting it was advertising a limit it never
      * applied. Every search endpoint now answers the same way — see @infrastructure/http/schemas.
      */
-    it.each(['pageSize=500', 'page=0', 'page=abc', 'page=1.5'])(
+    it.each(['pageSize=500', 'page=0', 'page=abc', 'page=1.5', 'page='])(
         'rejects out-of-range pagination (%s)',
         async (queryString) => {
             const response = await api().get(`/products?${queryString}`);
@@ -107,10 +107,11 @@ describe('GET /products', () => {
         }
     );
 
-    // A blank value is what a form submits for an untouched field, not an attempt to set one.
-    it('treats blank pagination as absent rather than invalid', async () => {
+    // A blank value is what a form submits for an untouched field. `page` is a non-nullable integer
+    // in the contract, so only `pageSize` reads a blank one as absent.
+    it('treats a blank pageSize as absent rather than invalid', async () => {
         await createProduct();
-        const response = await api().get('/products?page=&pageSize=');
+        const response = await api().get('/products?pageSize=');
 
         expect(response.status).toBe(200);
         expect(response.body.meta.page).toBe(1);

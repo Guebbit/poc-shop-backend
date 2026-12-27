@@ -15,10 +15,11 @@ proves the address a `POST /account/email-change` request has **asked for**. The
 `verificationtokens.type` values (`verify` and `email-change`), and neither can do the other's work: a signup
 token that could swap in a `pendingEmail` would be an account takeover with an extra step.
 
-The old address gets a one-time **undo link** in its notice, valid for 7 days from the request and
-kept through a password change (a password change purges every other pending one-time token, not
-this one). Only the newest request's link lives. While the change is pending the undo cancels it;
-once the new address was confirmed it restores `previousEmail`, a field written at the swap. Either
+A **proved** old address (`verifiedAt` set) gets a one-time **undo link** in its notice, valid for
+7 days from the request and kept through a password change (a password change purges every other
+pending one-time token, not this one). Only the newest request's link lives. While the change is
+pending the undo cancels it; once the new address was confirmed it restores `previousEmail`, a field
+written at the swap. While that link lives, [nobody can take it away](#undo-window). Either
 way every session ends, and `api-keys` and `personal-tokens` revoke the keys and tokens the person
 made: the owner is saying the change was not theirs. The sessions end in the restore's own
 transaction, so the list of what was revoked is mailed to the restored address. A restore refused
@@ -28,7 +29,8 @@ a confirm or undo link and the address write commit in one transaction
 ([Spending a link](./account-sessions.md#spending-a-link)): a 409 on the restore or the swap
 leaves the link live, so it can be followed again once the address is free. The undo reads the
 account inside that transaction and decides cancel-or-restore from that fresh copy, so a
-confirmation racing it is restored, not skipped.
+confirmation racing it is restored, not skipped. The undo also takes back the ways in:
+[what it takes away](#undo-reclaims).
 
 A change never writes `user.email` directly. It parks the requested address in `pendingEmail`, so
 the account keeps its current, proven address — and its `verified` flag, which describes that
@@ -37,19 +39,82 @@ in one transaction, under the request's session epoch
 ([credential writes](./account-sessions-cookie.md#credential-writes)), and mails them after the
 commit: sessions that end meanwhile leave neither a pending address nor a live link.
 
+### What the undo takes away {#undo-reclaims}
+
+Whoever changed the address passed a fresh sign-in, so they may know the password, or have added a
+way in of their own. All of this commits in the same transaction as the restore, also when the
+change was already cancelled and nothing is left to restore (`services/email-change-undo.ts`):
+
+| What                    | Rule                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Password                | Removed, not replaced by a random one: with none, "Confirm it's you" mails a code instead.                                                                                                                                                                                                              |
+| Google and GitHub links | All disconnected, whenever they were connected. The owner connects theirs again from the profile.                                                                                                                                                                                                       |
+| Authenticator app       | Removed only when the account had none before the first change request (`authenticatorEnabledAt >= emailChangeRequestedAt`; a replacement keeps the older date), with its backup codes and the wrong-code lockout. Never on a [staff account](./account-two-factor.md#staff-need-an-authenticator-app). |
+| Emailed codes           | Kept: they go to the restored address.                                                                                                                                                                                                                                                                  |
+| One-time links          | The pending ones are deleted and one password-reset link is made.                                                                                                                                                                                                                                       |
+
+```mermaid
+flowchart TB
+    U["undo link followed"] --> T{"does the transaction commit?"}
+    T -->|"no, a 409 among others"| F["sessions, keys, tokens and links end<br/><i>password, sign-ins and app stay, no mail</i>"]
+    T -->|yes| D["address back · password removed<br/>providers disconnected · new app removed"]
+    D --> M["mail: choose a new password<br/><i>to the restored address, urgent</i>"]
+    M --> A["session rows and links deleted,<br/>then the audit rows"]
+
+    classDef step fill:#dbeafe,stroke:#2563eb,color:#111827;
+    classDef warn fill:#fee2e2,stroke:#dc2626,color:#111827;
+    classDef done fill:#ccfbf1,stroke:#0f766e,color:#111827;
+    class U,D,A step;
+    class F warn;
+    class M done;
+```
+
+The mail is `account.email-change-undone`: the link to choose a password (the reset link's own
+lifetime; "Forgot password" gives another), then one line per thing taken away or left, among them
+a scheduled deletion the owner can still cancel by signing in. The
+[sign-in method](./account-oauth.md#connected-accounts) and two-factor notices are not sent beside
+it. The audit trail gets `auth.email_change.undone`, one `auth.oauth.unlinked` per provider and, for
+a removed app, `auth.two_factor.disabled`, each of the last two with `reason: 'email-change-undo'`. The mail leaves
+first: with the link spent it is the only way in, so an audit row that cannot be written is logged
+and the undo stands.
+
+A "Forgot password" for the refused address, asked before the undo and issued after it, mails
+nothing: the reset request reads the account again and issues its link in one transaction.
+
+### While the undo link lives {#undo-window}
+
+Two dates on the account say it, with no read of another collection: `emailUndoUntil`, the end of
+the live link, and `emailChangeRequestedAt`, the first request of an unbroken run of links. An
+unproved address gets no link and neither date.
+
+- **Before the confirm** the change waits, and a second request is allowed. The waiting change ends
+  with its link: a resent confirmation link lives `min(24 hours, emailUndoUntil - now)`, and past
+  the date a resend does nothing and the same address can be asked for again.
+- **After the confirm** the account is frozen: a change request answers `409 EMAIL_CHANGE_FROZEN`
+  with the date. The old address is reserved for this account, so sign-up and `POST /users` answer
+  `409`, a Google or GitHub sign-up answers `account_exists`, and another account's request answers
+  `409 EMAIL_ALREADY_USED`. A change asked for before the reservation answers `409` at its confirm
+  and keeps its link.
+- **Past the date** all of it is open again, whether or not the nightly job has run.
+- A change that was already waiting when the two dates were introduced has neither. Once it is
+  confirmed, its undo answers `204` and restores nothing: the sessions end, the password and the
+  provider links go, an authenticator app stays, and the reset link is mailed to the address the
+  account holds then, the new one.
+
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 50}}}%%
 flowchart TB
     P["POST /account/email-change<br/><i>email: new@… · always a fresh session</i>"] --> C{"which address?"}
     C -->|"the current one"| O["409 EMAIL_ALREADY_CURRENT<br/><i>a pending change, if any, is untouched</i>"]
+    C -->|"any other, undo window open"| Z["409 EMAIL_CHANGE_FROZEN<br/><i>says until when</i>"]
     C -->|"the pending one"| O2["409 EMAIL_CHANGE_ALREADY_PENDING<br/><i>nothing mailed</i>"]
-    C -->|"taken by another account"| R["409 EMAIL_ALREADY_USED<br/><i>email or pendingEmail</i>"]
+    C -->|"taken by another account"| R["409 EMAIL_ALREADY_USED<br/><i>email, pendingEmail or reserved</i>"]
     C -->|"any other"| W["pendingEmail set<br/><i>replaces a pending one</i>"]
-    W --> N["notice → OLD address<br/><i>carries the 7-day undo link</i>"]
-    W --> V["verification link → NEW address<br/><i>email-change token · 24h</i>"]
+    W --> N["notice → OLD address<br/><i>proved: with the 7-day undo link</i>"]
+    W --> V["verification link → NEW address<br/><i>email-change token · 24h at most</i>"]
     V --> F["POST /account/email-change/confirm"]
     F --> S["pendingEmail → email<br/>verified = true<br/>refresh tokens revoked"]
-    N --> U["POST /account/email-change/undo<br/><i>cancels, or restores the old address and ends every session</i>"]
+    N --> U["POST /account/email-change/undo<br/><i>cancels, or restores, ends every session, removes the password and mails a new link</i>"]
     D["DELETE /account/email-change"] --> X["pendingEmail cleared<br/><i>no mail, no token</i>"]
     Q["POST /account/email-change/resend"] --> V2["fresh link → NEW address only<br/><i>the old link dies · 60 s cooldown</i>"]
 
@@ -57,12 +122,12 @@ flowchart TB
     classDef warn fill:#fee2e2,stroke:#dc2626,color:#111827;
     classDef done fill:#ccfbf1,stroke:#0f766e,color:#111827;
     class P,F,D,Q,U entry;
-    class R,N,O,O2 warn;
+    class R,N,O,O2,Z warn;
     class W,V,V2,S,X done;
 ```
 
-The flow has four states, read from `pendingEmail` and `previousEmail`, never stored. Which event
-applies in which state is one table, `domain/email-change.ts`; an event that does not apply is a
+The flow has three states, read from `pendingEmail`, `previousEmail`, `emailUndoUntil` and the
+clock, never stored. Which event applies in which state is one table, `domain/email-change.ts`; an event that does not apply is a
 no-op, not an error.
 
 ```mermaid
@@ -72,23 +137,20 @@ stateDiagram-v2
     pending --> pending: request, resend
     pending --> changed: confirm
     pending --> idle: cancel, undo
-    changed --> changedPending: request
     changed --> idle: undo, lapse
-    changedPending --> changedPending: request, resend
-    changedPending --> changed: confirm, cancel, undo
-    changedPending --> pending: lapse
 ```
 
-`lapse` is the end of the undo window: the nightly `reap:previous-emails` job clears `previousEmail`
-on an account with no live undo link. See
+`lapse` is the end of the undo window. The nightly `reap:previous-emails` job then clears
+`previousEmail`, both dates and a change still waiting. It also clears a `previousEmail` that has no
+date. See
 [the retention page](../understand/data-retention-accounts.md#the-previous-email-after-a-change).
 
 Three things in the flow above are decisions rather than mechanics:
 
 - **The notice goes to the old address when the change is _requested_, not when it completes.** A
-  warning that arrives before a takeover is a warning; one that arrives after is a receipt. It
-  carries no token and no link that acts — "this wasn't me" is a password change and a
-  logout-everywhere, both of which already exist.
+  warning that arrives before a takeover is a warning; one that arrives after is a receipt. To a
+  proved address it carries the undo link. To an unproved one it carries no link, only "Forgot
+  password", since a link there could hand the account to whoever holds a mistyped address.
 - **The email has its own door, not a field of the profile.** `POST /account/email-change {email}`
   sits behind an unconditional step-up (`sensitive`, plus an `otp` proof when a second factor is
   armed), where the profile edit (`PUT`/`PATCH /account`) asks for nothing and carries no `email`.
@@ -136,13 +198,14 @@ Three things in the flow above are decisions rather than mechanics:
 Collision is checked twice, because the two checks catch different things. At **request time**,
 the requested address is compared against every account's `email` _and_ `pendingEmail`. At **swap
 time**, the `users_email` and `users_pending_email` unique indexes catch whatever changed in the
-up-to-24-hours between the two.
+up-to-24-hours between the two. The third check is the [reservation](#undo-window), a
+`previousEmail` inside its window, read at both times through the `users_previous_email` index.
 
 ### How long each link and challenge lives
 
 | What                                | Lives                                                                                                                      |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| the new address's confirmation link | 24 hours                                                                                                                   |
+| the new address's confirmation link | 24 hours, or until the undo link ends if that is sooner                                                                    |
 | the old address's undo link         | 7 days                                                                                                                     |
 | the account restore link            | until `purgeAt` (`account-deletion.ts`)                                                                                    |
 | a login's two-factor challenge      | 5 minutes, 10 when a delivered factor (email) is armed, since the code must cross a mail queue (`two-factor-challenge.ts`) |

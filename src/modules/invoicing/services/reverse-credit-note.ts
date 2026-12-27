@@ -147,37 +147,31 @@ export const reverseCreditNote = (
     creditNoteId: string,
     context: CallerContext
 ): Promise<ResponseSuccess<OrderDocumentRow> | ResponseReject> =>
-    isObjectIdString(creditNoteId)
-        ? Promise.all([
-              findInvoiceForOrder(orderId),
-              invoicingRepository.findCreditNoteById(orderId, creditNoteId)
-          ]).then(([invoice, note]) => {
-              if (!invoice) return missingInvoice(orderId);
-              if (!note) return creditNoteNotIssued();
-              // The document's _id is minted before the transaction: the driver may re-run it.
-              const ids = { _id: new Types.ObjectId(), issuedAt: new Date() };
-              return withTransaction((session) => reverseWithin(invoice, note, ids, session))
-                  .catch(
-                      readWinner(() => invoicingRepository.findDebitNoteByCreditNoteId(note._id))
-                  )
-                  .then((result) => {
-                      if (typeof result === 'string') return refused(result);
-                      // A lost race reads back the winner's document, which is not this call's own.
-                      if (!result._id.equals(ids._id)) return refused('already-reversed');
-                      // A stamp event, when one was written, goes out now, not at the next sweep.
-                      nudgeOutbox();
-                      recordAudit(context, {
-                          action: invoicingAuditActions.ADMIN_CREDIT_NOTE_REVERSED,
-                          outcome: 'success',
-                          targetType: 'credit_note',
-                          targetId: creditNoteId,
-                          metadata: { orderId, debitNoteId: String(result._id) }
-                      });
-                      return generateSuccess(rowOf(result, { reversible: false }));
-                  });
-          })
-        : orderService
-              .getById(orderId)
-              .then((order) =>
-                  order ? creditNoteNotIssued() : generateReject(404, [t('orders.not-found')])
-              );
+    Promise.all([
+        findInvoiceForOrder(orderId),
+        isObjectIdString(creditNoteId)
+            ? invoicingRepository.findCreditNoteById(orderId, creditNoteId)
+            : null
+    ]).then(([invoice, note]) => {
+        if (!invoice) return missingInvoice(orderId);
+        if (!note) return creditNoteNotIssued();
+        // The document's _id is minted before the transaction: the driver may re-run it.
+        const ids = { _id: new Types.ObjectId(), issuedAt: new Date() };
+        return withTransaction((session) => reverseWithin(invoice, note, ids, session))
+            .catch(readWinner(() => invoicingRepository.findDebitNoteByCreditNoteId(note._id)))
+            .then((result) => {
+                if (typeof result === 'string') return refused(result);
+                // A lost race reads back the winner's document, which is not this call's own.
+                if (!result._id.equals(ids._id)) return refused('already-reversed');
+                // A stamp event, when one was written, goes out now, not at the next sweep.
+                nudgeOutbox();
+                recordAudit(context, {
+                    action: invoicingAuditActions.ADMIN_CREDIT_NOTE_REVERSED,
+                    outcome: 'success',
+                    targetType: 'credit_note',
+                    targetId: creditNoteId,
+                    metadata: { orderId, debitNoteId: String(result._id) }
+                });
+                return generateSuccess(rowOf(result, { reversible: false }));
+            });
+    });

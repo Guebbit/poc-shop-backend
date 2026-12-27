@@ -13,8 +13,9 @@ Money as a value object, from cents to the response.
 
 ### The boundary, which is the whole design
 
-`openapi.yaml` types every monetary field `number`/`double`, and nothing about that moved. What
-changed is the arithmetic _between_ the boundaries.
+The contract's type for an amount is a decimal string (`DecimalAmount` in `openapi.root.yaml`),
+padded to the currency's places; rates stay numbers. The arithmetic _between_ the boundaries runs in
+integers.
 
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 40}}}%%
@@ -40,7 +41,8 @@ differently.
 
 A stored amount is a BSON `Decimal128`, MongoDB's own recommendation for money (a `double` is
 "unsuitable for monetary arithmetic"). It is exact on disk and in the database, so a `$sum` over it
-needs no conversion. Nothing above the persistence layer sees one.
+needs no conversion. A hydrated, lean or JSON read hands it up as decimal text; `toObject()` and an
+aggregation hand back the stored `Decimal128`.
 
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 30, 'rankSpacing': 40}}}%%
@@ -54,15 +56,17 @@ flowchart LR
     class D,S,M exact;
 ```
 
-- **One definition.** `moneyPath()` in `src/infrastructure/persistence/money-field.ts` is how a
-  model declares a money field, and `moneyPlugin` is what a lean read needs. Decimal128 has no `min`,
-  so `nonNegative` is a validator.
+- **One definition.** `decimalPath()` and `decimalPlugin`, in
+  `src/infrastructure/persistence/decimal-field.ts`, store and read any exact decimal. `moneyPath()` in
+  `money-field.ts` is how a model declares a money field (a `decimalPath()` marked as money), and
+  `decimalPlugin` is what a lean read needs. Decimal128 has no `min`, so `nonNegative` is a validator.
 - **Reading a sum.** `toMinorUnits` takes the `Decimal128` of a `$sum` as text and moves the digits;
   it never multiplies a float. A `number` is still multiplied and rounded, for the callers that hold one.
 - **On the wire.** Every amount is a decimal string padded to its currency's ISO 4217 places (`"19.90"` EUR, `"1000"` JPY, `"1.500"` KWD), so two equal amounts are equal strings. `Decimal128` drops trailing zeros and `$inc`/`$sum` lose the scale, so `applySerialization` pads every money path last, from the schema's `moneyPath` list, with the document's own currency (a fork's products use the live shop currency). `toDecimalString` moves digits, never divides. A JSON number is refused with 422; more places than the currency has is refused with 422; rates (`taxRate`) stay numbers.
 - **Not every aggregation is revived.** A lean read and `toJSON` hand back decimal text. An aggregation's
   output is whatever its pipeline shaped, so a pipeline that returns stored money row by row
-  revives it with `stringifyDecimals`; the serializer pads it on the way out.
+  revives it with `stringifyDecimals` (`decimal-field`); the serializer pads it on the way out. `toObject()`
+  runs no getter: read its amounts with `toMinorUnits`.
 
 ### Which decimals a currency has
 
@@ -80,7 +84,7 @@ because that cannot vary by currency, so it is a refinement beside each schema.
 A class would give the domain layer an object identity to maintain, a `toJSON` every serialization
 path must know about, and a shape Mongoose would try to store. A branded number is **the same
 integer at runtime** and a distinct type at compile time — which is the whole benefit:
-`toDecimalString` is the only way back to a plain `number`, so an amount cannot be summed with a raw
+`toDecimalString` is the only way back out, as decimal text, so an amount cannot be summed with a raw
 price by accident or written to a document without passing the boundary that rounds it.
 
 ### Totality is checked at every step, not at the end

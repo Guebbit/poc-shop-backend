@@ -15,8 +15,8 @@ import { createSearchController } from '@infrastructure/surfaces/create-search-c
 import { taskService } from '../services';
 
 /**
- * Extends the orval-generated `SearchTasksBody`; `page`/`pageSize` and `overdue` are coerced
- * from strings since the GET form carries them as query text, not JSON types.
+ * Extends the orval-generated `SearchTasksBody` with the shared `page`/`pageSize` schemas, whose GET
+ * text the search factory decodes; `overdue` reads its own.
  */
 const searchTasksQuerySchema = SearchTasksBody.extend({
     page: pageSchema,

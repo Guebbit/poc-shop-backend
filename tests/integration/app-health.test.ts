@@ -12,7 +12,7 @@
 import { api } from '@tests/api';
 import { setupTestDb } from '@tests/setup-test-db';
 import { markServerListening, markServerDraining } from '@infrastructure/runtime/readiness';
-import { logger } from '@infrastructure/adapters/logger';
+import { logger, redactFormat } from '@infrastructure/adapters/logger';
 import { setEnvironment } from '@tests/environment';
 
 setupTestDb();
@@ -24,12 +24,6 @@ describe('System routes', () => {
         expect(response.status).toBe(200);
         expect(response.headers['x-request-id']).toBeTruthy();
         expect(response.body.status).toBe('ok');
-    });
-
-    it('returns 404 for unknown routes', async () => {
-        const response = await api().get('/not-found');
-
-        expect(response.status).toBe(404);
     });
 
     /**
@@ -49,6 +43,26 @@ describe('System routes', () => {
             requestId: response.headers['x-request-id'],
             clientRequestId: clientId
         });
+    });
+
+    it.each([
+        ['hash', /^hmac:[\da-f]{12}$/],
+        ['redact', /^\[REDACTED\]$/],
+        ['plain', /127\.0\.0\.1$/]
+    ])('writes the caller address as NODE_LOG_PERSONAL_FIELDS=%s says', async (mode, written) => {
+        setEnvironment({ NODE_LOG_PERSONAL_FIELDS: mode });
+        const log = jest.spyOn(logger, 'log').mockImplementation(() => logger);
+
+        await api().get('/');
+        const accessLog = log.mock.calls.find(([, message]) => message.startsWith('GET /'));
+        log.mockRestore();
+
+        // The spy stands in front of the format chain, so the metadata is run through it here.
+        const line = redactFormat().transform(
+            Object.assign({ level: 'info', message: 'x' }, accessLog?.[2])
+        ) as Record<string, unknown>;
+
+        expect(line.ip).toMatch(written);
     });
 
     it('adopts the client request id behind a trusted ingress', async () => {

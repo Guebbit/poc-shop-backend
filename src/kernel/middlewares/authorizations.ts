@@ -5,13 +5,14 @@
  * `requirePermission` rejects when the caller's role does not hold a given rule,
  * `requirePermissionViaCookie` is the SSE-only variant that authenticates by session cookie
  * instead of an `Authorization` header (in `cookie` session mode `getAuth` takes the cookie too), and `requireFreshAuth`/`requireFreshAuthWhen` gate an
- * already-authenticated caller on HOW RECENTLY they proved it. Every rejection from the
- * identity guards is audited before the response is sent, so a denied request always leaves a
- * trail.
+ * already-authenticated caller on HOW RECENTLY they proved it. Every refusal by an identity guard
+ * leaves a trail before the response is sent: always a log line, and a stored row where it names
+ * an attack or refuses a known caller (a missing rule, a login that is not fresh).
  *
- * A guard takes an ACTION AND A SUBJECT, never a role name. A role is data a deployment may edit; a rule
- * is code, declared beside the routes that check it, and `assertDeclared` refuses one no module
- * owns — so a typo in a mount is a boot failure rather than a route nobody can reach.
+ * A guard takes an ACTION AND A SUBJECT, never a role name. What a role holds is data in the shared
+ * YAML, the same for every deployment; a rule is code, declared beside the routes that check it,
+ * and `assertDeclared` refuses one no module owns — so a typo in a mount is a boot failure rather
+ * than a route nobody can reach.
  *
  * @see docs/understand/security.md#where-token-verification-happens
  * @see docs/understand/authorization.md#the-model
@@ -26,6 +27,7 @@ import {
     resolveCredential,
     cookieAuthenticatesRequests,
     bearerCredentialKindOf,
+    hasSession,
     type Resolution,
     type ResolveMissReason
 } from '@kernel/authentication';
@@ -237,16 +239,14 @@ const resolveOptionsOf = (request: Request): ResolveOptions => ({
  * @param next - called once, with the error for any failure resolving the credential
  * @param resolution - the resolver's promise for the presented credential
  * @param via - which credential carried it
- * @param onMiss - runs when the credential was refused, after the miss is counted
- * @param refuseDead - answers the request itself for a credential that names nobody (a miss, or a
- *   user who is gone); `true` means it did, so the request goes no further
+ * @param refuseDead - acts on a credential that names nobody (a miss, or a user who is gone);
+ *   `true` means it answered, so the request goes no further
  */
 const continueWithSession = (
     request: Request,
     next: NextFunction,
     resolution: ReturnType<typeof resolveBearer>,
     via: 'bearer' | 'cookie',
-    onMiss?: () => void,
     refuseDead?: () => boolean
 ): void => {
     resolution
@@ -255,7 +255,19 @@ const continueWithSession = (
                 noteMiss(request, 'session', resolved);
                 // The 401 that follows tells this person their session ended for inactivity.
                 if (resolved.miss === 'idle') request.sessionIdle = true;
-                onMiss?.();
+            } else if (!resolved.ok && !request.refusalLogged) {
+                /**
+                 * Verified, but its account may no longer act: a line, no row and no counter. The
+                 * resolver gives no id, so the line names no one. `refusalLogged`: a request can pass
+                 * `getAuth` twice (a cookie that names nobody goes on as a guest), for one line.
+                 */
+                request.refusalLogged = true;
+                logRefusal(request, callerContextOf(request), {
+                    action: coreAuditActions.SECURITY_UNAUTHORIZED,
+                    actorUserId: 'anonymous',
+                    actorRole: 'anonymous',
+                    metadata: { kind: 'session', reason: 'nobody' }
+                });
             }
             const user = 'ok' in resolved ? resolved.ok : undefined;
             if (user) applySession(request, user, via);
@@ -300,9 +312,9 @@ const refuseDeadBearer = (request: Request, response: Response): boolean => {
     if (takesNoSignIn(request)) return false;
     response.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');
     /**
-     * Not `refuseUnauthenticated`: `noteMiss` already counted and logged this one (and, for a
-     * forged token, stored it), and a token that merely expired every few minutes must not flood
-     * the trail.
+     * Not `refuseUnauthenticated`: {@link continueWithSession} already logged this one (a miss is
+     * counted too, and a forged token stored), and a token that merely expired every few minutes
+     * must not flood the trail.
      */
     rejectResponse(
         response,
@@ -319,7 +331,7 @@ const refuseDeadBearer = (request: Request, response: Response): boolean => {
  * lives in a cookie resolves the caller from it, on every route.
  *
  * A cookie rides along on a request the user never meant to make, so an UNSAFE method that a
- * cookie would authenticate must name an allowed `Origin` first (the CSRF check, on top of
+ * cookie would authenticate is refused when it names a foreign `Origin` (the CSRF check, on top of
  * `SameSite=Lax`). The check sits here, in the one place any route's caller is resolved, so no
  * route can be added that a cookie reaches and the check does not.
  *
@@ -336,8 +348,9 @@ const continueWithCookie = (request: Request, response: Response, next: NextFunc
 
     const resolveFromCookie = (): void => {
         /**
-         * A cookie the resolver refuses can never work again (another mode's, revoked from
-         * another device, expired): clearing it saves the lookup on every request after this one.
+         * A cookie the resolver refuses, or one whose session names an account that may no longer
+         * act, can never work again: clearing it saves the lookup on every request after this one,
+         * and a miss and a gone account get the same answer.
          */
         continueWithSession(
             request,
@@ -346,6 +359,7 @@ const continueWithCookie = (request: Request, response: Response, next: NextFunc
             'cookie',
             () => {
                 clearDeadSessionCookie(response);
+                return false;
             }
         );
     };
@@ -377,14 +391,15 @@ const refuseInvalidCredential = (response: Response): void => {
  * Credential: `Authorization: Bearer` first — an access token or a `ses_…` session id. With no
  *             header, the session cookie, in a deployment whose sessions live in one.
  * No caller:  no credential at all leaves `authContext` unset — `isAuth`/`requirePermission` are
- *             what gate a route. A cookie that names no session does the same.
+ *             what gate a route. A cookie that names no session, or an account that may no longer
+ *             act, does the same.
  * Bad bearer:  an invalid, expired, revoked or idle bearer, or one naming a user who no longer
  *             exists, is refused with 401 `invalid_token` (`SESSION_IDLE` when idle) — except on
  *             an operation whose contract says `security: []`. A build with no sign-in module
  *             has no sessions, so every bearer is bad there.
  * Failure:    any failure resolving a credential or a session goes to `next(error)`; only a miss
  *             proceeds anonymous. The global handler answers 503 for an outage
- *             (RFC 9110 §15.5.4; see `infrastructure/http/errors.ts#isInfrastructureError`), 500
+ *             (RFC 9110 §15.6.4; see `infrastructure/http/errors.ts#isInfrastructureError`), 500
  *             for anything else, and logs it — never "your credentials are wrong" (§15.5.2).
  * Credential: `sk_...` or `pat_...` (resolved by a credential module when one is present) that does
  *             not resolve is refused here with a 401 and `WWW-Authenticate: Bearer error="invalid_token"`;
@@ -472,7 +487,6 @@ export const getAuth = (request: Request, response: Response, next: NextFunction
         next,
         resolveBearer(token, resolveOptionsOf(request)),
         'bearer',
-        undefined,
         () => refuseDeadBearer(request, response)
     );
 };
@@ -480,7 +494,7 @@ export const getAuth = (request: Request, response: Response, next: NextFunction
 /**
  * The 401 the identity guards answer with. Logged before rejecting, and not stored: the request
  * carried no usable credential, which is routine and costs the caller nothing to repeat. A request
- * whose credential {@link noteMiss} already logged (stale, forged) is not logged again.
+ * whose credential was already logged (stale, forged, naming nobody) is not logged again.
  */
 const refuseUnauthenticated = (
     request: Request,
@@ -508,22 +522,6 @@ const refuseUnauthenticated = (
 const cookieUnauthorizedErrors = (): ResponseErrorItem[] => [
     { code: 'UNAUTHORIZED', message: t('generic.error-unauthorized') }
 ];
-
-/**
- * Whether `getAuth` resolved a human SESSION — by bearer header, or by cookie in a deployment whose
- * sessions live in one.
- *
- * `credentialKind` is what says so, and `authContext` alone does not: {@link requirePermissionViaCookie}
- * writes `authContext` from the session cookie for the one route a browser cannot send a header
- * on, and a personal token carries its owner's `authContext` too. In `jwt` mode that cookie must
- * not become a second way to hold a session on every route that checks for one, including ones
- * never built to accept it — so the kind is set only by `getAuth`, and only for a credential the
- * deployment accepts on ordinary routes. A request with no kind is never a session.
- *
- * @param request - read, never mutated
- * @returns whether this request carries a session `getAuth` accepted
- */
-const hasSession = (request: Request): boolean => request.credentialKind === 'session';
 
 /**
  * Whether `getAuth` resolved an `sk_...` key or a `pat_...` token rather than a human session.
@@ -555,7 +553,8 @@ const isCredentialCaller = (request: Request): boolean =>
  *
  * @see docs/understand/security.md#machine-to-machine-credentials
  * @param request - must already carry `credentialKind`, set upstream by `getAuth`
- * @param response - answered 401 when no bearer-authenticated session was resolved
+ * @param response - answered 401 when `getAuth` accepted no session (a bearer, or the cookie where
+ *   sessions live in one)
  * @param next - called only once a session is confirmed present
  */
 export const isAuth = (request: Request, response: Response, next: NextFunction) => {
@@ -590,8 +589,7 @@ export const isAuthOrOwnerToken = (request: Request, response: Response, next: N
 
 /**
  * {@link isAuth} for a route any credential may also reach: rejects with 401 unless `getAuth`
- * resolved a human session (a genuine bearer one, same as {@link isAuth}), an `sk_...` key or a
- * `pat_...` token.
+ * resolved a human session (same as {@link isAuth}), an `sk_...` key or a `pat_...` token.
  *
  * Why more than one guard, where to mount each, and how both halves of that decision are kept honest
  * is the linked page's.
@@ -613,10 +611,9 @@ export const isAuthOrCredential = (request: Request, response: Response, next: N
 /**
  * Did this caller prove themselves recently enough for the tier?
  *
- * Reads `authTime`, which is carried from the token's own `auth_time` claim and never derived
- * here. `0` — a token minted before the claim existed — reads as infinitely old, which is the
- * fail-closed direction: a pre-existing session is asked to re-authenticate at its first
- * high-risk action rather than being treated as freshly authenticated.
+ * Reads `authTime`, which the sign-in module's resolver sets. `0` (a session with no proof time on
+ * record) reads as infinitely old, which is the fail-closed direction: such a session is asked to
+ * re-authenticate at its first high-risk action rather than being treated as freshly authenticated.
  */
 const provedRecentlyEnough = (request: Request, tier: StepUpTier): boolean =>
     Math.floor(Date.now() / 1000) - (request.authContext?.authTime ?? 0) <=
@@ -696,7 +693,7 @@ const wouldHoldOnceEnrolled = <TSubject extends PermissionSubject>(
 
 /**
  * Reject with 403 unless the resolved caller holds a rule for `action` on `subject`. MUST run
- * after `isAuth`.
+ * after an identity guard (`isAuth`, `isAuthOrOwnerToken` or `isAuthOrCredential`).
  *
  * The rule is checked against the declared set at MOUNT time, not at request time: a route
  * guarded by a rule no module owns would otherwise answer 403 to everyone and look like a
@@ -738,9 +735,10 @@ export const requirePermission = <TSubject extends PermissionSubject>(
     function requirePermissionGuard(request: Request, response: Response, next: NextFunction) {
         /**
          * No credentials at all — 401, not 403. Unreachable through the current routes, which all
-         * mount `isAuth` first; it guards a future mount that forgets. Two paths resolve a
-         * caller: `authContext` (a human session, or a personal token's owner) or `caller` alone (an
-         * api-key — see `getAuth`'s credential branch); neither present is genuinely unauthenticated.
+         * mount an identity guard first; it guards a future mount that forgets. Two paths resolve a
+         * caller: `authContext` (a human session, or a personal token's owner) or `caller` alone
+         * (an api-key — see `getAuth`'s credential branch); neither present is genuinely
+         * unauthenticated.
          *
          * @see docs/understand/security.md#_401-or-403-and-why-the-guards-agree
          */
@@ -763,7 +761,7 @@ export const requirePermission = <TSubject extends PermissionSubject>(
          * trail should say WHY, not just that the check failed. A request with no kind is refused
          * too: only `getAuth` says a session is one.
          */
-        if (request.credentialKind !== 'session' && scope === 'platform') {
+        if (!hasSession(request) && scope === 'platform') {
             auditRefusal(request, {
                 action: coreAuditActions.SECURITY_FORBIDDEN,
                 actorScope: scope,
@@ -799,7 +797,7 @@ export const requirePermission = <TSubject extends PermissionSubject>(
          * to re-authenticate for an action they could never take either way hands them a fact
          * about the permission model they had not earned. Refused first, challenged second.
          */
-        if (allowed && declared.stepUp && request.credentialKind !== 'session') {
+        if (allowed && declared.stepUp && !hasSession(request)) {
             refuseCredentialStepUp(request, response, declared.stepUp, scope);
             return;
         }
@@ -1099,7 +1097,7 @@ export interface FreshAuthOptions {
 /**
  * Reject with a step-up challenge unless the caller proved themselves within the tier's window,
  * and (when `options.methods` is given) unless every one of those methods is in their `amr`.
- * MUST run after `isAuth`.
+ * MUST run after an identity guard (`isAuth`, `isAuthOrOwnerToken` or `isAuthOrCredential`).
  *
  * **401, not 403** — this repository's own rule as well as RFC 9470's (see the `@see` below):
  * the status names the client's next move, and 401 means "authenticate and try again", which is
@@ -1119,12 +1117,12 @@ export const requireFreshAuth =
         const { authContext } = request;
 
         /**
-         * No session to age. A key or a token can never step up, so it is refused as forbidden
-         * (see {@link refuseCredentialStepUp}); a request with no kind is no session either. With
-         * no caller at all a route mounted this guard without `isAuth` first, so it answers like
-         * any other unauthenticated request.
+         * No session to age. A key or a token can never step up, so it is refused as forbidden (see
+         * {@link refuseCredentialStepUp}); a request with no kind is no session either. With no
+         * caller at all a route mounted this guard without an identity guard first, so it answers
+         * like any other unauthenticated request.
          */
-        if (request.credentialKind !== 'session' || !authContext) {
+        if (!hasSession(request) || !authContext) {
             if (request.caller || authContext) {
                 refuseCredentialStepUp(request, response, tier);
                 return;
@@ -1156,15 +1154,14 @@ export const requireFreshAuth =
 
 /**
  * `requireFreshAuth`, but only when `predicate` says this particular request needs it — for a
- * route where freshness depends on WHAT changed, not just who's asking. `PUT /account` is why
- * this exists: it only needs a fresh session when the email is changing, and an unconditional
- * gate would prompt for a password on every avatar upload — a prompt people learn to dismiss is a
- * prompt that protects nothing.
+ * route where freshness depends on WHAT changed, not just who's asking. An unconditional gate would
+ * ask for a password on every harmless edit, and a prompt people learn to dismiss is a prompt that
+ * protects nothing.
  *
- * **Mount order matters when `predicate` reads `request.body`.** `PUT /account` accepts
- * `multipart/form-data`, so `request.body` does not exist until `upload.image()` has run — a
- * predicate guard mounted before it reads an empty object and gates nothing. Mount this AFTER
- * whatever populates the body the predicate reads.
+ * **Mount order matters when `predicate` reads `request.body`.** On a route that accepts
+ * `multipart/form-data`, `request.body` does not exist until `upload.image()` has run — a predicate
+ * guard mounted before it reads an empty object and gates nothing. Mount this AFTER whatever
+ * populates the body the predicate reads.
  *
  * @param predicate - reads the request and decides whether THIS one needs a fresh session; it may
  *   answer later, and a rejection reaches the error handler

@@ -28,6 +28,8 @@ import {
 } from '@modules/users/tests/factories';
 import { accountUserService } from '@modules/users/friends/account';
 import { hashToken } from '@infrastructure/security/hash-token';
+import { auditLogger } from '@infrastructure/adapters/logger';
+import { coreAuditActions } from '@infrastructure/observability/audit';
 import { SignJWT, decodeJwt } from 'jose';
 import type { Response } from 'express';
 import { plantToken, sessionRowFor, sessionRowsOf } from '../factories';
@@ -135,6 +137,28 @@ const statusOfCookie = (cookie: string): Promise<number> =>
         .get('/account')
         .set('Cookie', cookie)
         .then((response) => response.status);
+
+/** A live cookie session whose account may no longer act. */
+const deactivatedSession = async (): Promise<SignedIn> => {
+    const { user, session } = await account('cookie');
+    // The session row stays, so the cookie resolves to "nobody", not to a miss.
+    const loaded = await userRepository.findByIdWithCredentials(String(user._id));
+    loaded!.active = false;
+    await loaded!.save();
+    return session;
+};
+
+/** Runs a request and answers it with the metadata of each `security.unauthorized` line. */
+const withRefusalLines = async <T>(send: () => PromiseLike<T>) => {
+    const spy = jest.spyOn(auditLogger, 'log').mockImplementation(() => auditLogger);
+    const response = await send();
+    const lines = spy.mock.calls
+        .map((call: unknown[]) => call[2] as { action: string; metadata?: object })
+        .filter((entry) => entry.action === coreAuditActions.SECURITY_UNAUTHORIZED)
+        .map((entry) => entry.metadata);
+    spy.mockRestore();
+    return { response, lines };
+};
 
 /** Poll `read` until it answers something, for a write that lands after the response. */
 const eventually = async <T>(read: () => Promise<T | undefined>): Promise<T> => {
@@ -505,7 +529,7 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
         expect(await sessionRowsOf(user.id)).toHaveLength(1);
     });
 
-    it('opens the SSE streams by cookie: a signed-in non-admin is refused 403, a stranger 401', async () => {
+    it('opens the SSE stream by cookie: a signed-in non-admin is refused 403, a stranger 401', async () => {
         const { session } = await account(mode);
 
         const signedIn = await api().get('/observability/events').set('Cookie', session.cookie);
@@ -538,7 +562,7 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
             // `cookie` mode counts down from the row's own expiry, so a second can tick away.
             expect(credential).toBeGreaterThanOrEqual(seconds - 2);
             expect(credential).toBeLessThanOrEqual(seconds);
-            expect(maxAgeOf(setCookie(login, 'isAuth'))).toBe(credential);
+            expect(maxAgeOf(setCookie(login, '__Host-isAuth'))).toBe(credential);
             const [row] = await sessionRowsOf(user.id);
             expect(row?.expiresAt.getTime()).toBeGreaterThanOrEqual(before + seconds * 1000);
             expect(row?.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + seconds * 1000);
@@ -551,25 +575,25 @@ describe.each(MODES)('sessions in %s mode', (mode) => {
 
         const login = await logIn(user.email);
 
-        expect(maxAgeOf(setCookie(login, 'isAuth'))).toBeUndefined();
+        expect(maxAgeOf(setCookie(login, '__Host-isAuth'))).toBeUndefined();
         const [row] = await sessionRowsOf(user.id);
         expect(row?.expiresAt.getTime()).toBeGreaterThanOrEqual(before + TIERS[0][1] * 1000);
     });
 
-    it('sets a script-readable `isAuth` hint beside the credential, and logout clears both', async () => {
+    it('sets a script-readable `__Host-isAuth` hint beside the credential, and logout clears both', async () => {
         const { session } = await account(mode);
-        const hint = setCookie(session.response, 'isAuth') ?? '';
+        const hint = setCookie(session.response, '__Host-isAuth') ?? '';
 
         const out = await api()
             .post('/account/logout')
             .set('Origin', FRONTEND)
             .set('Cookie', session.cookie);
 
-        expect(hint).toMatch(/^isAuth=true;/);
+        expect(hint).toMatch(/^__Host-isAuth=true;/);
         expect(hint).not.toMatch(/;\s*HttpOnly/i);
         expect(hint).toMatch(/;\s*SameSite=Lax/i);
         expect(clears(setCookie(out, '__Host-session'))).toBe(true);
-        expect(clears(setCookie(out, 'isAuth'))).toBe(true);
+        expect(clears(setCookie(out, '__Host-isAuth'))).toBe(true);
     });
 
     it('ends every session when a mailed password reset completes', async () => {
@@ -766,8 +790,38 @@ describe('cookie mode only', () => {
 
         expect(response.status).toBe(401);
         expect(clears(setCookie(response, '__Host-session'))).toBe(true);
-        expect(clears(setCookie(response, 'isAuth'))).toBe(true);
+        expect(setCookie(response, '__Host-isAuth')).toBeUndefined();
     });
+
+    const NOBODY = expect.objectContaining({ kind: 'session', reason: 'nobody' });
+
+    it('clears the session cookie of a deactivated account on an open route, and keeps the hint', async () => {
+        const session = await deactivatedSession();
+
+        const { response, lines } = await withRefusalLines(() =>
+            api().get('/locales').set('Cookie', session.cookie)
+        );
+
+        expect(response.status).toBe(200);
+        expect(clears(setCookie(response, '__Host-session'))).toBe(true);
+        expect(setCookie(response, '__Host-isAuth')).toBeUndefined();
+        expect(lines).toEqual([NOBODY]);
+    });
+
+    // Both paths sit under two routers that each mount `getAuth`, so it resolves the cookie twice.
+    it.each(['/account/consultations', '/account/personal-tokens'])(
+        'logs one line, not two, when a deactivated account’s cookie reaches %s',
+        async (path) => {
+            const session = await deactivatedSession();
+
+            const { response, lines } = await withRefusalLines(() =>
+                api().get(path).set('Cookie', session.cookie)
+            );
+
+            expect(response.status).toBe(401);
+            expect(lines).toEqual([NOBODY]);
+        }
+    );
 
     it('names the device from the User-Agent at sign-in, and keeps it through a re-proof', async () => {
         const user = await createUser({ email: 'device@example.com', verifiedAt: new Date() });
@@ -1173,7 +1227,7 @@ describe.each(MODES)('ending a session on purpose in %s mode', (mode) => {
 
         expect(revoked.status).toBe(204);
         expect(clears(setCookie(revoked, '__Host-session'))).toBe(true);
-        expect(clears(setCookie(revoked, 'isAuth'))).toBe(true);
+        expect(clears(setCookie(revoked, '__Host-isAuth'))).toBe(true);
     });
 
     it('sends no cookie clear when it revokes another device’s session', async () => {

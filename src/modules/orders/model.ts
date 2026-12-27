@@ -24,7 +24,8 @@ import { postalAddressPaths } from '@infrastructure/persistence/postal-address-p
 import { revisionPlugin } from '@infrastructure/persistence/revision-plugin';
 import { applySerialization } from '@infrastructure/persistence/serialize';
 import { canonicalLocaleSetter } from '@infrastructure/i18n';
-import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
+import { moneyPath } from '@infrastructure/persistence/money-field';
+import { decimalPlugin } from '@infrastructure/persistence/decimal-field';
 import type { OrderTimelineType } from './domain/timeline';
 import { sumLineItems, orderTotal, type LineItem } from './domain/totals';
 import { orderTaxBreakdown, type TaxableLineItem } from './domain/tax';
@@ -584,9 +585,9 @@ export const orderSchema = new Schema<OrderDocument>(
 );
 
 /**
- * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/money-field`.
+ * Money is stored as Decimal128 and a lean read hands decimal text back — see `@infrastructure/persistence/decimal-field`.
  */
-orderSchema.plugin(moneyPlugin);
+orderSchema.plugin(decimalPlugin);
 
 /**
  * The edit counter behind this resource's `ETag` and `If-Match` — see `@infrastructure/persistence/revision-plugin`.

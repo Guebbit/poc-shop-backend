@@ -14,7 +14,8 @@ import { t } from '@infrastructure/i18n';
 import { CreateProductBody, ReplaceProductByIdBody, UpdateProductByIdBody } from '@api/schemas.zod';
 import { revisionPlugin } from '@infrastructure/persistence/revision-plugin';
 import { applySerialization } from '@infrastructure/persistence/serialize';
-import { moneyPath, moneyPlugin } from '@infrastructure/persistence/money-field';
+import { moneyPath } from '@infrastructure/persistence/money-field';
+import { decimalPlugin } from '@infrastructure/persistence/decimal-field';
 import { fitsCurrency, minorUnitExponent } from '@domain-primitives/money';
 import { latestReleaseDate } from './domain/preorder';
 import { NO_PRODUCT_ACTIONS } from './domain/actions';
@@ -348,9 +349,9 @@ export const productSchema = new Schema<ProductDocument, ProductModel, unknown>(
 
 /**
  * Money is stored as Decimal128 and a lean read hands decimal text back — see
- * `@infrastructure/persistence/money-field`.
+ * `@infrastructure/persistence/decimal-field`.
  */
-productSchema.plugin(moneyPlugin);
+productSchema.plugin(decimalPlugin);
 
 /**
  * The edit counter behind this resource's `ETag` and `If-Match` — see

@@ -46,7 +46,7 @@ This stack is **container-first**: the shipped `.env` uses compose service hostn
 
 ```bash
 npm install
-npm run setup              # creates .env from .env-example, fills every secret it refuses to boot without
+npm run setup              # creates .env from .env-example, fills every secret of yours it refuses to boot without
 npm run compose:up         # podman by default, CONTAINER_ENGINE=docker for Docker — 6 containers: app, cron, database, cache, limits, queue
 ```
 
