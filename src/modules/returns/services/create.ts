@@ -25,12 +25,7 @@ import { generateReject } from '@infrastructure/http/response';
 import type { ClientSession } from 'mongoose';
 import { withTransaction } from '@infrastructure/runtime/database';
 import { nudgeOutbox } from '@kernel/outbox';
-import {
-    orderService,
-    isBeforeDispatch,
-    isExcludedFromWithdrawal,
-    withdrawalRefusalOf
-} from '@modules/orders';
+import { orderService, isBeforeDispatch, withdrawalRefusalOf } from '@modules/orders';
 import { deliveryService } from '@modules/delivery';
 import type { OrderDocument } from '@modules/orders';
 import { WithdrawBlockedReason } from '@types';
@@ -52,6 +47,7 @@ import type { ReturnPolicyException } from '@types';
 import type { ProductQuantity, Statement } from '../domain';
 import { frozenDeadlinesOf } from './deadlines';
 import { openableOrder } from './ownership';
+import { excludedProductIds } from './cancel-right';
 import { syncReturnStatus } from './projection';
 import { createCancellation } from './cancel-remainder';
 import { withdrawBeforeDispatch } from './withdraw';
@@ -185,16 +181,6 @@ const writeReturn = (
         )
         .then((created) => appendOpened(created, opening.staffId, session).then(() => created));
 };
-
-/**
- * The ids of the order's lines that are goods Art. 16 takes the right of withdrawal away from.
- */
-const excludedProductIds = (order: OrderDocument): Set<string> =>
-    new Set(
-        order.items
-            .filter((item) => isExcludedFromWithdrawal(item))
-            .map((item) => String(item.product._id))
-    );
 
 /**
  * Whether staff are waiving the shop's rules for this opening: they opened a return for a buyer for

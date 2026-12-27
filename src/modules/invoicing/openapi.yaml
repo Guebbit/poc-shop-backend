@@ -676,8 +676,8 @@ components:
                         Why staff ask the accountant before they reverse. Present only when `reversible` is true; empty
                         when there is no reason. `moved_rate`: part of a refund's note sits on another VAT rate.
                         `several_rates`: an amount is to be issued again on an invoice of several VAT rates.
-                        `bank_kept`: a lost dispute left money with the bank. `other_notes`: nothing is to be issued
-                        again, though other notes by hand still stand on an order with a refund.
+                        `bank_kept`: a lost dispute left money with the bank. `other_notes`: no amount is to be
+                        issued again as goodwill, though other notes by hand still stand on an order with a refund.
                     items:
                         type: string
                         enum: [moved_rate, several_rates, bank_kept, other_notes]

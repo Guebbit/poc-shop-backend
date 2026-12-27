@@ -12,17 +12,13 @@ import { logger } from '@infrastructure/adapters/logger';
 import { enqueueEmail } from '@infrastructure/adapters/mailer';
 import type { DomainEventMap } from '@kernel/events';
 import { deliveryService } from '@modules/delivery';
-import {
-    hasShopStarted,
-    isBeforeDispatch,
-    isExcludedFromWithdrawal,
-    orderService
-} from '@modules/orders';
+import { hasShopStarted, isBeforeDispatch, orderService } from '@modules/orders';
 import { returnAddress } from '@modules/shop';
 import { isGuaranteeReason } from '../domain';
 import { returnNoticeEmail, type ReturnNoticeInput, type ReturnNoticeKind } from '../emails';
 import { returnRepository } from '../repository';
 import type { ReturnDocument } from '../model';
+import { excludedProductIds } from './cancel-right';
 
 /**
  * Read the return an event is about, then hand it to `send`. Never rejects: a listener that
@@ -89,11 +85,7 @@ const partialOf = (found: ReturnDocument): Promise<ReturnNoticeInput['partial']>
             if (!order || !isBeforeDispatch(order)) return undefined;
             if (!hasShopStarted(order.status)) return { canceled, kept: [] };
 
-            const excluded = new Set(
-                order.items
-                    .filter((item) => isExcludedFromWithdrawal(item))
-                    .map((item) => String(item.product._id))
-            );
+            const excluded = excludedProductIds(order);
             return deliveryService.remainderOptions(orderId, true).then((groups) => ({
                 canceled,
                 kept: groups

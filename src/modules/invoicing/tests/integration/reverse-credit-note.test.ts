@@ -184,6 +184,20 @@ describe('POST /orders/{id}/credit-notes/{creditNoteId}/reverse', () => {
         expect(invoiceCounter?.seq).toBe(2);
     });
 
+    it('answers ALREADY_REVERSED when the other reversal commits after this one looked for it', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const noteId = await issueGoodwill(orderId, bearer, '20.00');
+        await reverse(orderId, noteId, bearer);
+        jest.spyOn(invoicingRepository, 'findDebitNoteByCreditNoteId').mockResolvedValueOnce(null);
+
+        const response = await reverse(orderId, noteId, bearer);
+
+        expect(response.status).toBe(409);
+        expect(response.body.errors[0].code).toBe('ORDER_CREDIT_NOTE_ALREADY_REVERSED');
+        expect(await invoicingRepository.findDebitNotesByOrderId(orderId)).toHaveLength(1);
+    });
+
     it('counts the digital sale again: the debit note carries the digital amount its note took off', async () => {
         const user = await buyer();
         const game = await createProduct({ price: '122.00', requiresShipping: false });

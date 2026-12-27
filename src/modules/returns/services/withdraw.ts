@@ -15,12 +15,7 @@ import { nudgeOutbox } from '@kernel/outbox';
 import { callerForSubject } from '@kernel/permissions';
 import { holds } from '@kernel/ability';
 import { deliveryService, type RemainderOption } from '@modules/delivery';
-import {
-    hasShopStarted,
-    orderService,
-    isBeforeDispatch,
-    isExcludedFromWithdrawal
-} from '@modules/orders';
+import { hasShopStarted, orderService, isBeforeDispatch } from '@modules/orders';
 import { paymentService } from '@modules/payments';
 import type { OrderDocument } from '@modules/orders';
 import { returnPostagePayer } from '@modules/shop';
@@ -30,6 +25,7 @@ import { returnRepository } from '../repository';
 import type { ReturnDocument } from '../model';
 import { createCancellation } from './cancel-remainder';
 import { openableOrder } from './ownership';
+import { excludedProductIds } from './cancel-right';
 import {
     enqueueClosed,
     enqueueRequested,
@@ -208,11 +204,7 @@ export const withdrawBeforeDispatch = (
     openAsReturn: () => Promise<CreateReturnOutcome>
 ): Promise<CreateReturnOutcome> => {
     const orderId = String(order._id);
-    const excluded = new Set(
-        order.items
-            .filter((item) => isExcludedFromWithdrawal(item))
-            .map((item) => String(item.product._id))
-    );
+    const excluded = excludedProductIds(order);
     // Made-to-order goods the shop started on: decided from the groups still live, not from the
     // lines, since staff may have canceled that group already (then the whole order goes, below).
     const liveGroups =

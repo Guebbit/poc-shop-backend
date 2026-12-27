@@ -133,7 +133,7 @@ The same `buildScenario` runs behind `npm run scenario:apply` against a real dat
 
 The seeder keeps a note in its own collection, `seed_marker`: `running` before its first write, `done` as its very last. That is how it tells its own crashed seed from a real database. `running` at boot means the last seed died, and the rebuild is the whole `--reset` branch, rate-limit counters included. A skip exits 0 on purpose: a compose `app` command that runs the seed before the server must still start. Your own data is never wiped without the note proving the seeder started that database, or `--reset`.
 
-`blank` is the second named scenario, beside `furnished`: the baseline fixtures only (none where a tier has no baseline fixtures). It is for a behaviour e2e spec that CREATES what it then asserts on, rather than reading the furnished demo's own rows: `npm run scenario:apply -- blank` seeds it against a real database exactly like `furnished` does, and `{ "scenario": "blank" }` on `POST /__test/restore` selects it here.
+`blank` is the third named scenario, beside `shop` and `furnished`: the baseline fixtures only (none where a tier has no baseline fixtures). It is for a behaviour e2e spec that CREATES what it then asserts on, rather than reading the furnished demo's own rows: `npm run scenario:apply -- blank` seeds it against a real database exactly like `furnished` does, and `{ "scenario": "blank" }` on `POST /__test/restore` selects it here.
 
 ### The scenario registries are generated
 

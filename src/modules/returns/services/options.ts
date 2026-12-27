@@ -19,7 +19,7 @@ import {
 import { callerForSubject } from '@kernel/permissions';
 import { holds } from '@kernel/ability';
 import { deliveryService } from '@modules/delivery';
-import { orderService, isBuyer, isExcludedFromWithdrawal } from '@modules/orders';
+import { orderService, isBuyer } from '@modules/orders';
 import type { OrderDocument } from '@modules/orders';
 import { ReturnReason } from '@types';
 import type { AuthContext, ReturnOptions } from '@types';
@@ -35,7 +35,7 @@ import {
 import type { ProductQuantity } from '../domain';
 import { cancellationRefundOn } from './cancellation-refund';
 import { frozenDeadlinesOf } from './deadlines';
-import { cancelRefusalOf } from './cancel-right';
+import { cancelRefusalOf, excludedProductIds } from './cancel-right';
 import { ownOrder } from './ownership';
 
 /**
@@ -139,11 +139,7 @@ export const getReturnOptions = (
              * Excluded goods (Art. 16) are offered only for a reason that is not the withdrawal:
              * a defect or a wrong item reaches made-to-order goods too, and staff may waive the rule.
              */
-            const excluded = new Set(
-                order.items
-                    .filter((item) => isExcludedFromWithdrawal(item))
-                    .map((item) => String(item.product._id))
-            );
+            const excluded = excludedProductIds(order);
             const excludedOffered = staff || reasons.some((reason) => isGuaranteeReason(reason));
             const returnable = shipped.filter(
                 ({ productId }) => excludedOffered || !excluded.has(productId)

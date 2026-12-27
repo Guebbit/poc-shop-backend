@@ -89,7 +89,10 @@ const reverseWithin = async (
     // Before the rule, or a reversed note would answer "not reversible".
     if (await invoicingRepository.findDebitNoteByCreditNoteId(note._id, session))
         return 'already-reversed';
-    const refusal = refusalIn(note, await reversalStateOf(String(invoice.orderId)));
+    const state = await reversalStateOf(String(invoice.orderId));
+    // A reversal that committed since the read above shows here.
+    if (state.reversedIds.has(String(note._id))) return 'already-reversed';
+    const refusal = refusalIn(note, state);
     if (refusal) return refusal;
 
     const numbered = await allocateDebitSideNumber(live, ids.issuedAt, session);

@@ -124,7 +124,7 @@ mirrors the credit note and appears in the same list, and the invoice has again 
 
 There is no Reverse button on a note a refund wrote, and none once the refunds returned the whole payment: nothing is left to correct.
 
-The window also says what to issue again by hand, as **Returned goods** or as **Goodwill amount**. The whole note is reversed, so issue that afterwards: the order page keeps it above **Issue credit note** until you press **Done**. Note it down before you leave or reload the page. If you also gave a separate goodwill on purpose, add its amount.
+The window also says what to issue again by hand, as **Returned goods** or as **Goodwill amount**. The whole note is reversed, so issue that afterwards: the order page keeps it above **Issue credit note** until you press **Done** or, when it asks for one thing only, until you issue a note. Note it down before you leave or reload the page. If you also gave a separate goodwill on purpose, add its amount.
 
 Ask your accountant **before** you reverse when the window says so: part of a refund's note sits on another VAT rate (reversing does not move it); the sale has more than one VAT rate (the total will be right, the VAT may not); you lost a card dispute on the order; or other notes issued by hand still stand on it.
 

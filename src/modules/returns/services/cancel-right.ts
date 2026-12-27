@@ -4,6 +4,9 @@
  * (`cancel-remainder.ts`) and the options read that offers (`options.ts`). Two copies would let the
  * button promise what the door then refuses.
  *
+ * `excludedProductIds` lives here too: opening, withdrawing, the options read and the notice mail
+ * all take the excluded goods from it.
+ *
  * @see docs/modules/returns.md#cancelling-what-has-not-shipped
  */
 
@@ -21,6 +24,16 @@ import type { ProductQuantity } from '../domain';
 
 /** Why a caller may not cancel a remainder: the buyer's two limits, or staff without the refund key. */
 export type CancelRefusal = 'window-closed' | 'excluded' | 'no-key';
+
+/**
+ * The ids of the order's lines that are goods Art. 16 takes the right of withdrawal away from.
+ */
+export const excludedProductIds = (order: OrderDocument): Set<string> =>
+    new Set(
+        order.items
+            .filter((item) => isExcludedFromWithdrawal(item))
+            .map((item) => String(item.product._id))
+    );
 
 /**
  * The first reason this caller may not cancel this remainder, or `undefined` when they may.
@@ -53,10 +66,6 @@ export const cancelRefusalOf = (
 
     if (!hasShopStarted(order.status)) return undefined;
 
-    const excluded = new Set(
-        order.items
-            .filter((item) => isExcludedFromWithdrawal(item))
-            .map((item) => String(item.product._id))
-    );
+    const excluded = excludedProductIds(order);
     return remainder.some(({ productId }) => excluded.has(productId)) ? 'excluded' : undefined;
 };

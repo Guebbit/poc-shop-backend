@@ -206,9 +206,9 @@ stated it and the day you recorded it: their proof. On an order in progress from
 left, made-to-order goods stay: the email tells the buyer which ones.
 
 The shop asks you to confirm your password first: it is a legal record, and before dispatch it
-cancels the order and sends the money back (that needs the refund and order keys, which the
-[moderator](./moderator.md) holds). A withdrawal sent after the window really closed is refused:
-that one is not yours to waive.
+cancels the order, or only the goods that do not stay, and sends their money back (that needs the
+refund and order keys, which the [moderator](./moderator.md) holds). A withdrawal sent after the
+window really closed is refused: that one is not yours to waive.
 → [Returns](../modules/returns.md#staff-open-a-return-for-the-buyer)
 
 ## A goodwill return after the deadline {#goodwill-after-deadline}

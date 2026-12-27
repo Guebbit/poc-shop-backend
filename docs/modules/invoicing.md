@@ -352,7 +352,7 @@ flowchart TD
 A reversal gives the invoice all the note took, though only what the refunds returned has to stay off it. So a `reversible` row
 also says what staff issue again by hand, worked out as the rows are read (`domain/issue-again.ts`). The window reads them when
 it opens and again at the press; after the reversal the order page keeps what is to be issued again in a notice above **Issue
-credit note**, until its **Done** button.
+credit note**, until its **Done** button or, when it asks for one thing only, until a note is issued.
 
 The rule: goods credited by hand that no settled refund pays for stay credited, and staff issue again those of this note, plus
 the refunds' money that is on no note.

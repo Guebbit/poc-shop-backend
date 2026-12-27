@@ -9,13 +9,14 @@ Owned by the `users` module's demo accounts: this page goes with them. The share
 
 ## What the local database holds
 
-`db:bootstrap` builds the indexes **plus** the demo data (the `furnished` scenario, see [the demo profile](./demo-profile.md)), so a fresh clone has demo users and notes rather than empty lists. The accounts it creates have published passwords ([who they are](../modules/users.md#demo-accounts)). Production runs `deploy:setup` instead: indexes, the site row and the media bucket, no seeded accounts at all, and `scenario:apply` is refused on real rows.
+`db:bootstrap` builds the indexes **plus** the demo data (the `shop` scenario, see [the demo profile](./demo-profile.md)), so a fresh clone has demo users and notes rather than empty lists. The accounts it creates have published passwords ([who they are](../modules/users.md#demo-accounts)). Production runs `deploy:setup` instead: indexes, the site row and the media bucket, no seeded accounts at all, and `scenario:apply` is refused on real rows.
 
 ## What gets seeded
 
-Two named scenarios, registered in `scenarios/index.ts`:
+Three named scenarios, registered in `scenarios/index.ts`:
 
-- **`furnished`** (the default): the access model, then every module's starting rows (`scenarios/module-fixtures.ts`). See [Demo profile](./demo-profile.md#how-a-scenario-is-built).
+- **`shop`** (the default): the `furnished` rows, then an order history driven through the application's own routes. See [Demo profile](./demo-profile.md#how-a-scenario-is-built).
+- **`furnished`**: the access model, then every module's starting rows (`scenarios/module-fixtures.ts`). See [Demo profile](./demo-profile.md#how-a-scenario-is-built).
 - **`blank`**: the roles, the named accounts and the locales only.
 
 Fixed `ObjectId` values keep the data repeatable and predictable across resets, and let each record date itself, since an ObjectId's leading bytes are a timestamp.
@@ -39,7 +40,7 @@ The generated client collection (`npm run contracts:bundle -- bruno`) still need
 
 `npm run host -- dev` did not put it there. `compose up` starts two things that matter here, the `database` container and the `app` container, and `app`'s startup command is `docker/ensure-deps.sh && npm run db:bootstrap && npm run dev:docker`. The container seeded the fresh volume before it began serving.
 
-Your host process then connects to that same mongod and finds the furnished demo. Two app processes, one database.
+Your host process then connects to that same mongod and finds the shop demo. Two app processes, one database.
 
 ```bash
 podman compose logs app | head -40    # the bootstrap output, before the server starts listening
