@@ -31,6 +31,7 @@ import {
 import { HOLD_ORPHANED } from '@modules/inventory';
 import {
     INVOICING_CREDIT_NOTE_SHORT,
+    INVOICING_CREDITED_TWICE,
     INVOICING_DIGITAL_CROSS_BORDER_NEAR_PAUSE,
     INVOICING_EINVOICE_REJECTED,
     INVOICING_INVOICE_REISSUED_ADJUSTED,
@@ -95,7 +96,8 @@ export default {
         onDomainEvent(PAYMENT_REFUND_OWED_BY_HAND, shopTasksService.onRefundOwedByHand);
         onDomainEvent(PAYMENT_REFUND_FAILED, shopTasksService.onRefundFailed);
         onDomainEvent(PAYMENT_REFUND_REVERSED, shopTasksService.onRefundReversed);
-        onDomainEvent(PAYMENT_REFUNDED, shopTasksService.onRefundClosed);
+        // The refund's to-dos, then the credit-note reviews: one handler runs the two in order.
+        onDomainEvent(PAYMENT_REFUNDED, shopTasksService.onRefundSettled);
         onDomainEvent(PAYMENT_REFUND_CANCELED, shopTasksService.onRefundClosed);
         onDomainEvent(PAYMENT_AMOUNT_MISMATCH, shopTasksService.onAmountMismatch);
         onDomainEvent(PAYMENT_REFUND_UNRECORDED, shopTasksService.onRefundUnrecorded);
@@ -110,6 +112,7 @@ export default {
         onDomainEvent(ORDER_CANCELED, shopTasksService.onOrderCanceled);
         // The VAT and invoicing to-dos.
         onDomainEvent(INVOICING_CREDIT_NOTE_SHORT, shopTasksService.onCreditNoteShort);
+        onDomainEvent(INVOICING_CREDITED_TWICE, shopTasksService.onCreditedTwice);
         onDomainEvent(INVOICING_EINVOICE_REJECTED, shopTasksService.onEinvoiceRejected);
         onDomainEvent(CART_DIGITAL_CROSS_BORDER_PAUSED, shopTasksService.onDigitalPaused);
         onDomainEvent(

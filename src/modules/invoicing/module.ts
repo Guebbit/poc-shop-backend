@@ -7,6 +7,8 @@
  * Owns:        the `Invoice`/`CreditNote`/`DebitNote` collections and their own numbering series
  *              (a debit note takes the invoice series), outright.
  * Prints with: `browser`'s Chromium (`renderHtmlToPdf`), and keeps its own stored PDFs.
+ * Asks:        `returns` for the units that came back, to see a note by hand and a refund's note
+ *              crediting the same goods.
  * Shares:      the `/orders` URL prefix with `orders` — see `./routes.ts`; the
  * `account`/`addresses`
  *              split is the precedent.

@@ -50,7 +50,7 @@ interface ReversalState {
  * The order's reversal state, read once for the row or the list.
  * @param orderId - the order whose live invoice and reversed notes are read
  */
-const reversalStateOf = (orderId: string): Promise<ReversalState> =>
+export const reversalStateOf = (orderId: string): Promise<ReversalState> =>
     Promise.all([
         invoicingRepository.findInvoiceByOrderId(orderId),
         invoicingRepository.findReversedCreditNoteIds(orderId)
@@ -64,7 +64,7 @@ const reversalStateOf = (orderId: string): Promise<ReversalState> =>
  * @param note - the credit note or credit record
  * @param state - the order's reversal state
  */
-const reversibleIn = (note: CreditNoteDocument, state: ReversalState): boolean =>
+export const reversibleIn = (note: CreditNoteDocument, state: ReversalState): boolean =>
     String(note.invoiceId) === state.liveInvoiceId &&
     !state.reversedIds.has(String(note._id)) &&
     isReversibleNote({ reason: note.reason, refundId: note.refundId, lines: frozenLinesOf(note) });

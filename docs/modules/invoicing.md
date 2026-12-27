@@ -10,7 +10,8 @@ Frozen invoice, credit-note and debit-note documents, issued from payment and re
 ::: tip At a glance
 **Owns** — the `Invoice`/`CreditNote`/`DebitNote` collections and their numbering series, outright.
 **Depends on** — [`browser`](./browser.md) (`renderHtmlToPdf`: the Chromium that prints a document), [`orders`](./orders.md) (the VAT breakdown, the seller's jurisdiction, an
-auth-scoped order read), [`payments`](./payments.md) (`PAYMENT_REFUNDED`), [`site`](./site.md#operator-identity) (the seller block) and [`shop`](./shop.md) (the numbering zone).
+auth-scoped order read), [`payments`](./payments.md) (`PAYMENT_REFUNDED`), [`returns`](./returns.md) (the units that came back, for a
+[double credit](#credited-twice)), [`site`](./site.md#operator-identity) (the seller block) and [`shop`](./shop.md) (the numbering zone).
 **Breaks if you change** — `orders`' `ORDER_STATUS_CHANGED` payload shape, or `payments`'
 `PAYMENT_REFUNDED` one; both listeners below read them by name.
 :::
@@ -30,6 +31,7 @@ flowchart LR
     cart["cart"]
     orders["orders"]
     payments["payments"]
+    returns["returns"]
     shop["shop"]
     shop_tasks["shop-tasks"]
     site["site"]
@@ -42,6 +44,7 @@ flowchart LR
     invoicing --> browser
     invoicing --> orders
     invoicing --> payments
+    invoicing --> returns
     invoicing --> shop
     invoicing --> site
     invoicing --> tax_rules
@@ -49,6 +52,7 @@ flowchart LR
     orders -. "order.status_changed" .-> invoicing
     payments -. "payment.refunded" .-> invoicing
     invoicing -. "invoicing.credit_note_short" .-> shop_tasks
+    invoicing -. "invoicing.credited_twice" .-> shop_tasks
     invoicing -. "invoicing.digital_cross_border_near_pause" .-> shop_tasks
     invoicing -. "invoicing.einvoice_rejected" .-> shop_tasks
     invoicing -. "invoicing.invoice_reissued_adjusted" .-> shop_tasks
@@ -60,7 +64,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class cart,orders core;
-    class payments,shop,shop_tasks,stats,tax_rules supporting;
+    class payments,returns,shop,shop_tasks,stats,tax_rules supporting;
     class browser,site generic;
     class invoicing centre;
 ```
@@ -228,7 +232,8 @@ every earlier note's.
 - **Goods** (a return): one line per returned product, copied from its invoice line at the row it was sold in, plus the delivery it
   refunds, split the way the invoice split it (VAT Directive Art. 90). A refund below the goods' value spreads the shortfall by value.
   Over a row's room, the rest moves to the rows with room, as a line labelled with the product that was cut; only what no row can take is
-  `uncovered`, and then the note is capped and `invoicing.credit_note_short` tells staff (outbox). A product whose whole amount
+  `uncovered`, and then the note is capped. `invoicing.credit_note_short` tells staff (outbox), unless a [double credit](#credited-twice)
+  opened instead or the refunds are exactly the whole payment. A product whose whole amount
   moved keeps its line with its units, at €0.00. A note worth €0.00 in all is not issued.
 - **Goodwill** (tied to no goods): every row weighs what it collected; over a row's room, the rest moves to the rows with room.
 - **"Full" means what is left**, not the invoice's total.
@@ -240,6 +245,59 @@ every earlier note's.
 invoice has left is refused (422), never capped: the units of each product, and the money per VAT row. Both are checked while the note
 is saved, and each has its own sentence; two notes at the same moment are under [Correcting the buyer](#correcting-the-buyer). The page
 for staff: [Issue a credit note yourself](../use-the-shop/when-something-goes-wrong-refunds.md).
+
+### A note by hand, then a refund's note {#credited-twice}
+
+A refund issues its own credit note, so a note issued by hand for the same money or goods credits them twice. When a refund's note
+is written and the refunds are still below the payment, `invoicing.credited_twice` (outbox, same transaction) opens one to-do per
+order if the new note is in either rule. Reversed notes and `correction` notes never count.
+
+1. **Goods, by count.** For one product, units on notes by hand plus the units the refunds name exceed the units that came back or
+   were cancelled before shipping, with both sides above zero. Over the whole order, replaced invoices included. The units come from
+   the refund, not from its note: once a correction reissued the invoice without a line, that note can only take money.
+2. **The refund names no goods**, and a note issued by hand, goods or goodwill, stands on the current invoice, older than the
+   refund's note.
+
+A refund "names goods" when `payment.refunded` carries `goods`: only a return or a cancelled remainder sets it. Nothing opens for a
+goods refund after goodwill by hand, for a refund first and a note by hand after (the dialog shows the notes already issued), or for
+a refund that got no note (then `credit_note_short`). When all goods come back but the shop kept something (a deduction, dearer
+delivery), the refunds stay below the payment and rule 1 opens: that amount should still be invoiced.
+
+| The settled refunds are | "Possible double credit"        | "Credit note smaller than the refund"                                                 |
+| ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------- |
+| below the payment       | opens by the two rules          | opens, unless the double credit opened for this refund                                |
+| exactly the payment     | never opens; an open one closes | never opens; an open one closes                                                       |
+| above the payment       | never opens; an open one closes | opens, every note by hand not reversible; an open one stays (the extra money is real) |
+
+Closing needs the invoice at €0.00 too. "The payment" is the total of the order's first invoice; the refunds are the settled ones
+only, so money the bank took back is not counted. At "exactly" the two rules stay silent on purpose: notes by hand plus refunds then
+pass the invoice, the notes stop at zero, and zero is right.
+
+```mermaid
+flowchart TD
+    N["A refund settles and its credit note is written"] --> W{"Refunds so far,<br/>against what was paid"}
+    W -- exactly --> X["Nothing opens"]
+    W -- above --> S["credit_note_short, if the note is short"]
+    W -- below --> D{"New note in rule 1 or 2?"}
+    D -- yes --> T["invoicing.credited_twice"]
+    D -- no --> S
+```
+
+The to-do carries each note (number, date, total, whether it was issued by hand, whether staff can reverse it), the units per
+product for rule 1, and what the refund left without a note. `credit_note_short` carries the notes by hand that still stand,
+so it can offer **Reverse** too.
+
+**Limits.**
+
+- A refund the bank sent back is not in the settled list until it settles again; neither its units nor its amount count. A to-do
+  already closed does not reopen.
+- The whole payment can be back while the invoice is above €0.00 (a refund that never got its note). An open to-do then stays open.
+- Once the whole payment is back nobody is told that the buyer may also have had the goodwill in cash.
+- Money the bank took is no refund: €20.00 by hand for a lost chargeback, then €80.00 refunded with no goods named, still opens the
+  to-do. Staff resolve it as right.
+- A refund that got no note and whose message is replayed after a reversal made room issues a second note.
+- On an invoice, a note by hand and a refund's note issued at the same instant on either side of New Year's midnight do not see each
+  other: no to-do opens. A sale record has one counter, so it has no such gap.
 
 ### Reversing a credit note {#reversing-a-credit-note}
 
@@ -325,6 +383,7 @@ the open to-do's dedupe stops repeats).
 | Review reason                     | Opened by                                   | Routed to                    |
 | --------------------------------- | ------------------------------------------- | ---------------------------- |
 | `credit_note_short`               | `invoicing.credit_note_short`               | `CreditNoteIssuing`          |
+| `credited_twice`                  | `invoicing.credited_twice`                  | `CreditNoteIssuing`          |
 | `einvoice_rejected`               | `invoicing.einvoice_rejected`               | `OrderEditing`               |
 | `digital_cross_border_near_pause` | `invoicing.digital_cross_border_near_pause` | `InvoicingSettingManagement` |
 | `invoice_reissue_review`          | `invoicing.invoice_reissued_adjusted`       | `CreditNoteIssuing`          |

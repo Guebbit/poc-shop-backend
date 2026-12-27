@@ -46,6 +46,7 @@
             "tax_rate_missing": "Sales blocked: no VAT rate",
             "consent_due": "Buyer consent to the delay due",
             "credit_note_short": "Credit note smaller than the refund",
+            "credited_twice": "Possible double credit",
             "canceled_without_refund": "Order canceled without a refund",
             "einvoice_rejected": "E-invoice rejected",
             "digital_cross_border_paused": "Digital sales to other EU countries paused",

@@ -32,12 +32,14 @@ flowchart LR
     returns["returns<br/><i>this module</i>"]
     delivery["delivery"]
     inventory["inventory"]
+    invoicing["invoicing"]
     orders["orders"]
     payments["payments"]
     shop["shop"]
     shop_tasks["shop-tasks"]
     stats["stats"]
 
+    invoicing --> returns
     shop_tasks --> returns
     stats --> returns
     returns --> delivery
@@ -54,7 +56,7 @@ flowchart LR
     classDef generic fill:#dcfce7,stroke:#16a34a,color:#111827;
     classDef centre fill:#ede9fe,stroke:#7c3aed,stroke-width:2px,color:#111827;
     class orders core;
-    class delivery,inventory,payments,shop,shop_tasks,stats supporting;
+    class delivery,inventory,invoicing,payments,shop,shop_tasks,stats supporting;
     class returns centre;
 ```
 
@@ -276,6 +278,10 @@ Full detail: [Remedies for a return](./returns-remedies.md#the-remedy-ladder).
 were received (`received`, `closed`), dated by `receivedAt` in the shop's zone (index
 `{status, receivedAt}`). A return asked for but not received counts nothing. [`stats`](./stats.md)
 composes them into "units reversed" and the return rate.
+
+`returnService.unitsBackOf(orderId)` counts the units of one order that came back or were cancelled before shipping, per product, the
+way a later cancel or return counts them (a repair or a replacement counts nothing). [`invoicing`](./invoicing.md#credited-twice)
+compares its credit notes with it.
 
 ## Cancelling what has not shipped {#cancelling-what-has-not-shipped}
 

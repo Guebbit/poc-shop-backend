@@ -19,7 +19,8 @@ import { invoicingRepository } from '../repository';
 import { findInvoiceForOrder } from './issue-invoice';
 import { allocateCreditSideNumber, readWinner } from './numbering';
 import { creditShares, returnedUnitsOf, roomPerRow, type RefundedGoods } from '../domain';
-import { INVOICING_CREDIT_NOTE_SHORT } from '../events';
+import { INVOICING_CREDIT_NOTE_SHORT, INVOICING_CREDITED_TWICE } from '../events';
+import { byHandNotesOf, doubleCreditOf, returnedInFull } from './credited-twice';
 import { creditHeader, buyerOfInvoice } from './credit-header';
 import { announceStampOutsideSdi, creditTerms } from './document-terms';
 import {
@@ -165,42 +166,59 @@ const appendIssuedRow = (
         .then(() => note);
 
 /**
- * Tell staff a refund was bigger than what the invoice had left per VAT row. `credited` of zero
- * means no note was written.
+ * Tells staff what a refund's credit note got wrong, at most one of two: that it repeats a note
+ * issued by hand, else that it stopped short (`credited` of zero: no note was written). Neither once
+ * the refunds are exactly the whole payment. A note by hand says nothing.
+ *
+ * @see docs/modules/invoicing.md#credited-twice
  */
-const announceShort = (
+const announceRefund = async (
     input: CreditInput,
     credit: Credit | undefined,
+    note: CreditNoteDocument | undefined,
     currency: string,
     session: ClientSession
 ): Promise<void> => {
-    const uncovered = credit?.uncovered ?? input.amount;
-    if (
-        input.refundId === undefined ||
-        input.paymentId === undefined ||
-        toMinorUnits(uncovered, currency) <= NO_MONEY
-    )
-        return Promise.resolve();
-    return enqueueOutboxEvent(
+    const { orderId, refundId, paymentId, amount, goods } = input;
+    if (refundId === undefined || paymentId === undefined) return;
+    const standing = await returnedInFull(orderId, { refundId, amount });
+    if (standing === 'exactly') return;
+
+    const uncovered = toMinorUnits(credit?.uncovered ?? amount, currency);
+    const doubled =
+        note && standing === 'no' ? await doubleCreditOf(orderId, note, goods) : undefined;
+    if (doubled) {
+        await enqueueOutboxEvent(
+            INVOICING_CREDITED_TWICE,
+            {
+                orderId,
+                currency,
+                ...doubled,
+                ...(uncovered > NO_MONEY ? { uncovered: toDecimalString(uncovered, currency) } : {})
+            },
+            orderId,
+            session
+        );
+        return;
+    }
+
+    if (uncovered <= NO_MONEY) return;
+    const asked = toMinorUnits(amount, currency);
+    await enqueueOutboxEvent(
         INVOICING_CREDIT_NOTE_SHORT,
         {
-            orderId: input.orderId,
-            paymentId: input.paymentId,
-            refundId: input.refundId,
-            asked: toDecimalString(toMinorUnits(input.amount, currency), currency),
-            credited: toDecimalString(
-                subtractMoney(
-                    toMinorUnits(input.amount, currency),
-                    toMinorUnits(uncovered, currency)
-                ),
-                currency
-            ),
-            uncovered: toDecimalString(toMinorUnits(uncovered, currency), currency),
-            currency
+            orderId,
+            paymentId,
+            refundId,
+            asked: toDecimalString(asked, currency),
+            credited: toDecimalString(subtractMoney(asked, uncovered), currency),
+            uncovered: toDecimalString(uncovered, currency),
+            currency,
+            byHandNotes: await byHandNotesOf(orderId, standing)
         },
-        input.orderId,
+        orderId,
         session
-    ).then(() => undefined);
+    );
 };
 
 /**
@@ -247,8 +265,10 @@ const issueWithin = async (
     const credit = creditOf(invoice, notes, input);
     if (input.exact && (!credit || toMinorUnits(credit.uncovered, invoice.currency) > NO_MONEY))
         throw new CreditOverRoomError(`Invoice ${invoice.number} has less left than asked`);
-    await announceShort(input, credit, invoice.currency, session);
-    if (!credit) return undefined;
+    if (!credit) {
+        await announceRefund(input, credit, undefined, invoice.currency, session);
+        return undefined;
+    }
 
     const { figures } = credit;
     const numbered = await allocateCreditSideNumber(invoice, ids.issuedAt, session);
@@ -265,6 +285,7 @@ const issueWithin = async (
         },
         session
     );
+    await announceRefund(input, credit, note, invoice.currency, session);
     await announceStampOutsideSdi(
         {
             orderId: String(invoice.orderId),

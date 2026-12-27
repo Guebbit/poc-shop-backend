@@ -7,11 +7,24 @@ channels:
             A partial refund was bigger than what the invoice still stands for per VAT category and rate,
             so the credit note was capped (`credited` 0 means no note was written). Staff are told: the rest
             of the refund has no credit note.
+            Not written when the refunds are exactly the whole payment, or when
+            `invoicing.credited_twice` was written instead.
             Written through the outbox in the credit note's own transaction.
         x-transport: outbox
         messages:
             InvoicingCreditNoteShortDomainEvent:
                 $ref: '#/components/messages/InvoicingCreditNoteShortDomainEvent'
+    domain.invoicing.credited_twice:
+        address: invoicing.credited_twice
+        description: >-
+            A refund's credit note and a note staff issued by hand may credit the same money, and the
+            refunds have not yet returned the whole payment. `shop-tasks` opens a to-do, one per order. A refund
+            opens this or `invoicing.credit_note_short`, never both. Written through the outbox in the
+            credit note's own transaction.
+        x-transport: outbox
+        messages:
+            InvoicingCreditedTwiceDomainEvent:
+                $ref: '#/components/messages/InvoicingCreditedTwiceDomainEvent'
     domain.invoicing.einvoice_rejected:
         address: invoicing.einvoice_rejected
         description: >-
@@ -73,6 +86,13 @@ operations:
         summary: A refund asked for more than the invoice had left, so the credit note covers less.
         messages:
             - $ref: '#/channels/domain.invoicing.credit_note_short/messages/InvoicingCreditNoteShortDomainEvent'
+    domainInvoicingCreditedTwice:
+        action: send
+        channel:
+            $ref: '#/channels/domain.invoicing.credited_twice'
+        summary: A refund's credit note may repeat a note staff issued by hand.
+        messages:
+            - $ref: '#/channels/domain.invoicing.credited_twice/messages/InvoicingCreditedTwiceDomainEvent'
     domainInvoicingEinvoiceRejected:
         action: send
         channel:
@@ -120,6 +140,11 @@ components:
             title: Credit note short
             payload:
                 $ref: '#/components/schemas/InvoicingCreditNoteShortDomainEventPayload'
+        InvoicingCreditedTwiceDomainEvent:
+            name: InvoicingCreditedTwiceDomainEvent
+            title: Possible double credit
+            payload:
+                $ref: '#/components/schemas/InvoicingCreditedTwiceDomainEventPayload'
         InvoicingEinvoiceRejectedDomainEvent:
             name: InvoicingEinvoiceRejectedDomainEvent
             title: E-invoice rejected
@@ -151,6 +176,7 @@ components:
                 - credited
                 - uncovered
                 - currency
+                - byHandNotes
             properties:
                 orderId:
                     type: string
@@ -170,6 +196,92 @@ components:
                 currency:
                     type: string
                     description: The currency of the three amounts.
+                byHandNotes:
+                    type: array
+                    description: >-
+                        The credit notes issued by hand that stand on the order's current invoice and are
+                        not reversed, oldest first; empty when there are none.
+                    items:
+                        type: object
+                        required:
+                            - number
+                            - total
+                            - reversible
+                        properties:
+                            number:
+                                type: string
+                            total:
+                                type: string
+                                description: The whole note's gross, a decimal.
+                            reversible:
+                                type: boolean
+                                description: Whether staff can reverse the note with a debit note; false once the refunds returned the whole payment.
+                        additionalProperties: false
+            additionalProperties: false
+        InvoicingCreditedTwiceDomainEventPayload:
+            type: object
+            required:
+                - orderId
+                - currency
+                - notes
+                - units
+            properties:
+                orderId:
+                    type: string
+                currency:
+                    type: string
+                    description: Of every amount here.
+                notes:
+                    type: array
+                    description: The notes that may credit the same money, oldest first.
+                    items:
+                        type: object
+                        required:
+                            - number
+                            - issuedAt
+                            - total
+                            - byHand
+                            - reversible
+                        properties:
+                            number:
+                                type: string
+                            issuedAt:
+                                type: string
+                                format: date-time
+                            total:
+                                type: string
+                                description: The whole note's gross, a decimal.
+                            byHand:
+                                type: boolean
+                                description: Staff issued it; no refund is behind it.
+                            reversible:
+                                type: boolean
+                                description: Whether staff could reverse the note when the event was written.
+                        additionalProperties: false
+                units:
+                    type: array
+                    description: >-
+                        The products credited both by hand and by a refund in more units than came back;
+                        empty when no product is over-credited.
+                    items:
+                        type: object
+                        required:
+                            - title
+                            - credited
+                            - back
+                        properties:
+                            title:
+                                type: string
+                            credited:
+                                type: integer
+                                description: Units on notes by hand plus the units the refunds name.
+                            back:
+                                type: integer
+                                description: Units the returns show came back.
+                        additionalProperties: false
+                uncovered:
+                    type: string
+                    description: Gross of the refund left without a credit note, a decimal; absent when there is none.
             additionalProperties: false
         InvoicingEinvoiceRejectedDomainEventPayload:
             type: object

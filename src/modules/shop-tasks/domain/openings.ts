@@ -12,6 +12,8 @@ import type {
     DisputeKind,
     DisputeReason,
     TaskAmountMismatchParams,
+    TaskCreditedTwiceParams,
+    TaskCreditNoteShortParams,
     TaskLegalDeadline,
     TaskLineCategoryBlockedParams,
     TaskLink,
@@ -571,6 +573,7 @@ const EINVOICE_WINDOW_MS = 2 * DAY_MS;
  * @param short.uncovered - what has no credit note
  * @param short.currency - of the three amounts
  * @param short.overRefunded - whether the payment is also over-refunded
+ * @param short.byHandNotes - the notes issued by hand that still stand, and which can be reversed
  * @param now - the clock
  */
 export const creditNoteShortOpening = (
@@ -582,6 +585,7 @@ export const creditNoteShortOpening = (
         uncovered: string;
         currency: string;
         overRefunded: boolean;
+        byHandNotes: TaskCreditNoteShortParams['byHandNotes'];
     },
     now: Date
 ): ShopOpening => ({
@@ -593,11 +597,37 @@ export const creditNoteShortOpening = (
             credited: short.credited,
             uncovered: short.uncovered,
             currency: short.currency,
-            overRefunded: short.overRefunded
+            overRefunded: short.overRefunded,
+            byHandNotes: short.byHandNotes
         }
     },
     routeSet: 'CreditNoteIssuing',
     links: [{ type: TaskLinkType.payment, id: short.paymentId }, order(short.orderId)],
+    dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
+});
+
+/**
+ * A refund's credit note may credit the same money as a note staff issued by hand. One per order.
+ *
+ * @param doubled - the order and the event's figures
+ * @param doubled.orderId - the order the notes are about
+ * @param doubled.currency - of every amount
+ * @param doubled.notes - the notes, oldest first
+ * @param doubled.units - the products credited more often than they came back
+ * @param doubled.uncovered - what the refund left without a note, only when there is some
+ * @param now - the clock
+ */
+export const creditedTwiceOpening = (
+    { orderId, currency, notes, units, uncovered }: { orderId: string } & TaskCreditedTwiceParams,
+    now: Date
+): ShopOpening => ({
+    kind: TaskKind.review,
+    review: {
+        reason: TaskReason.credited_twice,
+        params: { currency, notes, units, ...(uncovered === undefined ? {} : { uncovered }) }
+    },
+    routeSet: 'CreditNoteIssuing',
+    links: [order(orderId)],
     dueAt: new Date(now.getTime() + INVOICE_REVIEW_WINDOW_MS)
 });
 
