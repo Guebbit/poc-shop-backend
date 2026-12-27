@@ -13,6 +13,7 @@
 import {
     addMoney,
     NO_MONEY,
+    subtractMoney,
     toDecimalString,
     toMinorUnits,
     type Money
@@ -194,18 +195,41 @@ export const hasCreditLeft = (orderId: string): Promise<boolean> =>
 
 /**
  * What credit documents took back per order and product in a window: the units and the net, for the
- * product and category tables.
+ * product and category tables. What a debit note put back is a row with both below zero, dated by
+ * the debit note.
+ *
  * @param window - the half-open window
  */
 export const creditedLines = (window: { from: Date; to: Date }) =>
-    invoicingRepository
-        .sumCreditedLines(window)
-        .then((rows) => rows.map((row) => ({ ...row, net: toMinorUnits(row.net, row.currency) })));
+    Promise.all([
+        invoicingRepository.sumCreditedLines(window),
+        invoicingRepository.sumDebitedLines(window)
+    ]).then(([credited, debited]) => [
+        ...credited.map((row) => ({ ...row, net: toMinorUnits(row.net, row.currency) })),
+        ...debited.map((row) => ({
+            ...row,
+            units: -row.units,
+            net: subtractMoney(NO_MONEY, toMinorUnits(row.net, row.currency))
+        }))
+    ]);
 
 /**
- * The units credit documents took back per currency and bucket: the sales figures' "refunded units".
+ * The units credit documents took back per currency and bucket, less what debit notes put back: the
+ * sales figures' "refunded units", below zero where a reversal outweighs. One row per currency and
+ * bucket.
+ *
  * @param window - the half-open window and the bucket size
  * @param productId - narrow to one product, for its series
  */
 export const creditedUnits = (window: ReportWindow, productId?: string) =>
-    invoicingRepository.sumCreditedUnits(window, productId);
+    Promise.all([
+        invoicingRepository.sumCreditedUnits(window, productId),
+        invoicingRepository.sumDebitedUnits(window, productId)
+    ]).then(([credited, debited]) => {
+        const merged = new Map<string, (typeof credited)[number]>();
+        for (const row of [...credited, ...debited.map((one) => ({ ...one, units: -one.units }))]) {
+            const key = `${row.currency}|${row.bucket.toISOString()}`;
+            merged.set(key, { ...row, units: (merged.get(key)?.units ?? 0) + row.units });
+        }
+        return [...merged.values()];
+    });

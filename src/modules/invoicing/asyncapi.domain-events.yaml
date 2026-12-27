@@ -384,7 +384,7 @@ components:
                                 description: "The whole note's gross, a decimal: what reversing it cancels."
                             reversible:
                                 type: boolean
-                                description: Whether staff can reverse the note with a debit note. When false (a refund paid it back, or it carries goods) the accountant fixes it.
+                                description: Whether the fix's three steps cover this note (reverse it, fix, issue it again). When false (a refund paid it back, or it carries goods) the accountant fixes it, also where the order page offers Reverse.
                         additionalProperties: false
                 adjustment:
                     type: string

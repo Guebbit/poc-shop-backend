@@ -25,38 +25,42 @@ import { withTransaction } from '@infrastructure/runtime/database';
 import { nudgeOutbox } from '@kernel/outbox';
 import { orderService } from '@modules/orders';
 import { invoicingAuditActions } from '../audit';
-import { isReversibleNote } from '../domain';
+import type { ReversalRefusal } from '../domain';
 import type { CreditNoteDocument, DebitNoteDocument, InvoiceDocument } from '../model';
 import { invoicingRepository } from '../repository';
 import { buyerOfInvoice, creditHeader } from './credit-header';
 import { rowOf } from './documents';
 import { announceStampOutsideSdi, debitTerms } from './document-terms';
-import { frozenLinesOf, mirrorOf } from './figures';
+import { mirrorOf } from './figures';
 import { findInvoiceForOrder } from './issue-invoice';
 import { creditNoteNotIssued, missingInvoice } from './missing';
 import { allocateDebitSideNumber, readWinner } from './numbering';
+import { refusalIn, reversalStateOf } from './reversal-state';
 
-/** Why a note was not reversed: staff cannot reverse it at all, or somebody already did. */
-type Refusal = 'not-reversible' | 'already-reversed';
+/** Why a note was not reversed: the rule refuses it, or somebody already did. */
+type Refusal = ReversalRefusal | 'already-reversed';
 
 /**
  * The 409 for a note that cannot be reversed, or already was.
- * @param refusal - which of the two
+ * @param refusal - why
  */
-const refused = (refusal: Refusal): ResponseReject =>
-    refusal === 'already-reversed'
-        ? generateReject(409, [
-              {
-                  code: ERROR_CODES.ORDER_CREDIT_NOTE_ALREADY_REVERSED,
-                  message: t('invoicing.credit-note-already-reversed')
-              }
-          ])
-        : generateReject(409, [
-              {
-                  code: ERROR_CODES.ORDER_CREDIT_NOTE_NOT_REVERSIBLE,
-                  message: t('invoicing.credit-note-not-reversible')
-              }
-          ]);
+const refused = (refusal: Refusal): ResponseReject => {
+    if (refusal === 'already-reversed')
+        return generateReject(409, [
+            {
+                code: ERROR_CODES.ORDER_CREDIT_NOTE_ALREADY_REVERSED,
+                message: t('invoicing.credit-note-already-reversed')
+            }
+        ]);
+    const messages: Record<ReversalRefusal, string> = {
+        'not-reversible': t('invoicing.credit-note-not-reversible'),
+        'whole-payment-back': t('invoicing.credit-note-whole-payment-back'),
+        'refund-on-its-way': t('invoicing.credit-note-refund-on-its-way')
+    };
+    return generateReject(409, [
+        { code: ERROR_CODES.ORDER_CREDIT_NOTE_NOT_REVERSIBLE, message: messages[refusal] }
+    ]);
+};
 
 /**
  * The unit of work: confirm the note is on the order's LIVE invoice, may be reversed and is not
@@ -65,7 +69,9 @@ const refused = (refusal: Refusal): ResponseReject =>
  * Read in the transaction, with its session. The number comes from the invoice counter (a sale
  * record's debit record writes the sale record), the one a correction of the invoice writes too, so
  * a reversal racing a category fix conflicts and the loser runs again: it then finds the invoice
- * gone and answers "not reversible".
+ * gone and answers "not reversible". The rule is judged here too: the first read with the session
+ * fixes the snapshot, so a reversal that commits while this one counts makes this counter write
+ * conflict, and the rerun counts again.
  *
  * @param invoice - the live invoice read before the transaction
  * @param note - the credit note to cancel
@@ -79,17 +85,12 @@ const reverseWithin = async (
     session: ClientSession
 ): Promise<DebitNoteDocument | Refusal> => {
     const live = await invoicingRepository.findInvoiceByOrderId(String(invoice.orderId), session);
-    if (
-        !live?._id.equals(note.invoiceId) ||
-        !isReversibleNote({
-            reason: note.reason,
-            refundId: note.refundId,
-            lines: frozenLinesOf(note)
-        })
-    )
-        return 'not-reversible';
+    if (!live?._id.equals(note.invoiceId)) return 'not-reversible';
+    // Before the rule, or a reversed note would answer "not reversible".
     if (await invoicingRepository.findDebitNoteByCreditNoteId(note._id, session))
         return 'already-reversed';
+    const refusal = refusalIn(note, await reversalStateOf(String(invoice.orderId)));
+    if (refusal) return refusal;
 
     const numbered = await allocateDebitSideNumber(live, ids.issuedAt, session);
     const terms = await debitTerms(note, numbered.kind, ids.issuedAt);
@@ -172,6 +173,6 @@ export const reverseCreditNote = (
                     targetId: creditNoteId,
                     metadata: { orderId, debitNoteId: String(result._id) }
                 });
-                return generateSuccess(rowOf(result, { reversible: false, reversed: false }));
+                return generateSuccess(rowOf(result));
             });
     });

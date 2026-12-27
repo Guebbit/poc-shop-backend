@@ -13,7 +13,7 @@ x-error-codes:
     ORDER_DOCUMENT_NOT_SENDABLE: { status: 409, description: 'The document is not one that can be sent again: only an invoice the e-invoice network rejected as "never issued" can.' }
     ORDER_CREDIT_NOTE_NOT_ISSUED: { status: 404, description: 'The order exists but has no such credit note.' }
     ORDER_DEBIT_NOTE_NOT_ISSUED: { status: 404, description: 'The order exists but has no such debit note.' }
-    ORDER_CREDIT_NOTE_NOT_REVERSIBLE: { status: 409, description: 'The credit note cannot be reversed in the app: it is not on the live invoice, or it is for returned goods or a refund.' }
+    ORDER_CREDIT_NOTE_NOT_REVERSIBLE: { status: 409, description: 'The credit note cannot be reversed in the app: it is not on the live invoice, it belongs to a refund, its goods were not credited twice, the refunds returned the whole payment, or a refund''s note is still on its way.' }
     ORDER_CREDIT_NOTE_ALREADY_REVERSED: { status: 409, description: 'A debit note already cancelled this credit note.' }
     ORDER_INVOICE_NOT_ISSUED: { status: 404, description: 'The order exists but no invoice has been issued for it yet.' }
     ORDER_INVOICE_LINE_ALREADY_DISCOUNTED: { status: 409, description: 'An amount with no product (goodwill, a refund with no goods, an earlier adjustment) sits on the line''s VAT row, so a category fix would leave it at the old VAT.' }
@@ -172,8 +172,9 @@ paths:
                 record instead. It is the first of three steps that repair a line's VAT category once a credit note put
                 an amount with no product on its row (`POST /orders/{id}/invoice/line-category` refuses with 409
                 `ORDER_INVOICE_LINE_ALREADY_DISCOUNTED`): reverse the note, fix the category, issue the credit note
-                again. Only a note on the live invoice for goodwill or with no goods can be reversed
-                (`OrderDocument.reversible`); one note is reversed once. Allowed after the goodwill VAT window too.
+                again. Only a note issued by hand on the live invoice, for goodwill or for goods a refund credited too,
+                can be reversed, while the refunds have not returned the whole payment (`OrderDocument.reversible`);
+                one note is reversed once. Allowed after the goodwill VAT window too.
                 Needs `create:CreditNote` and a recent re-authentication (`REAUTH_REQUIRED`). Safe to retry with an
                 `Idempotency-Key`: the same key answers with the same debit note and issues no second one.
             operationId: reverseOrderCreditNote
@@ -588,7 +589,9 @@ components:
                     description: >-
                         The products a credit note or credit record took back, with their units. Empty for goodwill, a
                         `correction`, and a refund of part of the payment that names no goods. A refund of the whole
-                        payment lists every product the invoice had left. Absent on every other kind.
+                        payment lists every product the invoice had left. A product the live invoice no longer lists
+                        when its refund is credited is left out: its money is on a line with no product. Absent on
+                        every other kind.
                     items:
                         type: object
                         additionalProperties: false
@@ -614,7 +617,69 @@ components:
                     type: boolean
                     description: >-
                         Whether `POST /orders/{id}/credit-notes/{creditNoteId}/reverse` would reverse it: a credit note
-                        or credit record on the live invoice, for goodwill or with no goods, not reversed yet. The server's rule, like `sendable`.
+                        or credit record issued by hand on the live invoice, for goodwill or for goods credited twice,
+                        not reversed yet, while the refunds have not returned the whole payment. The server's rule,
+                        like `sendable`.
+                duplicate:
+                    type: object
+                    additionalProperties: false
+                    required: [units]
+                    description: >-
+                        Why a note for returned goods is `reversible`: a refund credited the same goods too, in more
+                        units than the returns recorded as back. Present only on such a row.
+                    properties:
+                        units:
+                            type: array
+                            minItems: 1
+                            items:
+                                type: object
+                                additionalProperties: false
+                                required: [productId, title, credited, back]
+                                properties:
+                                    productId:
+                                        $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/Id'
+                                    title:
+                                        type: string
+                                        description: The product's title as frozen on a note issued by hand.
+                                    credited:
+                                        type: integer
+                                        minimum: 1
+                                        description: Units on notes by hand plus the units the refunds name.
+                                    back:
+                                        type: integer
+                                        minimum: 0
+                                        description: Units the returns show came back, or were cancelled before shipping.
+                issueAgain:
+                    type: array
+                    description: >-
+                        Goods to issue again by hand, as returned goods, once this note is reversed. Present only when
+                        `reversible` is true; empty when there are none.
+                    items:
+                        type: object
+                        additionalProperties: false
+                        required: [title, quantity]
+                        properties:
+                            title:
+                                type: string
+                            quantity:
+                                type: integer
+                                minimum: 1
+                issueAgainAmount:
+                    $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/NonNegativeDecimalAmount'
+                    description: >-
+                        What to issue again by hand as goodwill once this note is reversed, on top of `issueAgain`.
+                        Present only when `reversible` is true; `0.00` when nothing.
+                accountantFirst:
+                    type: array
+                    description: >-
+                        Why staff ask the accountant before they reverse. Present only when `reversible` is true; empty
+                        when there is no reason. `moved_rate`: part of a refund's note sits on another VAT rate.
+                        `several_rates`: an amount is to be issued again on an invoice of several VAT rates.
+                        `bank_kept`: a lost dispute left money with the bank. `other_notes`: nothing is to be issued
+                        again, though other notes by hand still stand on an order with a refund.
+                    items:
+                        type: string
+                        enum: [moved_rate, several_rates, bank_kept, other_notes]
 
         OrderDocumentsResponse:
             type: object

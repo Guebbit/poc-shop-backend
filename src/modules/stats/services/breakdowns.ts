@@ -33,9 +33,9 @@ const productKey = (row: { productId: string; currency: string }): string =>
     `${row.productId}|${row.currency}`;
 
 /**
- * The top products of a period, net of what credit documents took back: their units, and their net
- * value. A product that only had refunds in the period has its own row, and the ranking is made
- * after the merge. A refund with no product (goodwill) is in no row.
+ * The top products of a period, net of what credit documents took back, plus what debit notes put
+ * back: their units, and their net value. A product that only had refunds in the period has its own
+ * row, and the ranking is made after the merge. A refund with no product (goodwill) is in no row.
  * @param period - the resolved period
  * @param limit - how many products
  */
@@ -54,8 +54,11 @@ export const getProductStats = (
                 net: addMoney(earlier?.net ?? NO_MONEY, line.net)
             });
         }
-        // Enough sold rows that none a refund could push into the top is cut before the merge.
-        return orderService.productTotals(period.window, limit + refunded.size).then((sold) => {
+        // The cut must not come before the merge. A refunded product's sold row is read by name, since a
+        // debit note can lift it into the top; the extra rows cover the ones a refund pushes out.
+        const reversedIds = lines.map(({ productId }) => productId);
+        const read = orderService.productTotals(period.window, limit + refunded.size, reversedIds);
+        return read.then((sold) => {
             const soldKeys = new Set(sold.map((row) => productKey(row)));
             const rows = [
                 ...sold.map((row) => {
@@ -106,8 +109,9 @@ export const getProductStats = (
     });
 
 /**
- * Net sales per category, net of what credit documents took back. Each credit line is placed in the
- * categories its order's own line froze; a refund with no product is in no category.
+ * Net sales per category, net of what credit documents took back, plus what debit notes put back.
+ * Each line of either is placed in the categories its order's own line froze; a refund with no
+ * product is in no category.
  * @param period - the resolved period
  */
 export const getCategoryStats = (period: Period): Promise<WithoutLimits<CategoryStats>> =>

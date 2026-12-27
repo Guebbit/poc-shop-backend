@@ -17,12 +17,14 @@ import usersModule from '@modules/users/module';
 import productsModule from '@modules/products/module';
 import inventoryModule from '@modules/inventory/module';
 import ordersModule from '@modules/orders/module';
+import paymentsModule from '@modules/payments/module';
 import invoicingModule from '@modules/invoicing/module';
 import { invoicingService } from '@modules/invoicing';
 import { orderService } from '@modules/orders';
 import { callerContextAs } from '@tests/callers';
 import { settleOutboxNudges } from '@kernel/outbox';
 import { createUser } from '@modules/users/tests/factories';
+import { payByCard } from '@modules/payments/tests/factories';
 import { createProduct, saveProduct } from '@modules/products/tests/factories';
 import { createOrder, detachOrderUserId, toOrderItem } from '@modules/orders/tests/factories';
 import type { OrderDocument } from '@modules/orders';
@@ -34,12 +36,20 @@ import {
     reverseCreditNote
 } from '@modules/invoicing/tests/factories';
 import { seedInvoicingSetting } from '@modules/invoicing/tests/factories';
+import { byHand, one, returned } from '@modules/invoicing/tests/factories';
 
 setupTestDb();
 beforeEach(seedInvoicingSetting);
 
 beforeEach(() => {
-    registerModules([usersModule, productsModule, inventoryModule, ordersModule, invoicingModule]);
+    registerModules([
+        usersModule,
+        productsModule,
+        inventoryModule,
+        ordersModule,
+        paymentsModule,
+        invoicingModule
+    ]);
 });
 
 afterEach(() => {
@@ -629,6 +639,122 @@ describe('the breakdowns', () => {
             reversals: '16.39',
             netSales: '100.00'
         });
+    });
+
+    it('gives a reversed goods note its units and net back in the month of the reversal, below zero there', async () => {
+        const product = await createProduct({ price: '122.00', categories: ['shoes'] });
+        const productId = String(product._id);
+        const user = await customer();
+        const order = await createOrder(user, [toOrderItem(product, 3)]);
+        const orderId = String(order._id);
+        await issuedAt('2026-03-10T10:00:00Z', async () => {
+            await payByCard(order, user);
+            await settleOutboxNudges();
+        });
+        const note = await issuedAt('2026-03-11T10:00:00Z', () =>
+            byHand(orderId, { goods: one(productId) })
+        );
+        await issuedAt('2026-03-12T10:00:00Z', () => returned(orderId, one(productId), '122.00'));
+        await issuedAt('2026-04-02T10:00:00Z', async () => {
+            const answer = await reverseCreditNote(
+                orderId,
+                String(note._id),
+                callerContextAs('admin')
+            );
+            if (!answer.success) throw new Error('the reversal was refused');
+        });
+
+        const figures = async (from: string, to: string) => {
+            const period = periodOf(from, to, 'month');
+            const [sales, products, categories, series] = await Promise.all([
+                statsService.getSalesStats(period),
+                statsService.getProductStats(period, 10),
+                statsService.getCategoryStats(period),
+                statsService.getProductSeries(period, productId)
+            ]);
+            const { unitsReversed, netUnits, netSales } = sales.currencies[0].totals;
+            return {
+                sales: [unitsReversed, netUnits, netSales],
+                buckets: sales.currencies[0].buckets.map((b) => b.figures.unitsReversed),
+                products: products.products.map((row) => [
+                    row.unitsReversed,
+                    row.netUnits,
+                    row.netSales
+                ]),
+                categories: categories.categories.map((row) => [row.unitsReversed, row.netSales]),
+                series: series.buckets.map((bucket) => bucket.unitsReversed)
+            };
+        };
+
+        // March: 3 sold, 1 credited by hand and the same 1 by its refund.
+        expect(await figures('2026-03-01', '2026-03-31')).toEqual({
+            sales: [2, 1, '100.00'],
+            buckets: [2],
+            products: [[2, 1, '100.00']],
+            categories: [[2, '100.00']],
+            series: [2]
+        });
+        // April: the debit note alone, so the unit and its net come back.
+        expect(await figures('2026-04-01', '2026-04-30')).toEqual({
+            sales: [-1, 1, '100.00'],
+            buckets: [-1],
+            products: [[-1, 1, '100.00']],
+            categories: [[-1, '100.00']],
+            series: [-1]
+        });
+        expect(await figures('2026-03-01', '2026-04-30')).toEqual({
+            sales: [1, 2, '200.00'],
+            buckets: [2, -1],
+            products: [[1, 2, '200.00']],
+            categories: [[1, '200.00']],
+            series: [2, -1]
+        });
+    });
+
+    it('keeps the sold figures of a product a reversal lifts into the top list', async () => {
+        const lamp = await createProduct({ title: 'Lamp', price: '122.00' });
+        const desk = await createProduct({ title: 'Desk', price: '61.00' });
+        const rug = await createProduct({ title: 'Rug', price: '48.80' });
+        const lampId = String(lamp._id);
+        const user = await customer();
+        const order = await createOrder(user, [toOrderItem(lamp, 3)]);
+        const orderId = String(order._id);
+        await issuedAt('2026-03-10T10:00:00Z', async () => {
+            await payByCard(order, user);
+            await settleOutboxNudges();
+        });
+        const note = await issuedAt('2026-03-11T10:00:00Z', () =>
+            byHand(orderId, { goods: one(lampId) })
+        );
+        await issuedAt('2026-03-12T10:00:00Z', () => returned(orderId, one(lampId), '122.00'));
+        await issuedAt('2026-04-02T10:00:00Z', async () => {
+            const answer = await reverseCreditNote(
+                orderId,
+                String(note._id),
+                callerContextAs('admin')
+            );
+            if (!answer.success) throw new Error('the reversal was refused');
+        });
+        // In April the lamp sells for 10.00 net: below the desk and the rug until the reversal.
+        lamp.price = '12.20';
+        await saveProduct(lamp);
+        for (const product of [lamp, desk, rug])
+            await paidOrder({ user, product, quantity: 1, paidAt: '2026-04-03T10:00:00Z' });
+
+        const { products } = await statsService.getProductStats(
+            periodOf('2026-04-01', '2026-04-30', 'month'),
+            1
+        );
+
+        expect(products).toEqual([
+            expect.objectContaining({
+                productId: lampId,
+                unitsOrdered: 1,
+                unitsReversed: -1,
+                netUnits: 2,
+                netSales: '110.00'
+            })
+        ]);
     });
 
     it('moves nothing when staff correct an invoice: the cancelling note and the replacement are left out', async () => {

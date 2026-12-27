@@ -1,7 +1,8 @@
 /**
  * @module
  * Whether a note by hand and a refund's note credit the same money, and whether the refunds returned
- * the whole payment. Pure; the reads are in `../services/credited-twice.ts`.
+ * the whole payment. Pure; the reads are in `../services/credited-twice.ts` and
+ * `../services/reversal-state.ts`.
  *
  * @see docs/modules/invoicing.md#credited-twice
  */

@@ -63,8 +63,9 @@ const refusal = (body: FixLineCategoryRequest, mayExempt: boolean): ResponseReje
 };
 
 /**
- * What the 409 tells staff. The three steps only when staff can reverse every blocker; any other
- * blocker makes it the accountant's case, and no step is offered before they are asked.
+ * What the 409 tells staff. The three steps only when every blocker is a note with no goods and no
+ * refund behind it; any other blocker makes it the accountant's case, and no step is offered before
+ * they are asked.
  *
  * @param invoice - the live invoice
  * @param block - what stands in the way

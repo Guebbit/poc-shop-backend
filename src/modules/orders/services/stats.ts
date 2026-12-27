@@ -83,40 +83,70 @@ export interface ProductTotal {
 }
 
 /**
- * The products that sold most by net sales, from the frozen order lines.
+ * The products that sold most by net sales, from the frozen order lines, plus the named ones
+ * wherever they rank.
+ *
  * @param window - the half-open window
  * @param limit - how many products
+ * @param alsoProductIds - products wanted whatever they sold
  */
-export const productTotals = (window: ReportWindow, limit: number): Promise<ProductTotal[]> =>
-    orderRepository
-        .aggregate<{
-            _id: { currency: string; productId: unknown };
-            title: string;
-            units: number;
-            netSales: unknown;
-        }>([
-            paidIn(window),
-            { $unwind: '$items' },
-            {
-                $group: {
-                    _id: { currency: '$currency', productId: '$items.product._id' },
-                    title: { $first: '$items.product.title' },
-                    units: { $sum: '$items.quantity' },
-                    netSales: { $sum: LINE_NET }
+export const productTotals = (
+    window: ReportWindow,
+    limit: number,
+    alsoProductIds: readonly string[] = []
+): Promise<ProductTotal[]> => {
+    interface Grouped {
+        _id: { currency: string; productId: unknown };
+        title: string;
+        units: number;
+        netSales: unknown;
+    }
+    return (
+        orderRepository
+            .aggregate<{ top: Grouped[]; named: Grouped[] }>([
+                paidIn(window),
+                { $unwind: '$items' },
+                {
+                    $group: {
+                        _id: { currency: '$currency', productId: '$items.product._id' },
+                        title: { $first: '$items.product.title' },
+                        units: { $sum: '$items.quantity' },
+                        netSales: { $sum: LINE_NET }
+                    }
+                },
+                {
+                    $facet: {
+                        top: [{ $sort: { netSales: -1, '_id.productId': 1 } }, { $limit: limit }],
+                        named: [
+                            {
+                                $match: {
+                                    '_id.productId': {
+                                        $in: alsoProductIds.map((id) => toObjectId(id))
+                                    }
+                                }
+                            }
+                        ]
+                    }
                 }
-            },
-            { $sort: { netSales: -1, '_id.productId': 1 } },
-            { $limit: limit }
-        ])
-        .then((rows) =>
-            rows.map((row) => ({
-                currency: row._id.currency,
-                productId: String(row._id.productId),
-                title: row.title,
-                units: row.units,
-                netSales: toMinorUnits(row.netSales, row._id.currency)
-            }))
-        );
+            ])
+            // $facet answers one document, whatever it matched.
+            .then(([{ top, named }]) => {
+                const rows = new Map(
+                    [...top, ...named].map((row) => [
+                        `${String(row._id.productId)}|${row._id.currency}`,
+                        row
+                    ])
+                );
+                return [...rows.values()].map((row) => ({
+                    currency: row._id.currency,
+                    productId: String(row._id.productId),
+                    title: row.title,
+                    units: row.units,
+                    netSales: toMinorUnits(row.netSales, row._id.currency)
+                }));
+            })
+    );
+};
 
 /** One category's sales over a window, in one currency. */
 export interface CategoryTotal {

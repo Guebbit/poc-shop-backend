@@ -19,7 +19,7 @@ import type { AuthContext, CallerContext, PaidOutside, PaymentAttentionItem } fr
 import { buildReference } from '../domain';
 import { paymentService } from '../services';
 import { paymentRepository } from '../repository';
-import { paymentModel, type PaymentDocument } from '../model';
+import { paymentModel, type PaymentDocument, type RefundRecord } from '../model';
 import { HOUR_MS } from '@domain-primitives/time';
 import { addMoney, toDecimalString, toMinorUnits } from '@domain-primitives/money';
 
@@ -216,6 +216,89 @@ export const openRefundOn = async (orderId: string, amount: string): Promise<voi
         )
         .exec();
 };
+
+/**
+ * Append one refund record to an order's payment and count its amount as back, past every guard of
+ * the real doors and with no event.
+ *
+ * @param orderId - the order whose payment is read
+ * @param amount - a decimal in the payment's currency, added to what was already refunded
+ * @param record - what the record says of itself, beside amount, currency and reason
+ */
+const pushRefundOn = async (
+    orderId: string,
+    amount: string,
+    record: Partial<RefundRecord>
+): Promise<string> => {
+    const payment = await paymentRepository.findByOrderId(orderId);
+    if (!payment) throw new Error(`order ${orderId} has no payment`);
+    const { currency } = payment;
+    const _id = new Types.ObjectId();
+    await paymentModel
+        .updateOne(
+            { _id: payment._id },
+            {
+                $set: {
+                    amountRefunded: toDecimalString(
+                        addMoney(
+                            toMinorUnits(payment.amountRefunded, currency),
+                            toMinorUnits(amount, currency)
+                        ),
+                        currency
+                    )
+                },
+                $push: {
+                    refunds: {
+                        _id,
+                        amount,
+                        currency,
+                        reason: 'goodwill',
+                        idempotencyKey: `raw-${_id.toHexString()}`,
+                        ...record
+                    }
+                }
+            }
+        )
+        .exec();
+    return String(_id);
+};
+
+/**
+ * A settled refund whose `payment.refunded` event was not delivered yet, so no listener has seen it.
+ *
+ * @param orderId - the order whose payment is read
+ * @param amount - a decimal in the payment's currency
+ * @param goods - the units the refund pays back, when it names any
+ * @returns the refund record's id
+ * @throws {Error} when the order has no payment
+ */
+export const settledRefundOn = (
+    orderId: string,
+    amount: string,
+    goods?: RefundRecord['lines']
+): Promise<string> =>
+    pushRefundOn(orderId, amount, {
+        status: 'succeeded',
+        settledAt: new Date(),
+        ...(goods ? { lines: goods, shipping: '0.00' } : {})
+    });
+
+/**
+ * A refund the bank sent back after it had settled: `failed`, no `settledAt`, its amount still
+ * counted as back.
+ *
+ * @param orderId - the order whose payment is read
+ * @param amount - a decimal in the payment's currency
+ * @returns the refund record's id
+ * @throws {Error} when the order has no payment
+ */
+export const bouncedRefundOn = (orderId: string, amount: string): Promise<string> =>
+    pushRefundOn(orderId, amount, {
+        status: 'failed',
+        failureReason: 'declined',
+        reversedAt: new Date(),
+        reversedAfterSettling: true
+    });
 
 /**
  * Record a chargeback the bank kept `amount` of, as a provider's report of a lost dispute leaves

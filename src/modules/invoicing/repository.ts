@@ -540,15 +540,15 @@ const sumStamps = <TDocument extends Document>(
             rows.map(({ _id, accepted, other }) => ({ quarter: _id, accepted, other }))
         );
 
-/** What the credit documents took back of one product on one order in a window. */
+/** What the documents of one collection say of one product on one order in a window. */
 export interface CreditedLineRow {
     orderId: string;
     productId: string;
     title: string;
     currency: string;
-    /** Units taken back; a goodwill line names no product, so it adds none. */
+    /** Returned units on the documents of one collection (credit or debit notes); goodwill adds none. */
     units: number;
-    /** Gross of the goods lines, divided by their own VAT rate: the net the note took off. */
+    /** Gross of the goods lines, divided by their own VAT rate: the documents' net. */
     net: unknown;
 }
 
@@ -566,14 +566,18 @@ const CREDIT_LINE_NET = {
 };
 
 /**
- * What credit documents took back per order and product in a window: the product lines of every
- * credit note and credit record, a correction's cancelling note left out. A line with no product
- * (a goodwill share) belongs to no product and is not here.
+ * The product lines of a window's documents, per order and product: what credit notes and credit
+ * records took back, a correction's cancelling note left out, or what debit notes put back. A line
+ * with no product (a goodwill share) belongs to no product and is not here.
  *
+ * @param model - the credit-note or debit-note collection
  * @param window - the half-open window
  */
-const sumCreditedLines = (window: { from: Date; to: Date }): Promise<CreditedLineRow[]> =>
-    creditNoteModel
+const sumProductLines = <TDocument extends Document>(
+    model: Model<TDocument>,
+    window: { from: Date; to: Date }
+): Promise<CreditedLineRow[]> =>
+    model
         .aggregate<{
             _id: { orderId: Types.ObjectId; productId: Types.ObjectId; currency: string };
             title: string;
@@ -613,7 +617,7 @@ const sumCreditedLines = (window: { from: Date; to: Date }): Promise<CreditedLin
             }))
         );
 
-/** The units credit documents took back in one bucket of one currency. */
+/** Returned units on the documents of one collection, in one bucket of one currency. */
 export interface CreditedUnitsRow {
     currency: string;
     bucket: Date;
@@ -621,14 +625,19 @@ export interface CreditedUnitsRow {
 }
 
 /**
- * The units credit documents took back per currency and bucket, dated by the note's own
+ * The returned units on a window's documents per currency and bucket, dated by the document's own
  * `issuedAt`, a correction's cancelling note left out. One product, or every one.
  *
+ * @param model - the credit-note or debit-note collection
  * @param window - the half-open window and the bucket size
  * @param productId - narrow to one product
  */
-const sumCreditedUnits = (window: ReportWindow, productId?: string): Promise<CreditedUnitsRow[]> =>
-    creditNoteModel
+const sumReturnedUnits = <TDocument extends Document>(
+    model: Model<TDocument>,
+    window: ReportWindow,
+    productId?: string
+): Promise<CreditedUnitsRow[]> =>
+    model
         .aggregate<{ _id: { currency: string; bucket: Date }; units: number }>([
             {
                 $match: {
@@ -734,8 +743,13 @@ export const invoicingRepository = {
     sumCreditNotes: (window: ReportWindow) =>
         sumDocuments(creditNoteModel, window, { reason: { $ne: 'correction' } }),
     sumDebitNotes: (window: ReportWindow) => sumDocuments(debitNoteModel, window, {}),
-    sumCreditedLines,
-    sumCreditedUnits,
+    sumCreditedLines: (window: { from: Date; to: Date }) =>
+        sumProductLines(creditNoteModel, window),
+    sumDebitedLines: (window: { from: Date; to: Date }) => sumProductLines(debitNoteModel, window),
+    sumCreditedUnits: (window: ReportWindow, productId?: string) =>
+        sumReturnedUnits(creditNoteModel, window, productId),
+    sumDebitedUnits: (window: ReportWindow, productId?: string) =>
+        sumReturnedUnits(debitNoteModel, window, productId),
     insertInvoice,
     findCreditNotesByOrderId,
     findCreditNoteById,

@@ -95,13 +95,13 @@ clear by itself: check the books.
 
 **What you see.** A to-do "Credit note smaller than the refund". The refund went out in full, but its credit note stops short: the invoice had less left than the refund (an earlier credit note, a deduction).
 
-**What to do.** The money is not the problem. The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
+**What to do.** The money is not the problem. The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, and follow the window; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
 
 ## Possible double credit {#credited-twice}
 
 **What you see.** A to-do "Possible double credit". A refund wrote its own credit note (or credit record, on an order with only a sale record), and a note issued by hand may already cover the same money or goods. The to-do lists the notes and, for goods, how many units of each product were credited and how many came back or were cancelled before shipping.
 
-**What to do.** For each note issued by hand: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. If every note is right, reverse nothing. Resolve the to-do when you have finished: a reversal does not close it. It closes by itself only once the whole payment is back and nothing is left invoiced.
+**What to do.** For each note issued by hand: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, and follow the window; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. If every note is right, reverse nothing. Resolve the to-do when you have finished: a reversal does not close it. It closes by itself only once the whole payment is back and nothing is left invoiced.
 
 A note you issued by hand for money the bank took (a lost chargeback) still opens this, since money the bank took is no refund. If the note is right, resolve the to-do.
 
@@ -116,9 +116,19 @@ The window lists the credit notes already issued on this order, with their produ
 If you still have to refund, stop: refund or receive the return, and the credit note is issued by itself. Use this only when no refund will follow.
 After a lost chargeback that left nothing to refund, receiving the return opens no refund: the bank already repaid the buyer, so a credit note by hand is right there. A note over what the invoice has left is refused. The shop asks for a fresh sign-in first.
 
-**Reverse a goodwill note.** A goodwill note you issued by mistake, or one that blocks a [VAT category fix](./when-something-goes-wrong-invoices-and-vat.md#line-category-blocked), can be cancelled: press **Reverse** on its row under **Tax documents**. A numbered debit note
-mirrors the credit note and appears in the same list, and the invoice has again what the note took off it; a note is reversed once. A note paid back through a refund or issued for returned goods has no Reverse button. Reversing is allowed after the
-goodwill VAT window closed; the dialog warns, as the credit note's own does.
+**Reverse a note you issued by hand.** Press **Reverse** on its row under **Tax documents**. A numbered debit note
+mirrors the credit note and appears in the same list, and the invoice has again what the note took off it; a note is reversed once. The button is there for:
+
+- **A goodwill note**: one you issued by mistake, or one that blocks a [VAT category fix](./when-something-goes-wrong-invoices-and-vat.md#line-category-blocked).
+- **Goods credited twice**: your note for returned goods, when a refund credited the same goods too and more were credited than the returns show. The window says, for each product, how many were credited and how many came back or were cancelled before shipping, and lists the notes. **If another one really came back, stop.**
+
+There is no Reverse button on a note a refund wrote, and none once the refunds returned the whole payment: nothing is left to correct.
+
+The window also says what to issue again by hand, as **Returned goods** or as **Goodwill amount**. The whole note is reversed, so issue that afterwards: the order page keeps it above **Issue credit note** until you press **Done**. Note it down before you leave or reload the page. If you also gave a separate goodwill on purpose, add its amount.
+
+Ask your accountant **before** you reverse when the window says so: part of a refund's note sits on another VAT rate (reversing does not move it); the sale has more than one VAT rate (the total will be right, the VAT may not); you lost a card dispute on the order; or other notes issued by hand still stand on it.
+
+Reversing is allowed after the goodwill VAT window closed; the dialog warns, as the credit note's own does.
 
 **Whose job.** Whoever issues credit notes. → [A credit note by hand](../modules/invoicing.md#credit-note-by-hand), [Reversing a credit note](../modules/invoicing.md#reversing-a-credit-note)
 

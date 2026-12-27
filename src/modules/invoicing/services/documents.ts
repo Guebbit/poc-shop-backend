@@ -4,7 +4,7 @@
  * the same shape whatever the document is (an invoice, a sale record, a credit note, a credit
  * record, a debit note, a debit record), with its sending status when the document is one the
  * network receives. A credit-side row also says why it was issued, what it took back, whether it
- * was reversed and whether staff may reverse it.
+ * was reversed and whether staff may reverse it, with what to tell them before they do.
  *
  * @see docs/modules/invoicing.md#documents
  */
@@ -23,7 +23,6 @@ import { recordAudit } from '@infrastructure/observability/audit';
 import { isObjectIdString } from '@infrastructure/persistence/create-repository';
 import { orderService } from '@modules/orders';
 import { invoicingAuditActions } from '../audit';
-import { isReversibleNote } from '../domain';
 import type {
     CreditNoteDocument,
     DebitNoteDocument,
@@ -32,72 +31,34 @@ import type {
 } from '../model';
 import type { InvoiceDocumentKind } from '../pii';
 import { invoicingRepository } from '../repository';
-import { frozenLinesOf } from './figures';
+import { goodsOf } from './figures';
 import { missingDocument } from './missing';
+import { reversalFieldsOf, reversalStateOf } from './reversal-state';
 import { transmitDocument } from './transmission';
 
 /** Whether staff may send a document again: an invoice the network rejected as never issued. */
 const isSendable = (transmission: Transmission | undefined): boolean =>
     transmission?.status === 'rejected' && transmission.rejectionKind === 'never_issued';
 
-/** The two facts that decide whether staff may reverse a credit note now: the live invoice, and the notes already reversed. */
-interface ReversalState {
-    liveInvoiceId: string | undefined;
-    reversedIds: ReadonlySet<string>;
-}
-
-/**
- * The order's reversal state, read once for the row or the list.
- * @param orderId - the order whose live invoice and reversed notes are read
- */
-export const reversalStateOf = (orderId: string): Promise<ReversalState> =>
-    Promise.all([
-        invoicingRepository.findInvoiceByOrderId(orderId),
-        invoicingRepository.findReversedCreditNoteIds(orderId)
-    ]).then(([live, reversed]) => ({
-        liveInvoiceId: live ? String(live._id) : undefined,
-        reversedIds: new Set(reversed)
-    }));
-
-/**
- * Whether staff may reverse a credit note now: the rule of the note itself, on the live invoice, not reversed yet.
- * @param note - the credit note or credit record
- * @param state - the order's reversal state
- */
-export const reversibleIn = (note: CreditNoteDocument, state: ReversalState): boolean =>
-    String(note.invoiceId) === state.liveInvoiceId &&
-    !state.reversedIds.has(String(note._id)) &&
-    isReversibleNote({ reason: note.reason, refundId: note.refundId, lines: frozenLinesOf(note) });
-
-/**
- * The products a credit note took back. Counted by `returnedUnits`, never `quantity`, which is 1 on a
- * cut line whatever came back.
- *
- * @param note - the credit note or credit record
- * @returns one entry per goods line, in line order; empty when it names no product
- */
-export const goodsOf = (note: CreditNoteDocument): NonNullable<OrderDocumentRow['goods']> =>
-    frozenLinesOf(note).flatMap(({ productId, title, returnedUnits }) =>
-        productId === undefined || returnedUnits === undefined
-            ? []
-            : [{ productId, title, units: returnedUnits }]
-    );
-
 /**
  * One stored document as a row of the staff list.
  *
  * @param document - the stored document
- * @param options - `reversible`: whether staff may reverse it, and `reversed`: whether a debit note
- *   cancelled it (both of a credit note or credit record only); `transmission`: its delivery state to
- *   show, when it differs from the stored one
+ * @param options - `reversal`: what the row says of reversing it, and `reversed`: whether a debit
+ *   note cancelled it (both of a credit note or credit record only); `transmission`: its delivery
+ *   state to show, when it differs from the stored one
  */
 export const rowOf = (
     document: InvoiceDocument | CreditNoteDocument | DebitNoteDocument,
     {
-        reversible,
-        reversed,
+        reversal = { reversible: false },
+        reversed = false,
         transmission = document.transmission
-    }: { reversible: boolean; reversed: boolean; transmission?: Transmission | undefined }
+    }: {
+        reversal?: ReturnType<typeof reversalFieldsOf> | undefined;
+        reversed?: boolean;
+        transmission?: Transmission | undefined;
+    } = {}
 ): OrderDocumentRow => ({
     id: String(document._id),
     kind: document.kind,
@@ -124,7 +85,7 @@ export const rowOf = (
         ? { reason: document.reason, goods: goodsOf(document), reversed }
         : {}),
     sendable: isSendable(transmission),
-    reversible
+    ...reversal
 });
 
 /** A document found by id, with the collection it was found in. */
@@ -147,14 +108,12 @@ const rowOfFound = (
     found.collection === 'credit-note'
         ? reversalStateOf(orderId).then((state) =>
               rowOf(found.document, {
-                  reversible: reversibleIn(found.document, state),
+                  reversal: reversalFieldsOf(found.document, state),
                   reversed: state.reversedIds.has(String(found.document._id)),
                   transmission
               })
           )
-        : Promise.resolve(
-              rowOf(found.document, { reversible: false, reversed: false, transmission })
-          );
+        : Promise.resolve(rowOf(found.document, { transmission }));
 
 /** What the audit row of a send names the document as. */
 const AUDIT_TARGETS = {
@@ -185,10 +144,10 @@ export const listOrderDocuments = (
                     .toSorted((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime())
                     .map((document) =>
                         rowOf(document, {
-                            reversible:
-                                (document.kind === 'credit_note' ||
-                                    document.kind === 'credit_record') &&
-                                reversibleIn(document, state),
+                            reversal:
+                                document.kind === 'credit_note' || document.kind === 'credit_record'
+                                    ? reversalFieldsOf(document, state)
+                                    : undefined,
                             reversed: state.reversedIds.has(String(document._id))
                         })
                     )

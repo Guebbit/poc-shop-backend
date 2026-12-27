@@ -16,7 +16,20 @@ export type {
     BlockableNote,
     LineCategoryBlock
 } from './remainder';
-export { isReversibleNote, type ReversibleNote } from './reversal';
+export {
+    isReversibleNote,
+    reversalRefusalOf,
+    type ReversibleNote,
+    type ReversalOrder,
+    type ReversalRefusal
+} from './reversal';
+export {
+    reissueAfter,
+    type AccountantReason,
+    type Reissue,
+    type ReissueFacts,
+    type ReissueNote
+} from './issue-again';
 export { roomPerRow, keyOfRow, lineOfRow } from './rows';
 export type { FrozenLine, GrossRow, ShippingShare, DocumentParts } from './rows';
 export { asTaxItems } from './tax-items';

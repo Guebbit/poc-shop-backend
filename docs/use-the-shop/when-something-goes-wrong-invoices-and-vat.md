@@ -118,7 +118,7 @@ the same number and date go out again. If the buyer's side refused it, correct t
 
 **What you see.** A to-do "Credit note smaller than the refund". A refund was bigger than what its invoice still stands for, so its credit note was capped or not written.
 
-**What to do.** The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, then ask your accountant how much to issue again; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
+**What to do.** The to-do names the credit notes issued by hand. For each one: did the buyer also get its money another way, such as cash or a card dispute you lost? If not, press **Reverse** on it, on the order page, and follow the window; if it has no Reverse button, ask your accountant. If yes, or if you are not sure, ask whoever issued it, then your accountant. When no note can be reversed, or the whole payment is back, the app refuses another credit note (or credit record, on an order with only a sale record): ask your accountant how the rest is documented. Then resolve the to-do; it closes by itself when a later refund completes the payment exactly and nothing is left invoiced.
 
 **Whose job.** Whoever issues credit notes.
 
@@ -148,8 +148,8 @@ earlier adjustment line put an amount with no product on the line's VAT rate. Th
 
 **What to do.** The to-do lists what is in the way.
 
-- **Every item is a credit note you can reverse:** on the order page, in this order: press **Reverse** on each credit note listed (a debit note cancels it: it appears in the same list under **Tax documents**), fix the line's category again, then press **Issue credit note** again for each note's full amount. Reversing is allowed after the goodwill VAT window closed; the order page says when it did.
-- **Anything else is in the way** (a note paid back through a refund, a note for returned goods, an adjustment line): ask your accountant before you reverse anything. The repair is made outside the app, and the fix stays refused here even after it, because the app cannot record it.
+- **Every item is a credit note you can reverse:** if the whole payment was refunded since, reverse nothing and resolve this. Otherwise, on the order page, in this order: press **Reverse** on each credit note listed (a debit note cancels it: it appears in the same list under **Tax documents**), fix the line's category again, then press **Issue credit note** again for each note's full amount. Reversing is allowed after the goodwill VAT window closed; the order page says when it did.
+- **Anything else is in the way** (a note paid back through a refund, a note for returned goods, an adjustment line): ask your accountant before you reverse anything, also where the order page offers **Reverse**. The repair is made outside the app, and the fix stays refused here even after it, because the app cannot record it.
 
 Resolve the to-do when you are done.
 

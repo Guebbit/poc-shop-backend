@@ -9,6 +9,7 @@
  */
 
 import { Types } from 'mongoose';
+import type { OrderDocument as OrderDocumentRow } from '@types';
 import {
     addMoney,
     NO_MONEY,
@@ -59,6 +60,20 @@ const frozenLineOf = (line: InvoiceLine): FrozenLine => ({
  */
 export const frozenLinesOf = (document: InvoiceDocument | CreditNoteDocument): FrozenLine[] =>
     document.toObject<{ lines: InvoiceLine[] }>().lines.map((line) => frozenLineOf(line));
+
+/**
+ * The products a credit note took back. Counted by `returnedUnits`, never `quantity`, which is 1 on a
+ * cut line whatever came back.
+ *
+ * @param note - the credit note or credit record
+ * @returns one entry per goods line, in line order; empty when it names no product
+ */
+export const goodsOf = (note: CreditNoteDocument): NonNullable<OrderDocumentRow['goods']> =>
+    frozenLinesOf(note).flatMap(({ productId, title, returnedUnits }) =>
+        productId === undefined || returnedUnits === undefined
+            ? []
+            : [{ productId, title, units: returnedUnits }]
+    );
 
 /**
  * A domain line as stored: the product id back to an `ObjectId`.

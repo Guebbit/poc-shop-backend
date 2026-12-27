@@ -145,7 +145,7 @@ export const remainderParts = (
 export interface BlockableNote extends Pick<CreditedPart, 'lines'> {
     id: string;
     number: string;
-    /** Whether staff can reverse the note with a debit note; otherwise the accountant fixes it. */
+    /** Whether the fix's three steps cover the note (reverse, fix, issue again); otherwise the accountant fixes it. */
     reversible: boolean;
     /** The whole note's gross: what reversing it cancels. */
     total: Money;

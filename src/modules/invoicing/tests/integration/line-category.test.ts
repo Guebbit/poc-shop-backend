@@ -27,7 +27,16 @@ import { invoiceNumberCounterModel, creditNoteNumberCounterModel } from '../../m
 import { invoicingRepository } from '../../repository';
 import { correctInvoice } from '../../services/correct-invoice';
 import { invoicingAuditActions } from '../../audit';
-import { issueCreditNote, seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
+import {
+    buyer,
+    byHand,
+    issueCreditNote,
+    one,
+    paidOrderOf,
+    returned,
+    seedInvoicingSetting,
+    waitForInvoice
+} from '../factories';
 
 jest.mock('@infrastructure/observability/audit', () =>
     jest.requireActual<typeof import('@tests/ports')>('@tests/ports').auditPortMock()
@@ -362,7 +371,7 @@ describe('POST /orders/{id}/invoice/line-category', () => {
 
             expect(response.status).toBe(409);
             expect(response.body.errors[0].message).toContain('accountant');
-            expect(response.body.errors[0].message).not.toContain('Reverse');
+            expect(response.body.errors[0].message).not.toContain('Do this in order');
             expect(await blockedEvents()).toEqual([
                 expect.objectContaining({
                     currency: 'EUR',
@@ -480,7 +489,7 @@ describe('POST /orders/{id}/invoice/line-category', () => {
 
             expect(response.status).toBe(409);
             const { message } = response.body.errors[0];
-            expect(message).toContain(`cannot reverse it: ${String(other?.number)}.`);
+            expect(message).toContain(`no steps for it: ${String(other?.number)}.`);
             expect(message).toContain(`Also blocking this fix: ${order.note.number} (40.00 EUR).`);
             expect(message).toContain('accountant');
             expect(message).toContain('stays refused');
@@ -517,7 +526,7 @@ describe('POST /orders/{id}/invoice/line-category', () => {
             expect(reversal.body.errors[0].code).toBe('ORDER_CREDIT_NOTE_NOT_REVERSIBLE');
             expect(response.status).toBe(409);
             const { message } = response.body.errors[0];
-            expect(message).toContain(`cannot reverse it: ${String(last.body.number)}.`);
+            expect(message).toContain(`no steps for it: ${String(last.body.number)}.`);
             expect(message).not.toContain('1. Reverse');
             expect(await blockedEvents()).toMatchObject([
                 {
@@ -526,6 +535,34 @@ describe('POST /orders/{id}/invoice/line-category', () => {
                     ])
                 }
             ]);
+        });
+
+        it('gives no steps beside a return note the order page offers to reverse, and says so', async () => {
+            const { orderId, productIds } = await paidOrderOf([
+                { price: '100.00', taxClass: 'standard', quantity: 1 },
+                { price: '15.00', taxClass: 'reduced', quantity: 4 }
+            ]);
+            const [lampId, bookId] = productIds;
+            const { bearer } = await authenticateAs('admin');
+            // The goodwill takes 15.00 of the books' row, so the fourth book's money lands on the lamp's.
+            await byHand(orderId, { goodwillAmount: '40.00' });
+            await byHand(orderId, { goods: [{ productId: bookId, quantity: 3 }] });
+            const spilled = await byHand(orderId, { goods: one(bookId) });
+            await returned(orderId, one(bookId), '15.00');
+
+            const listed = await api()
+                .get(`/orders/${orderId}/documents`)
+                .set('Authorization', bearer);
+            const response = await fix(orderId, bearer, { productId: lampId, category: 'Z' });
+
+            expect(
+                listed.body.items.find((row: { id: string }) => row.id === String(spilled._id))
+            ).toMatchObject({ reversible: true });
+            expect(response.status).toBe(409);
+            const { message } = response.body.errors[0];
+            expect(message).toContain('accountant');
+            expect(message).toContain('also where the order page offers Reverse');
+            expect(message).not.toContain('1. Reverse');
         });
 
         it('lets a return note with goods through: it retags by product', async () => {

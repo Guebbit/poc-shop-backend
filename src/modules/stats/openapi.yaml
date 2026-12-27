@@ -83,8 +83,8 @@ paths:
             summary: Top products (staff)
             description: >-
                 The products that sold most in the period, by net sales: units ordered, refunded units
-                (the units on the credit documents issued in the period, goodwill excluded), net units and
-                net sales (VAT out), less what those documents took back. A product with only refunds in the
+                (the units on the credit documents issued in the period, less those a debit note put back, goodwill excluded), net units and
+                net sales (VAT out), less what those documents took back, plus what debit notes put back. A product with only refunds in the
                 period has a row too, and the ranking is made after the two are merged. A refund with no
                 product (goodwill) is in no row, so the rows may not add up to the headline reversals.
                 Reads the order lines as they were frozen, so a deleted order drops out. Needs `read:Stats`.
@@ -153,7 +153,7 @@ paths:
             summary: Sales by category (staff)
             description: >-
                 Net sales and units per category, from the categories each order line froze, less what the
-                credit documents issued in the period took back: each credit line goes to the categories its
+                credit documents issued in the period took back, plus what debit notes put back: each credit line goes to the categories its
                 own order line froze. A product in two categories counts in both, so the rows do not add up to
                 the total. Needs `read:Stats`.
             operationId: getCategoryStats
@@ -371,8 +371,7 @@ components:
                     description: Units on those orders.
                 unitsReversed:
                     type: integer
-                    minimum: 0
-                    description: Refunded units - the units on the credit documents issued in the period, dated by the document. A refund that names no product (goodwill) adds none.
+                    description: Refunded units - the units on the credit documents issued in the period, dated by the document, less the units a debit note put back; it can be below 0. A refund that names no product (goodwill) adds none.
                 netUnits:
                     type: integer
                     description: '`unitsOrdered` minus `unitsReversed`.'
@@ -458,11 +457,11 @@ components:
                 title: { type: string }
                 currency: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }
                 unitsOrdered: { type: integer, minimum: 0 }
-                unitsReversed: { type: integer, minimum: 0 }
+                unitsReversed: { type: integer }
                 netUnits: { type: integer }
                 netSales:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
-                    description: Net of VAT, from the frozen line price and rate, less the credit documents' net for the product.
+                    description: Net of VAT, from the frozen line price and rate, less the credit documents' net for the product (debit notes put it back).
 
         ProductStats:
             type: object
@@ -485,7 +484,7 @@ components:
             properties:
                 start: { type: string, format: date-time }
                 unitsOrdered: { type: integer, minimum: 0 }
-                unitsReversed: { type: integer, minimum: 0 }
+                unitsReversed: { type: integer }
 
         ProductSeries:
             type: object
@@ -514,10 +513,10 @@ components:
                 category: { type: string }
                 currency: { $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/CurrencyCode' }
                 unitsOrdered: { type: integer, minimum: 0 }
-                unitsReversed: { type: integer, minimum: 0 }
+                unitsReversed: { type: integer }
                 netSales:
                     $ref: '../../../shared/contracts/openapi.root.yaml#/components/schemas/DecimalAmount'
-                    description: Net of VAT, less the credit documents' net for the category.
+                    description: Net of VAT, less the credit documents' net for the category (debit notes put it back).
 
         CategoryStats:
             type: object

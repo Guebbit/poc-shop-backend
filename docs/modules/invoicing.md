@@ -309,11 +309,35 @@ note's digital sale and, under a provider that sends, its own `transmission`. On
 numbered by the next value of the sale record's own counter (`returnSequence`), which credit records take too. Both record paths write the sale
 record first, so two of them racing for one sequence conflict.
 
-- **Which notes.** Only a note on the live invoice, with no goods and no refund behind it (goodwill): `reversible` on the document row, from
-  `isReversibleNote` (`domain/reversal.ts`). A note for returned goods is never reversed, even when all of it spilled onto other rows: its goods lines retag with
-  their product and its spill lines stay. A refund-backed note's money went back to the buyer, and a
-  correction's note belongs to an invoice already gone: each answers 409 `ORDER_CREDIT_NOTE_NOT_REVERSIBLE`. A note is reversed once
-  (`reversesCreditNoteId` is unique): the second answer is 409 `ORDER_CREDIT_NOTE_ALREADY_REVERSED`. Another order's note is 404 `ORDER_CREDIT_NOTE_NOT_ISSUED`.
+- **Which notes.** Only a note issued by hand, on the live invoice, not reversed yet, while all three hold
+  (`reversalRefusalOf`, `domain/reversal.ts`; `reversible` on the document row):
+    1. It is **goodwill** (a note with no goods), or a **duplicate**: a note for returned goods with a product that a refund for
+       goods credited too, in more units than the returns show came back or were cancelled before shipping (the count of
+       [double credit](#credited-twice)). Any other note for returned goods is never reversed, even when all of it spilled onto
+       other rows: its goods lines retag with their product and its spill lines stay.
+    2. **The whole payment is not back.** A refund counts from the moment it is opened, and one the bank sent back stays
+       counted. Money a lost dispute took is no refund.
+    3. **No refund's own note is on its way**: no settled refund is without a note while the live invoice has something left.
+       Only until the order's first debit note: a refund that found the invoice empty gets no note, ever, and a reversal gives
+       the invoice room again.
+
+    A refund-backed note's money went back to the buyer, and a correction's note belongs to an invoice already gone. Each
+    refusal answers 409 `ORDER_CREDIT_NOTE_NOT_REVERSIBLE`, with its own sentence for points 2 and 3. A note is reversed once
+    (`reversesCreditNoteId` is unique): the second answer is 409 `ORDER_CREDIT_NOTE_ALREADY_REVERSED`. Another order's note is
+    404 `ORDER_CREDIT_NOTE_NOT_ISSUED`. The rule is judged again inside the reversal's transaction, so two reversals that would
+    each leave the other nothing to correct cannot both go through.
+
+```mermaid
+flowchart TD
+    N["A note by hand on the live invoice,<br/>not reversed"] --> K{"Goodwill,<br/>or goods credited twice?"}
+    K -- no --> X["409: not reversible"]
+    K -- yes --> W{"Whole payment back?"}
+    W -- yes --> Y["409: nothing left to correct"]
+    W -- no --> P{"A refund's note<br/>still on its way?"}
+    P -- yes --> Z["409: try again"]
+    P -- no --> R["Debit note"]
+```
+
 - **What is left.** `findCreditNotesByInvoiceId` leaves out the notes a debit note reversed. A debit note mirrors its note, so leaving the
   note out is the same as adding the debit note back, and the four readers of what an invoice has left (a credit by hand, a refund's credit note, a
   correction, the stats) are right without knowing debit notes exist.
@@ -322,6 +346,69 @@ record first, so two of them racing for one sequence conflict.
   `admin.credit_note.reversed`, a `stamp_outside_sdi` row when a stamped debit note goes abroad outside SdI.
 - **Reading it.** `GET /orders/{id}/debit-notes` and `GET /orders/{id}/debit-notes/{debitNoteId}` (the PDF) answer like the credit-note
   routes, with the same rule on who may see them; a staff download is audited as `admin.debit_note.viewed`.
+
+#### What to issue again {#what-to-issue-again}
+
+A reversal gives the invoice all the note took, though only what the refunds returned has to stay off it. So a `reversible` row
+also says what staff issue again by hand, worked out as the rows are read (`domain/issue-again.ts`). The window reads them when
+it opens and again at the press; after the reversal the order page keeps what is to be issued again in a notice above **Issue
+credit note**, until its **Done** button.
+
+The rule: goods credited by hand that no settled refund pays for stay credited, and staff issue again those of this note, plus
+the refunds' money that is on no note.
+
+- A unit credited by hand is **unpaid** when no settled refund pays for it: all of a product's units when no refund names it,
+  else those that came back beyond what the refunds name, at most the units by hand. Every note by hand counts, on any invoice.
+- **Due** is the settled refunds, plus the unpaid units' value as far as the refunds that name no goods do not cover it, less
+  the totals of every other note, on any invoice, a correction's left out.
+
+| Field              | What it says                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate.units`  | On a duplicate only: per product, how many were credited and how many came back or were cancelled before shipping.                                                                                                                                                                                                                                                                                                                                                            |
+| `issueAgain`       | Goods: this note's unpaid units, less those the other notes by hand hold, as far as the order has units left (sold on the first invoice, less the units on all other notes). Listed whatever is due. Then the goods of each settled refund that got no note, oldest first, when their value at the first invoice's prices is exactly the refund's amount, it fits in what is still due, and the units are back, on no note, and left. A refund is listed whole or not at all. |
+| `issueAgainAmount` | As goodwill: what is still due after the goods above. Never below €0.00.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `accountantFirst`  | Why to ask the accountant before reversing, below. Empty when there is no reason.                                                                                                                                                                                                                                                                                                                                                                                             |
+
+| `accountantFirst` | When                                                                                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `moved_rate`      | A refund of goods has its note on the live invoice, and that note holds an amount with no product, or the refund names a product the invoice no longer lists. Only when the invoices have two or more VAT rows.     |
+| `several_rates`   | Something is to be issued again as goodwill and the live invoice has two or more VAT rows.                                                                                                                          |
+| `bank_kept`       | A lost dispute left money with the bank; the amount does not count it.                                                                                                                                              |
+| `other_notes`     | Nothing is to be issued again as goodwill, a refund of the order has settled, and another note by hand still stands, on any invoice. A correction reissues without what such a note took, so the amount may be low. |
+
+On the worked example, a €100 lamp at 22 % and four books at 10 %, €160 in all: the lamp credited by hand, then returned and
+refunded (its note €60, on the books' row). Reversing the note by hand leaves the invoice at €100, so €40 is issued again as
+goodwill, and €60 stays invoiced.
+
+**Limits.**
+
+- The app cannot know a return nobody recorded: the window shows the counts and staff stop if another item really came back.
+- With `moved_rate` the reversal repairs the total, not the VAT rate. With `several_rates` the goodwill issued again is split
+  over the rows as any goodwill is, so the VAT may come out a little off.
+- The amount cannot see a separate, genuine goodwill: the window says so.
+- **Another goodwill note that still stands** is taken as covering the refunds (`other_notes` at €0.00). Goodwill €100 and €60,
+  then a lamp refunded €100 with no note: reversing the €60 says nothing is to be issued again.
+- **A refund the bank sent back, until it settles again**: its units are back but no settled refund pays for them, so goods by
+  hand can pass for a real credit, and the invoice can end off by at most that refund. Three lamps, two by hand, two returns
+  refunded €117 and €122, the second bounced: reversing says "Lamp ×1", and €122 stays invoiced where €127 is right.
+- **A refund opened but not settled yet does not count.** Three lamps, two by hand on one note, both returned, one refund
+  settled and the other on its way: reversing says "Lamp ×1". When the second settles, the invoice stands at €0.00 where
+  €122.00 is right, and the "Possible double credit" to-do opens.
+- **A second reversal on an order with a return that had no refund**: the app cannot tell the goods issued again after the first
+  from goods credited for that return, and asks for too much. Two lamps, goodwill €10 and €234, one lamp refunded €122 and
+  €10 refunded with no goods, the other lamp back with no refund: reversing the €234 is right; reversing the €10 next says
+  "Lamp ×1" again, and the invoice ends at €0 where €112 is right.
+- **Goods by hand and a refund that names no goods**: the app counts the larger of the two, so a refund that was a separate
+  courtesy leaves the amount too low by at most that refund. A lamp and three books by hand (€145), two books refunded (€30)
+  and €50 refunded with no goods: "Lamp ×1" and €15.
+- Goods credited by hand that empty the invoice, then a return whose refund gets no note: never a duplicate, because that
+  refund credited nothing. No **Reverse**; the to-do sends staff to the accountant.
+- A note by hand on a replaced invoice cannot be reversed, and its total is taken as off the invoice (`other_notes`).
+- With `bank_kept` the amount can be too low.
+- A refund and a reversal in the same instant on an invoice write two different counters, so neither runs again: a reversal can
+  pass just as the refund that completes the payment settles, or miss that refund's note. Once the order has a debit note
+  point 3 no longer waits, so just before a refund's note is written the amount can be too high.
+- The notice on the order page is lost on leaving or reloading it.
 
 ### Fix a line's VAT category {#line-category}
 
@@ -337,9 +424,11 @@ the live invoice itself. A line carrying a product retags with it, so a return n
 order line and the counters stay as they were, and the refusal writes `invoicing.line_category_blocked` through the outbox in a transaction of its own.
 **What the refusal and the review say** depends on what blocks:
 
-- **Every blocker is a note staff can reverse:** the three steps below, naming each note and its full amount.
-- **Any other blocker** (a refund-backed note, a note with goods, the adjustment line): no steps. Staff ask the accountant before they
-  reverse anything; the repair is made outside the app, and this fix stays refused here even after it, because the app cannot record it.
+- **Every blocker is a note with no goods and no refund behind it:** the three steps below, naming each note and its full amount.
+  Once the whole payment was refunded there is nothing to reverse.
+- **Any other blocker** (a refund-backed note, a note with goods, the adjustment line): no steps, also for a note with goods the
+  order page offers to [reverse](#reversing-a-credit-note) as a duplicate. Staff ask the accountant before they reverse anything;
+  the repair is made outside the app, and this fix stays refused here even after it, because the app cannot record it.
 
 The review `line_category_blocked` is linked to the order and the line's product, so each line has its own. A later refusal of the same
 line with other figures replaces it. Staff close it by hand, also after a fix that goes through: the last step is still to do.
@@ -602,7 +691,7 @@ keeps the state. The development double (`scenarios/support/doubles/invoicing/le
 `GET /orders/{id}/documents` lists every document of an order for staff
 (`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work; a credit note's row also says
 why it was issued (`reason`) and whether staff may reverse it (`reversible`). It also names the products the note took
-back with their units (`goods`, empty when it names none) and whether a debit note cancelled it (`reversed`, not
+back with their units (`goods`, empty when it names none; a refund's product the live invoice no longer lists is left out, see [double credit](#credited-twice)) and whether a debit note cancelled it (`reversed`, not
 `reversible`). The item route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes
 are unchanged.
 

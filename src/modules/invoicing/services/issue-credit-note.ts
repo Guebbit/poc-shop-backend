@@ -186,7 +186,9 @@ const announceRefund = async (
 
     const uncovered = toMinorUnits(credit?.uncovered ?? amount, currency);
     const doubled =
-        note && standing === 'no' ? await doubleCreditOf(orderId, note, goods) : undefined;
+        note && standing === 'no'
+            ? await doubleCreditOf(orderId, { refundId, goods, note })
+            : undefined;
     if (doubled) {
         await enqueueOutboxEvent(
             INVOICING_CREDITED_TWICE,
@@ -214,7 +216,7 @@ const announceRefund = async (
             credited: toDecimalString(subtractMoney(asked, uncovered), currency),
             uncovered: toDecimalString(uncovered, currency),
             currency,
-            byHandNotes: await byHandNotesOf(orderId, standing)
+            byHandNotes: await byHandNotesOf(orderId, standing, { refundId, goods, note })
         },
         orderId,
         session

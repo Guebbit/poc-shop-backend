@@ -14,7 +14,21 @@ import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
 import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { invoicingRepository } from '../../repository';
-import { issueCreditNote, seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
+import { correctInvoice } from '../../services/correct-invoice';
+import {
+    buyer,
+    byHand,
+    corrected,
+    issueCreditNote,
+    one,
+    paidOrder,
+    paidOrderOf,
+    refund,
+    returned,
+    seedInvoicingSetting,
+    waitForInvoice
+} from '../factories';
+import { loseChargeback } from '@modules/payments/tests/factories';
 
 setupTestDb();
 beforeEach(seedStartingRates);
@@ -222,6 +236,38 @@ describe('GET /orders/{id}/documents', () => {
         ]);
     });
 
+    it('leaves a refund’s product out once a correction dropped its line from the live invoice', async () => {
+        const { orderId, lampId, bookId } = await invoicedTwoRates('15.00', 4);
+        const { bearer } = await authenticateAs('admin');
+        await creditByHand(orderId, bearer, {
+            reason: 'Came back',
+            goods: [{ productId: lampId, quantity: 1 }]
+        });
+        await correctInvoice(orderId, 'event-1');
+        const refund = (refundId: string, amount: string, ...productIds: string[]) =>
+            issueCreditNote({
+                orderId,
+                refundId,
+                paymentId: 'payment-1',
+                amount,
+                full: false,
+                goods: {
+                    lines: productIds.map((productId) => ({ productId, quantity: 1 })),
+                    shipping: '0.00'
+                }
+            });
+        await refund('refund-1', '20.00', lampId);
+        await refund('refund-2', '30.00', lampId, bookId);
+
+        const rows = await documentsOf(orderId, bearer);
+        const fromRefunds = rows.filter((row) => row.reason === 'refund').map((row) => row.goods);
+
+        expect(fromRefunds).toEqual([
+            [],
+            [expect.objectContaining({ productId: bookId, units: 1 })]
+        ]);
+    });
+
     it('names what a refund of the whole payment still took back after a note by hand', async () => {
         const { orderId, invoice, lampId } = await invoicedOrder();
         const { bearer } = await authenticateAs('admin');
@@ -378,5 +424,163 @@ describe('GET /orders/{id}/documents/{documentId}', () => {
         expect(reversal.body).not.toHaveProperty('reason');
         expect(reversal.body).not.toHaveProperty('goods');
         expect(reversal.body).not.toHaveProperty('reversed');
+    });
+});
+
+/** The rows of the order's notes by hand, oldest first. */
+const byHandRows = (orderId: string, bearer: string) =>
+    documentsOf(orderId, bearer).then((rows) =>
+        rows.filter((row) => row.reason === 'goodwill' || row.reason === 'return')
+    );
+
+describe('GET /orders/{id}/documents: what a reversible row says', () => {
+    /** The fields only a reversible row carries. */
+    const FIELDS = ['duplicate', 'issueAgain', 'issueAgainAmount', 'accountantFirst'];
+
+    const expectNoFields = (row: Record<string, unknown>) => {
+        for (const field of FIELDS) expect(row).not.toHaveProperty(field);
+    };
+
+    it('says the counts of a duplicate, what to issue again and why to ask the accountant', async () => {
+        const { orderId, lamp } = await paidOrder();
+        const { bearer } = await authenticateAs('admin');
+        const note = await byHand(orderId, { goods: one(lamp) });
+        await returned(orderId, one(lamp), '100.00');
+
+        const [row] = await byHandRows(orderId, bearer);
+
+        expect(row).toMatchObject({
+            reversible: true,
+            duplicate: {
+                units: [{ productId: lamp, title: note.lines[0].title, credited: 2, back: 1 }]
+            },
+            issueAgain: [],
+            issueAgainAmount: '40.00',
+            accountantFirst: ['moved_rate', 'several_rates']
+        });
+        const rows = await documentsOf(orderId, bearer);
+        for (const other of rows.filter((one_) => one_.id !== row.id)) expectNoFields(other);
+    });
+
+    it('says the VAT moved when the lamp’s money went to the books’ row, with nothing to issue', async () => {
+        const { orderId, productIds } = await paidOrderOf([
+            { price: '100.00', taxClass: 'standard', quantity: 1 },
+            { price: '15.00', taxClass: 'reduced', quantity: 10 }
+        ]);
+        const [lamp] = productIds;
+        const { bearer } = await authenticateAs('admin');
+        await byHand(orderId, { goods: one(lamp) });
+        await returned(orderId, one(lamp), '100.00');
+
+        const [row] = await byHandRows(orderId, bearer);
+
+        expect(row).toMatchObject({ issueAgain: [], issueAgainAmount: '0.00' });
+        expect(row.accountantFirst).toEqual(['moved_rate']);
+    });
+
+    it.each([
+        ['the lamp’s own refund', ['lamp'], '100.00'],
+        ['one refund of the lamp and a book', ['lamp', 'book'], '115.00']
+    ] as const)(
+        'after a correction, warns on a goodwill note of %s',
+        async (_case, names, amount) => {
+            const order = await paidOrder();
+            const { orderId, lamp } = order;
+            const { bearer } = await authenticateAs('admin');
+            await byHand(orderId, { goods: one(lamp) });
+            await corrected(orderId);
+            await byHand(orderId, { goodwillAmount: '20.00' });
+            await returned(
+                orderId,
+                names.map((name) => ({ productId: order[name], quantity: 1 })),
+                amount
+            );
+
+            const rows = await byHandRows(orderId, bearer);
+            const goodwill = rows.find((row) => row.reason === 'goodwill');
+
+            expect(goodwill?.issueAgainAmount).toBe('0.00');
+            expect(goodwill?.accountantFirst).toEqual(expect.arrayContaining(['moved_rate']));
+        }
+    );
+
+    it('says other notes by hand stand, after a correction left one on the replaced invoice', async () => {
+        const { orderId, lamp } = await paidOrder();
+        const { bearer } = await authenticateAs('admin');
+        await byHand(orderId, { goods: one(lamp) });
+        await corrected(orderId);
+        await byHand(orderId, { goodwillAmount: '20.00' });
+        await returned(orderId, one(lamp), '100.00');
+
+        const rows = await byHandRows(orderId, bearer);
+        const goodwill = rows.find((row) => row.reason === 'goodwill');
+
+        expect(goodwill?.accountantFirst).toEqual(['moved_rate', 'other_notes']);
+        expect(goodwill).not.toHaveProperty('duplicate');
+    });
+
+    it('says nothing more of a plain goodwill note, nor of two with no refund', async () => {
+        const { orderId } = await paidOrder();
+        const { bearer } = await authenticateAs('admin');
+        await byHand(orderId, { goodwillAmount: '20.00' });
+        const plain = await byHandRows(orderId, bearer);
+        await byHand(orderId, { goodwillAmount: '20.00' });
+
+        const two = await byHandRows(orderId, bearer);
+
+        for (const row of [...plain, ...two]) {
+            expect(row).toMatchObject({
+                reversible: true,
+                issueAgain: [],
+                issueAgainAmount: '0.00',
+                accountantFirst: []
+            });
+            expect(row).not.toHaveProperty('duplicate');
+        }
+        expect([plain.length, two.length]).toEqual([1, 2]);
+    });
+
+    it('says the VAT moved for 50.00 goodwill on a 250.00 invoice, then the lamp returned', async () => {
+        const { orderId, productIds } = await paidOrderOf([
+            { price: '100.00', taxClass: 'standard', quantity: 1 },
+            { price: '15.00', taxClass: 'reduced', quantity: 10 }
+        ]);
+        const [lamp] = productIds;
+        const { bearer } = await authenticateAs('admin');
+        await byHand(orderId, { goodwillAmount: '50.00' });
+        await returned(orderId, one(lamp), '100.00');
+
+        const [row] = await byHandRows(orderId, bearer);
+
+        expect(row.accountantFirst).toEqual(['moved_rate']);
+    });
+
+    it('says a bank kept money after a lost chargeback', async () => {
+        const { orderId } = await paidOrder();
+        const { bearer } = await authenticateAs('admin');
+        await byHand(orderId, { goodwillAmount: '20.00' });
+        await loseChargeback(orderId, '20.00');
+
+        const [row] = await byHandRows(orderId, bearer);
+
+        expect(row.accountantFirst).toEqual(['bank_kept']);
+    });
+
+    it('drops them once the note is reversed, and once the whole payment is back', async () => {
+        const reversedOne = await paidOrder();
+        const back = await paidOrder();
+        const { bearer } = await authenticateAs('admin');
+        const note = await byHand(reversedOne.orderId, { goodwillAmount: '20.00' });
+        await reverse(reversedOne.orderId, String(note._id), bearer);
+        await byHand(back.orderId, { goodwillAmount: '20.00' });
+        await refund(back.orderId);
+
+        const [afterReversal] = await byHandRows(reversedOne.orderId, bearer);
+        const [afterRefund] = await byHandRows(back.orderId, bearer);
+
+        for (const row of [afterReversal, afterRefund]) {
+            expect(row.reversible).toBe(false);
+            expectNoFields(row);
+        }
     });
 });

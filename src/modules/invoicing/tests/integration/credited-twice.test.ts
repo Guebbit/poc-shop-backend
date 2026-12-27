@@ -6,7 +6,6 @@
  * The order is a 100.00 lamp at the standard rate and four 15.00 books at the reduced one: 160.00.
  */
 
-import { Types } from 'mongoose';
 import { setupTestDb } from '@tests/setup-test-db';
 import { registerModules } from '@kernel/registry';
 import { emitDomainEvent, resetDomainEvents, type DomainEventMap } from '@kernel/events';
@@ -17,24 +16,21 @@ import inventoryModule from '@modules/inventory/module';
 import ordersModule from '@modules/orders/module';
 import paymentsModule from '@modules/payments/module';
 import invoicingModule from '@modules/invoicing/module';
-import { payByCard, refundForReturn, refundOrderPayment } from '@modules/payments/tests/factories';
-import { createProduct } from '@modules/products/tests/factories';
-import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
-import { insertSettledReturn, type SettledReturn } from '@modules/returns/tests/factories';
+import { insertSettledReturn } from '@modules/returns/tests/factories';
 import { seedStartingRates } from '@modules/tax-rules/tests/factories';
-import { asAdmin, callerContextAs } from '@tests/callers';
-import type { CreateCreditNoteRequest } from '@types';
+import { callerContextAs } from '@tests/callers';
 import { invoicingRepository } from '../../repository';
 import {
-    buyer,
-    issueCreditByHand,
+    byHand,
+    corrected,
     issueCreditNote,
-    reverseCreditNote,
-    seedInvoicingSetting,
-    waitForInvoice
+    one,
+    paidOrder,
+    refund,
+    returned,
+    reverseCreditNote
 } from '../factories';
-import { correctInvoice } from '../../services/correct-invoice';
-import { goodsOf } from '../../services/documents';
+import { goodsOf } from '../../services/figures';
 import { hasCreditLeft } from '../../services/stats';
 
 setupTestDb();
@@ -52,93 +48,6 @@ beforeEach(() => {
 });
 
 afterEach(() => resetDomainEvents());
-
-/** The order's lines: product ids, and how many of each. */
-interface Shop {
-    orderId: string;
-    lamp: string;
-    book: string;
-}
-
-/**
- * A paid order of the lamp and the books, its document frozen.
- *
- * @param policy - `never` keeps a sale record instead of an invoice
- * @param withBooks - `false` makes a one-product order of the lamp alone
- */
-const paidOrder = async (
-    policy: 'always' | 'never' = 'always',
-    withBooks = true
-): Promise<Shop> => {
-    await seedInvoicingSetting({ consumerInvoicePolicy: policy });
-    const user = await buyer();
-    const lamp = await createProduct({ price: '100.00', taxClass: 'standard' });
-    const book = await createProduct({ price: '15.00', taxClass: 'reduced' });
-    const order = await createOrder(user, [
-        toOrderItem(lamp, 1),
-        ...(withBooks ? [toOrderItem(book, 4)] : [])
-    ]);
-    const orderId = String(order._id);
-    await payByCard(order, user);
-    await settleOutboxNudges();
-    await waitForInvoice(orderId);
-    return { orderId, lamp: String(lamp._id), book: String(book._id) };
-};
-
-/** Staff issue a credit note by hand. */
-const byHand = async (orderId: string, asked: Omit<CreateCreditNoteRequest, 'reason'>) => {
-    const answer = await issueCreditByHand(
-        orderId,
-        { reason: 'By hand', ...asked },
-        callerContextAs('admin')
-    );
-    if (!answer.success) throw new Error('the note by hand was refused');
-    await settleOutboxNudges();
-    return answer.data;
-};
-
-/** One unit of a product, the way a note or a return names goods. */
-const one = (productId: string) => [{ productId, quantity: 1 }];
-
-/** Staff refund money with no goods named. */
-const refund = async (orderId: string, amount?: string) => {
-    const answer = await refundOrderPayment(
-        orderId,
-        asAdmin(),
-        callerContextAs('admin'),
-        amount === undefined ? undefined : { amount }
-    );
-    if (!answer.success) throw new Error('the refund was refused');
-    await settleOutboxNudges();
-};
-
-/** A return comes back and its refund is paid. */
-const returned = async (
-    orderId: string,
-    lines: SettledReturn['lines'],
-    amount: string,
-    over: Partial<SettledReturn> = {}
-) => {
-    await insertSettledReturn({ orderId, lines, ...over });
-    const sent = await refundForReturn(
-        orderId,
-        {
-            returnId: new Types.ObjectId().toString(),
-            amount,
-            lines: [...lines],
-            shipping: '0.00'
-        },
-        callerContextAs('admin')
-    );
-    expect(sent).toBe('settled');
-    await settleOutboxNudges();
-};
-
-/** A billing correction: the invoice is reissued without the lines already credited away. */
-const corrected = async (orderId: string) => {
-    await correctInvoice(orderId, 'event-1');
-    await settleOutboxNudges();
-};
 
 /** A refund the settled list does not carry: its note is written from the input alone. */
 const unsettledRefund = async (orderId: string, book: string, quantity: number, amount: string) => {
@@ -189,7 +98,7 @@ describe('a refund after a credit note by hand', () => {
                         issuedAt: hand.issuedAt.toISOString(),
                         total: '15.00',
                         byHand: true,
-                        reversible: false
+                        reversible: true
                     },
                     {
                         number: fromRefund.number,
@@ -458,6 +367,19 @@ describe('a refund after a credit note by hand', () => {
 
         expect(await doubles()).toEqual([]);
         expect(await shorts()).toEqual([]);
+    });
+
+    it('counts the goods of the refund being written, before the settled list carries it', async () => {
+        const { orderId, book } = await paidOrder();
+        await byHand(orderId, { goods: one(book) });
+
+        await unsettledRefund(orderId, book, 1, '15.00');
+
+        expect(await doubles()).toEqual([
+            expect.objectContaining({
+                units: [{ title: expect.any(String), credited: 2, back: 0 }]
+            })
+        ]);
     });
 
     it('leaves out a note whose refund is not settled', async () => {

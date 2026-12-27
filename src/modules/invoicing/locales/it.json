@@ -3,7 +3,9 @@
         "not-issued": "Questo ordine non ha ancora una fattura.",
         "credit-note-not-issued": "Questo ordine non ha una nota di credito.",
         "debit-note-not-issued": "Questo ordine non ha una nota di debito.",
-        "credit-note-not-reversible": "Questa nota di credito non si può stornare: non è sulla fattura in vigore, oppure è per merce resa o per un rimborso. Il commercialista la sistema fuori dall'app.",
+        "credit-note-not-reversible": "Questa nota non si può stornare: non è sulla fattura in vigore, è di un rimborso, oppure la sua merce non risulta accreditata due volte. Il commercialista la sistema fuori dall'app.",
+        "credit-note-whole-payment-back": "Questa nota non si può stornare: i rimborsi hanno già restituito tutto il pagamento, quindi non resta nulla da correggere.",
+        "credit-note-refund-on-its-way": "La nota di un rimborso sta ancora arrivando. Riprova tra poco.",
         "credit-note-already-reversed": "Questa nota di credito è già stata stornata.",
         "document": {
             "meta-title": "Fattura {{number}}",
@@ -73,7 +75,7 @@
         "category-reason-unknown": "Quel motivo di esenzione non era in vigore nel giorno della fattura.",
         "category-exempt-refused": "Puoi scegliere solo aliquota zero; le righe esenti richiedono un ruolo che gestisce l'IVA.",
         "line-category-blocked": "{{notes}}: un importo senza prodotto è su questa riga IVA, e la correzione lo lascerebbe con la vecchia IVA. In quest'ordine: 1. Storna dalla pagina dell'ordine ogni nota di credito indicata qui. 2. Correggi qui la categoria. 3. Emetti di nuovo ognuna per il suo importo intero, quello tra parentesi.",
-        "line-category-blocked-accountant": "Un importo senza prodotto è su questa riga IVA e l'app non può stornarlo: {{documents}}. Chiedi al commercialista prima di stornare qualsiasi documento. La sistemazione si fa fuori dall'app, e qui la correzione resta rifiutata anche dopo, perché l'app non può registrarla.",
+        "line-category-blocked-accountant": "Un importo senza prodotto è su questa riga IVA, e per questi documenti la correzione non ha passaggi: {{documents}}. Chiedi al commercialista prima di stornare qualsiasi documento, anche dove la pagina dell'ordine offre Storna. Una sistemazione fatta fuori dall'app qui non cambia nulla: la correzione resta rifiutata, perché l'app non può registrarla.",
         "line-category-blocked-also": "Bloccano questa correzione anche: {{notes}}.",
         "category-nothing-left": "Non resta nulla di fatturato da correggere."
     },

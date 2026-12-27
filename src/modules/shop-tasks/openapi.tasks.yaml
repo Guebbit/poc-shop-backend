@@ -458,7 +458,7 @@ components:
                                 description: "The whole note's gross, a decimal: what reversing it cancels."
                             reversible:
                                 type: boolean
-                                description: Whether staff can reverse the note in the app.
+                                description: Whether the fix's three steps cover this note (reverse it, fix, issue it again). False for a note for returned goods, also where the order page offers Reverse.
                 adjustment:
                     type: string
                     description: >-
