@@ -542,8 +542,10 @@ keeps the state. The development double (`scenarios/support/doubles/invoicing/le
 
 `GET /orders/{id}/documents` lists every document of an order for staff
 (`readAll:Payment`): kind, number, date, total, transmission and whether sending again would work; a credit note's row also says
-why it was issued (`reason`) and whether staff may reverse it (`reversible`). The item
-route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes are unchanged.
+why it was issued (`reason`) and whether staff may reverse it (`reversible`). It also names the products the note took
+back with their units (`goods`, empty when it names none) and whether a debit note cancelled it (`reversed`, not
+`reversible`). The item route reads one. They are the staff view; the shopper's own `invoice` and `credit-notes` routes
+are unchanged.
 
 ## The order timeline
 

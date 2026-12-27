@@ -37,7 +37,8 @@ import {
 export interface InvoiceLine {
     /**
      * The product the order line was for — how a credit note for returned goods finds the rate
-     * each one was sold at. Absent on a credit note's own lines.
+     * each one was sold at. On a credit note, present on its goods lines, absent on a line that only
+     * carries money.
      */
     productId?: Types.ObjectId;
     title: string;
@@ -59,7 +60,7 @@ export interface InvoiceLine {
     legalReference?: string;
     /**
      * Whether the product ships, copied from the order line: the cross-border digital count reads
-     * it. Absent on a credit note's own lines and on adjustment lines.
+     * it. Absent on lines that only carry money.
      */
     requiresShipping?: boolean;
     /**

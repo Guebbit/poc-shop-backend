@@ -172,6 +172,6 @@ export const reverseCreditNote = (
                     targetId: creditNoteId,
                     metadata: { orderId, debitNoteId: String(result._id) }
                 });
-                return generateSuccess(rowOf(result, { reversible: false }));
+                return generateSuccess(rowOf(result, { reversible: false, reversed: false }));
             });
     });

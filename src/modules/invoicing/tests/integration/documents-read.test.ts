@@ -2,7 +2,8 @@
  * @module
  * `GET /orders/{id}/documents` and `/{documentId}` — the staff read of every fiscal document of an
  * order: invoices, credit notes, debit notes, sale, credit and debit records, in the order they were
- * issued. A credit note's row says why it was issued and whether staff may reverse it.
+ * issued. A credit note's row says why it was issued, what it took back, whether it was reversed
+ * and whether staff may reverse it.
  */
 import '@tests/contract';
 import { setupTestDb } from '@tests/setup-test-db';
@@ -11,7 +12,7 @@ import { MISSING_ID } from '@tests/ids';
 import { markPaid } from '@modules/orders/friends/payments';
 import { createProduct } from '@modules/products/tests/factories';
 import { createOrder, toOrderItem } from '@modules/orders/tests/factories';
-import { seedStartingRates } from '@modules/tax-rules/tests/factories';
+import { seedStartingRates, seedStartingRules } from '@modules/tax-rules/tests/factories';
 import { invoicingRepository } from '../../repository';
 import { issueCreditNote, seedInvoicingSetting, waitForInvoice, buyer } from '../factories';
 
@@ -19,23 +20,77 @@ setupTestDb();
 beforeEach(seedStartingRates);
 beforeEach(seedInvoicingSetting);
 
-/** A paid, invoiced order with one partial credit note. */
-const invoicedWithNote = async () => {
+/** A paid, invoiced order (or sale record) of two lamps at €25.00. */
+const invoicedOrder = async () => {
     const user = await buyer();
     const lamp = await createProduct({ price: '25.00' });
     const order = await createOrder(user, [toOrderItem(lamp, 2)]);
     const orderId = String(order._id);
     await markPaid(orderId, undefined, new Date());
     const invoice = await waitForInvoice(orderId);
+    return { orderId, invoice, lampId: String(lamp._id) };
+};
+
+/** `invoicedOrder` with one partial credit note: a refund that names no goods. */
+const invoicedWithNote = async () => {
+    const order = await invoicedOrder();
     await issueCreditNote({
-        orderId,
+        orderId: order.orderId,
         refundId: 'refund-1',
         paymentId: 'payment-1',
         amount: '10.00',
         full: false
     });
-    return { orderId, invoice };
+    return order;
 };
+
+/** A paid, invoiced order of one lamp at €100.00 (`standard`) and `books` books (`reduced`). */
+const invoicedTwoRates = async (bookPrice: string, books: number) => {
+    const user = await buyer();
+    const lamp = await createProduct({ price: '100.00', taxClass: 'standard' });
+    const book = await createProduct({ price: bookPrice, taxClass: 'reduced' });
+    const order = await createOrder(user, [toOrderItem(lamp, 1), toOrderItem(book, books)]);
+    const orderId = String(order._id);
+    await markPaid(orderId, undefined, new Date());
+    await waitForInvoice(orderId);
+    return { orderId, lampId: String(lamp._id), bookId: String(book._id) };
+};
+
+/** The order's documents as staff list them. */
+const documentsOf = (orderId: string, bearer: string) =>
+    api()
+        .get(`/orders/${orderId}/documents`)
+        .set('Authorization', bearer)
+        .then((response) => response.body.items as Record<string, unknown>[]);
+
+/** Staff's own credit note, through the route; its id. */
+const creditByHand = (orderId: string, bearer: string, body: object) =>
+    api()
+        .post(`/orders/${orderId}/credit-notes`)
+        .set('Authorization', bearer)
+        .send(body)
+        .then((response) => {
+            expect(response.status).toBe(201);
+            return String(response.body.id);
+        });
+
+/** Cancel a credit note with its debit note, through the route. */
+const reverse = (orderId: string, creditNoteId: string, bearer: string) =>
+    api()
+        .post(`/orders/${orderId}/credit-notes/${creditNoteId}/reverse`)
+        .set('Authorization', bearer)
+        .then((response) => {
+            expect(response.status).toBe(201);
+        });
+
+/** What a row says of the document's place in the order's credits. */
+const factsOf = (row: Record<string, unknown>) => [
+    row.kind,
+    row.reason,
+    row.reversible,
+    row.goods,
+    row.reversed
+];
 
 describe('GET /orders/{id}/documents', () => {
     it('lists the invoice and its credit note, oldest first, the same notes as the credit-notes list', async () => {
@@ -63,30 +118,196 @@ describe('GET /orders/{id}/documents', () => {
             .post(`/orders/${orderId}/credit-notes`)
             .set('Authorization', bearer)
             .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
-        const read = () =>
-            api()
-                .get(`/orders/${orderId}/documents`)
-                .set('Authorization', bearer)
-                .then((response) => response.body.items as Record<string, unknown>[]);
 
-        const before = await read();
-        await api()
-            .post(`/orders/${orderId}/credit-notes/${String(goodwill.body.id)}/reverse`)
-            .set('Authorization', bearer);
-        const after = await read();
+        const before = await documentsOf(orderId, bearer);
+        await reverse(orderId, String(goodwill.body.id), bearer);
+        const after = await documentsOf(orderId, bearer);
 
         // The refund-backed note is never reversible; the goodwill one is, until it is reversed.
-        expect(before.map((row) => [row.kind, row.reason, row.reversible])).toEqual([
-            ['invoice', undefined, false],
-            ['credit_note', 'refund', false],
-            ['credit_note', 'goodwill', true]
+        expect(before.map((row) => factsOf(row))).toEqual([
+            ['invoice', undefined, false, undefined, undefined],
+            ['credit_note', 'refund', false, [], false],
+            ['credit_note', 'goodwill', true, [], false]
         ]);
-        expect(after.map((row) => [row.kind, row.reason, row.reversible])).toEqual([
-            ['invoice', undefined, false],
-            ['credit_note', 'refund', false],
-            ['credit_note', 'goodwill', false],
-            ['debit_note', undefined, false]
+        expect(after.map((row) => factsOf(row))).toEqual([
+            ['invoice', undefined, false, undefined, undefined],
+            ['credit_note', 'refund', false, [], false],
+            ['credit_note', 'goodwill', false, [], true],
+            ['debit_note', undefined, false, undefined, undefined]
         ]);
+        expect(after[3]).not.toHaveProperty('goods');
+        expect(after[3]).not.toHaveProperty('reversed');
+    });
+
+    it('names the products a note for returned goods took back, and nothing on the invoice', async () => {
+        const { orderId, invoice, lampId } = await invoicedWithNote();
+        const { bearer } = await authenticateAs('admin');
+        await creditByHand(orderId, bearer, {
+            reason: 'Came back',
+            goods: [{ productId: lampId, quantity: 1 }]
+        });
+
+        const [invoiceRow, refund, byHand] = await documentsOf(orderId, bearer);
+
+        expect(byHand).toMatchObject({
+            reason: 'return',
+            goods: [{ productId: lampId, title: invoice.lines[0].title, units: 1 }],
+            reversed: false
+        });
+        expect(refund).toMatchObject({ reason: 'refund', goods: [], reversed: false });
+        expect(invoiceRow).not.toHaveProperty('goods');
+        expect(invoiceRow).not.toHaveProperty('reversed');
+    });
+
+    it('names the products a refund of part of the payment paid back', async () => {
+        const { orderId, invoice, lampId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        await issueCreditNote({
+            orderId,
+            refundId: 'refund-1',
+            paymentId: 'payment-1',
+            amount: '25.00',
+            full: false,
+            goods: { lines: [{ productId: lampId, quantity: 1 }], shipping: '0.00' }
+        });
+
+        const rows = await documentsOf(orderId, bearer);
+
+        expect(rows[1]).toMatchObject({
+            reason: 'refund',
+            goods: [{ productId: lampId, title: invoice.lines[0].title, units: 1 }],
+            reversed: false
+        });
+    });
+
+    it('counts the units a cut line took back, not its quantity, and the moved money not at all', async () => {
+        const { orderId, bookId } = await invoicedTwoRates('50.00', 2);
+        const { bearer } = await authenticateAs('admin');
+        await creditByHand(orderId, bearer, { reason: 'Late parcel', goodwillAmount: '50.00' });
+        await creditByHand(orderId, bearer, {
+            reason: 'Came back',
+            goods: [{ productId: bookId, quantity: 2 }]
+        });
+        const [, stored] = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        // Without a cut line this would pass on `quantity` too.
+        expect(stored.lines[0]).toMatchObject({ quantity: 1, returnedUnits: 2 });
+        expect(stored.lines).toHaveLength(2);
+
+        const rows = await documentsOf(orderId, bearer);
+
+        expect(rows[2].goods).toEqual([
+            { productId: bookId, title: stored.lines[0].title, units: 2 }
+        ]);
+    });
+
+    it('names a book that came back though all of its money moved to another rate', async () => {
+        const { orderId, bookId } = await invoicedTwoRates('15.00', 4);
+        const { bearer } = await authenticateAs('admin');
+        const books = (quantity: number) =>
+            creditByHand(orderId, bearer, {
+                reason: 'Came back',
+                goods: [{ productId: bookId, quantity }]
+            });
+        // The goodwill takes 15.00 of the books' row, so three of them empty it.
+        await creditByHand(orderId, bearer, { reason: 'Late parcel', goodwillAmount: '40.00' });
+        await books(3);
+        await books(1);
+        const notes = await invoicingRepository.findCreditNotesByOrderId(orderId);
+        expect(notes[2].lines[0]).toMatchObject({ unitPrice: '0.00', returnedUnits: 1 });
+
+        const rows = await documentsOf(orderId, bearer);
+
+        expect(rows[3].goods).toEqual([
+            { productId: bookId, title: notes[2].lines[0].title, units: 1 }
+        ]);
+    });
+
+    it('names what a refund of the whole payment still took back after a note by hand', async () => {
+        const { orderId, invoice, lampId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        await creditByHand(orderId, bearer, {
+            reason: 'Came back',
+            goods: [{ productId: lampId, quantity: 1 }]
+        });
+        await issueCreditNote({
+            orderId,
+            refundId: 'refund-1',
+            paymentId: 'payment-1',
+            amount: '50.00',
+            full: true
+        });
+
+        const rows = await documentsOf(orderId, bearer);
+
+        expect(rows[2]).toMatchObject({
+            reason: 'refund',
+            goods: [{ productId: lampId, title: invoice.lines[0].title, units: 1 }],
+            reversed: false
+        });
+    });
+
+    it('names no product on refunds with no goods, even when together they return the whole payment', async () => {
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const refund = (refundId: string) =>
+            issueCreditNote({
+                orderId,
+                refundId,
+                paymentId: 'payment-1',
+                amount: '25.00',
+                full: false
+            });
+        await refund('refund-1');
+        await refund('refund-2');
+
+        const [, first, last] = await documentsOf(orderId, bearer);
+
+        expect([first.goods, last.goods]).toEqual([[], []]);
+    });
+
+    it('names no product on a correction, and keeps them on a note of the replaced invoice', async () => {
+        await seedStartingRules();
+        const { orderId, lampId, bookId } = await invoicedTwoRates('10.00', 1);
+        const { bearer } = await authenticateAs('admin');
+        await creditByHand(orderId, bearer, {
+            reason: 'Came back',
+            goods: [{ productId: lampId, quantity: 1 }]
+        });
+        const fixed = await api()
+            .post(`/orders/${orderId}/invoice/line-category`)
+            .set('Authorization', bearer)
+            .send({ productId: bookId, category: 'Z' });
+        expect(fixed.status).toBe(200);
+
+        const rows = await documentsOf(orderId, bearer);
+
+        expect(rows.find((row) => row.reason === 'correction')?.goods).toEqual([]);
+        expect(rows.find((row) => row.reason === 'return')?.goods).toEqual([
+            expect.objectContaining({ productId: lampId, units: 1 })
+        ]);
+    });
+
+    it('says the same of a credit record on a sale record, reversed once a debit record cancels it', async () => {
+        await seedInvoicingSetting({
+            consumerInvoicePolicy: 'never',
+            createdAt: new Date(Date.now() + 60_000)
+        });
+        const { orderId } = await invoicedOrder();
+        const { bearer } = await authenticateAs('admin');
+        const noteId = await creditByHand(orderId, bearer, {
+            reason: 'Late parcel',
+            goodwillAmount: '5.00'
+        });
+
+        const before = await documentsOf(orderId, bearer);
+        await reverse(orderId, noteId, bearer);
+        const after = await documentsOf(orderId, bearer);
+
+        expect(before[1]).toMatchObject({ kind: 'credit_record', goods: [], reversed: false });
+        expect(after[1]).toMatchObject({ kind: 'credit_record', goods: [], reversed: true });
+        expect(after[2]).toMatchObject({ kind: 'debit_record' });
+        expect(after[2]).not.toHaveProperty('goods');
+        expect(after[2]).not.toHaveProperty('reversed');
     });
 
     it('is closed to a buyer, and 404 for an order that does not exist', async () => {
@@ -132,24 +353,30 @@ describe('GET /orders/{id}/documents/{documentId}', () => {
             .post(`/orders/${orderId}/credit-notes`)
             .set('Authorization', bearer)
             .send({ reason: 'Late parcel', goodwillAmount: '5.00' });
-        await api()
-            .post(`/orders/${orderId}/credit-notes/${String(goodwill.body.id)}/reverse`)
-            .set('Authorization', bearer);
+        const readNote = () =>
+            api()
+                .get(`/orders/${orderId}/documents/${String(goodwill.body.id)}`)
+                .set('Authorization', bearer);
+        const unreversed = await readNote();
+        await reverse(orderId, String(goodwill.body.id), bearer);
         const [debit] = await invoicingRepository.findDebitNotesByOrderId(orderId);
 
-        const note = await api()
-            .get(`/orders/${orderId}/documents/${String(goodwill.body.id)}`)
-            .set('Authorization', bearer);
+        const note = await readNote();
         const reversal = await api()
             .get(`/orders/${orderId}/documents/${String(debit._id)}`)
             .set('Authorization', bearer);
 
+        expect(unreversed.body).toMatchObject({ reversed: false });
         expect(note.body).toMatchObject({
             kind: 'credit_note',
             reason: 'goodwill',
-            reversible: false
+            reversible: false,
+            goods: [],
+            reversed: true
         });
         expect(reversal.body).toMatchObject({ kind: 'debit_note', reversible: false });
         expect(reversal.body).not.toHaveProperty('reason');
+        expect(reversal.body).not.toHaveProperty('goods');
+        expect(reversal.body).not.toHaveProperty('reversed');
     });
 });
